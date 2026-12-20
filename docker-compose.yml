@@ -1,0 +1,23 @@
+# The published image, run as docs/configuration.md runs it with docker run, behind a proxy on the same machine.
+# workanotherday.env goes beside this file.
+services:
+  workanotherday:
+    image: ghcr.io/workanotherday/workanotherday:latest
+    # The name the commands in docs/configuration.md use.
+    container_name: workanotherday
+    restart: unless-stopped
+    # Filing a JPK_EWP can take minutes, and a stop waits for it.
+    stop_grace_period: 300s
+    ports:
+      - 127.0.0.1:8080:8080
+    # Read as docker run reads it, so a $ or a quote in a value stays as written.
+    env_file:
+      - path: workanotherday.env
+        format: raw
+    volumes:
+      - workanotherday-data:/app/data
+
+volumes:
+  # Named as docker run names it, not after the directory, so either way of running it finds the database.
+  workanotherday-data:
+    name: workanotherday-data

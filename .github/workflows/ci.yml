@@ -6,11 +6,14 @@ on:
   pull_request:
   push:
     branches: [main]
+    # A release, numbered as 0.1.0.
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: read
 
-# A push to a pull request cancels the run before it. Each run on main has a group of its own and finishes.
+# A push to a pull request cancels the run before it. Each run on main or a release has a group of its own and
+# finishes.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -21,3 +24,71 @@ jobs:
     name: Checks
     if: github.actor != 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/github_actions/')
     uses: $/.github/workflows/checks.yml
+
+  # The tagged commit's image, once its checks pass. For amd64 and arm64, so that it runs on ARM machines too, the arm64
+  # one built under emulation. Built from the repository at that commit, so it needs no checkout, and without a cache, so
+  # nothing an earlier run left goes into a release.
+  image:
+    name: Publish the image
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One release's image at a time, so that latest ends on the newest whatever order their checks finish in.
+    concurrency:
+      group: image
+      queue: max
+    permissions:
+      contents: read
+      packages: write # to push the image
+    steps:
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+          # Not from the Actions cache, which any job on main can write to.
+          cache-image: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+
+      - name: Log in to GitHub's registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Only the newest release is tagged latest, so that an older one run again doesn't move it back.
+      - name: Find whether this is the newest release
+        id: newest
+        # With pipefail, so that a failed lookup fails the run instead of leaving latest behind.
+        shell: bash
+        run: |
+          newest=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" | cut -f 2 \
+            | grep -E '^refs/tags/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sed 's|^refs/tags/||' \
+            | sort -V | tail -n 1)
+          echo "latest=$([ "$newest" = "$GITHUB_REF_NAME" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Tagged with the version, and latest if it is the newest. The labels name the repository, the commit and the
+      # license. The registry's page reads its description from the index of the two platforms' images.
+      - name: Name and label the image
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: type=semver,pattern={{version}}
+          flavor: latest=${{ steps.newest.outputs.latest }}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+
+      - name: Build and push the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}

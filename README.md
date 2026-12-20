@@ -54,10 +54,14 @@ More is in [running-locally.md](docs/running-locally.md).
 
 ## Hosting it
 
-It runs as one container with a SQLite database on a volume, behind a proxy that provides HTTPS.
+It runs as one container with a SQLite database on a volume, behind a proxy that provides HTTPS. The image is published
+as `ghcr.io/workanotherday/workanotherday`, and [docker-compose.yml](docker-compose.yml) runs it.
 [configuration.md](docs/configuration.md#running-the-image) has the steps, the settings and how to back up the
 database. You choose whether it sends invoices and returns for real or to the test environments, and it does not start
 until you have.
+
+Law changes and the bank link of <https://workanother.day/> are not part of it. Data can't yet be moved from there to
+your own instance.
 
 ## Documentation
 

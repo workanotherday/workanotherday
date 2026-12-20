@@ -37,11 +37,22 @@ The variables of a deployed instance:
 Keep `/app/data` on a volume: the database there is the only record. A directory of the host mounted there has to belong
 to uid 10001.
 
+Run the published image with [docker-compose.yml](../docker-compose.yml) and Docker Compose 2.30 or later, from a
+directory with it and `workanotherday.env`:
+
 ```bash
-docker build -t workanotherday .
-docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 \
-    -p 127.0.0.1:8080:8080 -v workanotherday-data:/app/data --env-file workanotherday.env workanotherday
+docker compose up -d
 ```
+
+Or with `docker run`:
+
+```bash
+docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 \
+    -p 127.0.0.1:8080:8080 -v workanotherday-data:/app/data --env-file workanotherday.env \
+    ghcr.io/workanotherday/workanotherday
+```
+
+To build the image from this repository instead, run `docker build -t ghcr.io/workanotherday/workanotherday .` first.
 
 `workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Create it readable by you alone
 (`touch workanotherday.env && chmod 600 workanotherday.env`) before you add them. These are enough to start, with
@@ -70,8 +81,9 @@ docker exec workanotherday python manage.py staff you@example.com
 
 Staff also enter each year's [contribution bases](#every-year-the-contribution-bases).
 
-To change a variable, remove the container (`docker stop`, `docker rm`) and run it again. To update,
-[back up](#backing-up), `git pull`, build the image again and do the same.
+To change a variable, run `docker compose up -d` again, or remove the container (`docker stop`, `docker rm`) and run it
+again. To update, [back up](#backing-up), get the new image and do the same. Get it with `docker compose pull` or
+`docker pull ghcr.io/workanotherday/workanotherday`, or `git pull` and build it again.
 
 - **Run one copy, never more.** SQLite is a local file, and the limits on logging in are in the process's memory.
 - **Keep it running.** The daily run, at 08:00 in Poland, is a thread of the application. It sends the reminder emails,
@@ -170,7 +182,7 @@ new machine, first run the container with it as in [Running the image](#running-
 ```bash
 docker stop workanotherday
 docker cp backup.sqlite3 workanotherday:/app/data/db.sqlite3
-docker run --rm --user root --volumes-from workanotherday workanotherday \
+docker run --rm --user root --volumes-from workanotherday ghcr.io/workanotherday/workanotherday \
     sh -c "chown wad: /app/data/db.sqlite3 && rm -f /app/data/db.sqlite3-wal /app/data/db.sqlite3-shm"
 docker start workanotherday
 ```
