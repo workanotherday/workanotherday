@@ -44,7 +44,7 @@ docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 
 ```
 
 `workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Create it readable by you alone
-(`(umask 077 && touch workanotherday.env)`) before you add them. These are enough to start, with
+(`touch workanotherday.env && chmod 600 workanotherday.env`) before you add them. These are enough to start, with
 `openssl rand -base64 48` for the secret key and `openssl rand -base64 32` for the two-factor key:
 
 ```
@@ -155,7 +155,8 @@ docker exec workanotherday python manage.py health_contribution --year 2027 --wa
 ## Backing up
 
 The application makes no backups. Don't copy `db.sqlite3` while it runs: the latest records can still be in
-`db.sqlite3-wal`. Have SQLite write a whole copy, and run this in a directory only you can read (`mkdir -m 700`):
+`db.sqlite3-wal`. Have SQLite write a whole copy, and run this in a directory only you can read
+(`mkdir -m 700 backups`):
 
 ```bash
 docker exec workanotherday python -m sqlite3 /app/data/db.sqlite3 "VACUUM INTO '/tmp/backup.sqlite3'"
