@@ -1,6 +1,6 @@
 name: Checks
 
-# Called by ci.yml for a pull request and for main, and by dependencies.yml for a dependency update.
+# Called by ci.yml for a pull request, for main and for a release, and by dependencies.yml for a dependency update.
 on:
   workflow_call:
     inputs:
