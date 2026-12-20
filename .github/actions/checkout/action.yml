@@ -1,0 +1,28 @@
+name: Check out the code
+description: Checks out the run's own commit, or a dependency update merged into a commit of main
+
+inputs:
+  update:
+    description: The commit of the dependency update
+    default: ""
+  base:
+    description: The commit of main to merge the update into
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check out the commit
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.base }}
+        # An update needs every branch, its own among them.
+        fetch-depth: ${{ inputs.update && '0' || '1' }}
+        persist-credentials: false
+
+    - name: Merge the dependency update
+      if: inputs.update
+      shell: bash
+      run: git -c user.name=ci -c user.email=ci@example.com merge --no-edit "$UPDATE"
+      env:
+        UPDATE: ${{ inputs.update }}

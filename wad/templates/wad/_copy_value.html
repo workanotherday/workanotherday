@@ -1,0 +1,16 @@
+{% comment %}
+A value the application works out, such as a mikrorachunek, as text with a button copying it,
+which ticks for a moment once copied (static/js/ui.js). As tall as a field, so it lines up beside
+one. `shown` is the value as it reads, when it differs from what is copied (an account number
+spaced into groups); `about` names the button for a screen reader.
+
+    {% include "wad/_copy_value.html" with value=nrb shown=nrb_spaced about="Copy the account number" %}
+
+`long` draws an address or a token, which can run longer than its card is wide: smaller, broken
+wherever it has to be, the button beside its first line.
+{% endcomment %}
+{% if long %}
+<div class="flex items-start gap-1"><span class="figures text-[13px] text-ink break-all pt-1">{{ shown|default:value }}</span>{% include "wad/_copy_button.html" with button_class="shrink-0 !my-0" %}</div>
+{% else %}
+<div class="static-value"><span class="figures">{{ shown|default:value }}</span>{% include "wad/_copy_button.html" %}</div>
+{% endif %}

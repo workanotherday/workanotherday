@@ -1,0 +1,120 @@
+{% extends "wad/_joining_step.html" %}
+{% load feedback icons money %}
+
+{% comment %}
+The joining mid-year wizard's Paid to ZUS (views.joining_zus): each month handled elsewhere with
+what it was paid and the month it was paid in, as recorded or worked out (`joining.paid_to`), and
+whether all of it was paid in full in the month shown. The answer is a .segmented pair of links
+drawing the page with it (`?paid=`), sent with the form as the hidden field `paid`. Under No, each
+month that can change has a Change button at the end of its row, opening a dialog (`change`) with
+its amount and month paid, an amount left empty saying it isn't paid, whose Save changes the
+month's row and keeps the change in the page's address, with the page's digest, until Continue
+saves it (views.joining_zus_month); hidden fields (`kept`) send the months changed so far with the
+step's form and every dialog's, and the No link keeps them. A month of several payments links to its page to change them. A month
+whose składki społeczne aren't worked out says why in place of its amount, and once the step is
+answered a month with no payment recorded, like one emptied in its dialog, shows as not paid, its
+amount field empty. The table scrolls sideways on a phone. Where no month can be answered for, the
+reason alone is shown. Each form posts a digest of what it shows (`revision`). A month's dialog
+refused comes back open, with no box at the page's head unless the question itself was refused.
+{% endcomment %}
+{% block info %}<p>Check what you paid ZUS for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if unpaid_month %} If you haven't paid for {{ unpaid_month|date:"F" }} yet, answer No and clear its amount.{% endif %}</p>{% endblock %}
+
+{% block fields %}
+{% if reason %}
+<p class="notice">{{ reason }}</p>
+{% else %}
+{% url 'joining_zus' seller.pk as here %}
+<div>
+    <div class="field-head"><span id="paid-label">Did you pay all of these in full, in the month shown?</span></div>
+    <input type="hidden" name="paid" value="{{ answer }}">
+    <div id="paid" tabindex="-1" class="segmented focus:outline-none" role="group" aria-labelledby="paid-label" {% invalid "paid" %}><a href="{{ here }}?paid=yes"{% if answer == "yes" %} aria-current="true"{% endif %}>Yes</a><a href="{{ here }}?{{ no_query }}"{% if answer == "no" %} aria-current="true"{% endif %}>No</a></div>
+    {% field_error "paid" %}
+</div>
+<div class="overflow-x-auto">
+    <table class="w-full border-collapse text-sm">
+        <caption class="sr-only">ZUS payments</caption>
+        <thead>
+            <tr class="border-b border-line">
+                <th class="label text-left py-3 pr-4">For</th>
+                <th class="label text-right py-3 px-4">Amount</th>
+                <th class="label text-left py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %}">Paid in</th>
+                {% if answer == "no" %}<th class="py-3 pl-4"><span class="sr-only">Change</span></th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+            <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                <td class="py-3 pr-4 whitespace-nowrap">{{ row.month|date:"F Y" }}</td>
+                {% if row.reason %}
+                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %} text-muted" colspan="2">{{ row.reason }}</td>
+                {% elif row.unpaid %}
+                <td class="py-3 px-4 text-right text-muted">Not paid</td>
+                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %}"></td>
+                {% elif row.amount is None %}
+                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %}" colspan="2"></td>
+                {% else %}
+                <td class="py-3 px-4 text-right"><span class="money amount"><span>PLN</span><span class="money">{{ row.amount|money }}</span></span></td>
+                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %} whitespace-nowrap">{{ row.paid_in|date:"F Y" }}</td>
+                {% endif %}
+                {% if answer == "no" %}
+                <td class="py-2 pl-4 text-right whitespace-nowrap">
+                    {% if row.editable %}
+                    <button type="button" class="btn btn-secondary btn-row" data-opens="{{ row.dialog_id }}">Change</button>
+                    {% elif row.several %}
+                    <a href="{% url 'month' seller.pk row.month.year row.month.month %}" class="link">Change on the month's page</a>
+                    {% endif %}
+                </td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+<input type="hidden" name="revision" value="{{ revision }}">
+{% for name, value in kept %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{% endif %}
+{% endblock %}
+
+{% partialdef change %}
+<form method="post" action="{% url 'joining_zus_month' seller.pk row.month.month %}" novalidate>
+{% csrf_token %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{% for name, value in kept %}{% if name != row.amount_field and name != row.month_field %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}{% endfor %}
+<div class="flex flex-col gap-4">
+    <div>
+        <div class="field-head"><label for="{{ row.amount_field }}">Amount</label></div>
+        <div class="flex">
+            <input type="text" id="{{ row.amount_field }}" name="{{ row.amount_field }}" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                   value="{% kept row.amount_field row.shown_amount %}" class="field field-joined min-w-0 flex-1 figures" {% invalid row.amount_field %}>
+            <span class="field-addon">PLN</span>
+        </div>
+        <p class="field-note">Leave empty if not paid.</p>
+        {% field_error row.amount_field %}
+    </div>
+    <div>
+        <div class="field-head"><label for="{{ row.month_field }}">Paid in</label></div>
+        {% kept row.month_field row.shown_month as chosen %}
+        <select data-dropdown id="{{ row.month_field }}" name="{{ row.month_field }}" class="field w-full" {% invalid row.month_field %}>
+            {% for month in row.months %}
+            {% with value=month|date:"Y-m" %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ month|date:"F Y" }}</option>{% endwith %}
+            {% endfor %}
+        </select>
+        {% field_error row.month_field %}
+    </div>
+</div>
+<div class="mt-5 flex flex-wrap justify-end gap-3">
+    <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+    <button type="submit" class="btn btn-primary">Save</button>
+</div>
+</form>
+{% endpartialdef %}
+
+{% block error_summary %}{% if not errors or "paid" in errors %}{{ block.super }}{% endif %}{% endblock %}
+
+{% block dialogs %}
+{% if answer == "no" and not reason %}
+{% for row in rows %}{% if row.editable %}
+{% include "wad/_dialog.html" with dialog_id=row.dialog_id dialog_title="Change payment for "|add:row.month_name content_template="wad/joining_zus.html#change" %}
+{% endif %}{% endfor %}
+{% endif %}
+{% endblock %}

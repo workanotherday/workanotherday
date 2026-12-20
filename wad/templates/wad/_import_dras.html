@@ -1,0 +1,18 @@
+{% comment %}
+What the Overview's Import DRAs dialog holds (wad/obligations.html): a KEDU file exported from
+ePłatnik with the DRAs of the months before the first month in Work Another Day, and the button
+sending it. What it recorded or why it was refused is said at the top of the Overview.
+{% endcomment %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<form method="post" action="{% url 'declarations_import' pk=seller.pk %}" enctype="multipart/form-data" class="flex flex-col gap-5" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="dras-file" class="form-label">KEDU file</label>
+        <input type="file" id="dras-file" name="file" accept=".xml,.kdu,application/xml,text/xml" required class="file-input">
+        <p class="mt-1 text-xs text-subtle">Exported from ePłatnik. <a href="{{ guide_taxes }}#earlier-dras" target="_blank" rel="noopener" class="link">How to export it</a></p>
+    </div>
+    <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Import</button>
+    </div>
+</form>

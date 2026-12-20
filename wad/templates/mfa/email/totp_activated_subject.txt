@@ -1,0 +1,1 @@
+{% if second_factors > 1 %}Authenticator app added{% else %}Two-factor authentication turned on{% endif %}

@@ -1,0 +1,23 @@
+{% extends "account/base_manage.html" %}
+{% comment %}
+allauth's page asking for the password again, if the last time it was given is a while back, before
+two-factor authentication is set up, access that outlives the session is given or the account is
+deleted (wad.accounts.confirmation_required). An account with the app is asked for a code instead
+(mfa/reauthenticate.html), and sent there from here.
+{% endcomment %}
+{% block head_title %}Confirm your password{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Confirm your password</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'account_reauthenticate' %}" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        <section class="card mt-6 max-w-md">
+            <div class="p-5 flex flex-col gap-4">
+                {% include "account/_field.html" with field=form.password %}
+            </div>
+        </section>
+        {% include "account/_reauthenticate_actions.html" %}
+    </form>
+{% endblock content %}

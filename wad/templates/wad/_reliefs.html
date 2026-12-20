@@ -1,0 +1,29 @@
+{% comment %}
+What a seller's ZUS elections come to (views._reliefs), on the seller form under its elections and
+in the setup wizard under its questions, where `setup_reliefs` draws it again as they change: a bar
+whose parts are the periods, each as long as its months, pełne składki open-ended, and a line where
+today falls on it; under it, each period's name, with its colour, and months, under its part, and
+on a phone in a list. Drawn alone (`alone`), its glossary terms are marked here, as no page around it
+marks them, but ulga na start, which the question above it marks.
+{% endcomment %}
+{% load terms %}
+{% if reliefs %}
+{% terms skip="ulga na start" when=alone prefix="relief-" %}
+<div class="reliefs" style="--relief-columns: {{ reliefs.columns }}">
+    <div class="relative">
+        <div class="grid grid-cols-(--relief-columns) gap-[3px]" aria-hidden="true">
+            {% for part in reliefs.parts %}<div class="relief-bar relief-{{ part.kind }}"></div>{% endfor %}
+        </div>
+        {% if reliefs.today is not None %}<div class="relief-today" style="left: {{ reliefs.today }}%" aria-hidden="true"></div>{% endif %}
+    </div>
+    <ul class="mt-2 grid list-none gap-x-[3px] gap-y-1 md:grid-cols-(--relief-columns)">
+        {% for part in reliefs.parts %}
+        <li class="min-w-0">
+            <span class="flex items-center gap-1.5 text-xs font-semibold text-ink"><span class="relief-swatch relief-{{ part.kind }}" aria-hidden="true"></span>{{ part.name }}</span>
+            <span class="block text-xs text-subtle">{{ part.when }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endterms %}
+{% endif %}

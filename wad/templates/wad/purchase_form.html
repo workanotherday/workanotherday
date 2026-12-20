@@ -1,0 +1,143 @@
+{% extends "wad/base.html" %}
+{% load feedback hint money static %}
+{% block title %}{% if purchase %}Purchase {{ purchase.invoice_number }}{% else %}Add purchase{% endif %} - {{ seller.name }} - Work Another Day{% endblock %}
+{% block scripts %}{% if not purchase %}<script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/purchase-pdf.js' %}" defer></script>{% endif %}{% endblock %}
+
+{% comment %}
+A purchase from a foreign supplier, as the form that adds or changes it: the invoice's PDF, who it was
+bought from, the invoice, the days its tax point follows from, what it cost and whether its VAT is
+deducted. A PDF chosen while adding one fills in the rest where it can be read
+(static/js/purchase-pdf.js), and the notice under it says what to know of the invoice. The PLN amount
+and the VAT are worked out once it is saved. Deleting it asks first.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% if purchase %}Purchase {{ purchase.invoice_number }}{% else %}Add purchase{% endif %}</h1>
+    <p class="text-sm text-subtle mt-1" data-unmarked>{{ seller.name }}</p>
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form method="post" action="{% if purchase %}{% url 'purchase_edit' pk=purchase.pk %}{% else %}{% url 'purchase_create' pk=seller.pk %}?year={{ back_year }}{% endif %}" enctype="multipart/form-data" class="mt-6 flex flex-col gap-8" novalidate>
+        {% csrf_token %}
+        <section>
+            <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2 id="file-label">PDF</h2>{% if not purchase %}{% hint "hint-file" about="About the PDF" %}Some PDFs fill in the fields below.{% endhint %}{% endif %}</div></div>
+            <div class="p-5">
+                <div id="file-field">
+                    <input type="file" id="file" name="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label"{% if not purchase %} data-reads="{% url 'purchase_read' pk=seller.pk %}"{% endif %} {% invalid "file" %}>
+                    {% if purchase.file %}
+                    <p class="field-note"><a href="{% url 'purchase_pdf' pk=purchase.pk %}" class="link">{{ purchase.file.name }}</a></p>
+                    <label class="choice mt-2"><input type="checkbox" class="check" name="remove_file" value="1"{% if form_data.remove_file %} checked{% endif %}>Remove PDF</label>
+                    {% endif %}
+                    {% field_error "file" %}
+                </div>
+                {% if not purchase %}
+                <div id="pdf-notice" class="notice mt-3" role="status" hidden></div>
+                {% comment %}
+                Which fields a PDF filled in, and with what, so another PDF replaces them on a form the
+                server refused too. Saved nowhere.
+                {% endcomment %}
+                <input type="hidden" id="pdf-filled" name="pdf_filled" value="{% kept "pdf_filled" %}">
+                {% endif %}
+            </div></div>
+        </section>
+
+        <section>
+            <div class="card"><div class="card-head"><h2>Supplier</h2></div>
+            <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+                <div>
+                    <label for="supplier_name" class="form-label">Name <span class="text-red-600" aria-hidden="true">*</span></label>
+                    <input type="text" id="supplier_name" name="supplier_name" maxlength="256" value="{% kept "supplier_name" purchase.supplier_name %}" required class="field w-full" {% invalid "supplier_name" %}>
+                    {% field_error "supplier_name" %}
+                </div>
+                <div>
+                    <label for="supplier_country" class="form-label">Country <span class="text-red-600" aria-hidden="true">*</span></label>
+                    {% kept "supplier_country" purchase.supplier_country as supplier_country %}
+                    <select data-dropdown data-searchable id="supplier_country" name="supplier_country" required class="field w-full" {% invalid "supplier_country" %}>
+                        <option value=""{% if not supplier_country %} selected{% endif %}>Choose a country</option>
+                        {% for code, name in countries %}
+                        <option value="{{ code }}"{% if code == supplier_country %} selected{% endif %}>{{ name }}</option>
+                        {% endfor %}
+                    </select>
+                    {% field_error "supplier_country" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="supplier_vat_number">VAT number</label>{% hint "hint-supplier_vat_number" about="About the VAT number" %}Required for a supplier in the EU.{% endhint %}</div>
+                    <input type="text" id="supplier_vat_number" name="supplier_vat_number" maxlength="30" value="{% kept "supplier_vat_number" purchase.supplier_vat_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "supplier_vat_number" %}>
+                    {% field_error "supplier_vat_number" %}
+                </div>
+                <div>
+                    <label for="description" class="form-label">Description</label>
+                    <input type="text" id="description" name="description" maxlength="256" value="{% kept "description" purchase.description %}" class="field w-full" {% invalid "description" %}>
+                    {% field_error "description" %}
+                </div>
+            </div></div>
+        </section>
+
+        <section>
+            <div class="card"><div class="card-head"><h2>Invoice</h2></div>
+            <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+                <div>
+                    <label for="invoice_number" class="form-label">Number <span class="text-red-600" aria-hidden="true">*</span></label>
+                    <input type="text" id="invoice_number" name="invoice_number" maxlength="256" value="{% kept "invoice_number" purchase.invoice_number %}" required class="field w-full figures" {% invalid "invoice_number" %}>
+                    {% field_error "invoice_number" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="amount">Total <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-amount" about="About the total" %}If the invoice charges VAT, ask for one without it. Until you have it, include the supplier's own VAT, but leave out Polish VAT.{% endhint %}</div>
+                    <div class="flex gap-2">
+                        <input type="text" id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "amount" purchase.amount %}" required class="field min-w-0 flex-1 figures" {% invalid "amount" %}>
+                        <div class="w-28">
+                            <select data-dropdown id="currency" name="currency" data-default="EUR" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
+                                {% kept "currency" purchase.currency|default:"EUR" as currency %}
+                                {% include "wad/_currency_options.html" with selected=currency short=True %}
+                            </select>
+                        </div>
+                    </div>
+                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.rate %} at NBP {{ purchase.rate|floatformat:4 }} ({{ purchase.rate_date|date:"j M" }}){% endif %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span></p>{% endif %}
+                    {% field_error "amount" %}
+                    {% field_error "currency" %}
+                </div>
+                <div>
+                    <label for="invoice_date" class="form-label">Invoice date <span class="text-red-600" aria-hidden="true">*</span></label>
+                    <input type="date" id="invoice_date" name="invoice_date" max="{{ today|date:'Y-m-d' }}" value="{% kept "invoice_date" purchase.invoice_date|date:'Y-m-d' %}" required class="field w-full" {% invalid "invoice_date" %}>
+                    {% field_error "invoice_date" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="received_on">Received on</label>{% hint "hint-received_on" about="About the day received" %}Only if later than the invoice date.{% endhint %}</div>
+                    <input type="date" id="received_on" name="received_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "received_on" purchase.received_on|date:'Y-m-d' %}" class="field w-full" {% invalid "received_on" %}>
+                    {% field_error "received_on" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="service_end">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-service_end" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it.{% endhint %}</div>
+                    <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
+                    {% field_error "service_end" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="paid_on">Paid on</label>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</div>
+                    <input type="date" id="paid_on" name="paid_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "paid_on" purchase.paid_on|date:'Y-m-d' %}" class="field w-full" {% invalid "paid_on" %}>
+                    {% if purchase.payment_date_missing and not form_data.paid_on %}<p class="field-note">Payment date missing. Enter it if the invoice is paid.</p>{% endif %}
+                    {% field_error "paid_on" %}
+                </div>
+                <div>
+                    <div class="field-head"><span id="deduct-label">Deduct VAT <span class="text-red-600" aria-hidden="true">*</span></span>{% hint "hint-deduct" about="About deducting VAT" guide=guide_taxes|add:"#vat-deduct" %}Only for purchases used for the business alone.{% endhint %}</div>
+                    <input type="hidden" id="deduct-value" name="deduct" value="{{ deduct }}">
+                    <div id="deduct" class="segmented" role="group" aria-labelledby="deduct-label" data-sets="deduct-value" {% invalid "deduct" %}><button type="button" data-value="yes"{% if deduct %} aria-current="{% if deduct == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="no"{% if deduct %} aria-current="{% if deduct == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
+                    {% field_error "deduct" %}
+                </div>
+            </div></div>
+        </section>
+
+        <div class="flex flex-wrap gap-3">
+            <button type="submit" class="btn btn-primary">{% if purchase %}Save{% else %}Add purchase{% endif %}</button>
+            <a href="{{ back }}" class="btn btn-secondary">Cancel</a>
+            {% if purchase %}
+            <button type="button" class="btn btn-danger ml-auto" data-opens="delete-dialog">Delete purchase</button>
+            {% endif %}
+        </div>
+    </form>
+</div>
+{% if purchase %}
+{% url 'purchase_delete' pk=purchase.pk as delete_purchase_url %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete purchase "|add:purchase.invoice_number|add:"?" content_template="wad/_confirm.html" text="Its PDF is deleted too." action=delete_purchase_url confirm="Delete" %}
+{% endif %}
+{% endblock %}

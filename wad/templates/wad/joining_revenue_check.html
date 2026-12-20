@@ -1,0 +1,57 @@
+{% extends "wad/_joining_step.html" %}
+{% load money %}
+
+{% comment %}
+The joining mid-year wizard's check of Earlier revenue (views.joining_revenue_check): each month
+handled elsewhere with how many entries it holds and their przychód, a month with entries linking
+to them in the register. The links for bringing in entries open Earlier revenue with that way in
+chosen. Entries leaving the year at two rates, the contracts' and another, are noticed first
+(`joining.rate_mismatch`), then foreign-currency invoices with no payment
+date, whose FX difference the register can't work out yet. Continue is sent with the digest of the
+entries and the months the page is about (`revision`).
+{% endcomment %}
+{% block info %}<p>Check your entries for {{ period }}.</p><p>{% if has_entries %}Compare each month with the register you kept before.{% else %}If you had revenue then, add it first.{% endif %}</p>{% endblock %}
+
+{% block fields %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{% url 'ewidencja' pk=seller.pk year=seller.taxes_from.year as register %}
+{% url 'joining_revenue_entries' pk=seller.pk as revenue %}
+{% if mismatch %}
+<div class="notice">
+    <p>{% for rate, months in mismatch.held %}{% if not forloop.first %} {% endif %}Your entries for {{ months }} are at {{ rate }}.{% endfor %}{% if mismatch.contract_rates %} Your contract{% if mismatch.several_contracts %}s are{% else %} is{% endif %} at {{ mismatch.contracts_at }}.{% endif %}</p>
+    <p class="mt-1">With two rates in a year, Work Another Day can't work out your ryczałt or PIT-28. {% if mismatch.several_contracts %}If a contract's rate is wrong, change it.{% elif mismatch.contract_rates %}If your contract's rate is wrong, change it.{% else %}If an entry's rate is wrong, change it.{% endif %} Otherwise, file your PIT-28 in e-Urząd Skarbowy.</p>
+</div>
+{% endif %}
+{% if unpaid %}
+<p class="notice">{{ unpaid }} foreign-currency invoice{{ unpaid|pluralize }} {{ unpaid|pluralize:"has,have" }} no payment date. <a href="{{ revenue }}" class="link">Enter payment dates</a>.</p>
+{% endif %}
+{% if has_entries %}
+<div class="overflow-x-auto">
+    <table class="w-full border-collapse text-sm">
+        <caption class="sr-only">Entries by month</caption>
+        <thead>
+            <tr class="border-b border-line">
+                <th class="label text-left py-3 pr-4">Month</th>
+                <th class="label text-right py-3 px-4">Entries</th>
+                <th class="label text-right py-3 pl-4">Przychód</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for each in months %}
+            <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                <td class="py-2.5 pr-4">{% if each.count %}<a href="{{ register }}#month-{{ each.month|date:'m' }}" class="link">{{ each.month|date:"F" }}</a>{% else %}{{ each.month|date:"F" }}{% endif %}</td>
+                <td class="py-2.5 px-4 text-right figures">{{ each.count }}</td>
+                <td class="py-2.5 pl-4 text-right money">{{ each.revenue|money }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+<p class="text-sm text-muted">Something missing? <a href="{{ revenue }}?from=ksef" class="link">Import from KSeF</a> or <a href="{{ revenue }}?from=typed" class="link">add an entry</a>.</p>
+{% else %}
+<div class="text-sm">
+    <p>No entries for {{ period }}.</p>
+    <p class="mt-1 text-muted"><a href="{{ revenue }}?from=app" class="link">Upload a JPK_EWP</a>, <a href="{{ revenue }}?from=ksef" class="link">import from KSeF</a> or <a href="{{ revenue }}?from=typed" class="link">add an entry</a>.</p>
+</div>
+{% endif %}
+{% endblock %}

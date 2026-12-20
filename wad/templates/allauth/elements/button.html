@@ -1,0 +1,24 @@
+{% load allauth %}
+{% comment %}
+allauth names what a button does in its tags: one that removes something is "danger", one that
+is not the page's main action is "secondary" or "outline", and the rest are the action the
+page was opened for.
+{% endcomment %}
+{% if "danger" in attrs.tags %}{% setvar kind %}btn-danger{% endsetvar %}{% elif "secondary" in attrs.tags or "outline" in attrs.tags %}{% setvar kind %}btn-secondary{% endsetvar %}{% else %}{% setvar kind %}btn-primary{% endsetvar %}{% endif %}
+{% if attrs.href %}
+<a href="{{ attrs.href }}" class="btn {{ kind }} text-center"
+   {% if attrs.id %}id="{{ attrs.id }}"{% endif %}>
+    {% slot %}
+    {% endslot %}
+</a>
+{% else %}
+<button class="btn {{ kind }}"
+        {% if attrs.form %}form="{{ attrs.form }}"{% endif %}
+        {% if attrs.id %}id="{{ attrs.id }}"{% endif %}
+        {% if attrs.name %}name="{{ attrs.name }}"{% endif %}
+        {% if attrs.value %}value="{{ attrs.value }}"{% endif %}
+        {% if attrs.type %}type="{{ attrs.type }}"{% endif %}>
+    {% slot %}
+    {% endslot %}
+</button>
+{% endif %}

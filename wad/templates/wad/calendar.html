@@ -1,0 +1,104 @@
+{% extends "wad/base.html" %}
+{% load static icons wad_filters %}
+{% block title %}{{ contract.name }} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/day_tips.js' %}" defer></script><script src="{% static 'js/calendar.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+A contract's first tab: the time worked on it, counted against what the contract allows, and the
+calendar it is recorded on, one year at a time (wad/contract_page.py). In days, the year's twelve
+months, a weekday booked off by pressing it; in hours, one month, each day's hours typed into its
+box, with the year's months in a strip above it. A year the contract covers only part of says
+which part, and its cap is pro-rated.
+
+The card above the calendar, a month's count of days off and each day are partials, drawn again
+in place once booking changes them (views._days_changed).
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_contract_header.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <nav class="segmented" aria-label="Year">
+            {% for choice in years %}<a href="{{ choice.url }}" aria-current="{{ choice.current|yesno:'true,false' }}">{{ choice.year }}</a>{% endfor %}
+        </nav>
+        <span class="text-sm text-subtle">{{ terms }}</span>
+    </div>
+
+    {% partialdef summary inline %}
+    <section id="{{ summary_id|default:'summary' }}" class="mt-4 card p-5 grid gap-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"{% if oob %} hx-swap-oob="true"{% endif %}>
+        <div>
+            <div class="flex items-baseline gap-2">
+                <span data-figure class="whitespace-nowrap text-[40px] font-bold leading-none tracking-tight figures{% if summary.over %} text-red-700{% endif %}">{{ summary.figure }}</span>
+                <span data-of class="text-sm {% if summary.over %}text-red-700{% else %}text-muted{% endif %}">{{ summary.of }}</span>
+            </div>
+            {% if summary.bar is not None %}
+            <div data-ground class="mt-3 h-2 rounded-small {% if summary.over %}bg-red-100{% else %}bg-line{% endif %}"><div data-bar class="h-2 rounded-small bg-progress" style="width:{{ summary.bar }}%"></div></div>
+            {% endif %}
+        </div>
+        <dl class="grid {% if summary.sums|length == 3 %}grid-cols-3{% else %}grid-cols-2{% endif %} gap-6 md:border-l md:border-line md:pl-6">
+            {% for label, value in summary.sums %}
+            <div><dt class="label">{{ label }}</dt><dd data-sum="{{ forloop.counter0 }}" class="mt-1 whitespace-nowrap text-lg font-semibold figures">{{ value }}</dd></div>
+            {% endfor %}
+        </dl>
+    </section>
+    {% endpartialdef %}
+
+    {% if contract.tracked_in_hours %}
+    {% include "wad/_hours_strip.html" with class="mt-6" %}
+
+    <div class="mt-6 flex flex-wrap items-center gap-2.5">
+        <button type="button" class="btn btn-secondary" data-fills="{% url 'fill_hours' pk=contract.pk year=month.year month=month.month %}">Fill weekdays with {{ contract.working_hours_per_day }} h</button>
+        <button type="button" class="btn btn-danger" data-clears="{% url 'clear_hours' pk=contract.pk year=month.year month=month.month %}" data-question="Clear the hours logged in {{ month|date:'F' }}?">Clear {{ month|date:"F" }}</button>
+        <button type="button" data-opens="holiday-dialog" data-loads="{% url 'holiday_comparison' pk=contract.pk %}" data-into="#holiday-comparison-content" class="btn btn-secondary sm:ml-auto">Compare holidays</button>
+    </div>
+    <p class="mt-4 text-sm text-muted">Type each day's hours.</p>
+    {% else %}
+    <div class="mt-6 flex flex-wrap items-center gap-2.5">
+        <select data-dropdown id="holiday-choice" name="mode" class="btn btn-secondary" aria-label="Holidays to book or clear">
+            {% for value, label, note in holiday_choices %}
+            <option value="{{ value }}" data-note="{{ note }}"{% if value == "overlap" %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button type="button" class="btn btn-secondary" hx-post="{% url 'bulk_book' pk=contract.pk %}" hx-swap="none" hx-include="#holiday-choice" hx-vals='{"year": "{{ year }}"}'>Book off</button>
+        {% comment %}
+        htmx asks rather than the submit listener in ui.js, this being a request off a button and
+        not a form submission. Months a sent or issued invoice bills are left as they are.
+        {% endcomment %}
+        <button type="button" class="btn btn-danger" hx-post="{% url 'clear_time_off' pk=contract.pk %}" hx-swap="none" hx-include="#holiday-choice" hx-vals='{"year": "{{ year }}"}'
+                hx-confirm="Clear the days off booked on these holidays? Invoiced months are not changed.">Clear days off</button>
+        <button type="button" data-opens="holiday-dialog" data-loads="{% url 'holiday_comparison' pk=contract.pk %}" data-into="#holiday-comparison-content" class="btn btn-secondary sm:ml-auto">Compare holidays</button>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-sm text-muted">
+        <p>Click a weekday to cycle it through day off, half day and working.</p>
+        <p><a href="{% url 'export_calendar' pk=contract.pk %}" class="link">Export as .ics</a></p>
+    </div>
+
+    <details class="fold-line mt-4">
+        <summary>{% icon "chevron-right" class="fold-chevron" %}Legend</summary>
+        {% include "wad/_calendar_legend.html" with class="mt-2" %}
+    </details>
+    {% endif %}
+
+    {% if holidays_stale %}
+    <div class="notice mt-4">Holidays may be out of date.</div>
+    {% endif %}
+    {% if holidays_unavailable %}
+    <div class="notice mt-4">No public holidays available for {{ holidays_unavailable|join:" or " }}.</div>
+    {% endif %}
+
+    <div id="calendar-grid" data-home-country="{{ home_country }}" data-client-country="{{ client_country }}"
+         {% if contract.tracked_in_hours %}class="mt-4"{% else %}class="mt-4 grid gap-6 grid-cols-[repeat(auto-fill,minmax(290px,1fr))]"{% endif %}>
+    {% if contract.tracked_in_hours %}
+        {% include "wad/_hours_month.html" %}
+    {% else %}
+        {% for month in months %}
+        {% include "wad/_days_month.html" %}
+        {% endfor %}
+    {% endif %}
+    </div>
+
+    {% include "wad/_dialog.html" with dialog_id="holiday-dialog" dialog_title="Compare holidays" dialog_class="dialog-large" content_id="holiday-comparison-content" %}
+</div>
+{% endblock %}

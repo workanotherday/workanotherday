@@ -1,0 +1,10 @@
+{% load feedback %}
+{% comment %}
+A field for an amount in whole złote, such as a JPK_V7M states: its `id`, also its name, its `label`
+and the amount it holds (`stored`).
+{% endcomment %}
+<div>
+    <label for="{{ id }}" class="form-label">{{ label }}</label>
+    <div class="flex max-w-[16rem]"><input id="{{ id }}" name="{{ id }}" class="field field-joined min-w-0 flex-1 figures text-right" inputmode="numeric" autocomplete="off" value="{% typed id stored|default_if_none:'' %}" {% invalid id %}><span class="field-addon">PLN</span></div>
+    {% field_error id %}
+</div>

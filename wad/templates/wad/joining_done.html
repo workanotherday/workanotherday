@@ -1,0 +1,73 @@
+{% extends "wad/base.html" %}
+{% load money %}
+{% block title %}Done - Joining mid-year - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+The joining mid-year wizard's Done page (views.joining_done), the last step's Continue: the list of
+steps beside a column saying which required steps are not done yet, each a link, then what was
+brought over (wad/joining.py, BroughtOver), a row for each part whose step the wizard has, then the
+first month's year's next month due, as its Overview shows it, and its dates. Back opens the last
+step.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Joining mid-year</h1>
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_holidays_stale.html" %}
+
+    <div class="mt-6 flex gap-10">
+        {% include "wad/_joining_steps.html" %}
+
+        <div class="min-w-0 max-w-[44rem] flex-1">
+            {% if progress.left %}
+            <p class="notice mb-6">Not done yet: {% for each in progress.left %}{% if not forloop.first %}{% if forloop.last %} and {% else %}, {% endif %}{% endif %}<a href="{% url each.url_name seller.pk %}" class="link">{{ each.name }}</a>{% endfor %}.</p>
+            {% endif %}
+
+            <section class="card">
+                <div class="card-head"><h2>Brought over</h2></div>
+                <div class="px-5 py-4">
+                    <table class="w-full border-collapse text-sm"><tbody class="divide-y divide-line">
+                        {% if brought.entries is not None %}
+                        <tr>
+                            <td class="py-2 w-full text-muted">Entries</td>
+                            <td class="py-2 text-right whitespace-nowrap">{{ brought.entries }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 text-muted">Przychód</td>
+                            <td class="py-2 text-right money whitespace-nowrap">{{ brought.revenue|money }}</td>
+                        </tr>
+                        {% endif %}
+                        {% if brought.contributions is not None %}
+                        <tr>
+                            <td class="py-2 w-full text-muted">Składki paid<div class="text-xs text-subtle mt-0.5">{{ brought.contributions|length }} payment{{ brought.contributions|length|pluralize }}</div></td>
+                            <td class="py-2 text-right money align-top whitespace-nowrap">{{ brought.contributions_paid|money }}</td>
+                        </tr>
+                        {% endif %}
+                        {% if brought.ryczalt is not None %}
+                        <tr>
+                            <td class="py-2 w-full text-muted">Ryczałt paid</td>
+                            <td class="py-2 text-right money whitespace-nowrap">{{ brought.ryczalt|money }}</td>
+                        </tr>
+                        {% endif %}
+                    </tbody></table>
+                </div>
+            </section>
+
+            {% include "wad/_next_due.html" %}
+
+            {% if dates %}
+            <section class="mt-6 card">
+                <div class="card-head"><h2>Due dates for {{ year }}</h2></div>
+                <div class="divide-y divide-line">
+                    {% for date in dates %}{% include "wad/_date_due.html" %}{% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            <div class="mt-6 flex flex-wrap gap-3">
+                <a href="{% url back seller.pk %}" class="btn btn-secondary">Back</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

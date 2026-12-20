@@ -1,0 +1,681 @@
+"""The year's PIT-28 tab: producing the return, downloading it, and recording it as filed.
+
+The return is a document of its own, kept as produced, a year holding several as it may hold
+several JPK_EWPs; one filed elsewhere is recorded by hand, with no bytes.
+"""
+
+from __future__ import annotations
+
+import datetime
+import decimal
+import hashlib
+import re
+
+from django.contrib.auth.models import User
+from django.urls import reverse
+from django.utils import timezone
+
+from wad import pit28, views
+from wad.calendar_utils import POLAND_TZ
+from wad.models import Seller, TaxReturn
+from wad.tests.clock import today_is
+from wad.tests.pages import button_disabled, confirm_unrecord, refused
+from wad.tests.test_pit28 import AFTER_IT, FORM_YEAR, ReturnTestCase
+
+D = decimal.Decimal
+
+
+class TabTestCase(ReturnTestCase):
+    def _url(self, name: str = "tax_return_list", year: int = FORM_YEAR) -> str:
+        return reverse(name, kwargs={"pk": self.seller.pk, "year": year})
+
+    def _page(self, year: int = FORM_YEAR, *, on: datetime.date = AFTER_IT):  # noqa: ANN202
+        with today_is(on):
+            return self.client.get(self._url(year=year))
+
+    def _drawn_beside(self) -> str:
+        """What a form names as the return it was drawn beside: the year's newest, or nothing."""
+        newest = TaxReturn.objects.filter(seller=self.seller, year=FORM_YEAR).first()
+
+        return str(newest.pk) if newest else ""
+
+    def _produce(self, data: dict[str, str] | None = None, *, on: datetime.date = AFTER_IT):  # noqa: ANN202
+        """Post the produce form as the tab draws it, the pouczenia accepted."""
+        with today_is(on):
+            return self.client.post(
+                self._url("tax_return_create"), {"pouczenia": "on", "after": self._drawn_beside(), **(data or {})}
+            )
+
+    def _record(self, data: dict[str, str], *, on: datetime.date = AFTER_IT):  # noqa: ANN202
+        """Post the Filed elsewhere form as the tab draws it."""
+        with today_is(on):
+            return self.client.post(self._url("tax_return_record"), {"after": self._drawn_beside(), **data})
+
+    def _hand_record(self, filed_on: datetime.date = datetime.date(FORM_YEAR + 1, 2, 20)) -> TaxReturn:
+        return TaxReturn.objects.create(
+            seller=self.seller, year=FORM_YEAR, state=TaxReturn.State.FILED, filed_on=filed_on, upo="<Potwierdzenie/>"
+        )
+
+
+class ProduceTests(TabTestCase):
+    def test_producing_keeps_the_bytes_and_what_the_return_states(self) -> None:
+        self._issued_in(3)
+        self._paid_ryczalt(3, "4000.00")
+
+        response = self._produce()
+
+        self.assertRedirects(response, self._url(), fetch_redirect_response=False)
+        tax_return = TaxReturn.objects.get()
+        xml = bytes(tax_return.xml)
+        pit28.validate(xml)
+        assert tax_return.year == FORM_YEAR
+        assert tax_return.state == TaxReturn.State.PRODUCED
+        assert tax_return.xml_sha256 == hashlib.sha256(xml).hexdigest()
+        assert (tax_return.revenue, tax_return.ryczalt, tax_return.balance) == (D("40000"), D(4800), D(800))
+        assert pit28.purpose_of(xml) == pit28.Purpose.FIRST
+
+    def test_the_tab_states_the_return(self) -> None:
+        self._issued_in(3)
+        self._paid_ryczalt(3, "5000.00")
+        self._produce()
+
+        response = self._page()
+
+        self.assertContains(response, "Original")
+        self.assertContains(response, "Overpaid")
+        self.assertContains(response, reverse("tax_return_download", kwargs={"pk": TaxReturn.objects.get().pk}))
+        self.assertContains(response, 'data-opens="delete-dialog"')
+
+    def test_before_the_year_is_over_the_button_says_from_when(self) -> None:
+        self._issued_in(3)
+        during = datetime.date(FORM_YEAR, 11, 2)
+
+        page = self._page(on=during).content.decode()
+        response = self._produce(on=during)
+
+        assert button_disabled(page, "produce-button")
+        assert f"From 1 January {FORM_YEAR + 1}." in page
+        assert refused(response, to=self._url()) == f"Not produced: from 1 January {FORM_YEAR + 1}."
+        assert not TaxReturn.objects.exists()
+
+    def test_before_a_return_only_producing_is_the_current_step(self) -> None:
+        """With no return for the year, Produce is the step to take and File waits for it, as on the JPK_EWP tab."""
+        self._issued_in(3)
+
+        page = self._page().content.decode()
+
+        assert page.count('class="step step-current"') == 1
+        assert '<li class="step">' in page
+        assert "Produce it first." in page
+
+    def test_a_seller_without_a_home_address_is_told_what_to_enter(self) -> None:
+        self.seller.residence_building = ""
+        self.seller.save()
+        self._issued_in(3)
+
+        response = self._produce()
+
+        assert refused(response, to=self._url()) == "Not produced: enter the seller's house number."
+        assert not TaxReturn.objects.exists()
+
+    def test_a_return_its_schema_refuses_is_logged_without_what_it_holds(self) -> None:
+        """Refused for a tax office the form would not take: one JPK_EWP knows and PIT-28 does not,
+        a specialised office, which takes no PIT."""
+        self.seller.kod_urzedu = "0271"
+        self.seller.save()
+        self._issued_in(3)
+
+        with self.assertLogs("wad.views", level="ERROR") as logs:
+            response = self._produce()
+
+        assert refused(response, to=self._url()) == (
+            "Not produced: some of the seller's details are in a form the return does not accept. "
+            "Check them on the seller's page."
+        )
+        (record,) = logs.records
+        assert record.getMessage() == f"A PIT-28 for seller {self.seller.pk} failed its schema at KodUrzedu"
+        assert "0271" not in record.getMessage()
+        assert not TaxReturn.objects.exists()
+
+    def test_a_detail_the_return_refuses_is_named_as_the_sellers_page_names_it(self) -> None:
+        """The schema's element names are no names the reader knows: a postcode and a town it refuses
+        are named as the fields they are typed into, and one alone as it."""
+        self.seller.residence_postcode = "00522"
+        self.seller.save()
+        self._issued_in(3)
+
+        with self.assertLogs("wad.views", level="ERROR"):
+            alone = self._produce()
+        self.seller.residence_town = "W" * 57
+        self.seller.save()
+        with self.assertLogs("wad.views", level="ERROR"):
+            both = self._produce()
+
+        assert refused(alone, to=self._url()) == (
+            "Not produced: the return does not accept the seller's postcode. Check it on the seller's page."
+        )
+        assert refused(both, to=self._url()) == (
+            "Not produced: the return does not accept the seller's town and postcode. Check them on the seller's page."
+        )
+        assert not TaxReturn.objects.exists()
+
+    def test_a_year_with_no_form_is_refused_with_a_sentence(self) -> None:
+        formless = min(pit28.FORMS) - 1
+        self.seller.business_started_on = datetime.date(formless, 1, 1)
+        self.seller.save()
+
+        response = self._page(formless)
+
+        self.assertContains(
+            response, f"PIT-28 for {formless} can&#x27;t be produced here. File it in e-Urząd Skarbowy."
+        )
+
+    def test_a_return_produced_once_the_year_is_filed_is_a_correction(self) -> None:
+        """Filed by hand counts: the year's first return went from e-Urząd Skarbowy."""
+        self._issued_in(3)
+        self._hand_record()
+
+        self._produce()
+
+        produced = TaxReturn.objects.exclude(xml=b"").get()
+        assert pit28.purpose_of(bytes(produced.xml)) == pit28.Purpose.CORRECTION
+        self.assertContains(self._page(), "Correction")
+
+    def test_the_tab_offers_the_correction_once_filed(self) -> None:
+        self._issued_in(3)
+        self._produce({"krs": "0009999999", "opp_purpose": "Cel szczegółowy"})
+        self._record({"tax_return": str(TaxReturn.objects.get().pk), "filed_on": "2027-03-02"})
+
+        page = self._page().content.decode()
+
+        assert 'data-opens="correction-dialog"' in page
+        assert 'id="correction-dialog"' in page
+        assert 'value="0009999999"' in page
+        assert 'value="Cel szczegółowy"' in page
+
+    def test_the_correction_is_offered_in_the_row_of_the_download(self) -> None:
+        """Once a produced return is filed, Download and Produce a correction are one row of buttons, as on
+        the JPK_EWP tab."""
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+        self._record({"tax_return": str(tax_return.pk), "filed_on": "2027-03-02"})
+
+        page = self._page().content.decode()
+        row = page.split('<div class="mt-4 flex flex-wrap gap-3">', 1)[1].split("</div>", 1)[0]
+
+        assert reverse("tax_return_download", kwargs={"pk": tax_return.pk}) in row
+        assert 'data-opens="correction-dialog"' in row
+
+
+class ProduceGuardTests(TabTestCase):
+    def test_the_pouczenia_have_to_be_accepted(self) -> None:
+        """The return states they were read, so it is not produced until they are."""
+        self._issued_in(3)
+
+        with today_is(AFTER_IT):
+            response = self.client.post(self._url("tax_return_create"), {"after": ""})
+
+        assert refused(response, to=self._url(), field="pouczenia") == "Accept the pouczenia to produce the return."
+        assert not TaxReturn.objects.exists()
+        self.assertContains(self._page(), 'aria-describedby="pouczenia-error"')
+
+    def test_a_second_press_makes_no_second_draft(self) -> None:
+        """Both presses name the empty year they were drawn on; the second finds a return there."""
+        self._issued_in(3)
+        self._produce({"after": ""})
+
+        response = self._produce({"after": ""})
+
+        assert (
+            refused(response, to=self._url())
+            == f"Not produced: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        assert TaxReturn.objects.count() == 1
+
+    def test_a_draft_is_not_corrected_by_another(self) -> None:
+        """A form naming a return not filed, which the tab never offers to correct, is refused."""
+        self._issued_in(3)
+        self._produce()
+
+        response = self._produce()
+
+        assert (
+            refused(response, to=self._url())
+            == f"Not produced: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        assert TaxReturn.objects.count() == 1
+
+
+class OutdatedTests(TabTestCase):
+    def test_a_return_produced_before_the_ryczalt_paid_elsewhere_changed_reads_as_outdated(self) -> None:
+        """Joined in July: Ryczałt paid's total for the months before is part of P_236, so a return
+        produced before it was saved states that ryczałt as still to pay."""
+        self.seller.first_month = datetime.date(FORM_YEAR, 7, 1)
+        self.seller.save()
+        self._issued_in(3)
+        self._produce()
+        assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in self._page().content.decode()
+
+        Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D("4800.00"))
+
+        self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
+
+
+class PouczeniaTests(TabTestCase):
+    def test_the_pouczenia_open_where_the_years_form_and_the_guide_give_them(self) -> None:
+        """The pouczenia open a panel naming the page of the Ministry's PDF of the year's form they are
+        on, linking to it open there, and linking to their English for the year in the guide. The two
+        years' forms word them differently."""
+        self._issued_in(3, year=FORM_YEAR - 1)
+        self._issued_in(3)
+        guide_url = reverse("guide_chapter", args=["taxes"])
+
+        for year in (FORM_YEAR - 1, FORM_YEAR):
+            form = pit28.FORMS[year]
+            with self.subTest(year=year):
+                page = self._page(year).content.decode()
+
+                assert 'aria-controls="pouczenia-panel"' in page
+                assert f"on page {form.pouczenia_page}, the last page," in page
+                assert f'<a href="{form.pouczenia_url}" target="_blank" rel="noopener" class="link">' in page
+                assert f'<a href="{guide_url}#pouczenia-{year}" target="_blank" class="link">in English</a>' in page
+
+    def test_the_guide_gives_every_forms_pouczenia_in_english(self) -> None:
+        """Every year with a form has its section in the guide for the panel to link to, naming the page
+        of the form's PDF they are on and linking to it there."""
+        guide = self.client.get(reverse("guide_chapter", args=["taxes"]))
+
+        for year, form in pit28.FORMS.items():
+            self.assertContains(guide, f'id="pouczenia-{year}"')
+            self.assertContains(guide, f'On page {form.pouczenia_page} of the <a href="{form.pouczenia_url}"')
+
+
+class OppTests(TabTestCase):
+    def test_the_return_asks_for_the_1_5_percent_named(self) -> None:
+        self._issued_in(3)
+
+        self._produce({"krs": "0009999999", "opp_purpose": "Cel  szczegółowy ", "opp_consent": "on"})
+
+        xml = bytes(TaxReturn.objects.get().xml)
+        assert pit28.opp_of(xml) == pit28.Opp(krs="0009999999", purpose="Cel szczegółowy", consent=True)
+
+    def test_the_tab_offers_it_with_the_amount(self) -> None:
+        self._issued_in(3)
+
+        page = self._page().content.decode()
+
+        assert 'id="krs"' in page
+        assert "72.00" in page
+
+    def test_a_year_with_no_tax_is_not_offered_it(self) -> None:
+        page = self._page().content.decode()
+
+        assert 'id="krs"' not in page
+
+    def test_a_krs_number_that_is_not_one_is_refused_on_the_field(self) -> None:
+        self._issued_in(3)
+
+        response = self._produce({"krs": "99999"})
+
+        assert refused(response, to=self._url(), field="krs") == "Enter a 10-digit KRS number."
+        assert not TaxReturn.objects.exists()
+        page = self._page().content.decode()
+        assert 'value="99999"' in page
+
+    def test_a_refused_form_keeps_the_consent_as_it_was_typed(self) -> None:
+        """On a correction whose return gave consent, a consent taken off and a KRS number mistyped
+        come back unticked, not as the corrected return had it."""
+        self._issued_in(3)
+        self._produce({"krs": "0009999999", "opp_consent": "on"})
+        self._record({"tax_return": str(TaxReturn.objects.get().pk), "filed_on": "2027-03-02"})
+
+        self._produce({"krs": "99999"})
+
+        page = self._page().content.decode()
+        consent = re.search(r'<input type="checkbox" name="opp_consent"[^>]*>', page)
+        assert consent is not None
+        assert "checked" not in consent.group()
+
+    def test_a_long_purpose_comes_back_whole(self) -> None:
+        """The longest purpose the form takes, refused for the pouczenia left unticked, is drawn
+        again as typed, not cut short."""
+        self._issued_in(3)
+        purpose = "Cel szczegółowy " + "x" * 224
+
+        with today_is(AFTER_IT):
+            self.client.post(self._url("tax_return_create"), {"after": "", "krs": "0009999999", "opp_purpose": purpose})
+
+        assert len(purpose) == 240
+        assert f'value="{purpose}"' in self._page().content.decode()
+
+    def test_a_purpose_without_a_krs_number_is_refused(self) -> None:
+        self._issued_in(3)
+
+        response = self._produce({"opp_purpose": "Cel szczegółowy"})
+
+        assert refused(response, to=self._url(), field="krs") == "Enter the KRS number."
+        assert not TaxReturn.objects.exists()
+
+
+class DownloadTests(TabTestCase):
+    def test_the_download_is_the_stored_bytes(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+
+        response = self.client.get(reverse("tax_return_download", kwargs={"pk": tax_return.pk}))
+
+        assert response.content == bytes(tax_return.xml)
+        assert response["Content-Disposition"] == f'attachment; filename="PIT-28-5206611611-{FORM_YEAR}.xml"'
+
+    def test_a_return_recorded_by_hand_has_nothing_to_download(self) -> None:
+        recorded = self._hand_record()
+
+        assert self.client.get(reverse("tax_return_download", kwargs={"pk": recorded.pk})).status_code == 404
+
+
+class DeleteTests(TabTestCase):
+    def test_a_return_not_filed_is_deleted(self) -> None:
+        self._issued_in(3)
+        self._produce()
+
+        response = self.client.post(reverse("tax_return_delete", kwargs={"pk": TaxReturn.objects.get().pk}))
+
+        self.assertRedirects(response, self._url(), fetch_redirect_response=False)
+        assert not TaxReturn.objects.exists()
+
+    def test_a_filed_return_is_kept(self) -> None:
+        recorded = self._hand_record()
+
+        response = self.client.post(reverse("tax_return_delete", kwargs={"pk": recorded.pk}))
+
+        assert refused(response, to=self._url()) == "Not deleted: this return has been filed."
+        assert TaxReturn.objects.exists()
+
+    def test_a_return_with_the_ministry_is_kept(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        TaxReturn.objects.update(state=TaxReturn.State.SENDING, sent_at=timezone.now())
+
+        response = self.client.post(reverse("tax_return_delete", kwargs={"pk": TaxReturn.objects.get().pk}))
+
+        assert refused(response, to=self._url()) == "Not deleted: the Ministry is still processing this return."
+
+
+class RecordTests(TabTestCase):
+    def test_a_year_with_no_return_is_recorded_by_hand(self) -> None:
+        response = self._record({"filed_on": "2027-02-20", "upo": "<Potwierdzenie/>"})
+
+        self.assertRedirects(response, self._url(), fetch_redirect_response=False)
+        recorded = TaxReturn.objects.get()
+        assert recorded.is_recorded_by_hand
+        assert recorded.is_filed
+        assert recorded.filed_on == datetime.date(2027, 2, 20)
+        assert recorded.upo == "<Potwierdzenie/>"
+        self.assertContains(self._page(), "Filed 20 Feb.")
+
+    def test_the_produced_return_is_recorded_as_filed(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+
+        self._record({"tax_return": str(tax_return.pk), "filed_on": "2027-03-02", "upo": "<Potwierdzenie/>"})
+
+        stored = TaxReturn.objects.get()
+        assert stored.is_filed
+        assert stored.filed_on == datetime.date(2027, 3, 2)
+        assert bytes(stored.xml) == bytes(tax_return.xml)
+
+    def test_marking_a_hand_record_not_filed_asks_first(self) -> None:
+        """The dialog takes it off with no date."""
+        self._hand_record()
+        page = self._page().content.decode()
+
+        confirm_unrecord(self.client, page, f"The filing date and UPO you entered for {FORM_YEAR} are deleted.")
+
+        assert not TaxReturn.objects.exists()
+
+    def test_marking_a_produced_return_not_filed_keeps_it(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+        self._record({"tax_return": str(tax_return.pk), "filed_on": "2027-03-02"})
+
+        self._record({"tax_return": str(tax_return.pk), "unrecord": "1"})
+
+        stored = TaxReturn.objects.get()
+        assert stored.state == TaxReturn.State.PRODUCED
+        assert stored.filed_on is None
+
+    def test_a_date_before_the_return_was_produced_is_refused(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+
+        response = self._record({"tax_return": str(tax_return.pk), "filed_on": "2027-01-10"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 2 March 2027 to today."
+        assert not TaxReturn.objects.get().is_filed
+
+    def test_a_date_still_to_come_is_refused(self) -> None:
+        response = self._record({"filed_on": "2027-03-03"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 1 January 2027 to today."
+        assert not TaxReturn.objects.exists()
+
+    def test_something_that_is_not_a_date_is_refused(self) -> None:
+        response = self._record({"filed_on": "last April"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a valid date."
+
+    def test_no_date_records_nothing_and_says_so(self) -> None:
+        """Only Mark as not filed posts no date; Filed elsewhere without one was a slip."""
+        response = self._record({"filed_on": "", "upo": "<Potwierdzenie/>"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a valid date."
+        assert not TaxReturn.objects.exists()
+
+    def test_a_produced_return_given_no_date_keeps_no_upo(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        tax_return = TaxReturn.objects.get()
+
+        response = self._record({"tax_return": str(tax_return.pk), "filed_on": "", "upo": "<Potwierdzenie/>"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a valid date."
+        stored = TaxReturn.objects.get()
+        assert stored.state == TaxReturn.State.PRODUCED
+        assert stored.upo == ""
+
+    def test_a_year_not_over_offers_no_filed_elsewhere(self) -> None:
+        """Its form could only refuse: a return is filed once the year is over."""
+        page = self._page(on=datetime.date(FORM_YEAR, 6, 1)).content.decode()
+
+        assert "Filed elsewhere</summary>" not in page
+        assert "Filed elsewhere</summary>" in self._page().content.decode()
+
+    def test_a_return_with_the_ministry_is_not_recorded_over(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        # An hour before the moment the record is made at, well inside the day a send may take.
+        TaxReturn.objects.update(
+            state=TaxReturn.State.SENDING,
+            sent_at=datetime.datetime.combine(AFTER_IT, datetime.time(11), tzinfo=POLAND_TZ),
+        )
+
+        response = self._record({"tax_return": str(TaxReturn.objects.get().pk), "filed_on": "2027-03-02"})
+
+        assert refused(response, to=self._url()) == "Not recorded: the Ministry is still processing this return."
+        assert TaxReturn.objects.get().is_in_flight
+
+    def test_a_return_the_ministry_accepted_is_not_recorded_over(self) -> None:
+        self._issued_in(3)
+        self._produce()
+        TaxReturn.objects.update(state=TaxReturn.State.FILED, reference_number="ref-1", filed_on=AFTER_IT)
+
+        response = self._record({"tax_return": str(TaxReturn.objects.get().pk), "filed_on": ""})
+
+        assert refused(response, to=self._url()) == "Not recorded: the Ministry accepted this return."
+        assert TaxReturn.objects.get().is_filed
+
+    def test_a_year_that_gained_a_return_meanwhile_is_not_recorded_twice(self) -> None:
+        """The form named no return because the tab held none; another tab produced one since."""
+        self._issued_in(3)
+        self._produce()
+
+        response = self._record({"filed_on": "2027-03-02", "after": ""})
+
+        assert (
+            refused(response, to=self._url())
+            == f"Not recorded: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        assert TaxReturn.objects.count() == 1
+
+    def test_a_return_named_by_what_is_not_an_id_is_not_found(self) -> None:
+        assert self._record({"tax_return": "not-an-id", "filed_on": "2027-02-20"}).status_code == 404
+
+    def test_a_return_filed_elsewhere_is_filed_once_the_year_is_over(self) -> None:
+        response = self._record({"filed_on": "2026-12-31"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 1 January 2027 to today."
+        assert not TaxReturn.objects.exists()
+
+    def test_a_correction_filed_elsewhere_is_recorded_beside_the_filed_return(self) -> None:
+        """The year's first return was filed; its correction went from e-Urząd Skarbowy too."""
+        first = self._hand_record()
+
+        self._record({"filed_on": "2027-03-01", "upo": "<Korekta/>"})
+
+        correction = TaxReturn.objects.exclude(pk=first.pk).get()
+        assert correction.is_filed
+        assert correction.upo == "<Korekta/>"
+        assert TaxReturn.objects.get(pk=first.pk).upo == "<Potwierdzenie/>"
+        self.assertContains(self._page(), "Filed elsewhere</summary>")
+
+    def test_a_correction_filed_elsewhere_is_dated_from_the_return_it_corrects(self) -> None:
+        first = self._hand_record(datetime.date(FORM_YEAR + 1, 2, 20))
+
+        response = self._record({"filed_on": "2027-02-10"})
+
+        assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 20 February 2027 to today."
+        assert list(TaxReturn.objects.all()) == [first]
+
+    def test_a_correction_is_not_dated_before_its_return_filed_again_meanwhile(self) -> None:
+        """The date passed against the return as the form read it, filed on 20 February; by the time
+        the record takes the lock another tab has recorded that return again, on 1 March, under the
+        same id. What is stored under the lock is checked against that."""
+        first = self._hand_record(datetime.date(FORM_YEAR + 1, 3, 1))
+
+        with today_is(AFTER_IT):
+            refusal = views._record_by_hand(
+                self.seller, FORM_YEAR, drawn_beside=str(first.pk), filed_on=datetime.date(FORM_YEAR + 1, 2, 25), upo=""
+            )
+
+        assert (
+            refusal
+            == f"Not recorded: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        assert list(TaxReturn.objects.all()) == [first]
+
+    def test_a_stale_mark_as_not_filed_leaves_a_corrected_return_filed(self) -> None:
+        """Another tab produced a correction beside the return this tab shows as filed: Mark as not
+        filed from this tab, drawn beside the return, does not unfile it below its correction."""
+        self._issued_in(3)
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        # A day on, so the correction is the newer, the test clock starting each block at noon.
+        later = AFTER_IT + datetime.timedelta(days=1)
+        self._produce(on=later)
+
+        response = self._record({"tax_return": str(first.pk), "after": str(first.pk), "unrecord": "1"}, on=later)
+
+        assert (
+            refused(response, to=self._url())
+            == f"Not recorded: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        assert TaxReturn.objects.get(pk=first.pk).is_filed
+
+    def test_nothing_is_recorded_by_hand_beside_a_draft(self) -> None:
+        """A return produced and not filed is the one the form names; one filed in e-Urząd
+        Skarbowy instead is recorded once the draft is deleted."""
+        self._issued_in(3)
+        self._produce()
+
+        response = self._record({"filed_on": "2027-03-02"})
+
+        assert (
+            refused(response, to=self._url())
+            == f"Not recorded: PIT-28 for {FORM_YEAR} has changed since you opened this page. Check it and try again."
+        )
+        self.assertContains(self._page(), "Filed elsewhere</summary>")
+
+    def test_another_users_taxpayer_cannot_be_recorded_against(self) -> None:
+        self.client.force_login(User.objects.create_user(username="stranger"))
+
+        assert self._record({"filed_on": "2027-02-20"}).status_code == 404
+        assert not TaxReturn.objects.exists()
+
+
+class OverviewTests(TabTestCase):
+    def _overview(self) -> str:
+        with today_is(AFTER_IT):
+            return self.client.get(
+                reverse("obligations", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
+            ).content.decode()
+
+    def test_the_return_is_produced_on_its_tab(self) -> None:
+        self._issued_in(3)
+
+        page = self._overview()
+
+        assert f'href="{self._url()}" class="mt-3 btn btn-secondary">Produce the file</a>' in page
+        assert "return-dialog" not in page
+
+    def test_a_produced_return_is_filed_from_its_tab(self) -> None:
+        self._issued_in(3)
+        self._produce()
+
+        page = self._overview()
+
+        assert "Produced " in page
+        assert "not filed." in page
+        assert ">File it</a>" in page
+
+    def test_the_day_produced_is_polish(self) -> None:
+        """Half past midnight in Warsaw is the day before in UTC, which the server keeps."""
+        self._issued_in(3)
+        self._produce()
+        TaxReturn.objects.update(produced_at=datetime.datetime(FORM_YEAR + 1, 3, 2, 0, 30, tzinfo=POLAND_TZ))
+
+        assert "Produced 2 Mar 2027" in self._overview()
+
+    def test_a_filed_return_says_when(self) -> None:
+        self._hand_record()
+
+        page = self._overview()
+
+        assert "Filed 20 Feb 2027." in page
+        assert f'href="{self._url()}" class="mt-3 btn btn-secondary">Produce the file</a>' not in page
+
+    def test_the_years_with_a_return_are_offered(self) -> None:
+        TaxReturn.objects.create(
+            seller=self.seller, year=2019, state=TaxReturn.State.FILED, filed_on=datetime.date(2020, 4, 1)
+        )
+
+        self.assertContains(self._page(), reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": 2019}))
+
+
+def test_a_seller_names_what_pit28_needs_of_it() -> None:
+    seller = Seller(nip="5206611611", first_name="Tomasz", last_name="Sarniecki", kod_urzedu="0225")
+
+    assert seller.missing_for_pit28 == [
+        "date of birth",
+        "województwo",
+        "powiat",
+        "gmina",
+        "house number",
+        "town",
+        "postcode",
+    ]

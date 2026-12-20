@@ -1,0 +1,665 @@
+{% extends "wad/base.html" %}
+{% load feedback hint explainer icons money static terms wad_filters %}
+{% block title %}Design - Work Another Day{% endblock %}
+
+{% comment %}
+Every shared component in every state, drawn with the classes and partials the pages use
+(wad/design.py), beside docs/design.md, which says when to use each. The swatches and
+sizes are written out class by class, the stylesheet
+building only the classes it finds in the templates.
+{% endcomment %}
+{% block scripts %}<script src="{% static 'js/day_tips.js' %}" defer></script>{% endblock %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Design</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    <nav class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Sections">
+        <a href="#colour" class="link">Colour</a>
+        <a href="#type" class="link">Type</a>
+        <a href="#buttons" class="link">Buttons</a>
+        <a href="#navigation" class="link">Navigation</a>
+        <a href="#fields" class="link">Fields</a>
+        <a href="#segmented" class="link">Segmented controls</a>
+        <a href="#form" class="link">Form</a>
+        <a href="#cards" class="link">Cards</a>
+        <a href="#table" class="link">Table</a>
+        <a href="#chips" class="link">Chips</a>
+        <a href="#notices" class="link">Notices</a>
+        <a href="#toast-specimens" class="link">Toasts</a>
+        <a href="#dialogs" class="link">Dialogs</a>
+        <a href="#other" class="link">Other</a>
+        <a href="#calendar" class="link">Calendar</a>
+        <a href="#guide" class="link">Guide</a>
+        <a href="#emails" class="link">Emails</a>
+    </nav>
+
+    {% comment %} Colour {% endcomment %}
+    <section id="colour" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Colour</h2>
+        <div class="mt-4 grid gap-3 grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
+            <div><div class="h-12 rounded-control border border-edge bg-ink"></div><p class="mt-1 text-xs"><span class="font-semibold">ink</span> <span class="figures text-subtle">#0f172a</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-muted"></div><p class="mt-1 text-xs"><span class="font-semibold">muted</span> <span class="figures text-subtle">#475569</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-subtle"></div><p class="mt-1 text-xs"><span class="font-semibold">subtle</span> <span class="figures text-subtle">#64748b</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-faint"></div><p class="mt-1 text-xs"><span class="font-semibold">faint, field-edge</span> <span class="figures text-subtle">#8592a4</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-card-edge"></div><p class="mt-1 text-xs"><span class="font-semibold">card-edge</span> <span class="figures text-subtle">#a3afbf</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-edge"></div><p class="mt-1 text-xs"><span class="font-semibold">edge</span> <span class="figures text-subtle">#d5dae1</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-line"></div><p class="mt-1 text-xs"><span class="font-semibold">line</span> <span class="figures text-subtle">#eceff3</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-hover"></div><p class="mt-1 text-xs"><span class="font-semibold">hover</span> <span class="figures text-subtle">#f1f3f6</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-surface"></div><p class="mt-1 text-xs"><span class="font-semibold">bg, surface</span> <span class="figures text-subtle">#fff</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-primary"></div><p class="mt-1 text-xs"><span class="font-semibold">primary, accent</span> <span class="figures text-subtle">#155e75</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-info"></div><p class="mt-1 text-xs"><span class="font-semibold">info</span> <span class="figures text-subtle">#e8eff1</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-avatar"></div><p class="mt-1 text-xs"><span class="font-semibold">avatar</span> <span class="figures text-subtle">#334155</span></p></div>
+            <div><div class="h-12 rounded-control border border-edge bg-progress"></div><p class="mt-1 text-xs"><span class="font-semibold">progress</span> <span class="figures text-subtle">#64748b</span></p></div>
+        </div>
+        <h3 class="mt-6 text-[15px] font-semibold">Status</h3>
+        <div class="mt-3 grid gap-3 sm:grid-cols-4">
+            <p class="notice notice-success">Done: green</p>
+            <p class="notice">Waiting: amber</p>
+            <p class="notice notice-error">Wrong: red</p>
+            <p class="notice notice-neutral">Neutral: grey</p>
+        </div>
+        <h3 class="mt-6 text-[15px] font-semibold">Text on white</h3>
+        <p class="mt-2 text-sm"><span class="text-ink">ink 17.9:1</span> &middot; <span class="text-muted">muted 7.6:1</span> &middot; <span class="text-subtle">subtle 4.8:1</span> &middot; <span class="text-faint">faint 3.2:1</span></p>
+    </section>
+
+    {% comment %} Type {% endcomment %}
+    <section id="type" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Type</h2>
+        <div class="mt-4 flex flex-col gap-4">
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">40px</span><span class="text-[40px] font-bold tracking-tight leading-none">216</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">28px</span><span class="text-[28px] font-bold tracking-tight leading-tight">Page title</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">21px</span><span class="text-[21px] font-bold tracking-tight leading-tight">Guide section heading</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">20px</span><span class="money text-[20px] font-bold tracking-tight">EUR 12 345.00</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">18px</span><span class="text-lg font-semibold">Dialog title</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">15px</span><span class="text-[15px] font-semibold">Card title, tab</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">14px</span><span class="text-sm">Body text, fields and buttons. <span class="figures">202610-2</span> in figures.</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">13px</span><span class="text-[13px]">Dense: a calendar day, a long code</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">12px</span><span class="text-xs">Small: chips, hints, field errors, reasons</span></div>
+            <div class="flex items-baseline gap-4"><span class="w-14 shrink-0 figures text-xs text-subtle">11px</span><span class="label">Column label</span></div>
+        </div>
+    </section>
+
+    {% comment %} Buttons {% endcomment %}
+    <section id="buttons" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Buttons and links</h2>
+        <div class="mt-4 flex flex-col gap-6">
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" class="btn btn-primary">Issue invoice</button>
+                <button type="button" class="btn btn-secondary">Download PDF</button>
+                <button type="button" class="btn btn-danger">Delete</button>
+                <button type="button" class="btn btn-primary" aria-busy="true">{% icon "loader-circle" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" stroke_width=3 %}Sending</button>
+            </div>
+            <div class="flex flex-wrap items-start gap-6">
+                <div><button type="button" class="btn btn-primary" disabled>Send to KSeF</button><span class="reason">Requires a KSeF token.</span></div>
+                <div><button type="button" class="btn btn-secondary" disabled>Record as granted</button><span class="reason">Taken in March.</span></div>
+                <div><button type="button" class="btn btn-danger" disabled>Delete seller</button><span class="reason">In use on 45 invoices.</span></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" class="icon-button relative" data-tip="Copy" aria-label="Copy">{% icon "copy" %}</button>
+                <button type="button" class="icon-button" aria-label="Close">{% icon "x" %}</button>
+                <button type="button" class="icon-button icon-button-danger relative" data-tip="Remove token" aria-label="Remove token">{% icon "trash-2" %}</button>
+                <button type="button" class="icon-button" aria-label="Copy" disabled>{% icon "copy" %}</button>
+            </div>
+            <p class="text-sm text-muted">A <a href="#buttons" class="link">link</a> in text.</p>
+        </div>
+    </section>
+
+    {% comment %} Navigation: the header's controls, the bell and the account menu, the bell's list in each state, the demo's band, the sidebar's entries and the footer's links. {% endcomment %}
+    <section id="navigation" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Navigation</h2>
+        <h3 class="mt-4 text-[15px] font-semibold">Header</h3>
+        <div class="relative mt-3 h-14 px-4 flex items-center gap-3 border-b border-black/5">
+            {% include "wad/_logo.html" with demo=False %}
+            <div class="ml-auto flex items-center gap-3">
+                <a href="#navigation" class="header-control px-2.5">Guide</a>
+                <a href="#navigation" class="header-control px-2.5" aria-current="page">Guide</a>
+                <a href="#navigation" class="btn btn-secondary">Log in</a>
+                {% include "wad/_bell.html" with bell_id="specimen-bell" specimen=notifications unread=notifications_unread %}
+                {% url 'design' as design_url %}{% include "wad/_account_menu.html" with menu_email="jan@example.com" menu_id="specimen-account" logout_url=design_url|add:"?outcome=logout" %}
+            </div>
+        </div>
+
+        {% comment %}
+        The bell's list as it opens under the bell, drawn in place: a line in each state (late, due,
+        an invoice overdue naming its buyer and its seller, rejected, not issued), the first and the
+        third new, more than three invoices overdue as one line, and nothing to do.
+        {% endcomment %}
+        <h3 id="notifications" class="mt-8 text-[15px] font-semibold scroll-mt-20">Notifications</h3>
+        <div class="mt-3 flex flex-wrap items-start gap-6">
+            {% for lines in notification_panels %}
+            <div class="menu w-80 max-w-full">
+                {% include "wad/_notifications.html" with notifications=lines unread=notifications_unread %}
+            </div>
+            {% endfor %}
+        </div>
+
+        <h3 class="mt-8 text-[15px] font-semibold">Demo band, on the dashboard</h3>
+        <div class="mt-3">{% include "wad/_demo_band.html" with demo=True %}</div>
+
+        {% comment %}
+        The demo's mark beside the logo, on every page of the demo: in the header as a visitor and
+        as an account see it. A narrow window shows it as a phone does.
+        {% endcomment %}
+        <h3 class="mt-8 text-[15px] font-semibold">Demo mark</h3>
+        <p class="mt-1 text-sm text-muted">On a phone, and in the sidebar's drawer, the name gives way to it, there being no room for both: narrow the window to see.</p>
+        <div class="mt-3 -mx-4 border-y border-edge sm:mx-0 sm:border sm:rounded-control">
+            <div class="h-14 px-4 flex items-center gap-3 border-b border-black/5">
+                <div class="md:hidden -ml-1.5"><button type="button" class="icon-button" aria-label="Open menu">{% icon "menu" %}</button></div>
+                {% include "wad/_logo.html" with demo=True %}
+                <div class="ml-auto flex min-w-0 items-center gap-3">
+                    <a href="#navigation" class="header-control px-2.5">Guide</a>
+                    {% url 'design' as design_url %}{% include "wad/_account_menu.html" with menu_email="jan@example.com" menu_id="demo-mark" logout_url=design_url|add:"?outcome=logout" %}
+                </div>
+            </div>
+            <div class="h-14 px-4 flex items-center gap-3">
+                {% include "wad/_logo.html" with demo=True %}
+                <div class="ml-auto flex items-center gap-3">
+                    <a href="#navigation" class="header-control px-2.5">Guide</a>
+                    <a href="#navigation" class="btn btn-secondary">Log in</a>
+                </div>
+            </div>
+        </div>
+        <p class="mt-4 text-sm text-muted">The head of the sidebar's drawer, at its width.</p>
+        <div class="mt-2 w-64 h-14 px-5 flex items-center justify-between border border-edge rounded-control">
+            {% include "wad/_logo.html" with demo=True in_drawer=True %}
+            <button type="button" class="icon-button -mr-1.5" aria-label="Close menu">{% icon "x" %}</button>
+        </div>
+
+        <h3 class="mt-8 text-[15px] font-semibold">Sidebar</h3>
+        <div class="mt-3 w-60 flex flex-col border-r border-black/5">
+            <nav class="px-3 py-4 flex flex-col gap-0.5" aria-label="Sidebar specimen">
+                {% for section in sidebar.sections %}{% include "wad/_nav_section.html" %}{% endfor %}
+            </nav>
+            <div class="min-h-14 px-3 py-1.5 border-t border-black/5 flex flex-col justify-center gap-0.5">
+                {% for section in sidebar.foot %}{% include "wad/_nav_section.html" %}{% endfor %}
+            </div>
+        </div>
+        <div class="mt-4 w-60 min-h-14 px-3 py-1.5 border-t border-r border-black/5 flex flex-col justify-center gap-0.5">
+            {% for section in sidebar.foot_greyed %}{% include "wad/_nav_section.html" %}{% endfor %}
+        </div>
+
+        <h3 class="mt-8 text-[15px] font-semibold">Footer</h3>
+        <div class="mt-3 min-h-14 px-4 py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-black/5 text-sm text-subtle">
+            <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span class="flex items-center gap-1.5 font-semibold tracking-tight">{% include "wad/_mark.html" with class="h-5 w-5" %}Work Another Day</span>
+            </span>
+            <span class="flex flex-wrap gap-x-5 gap-y-1"><a href="#navigation" class="link">Guide</a><a href="#navigation" class="link">Glossary</a></span>
+        </div>
+    </section>
+
+    {% comment %} Fields {% endcomment %}
+    <section id="fields" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Fields</h2>
+        <div class="mt-4">
+            <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                <div>
+                    <div class="field-head"><label for="specimen-name">Name <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                    <input id="specimen-name" type="text" class="field w-full" value="Example Software B.V.">
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-empty">Email</label>{% hint "hint-specimen-email" about="About the email address" %}Replies to invoices come to this address.{% endhint %}</div>
+                    <input id="specimen-empty" type="email" class="field w-full">
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-rate">Day rate</label></div>
+                    <div class="flex"><input id="specimen-rate" type="text" class="field field-joined money w-full" value="400.00"><span class="field-addon">CHF</span></div>
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-disabled">Working days a year</label></div>
+                    <input id="specimen-disabled" type="text" class="field w-full" value="216" disabled>
+                    <span class="reason">Fixed once a day is booked.</span>
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-country">Country</label></div>
+                    <select id="specimen-country" data-dropdown data-adds="specimen-country-dialog" class="field w-full">
+                        <option value="PL">Poland</option>
+                        <option value="NL" selected>Netherlands</option>
+                        <option value="DE">Germany</option>
+                        <option value="CH">Switzerland</option>
+                        <option value="" data-add>Add country</option>
+                    </select>
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-invoice">Invoice</label></div>
+                    <select id="specimen-invoice" data-dropdown class="field w-full">
+                        <option value="">Choose an invoice</option>
+                        <option value="1" class="money" data-money="CHF 8 800.00">202609-2 &middot; CHF 8 800.00</option>
+                        <option value="2" class="money" data-money="CHF 8 800.00">202610-1 &middot; CHF 8 800.00</option>
+                    </select>
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-password">Password</label></div>
+                    <div class="relative"><input id="specimen-password" type="password" class="field w-full pr-10" value="devtoken"><button type="button" class="icon-button field-reveal" data-shows-password aria-label="Show password">{% icon "eye" data_while_hidden="" %}{% icon "eye-off" data_while_shown="" %}</button></div>
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-note">Note</label></div>
+                    <textarea id="specimen-note" rows="2" class="field w-full"></textarea>
+                </div>
+                <div>
+                    <div class="field-head">Mikrorachunek</div>
+                    {% include "wad/_copy_value.html" with value="12345678901234567890123456" shown="12 3456 7890 1234 5678 9012 3456" about="Copy the account number" %}
+                </div>
+                <div>
+                    <div class="field-head">Calendar address</div>
+                    {% include "wad/_copy_value.html" with value="https://app.example.com/calendar/8f2c41d7e9a64b3f9c0e5a7d1b2c3d4e5f60718293a4b5c6d7e8f9.ics" about="Copy the calendar address" long=True %}
+                </div>
+                <div class="flex flex-col gap-3">
+                    <label class="choice"><input type="checkbox" class="check" checked>Days off</label>
+                    <label class="choice"><input type="checkbox" class="check">Tax dates</label>
+                    <label class="choice"><input type="checkbox" class="check" checked disabled>Holidays</label>
+                </div>
+                <div>
+                    <label for="specimen-file" class="form-label">JPK_EWP file</label>
+                    <input type="file" id="specimen-file" accept=".xml" class="file-input">
+                </div>
+                {% comment %} A file read on the page, as a wizard's step reads one, with what it read or why it was refused under it. {% endcomment %}
+                <div class="flex flex-col gap-5">
+                    <div>
+                        <label for="specimen-upload" class="form-label">JPK_EWP file</label>
+                        <div class="file-upload"><input type="file" id="specimen-upload" accept=".xml" class="file-input"><button type="button" class="btn btn-secondary">Upload</button></div>
+                        <p class="mt-3 notice notice-success">Added 42 entries, January to October 2026.</p>
+                    </div>
+                    <div>
+                        <label for="specimen-upload-refused" class="form-label">KEDU file</label>
+                        <div class="file-upload"><input type="file" id="specimen-upload-refused" accept=".xml,.kdu" class="file-input"><button type="button" class="btn btn-secondary">Import</button></div>
+                        <p class="mt-3 notice notice-error">Not imported: the file is for NIP 5260001234.</p>
+                    </div>
+                    {% comment %} A field a wizard's step saves on its own, beside the button saving it, as a file is read. {% endcomment %}
+                    <div>
+                        <label for="specimen-token" class="form-label">KSeF token</label>
+                        <div class="flex items-center gap-3"><input type="password" id="specimen-token" autocomplete="off" class="field min-w-0 flex-1"><button type="button" class="btn btn-secondary shrink-0">Save token</button></div>
+                        <p class="field-note">Generate it in <a href="#fields" class="link">KSeF</a> with the Wystawianie faktur and Przeglądanie faktur permissions.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {% comment %}
+    Segmented controls: a choice of one among a few, in every form the pages draw it. An answer not
+    chosen takes the grey ground under the pointer.
+    {% endcomment %}
+    <section id="segmented" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Segmented controls</h2>
+        <div class="mt-4 grid gap-x-6 gap-y-5 md:grid-cols-2">
+            <div>
+                <div class="field-head"><span id="specimen-unit-label">Answered</span></div>
+                <div class="segmented" role="group" aria-labelledby="specimen-unit-label"><button type="button" aria-current="true">Days</button><button type="button" aria-current="false">Hours</button></div>
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-unanswered-label">Not answered yet</span></div>
+                <div class="segmented" role="group" aria-labelledby="specimen-unanswered-label"><a href="#segmented">Yes</a><a href="#segmented">No</a></div>
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-refused-label">Refused, not answered</span></div>
+                <div class="segmented" role="group" aria-labelledby="specimen-refused-label" aria-invalid="true" aria-describedby="specimen-refused-error"><a href="#segmented">Yes</a><a href="#segmented">No</a></div>
+                {% include "wad/_field_error.html" with field="specimen-refused" message="Choose Yes or No." %}
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-form-label">With answers coming</span></div>
+                <div class="segmented" role="group" aria-labelledby="specimen-form-label"><button type="button" aria-current="true">Ryczałt</button><button type="button" aria-disabled="true">Liniowy<span class="soon">Soon</span></button><button type="button" aria-disabled="true">Skala<span class="soon">Soon</span></button></div>
+            </div>
+            <div>
+                <div class="field-head">Pages to move between</div>
+                <nav class="segmented" aria-label="Year"><a href="#segmented" aria-current="false">2024</a><a href="#segmented" aria-current="false">2025</a><a href="#segmented" aria-current="true">2026</a><a href="#segmented" aria-current="false">2027</a></nav>
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-period-label">As wide as its column, an answer on two lines</span></div>
+                <div class="segmented w-full" role="group" aria-labelledby="specimen-period-label"><button type="button" class="flex-1" aria-current="true">Monthly</button><button type="button" class="flex-1" aria-current="false">Daily <span class="block text-xs">Working days only</span></button></div>
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-register-label">Four long answers, two by two</span></div>
+                <div class="segmented segmented-grid" role="group" aria-labelledby="specimen-register-label"><a href="#segmented" aria-current="true">In an invoicing or accounting app</a><a href="#segmented">I issued my invoices in KSeF</a><a href="#segmented">Somewhere else</a><a href="#segmented">I had no revenue before November</a></div>
+            </div>
+            <div>
+                <div class="field-head"><span id="specimen-register-open-label">Four long answers, not answered yet</span></div>
+                <div class="segmented segmented-grid" role="group" aria-labelledby="specimen-register-open-label"><a href="#segmented">In an invoicing or accounting app</a><a href="#segmented">I issued my invoices in KSeF</a><a href="#segmented">Somewhere else</a><a href="#segmented">I had no revenue before November</a></div>
+            </div>
+        </div>
+    </section>
+
+    {% comment %} A form, refused {% endcomment %}
+    <section id="form" class="mt-10 scroll-mt-20" data-unfocused>
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">A form the server refused</h2>
+        {% include "wad/_error_summary.html" with class="mt-4" %}
+        <div class="mt-4 card">
+            <div class="card-head"><h2>Payment</h2></div>
+            <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+                <div>
+                    <div class="field-head"><label for="specimen-amount">Amount <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                    <input id="specimen-amount" type="text" class="field money w-full" value="12OO"{% invalid "specimen-amount" %}>
+                    {% field_error "specimen-amount" %}
+                </div>
+                <div>
+                    <div class="field-head"><label for="specimen-paid-on">Paid on</label></div>
+                    <input id="specimen-paid-on" type="date" class="field w-full" value="2026-11-20">
+                </div>
+            </div>
+        </div>
+        <form method="post" action="{% url 'design' %}?outcome=payment" class="mt-6 flex flex-wrap items-center gap-3" novalidate>
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary">Save</button>
+            <button type="button" class="btn btn-secondary">Cancel</button>
+        </form>
+    </section>
+
+    {% comment %} Cards {% endcomment %}
+    <section id="cards" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Cards</h2>
+        <div class="mt-4 grid gap-6 md:grid-cols-2 items-start">
+            <div class="card">
+                <div class="card-head"><h2>Card with a title</h2><span class="money text-sm font-semibold">EUR 8 800.00</span></div>
+                <div class="p-5 text-sm text-muted">Content</div>
+            </div>
+            <div>
+                <div class="card-heading">
+                    <h2>Card with a label above it</h2>
+                    {% explainer "specimen-explainer" %}<p>Why the card is the way it is, for the reader who wants to know.</p>{% endexplainer %}
+                </div>
+                <div class="mt-2 card p-5 text-sm text-muted">Content</div>
+            </div>
+            <div>
+                <details class="card fold-card overflow-hidden">
+                    <summary class="card-head"><h2>Folding card</h2>{% icon "chevron-right" class="fold-chevron" %}</summary>
+                    <div class="p-5 text-sm text-muted">Content</div>
+                </details>
+            </div>
+            <a href="#cards" class="card block p-5 text-sm text-muted">Card that is a link</a>
+            <div class="card p-6 text-sm text-muted">No invoices yet.</div>
+        </div>
+        <div class="mt-6 card"><div class="card-head"><h2>Card with a title that is a table</h2></div><div class="overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm">
+                    <thead>
+                        <tr class="border-b border-line">
+                            <th class="label text-left py-3 px-5">Invoice</th>
+                            <th class="label text-right py-3 px-5">Total</th>
+                            <th class="label text-left py-3 px-5">Due</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="border-b border-line hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#cards" class="link font-medium whitespace-nowrap figures">202609-2</a></td>
+                            <td class="py-3 px-5 text-right"><span class="money">CHF 15 960.00</span></td>
+                            <td class="py-3 px-5"><span class="chip chip-overdue">11 days late</span></td>
+                        </tr>
+                        <tr class="hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#cards" class="link font-medium whitespace-nowrap figures">202610-2</a></td>
+                            <td class="py-3 px-5 text-right"><span class="money">EUR 8 800.00</span></td>
+                            <td class="py-3 px-5 text-muted">30 Nov</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div></div>
+        <details class="mt-6 card fold-card overflow-hidden"><summary class="card-head"><h2>Folding card that is a table</h2>{% icon "chevron-right" class="fold-chevron" %}</summary>
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm whitespace-nowrap">
+                    <thead>
+                        <tr class="border-b border-line">
+                            <th class="label text-left py-3 px-5">Invoice</th>
+                            <th class="label text-right py-3 px-5">Total</th>
+                            <th class="label text-left py-3 px-5">State</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="border-b border-line hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#cards" class="link font-medium figures">202512-1</a></td>
+                            <td class="py-3 px-5 text-right"><span class="money amount"><span>EUR</span><span>13 650.00</span></span></td>
+                            <td class="py-3 px-5"><span class="chip chip-paid">Paid</span></td>
+                        </tr>
+                        <tr class="hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#cards" class="link font-medium figures">202511-1</a></td>
+                            <td class="py-3 px-5 text-right"><span class="money amount"><span>EUR</span><span>12 350.00</span></span></td>
+                            <td class="py-3 px-5"><span class="chip chip-paid">Paid</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        <div class="mt-6 grid gap-6 md:grid-cols-2 items-start">
+            {% for card in dashboard_cards %}{% include "wad/_dashboard_card.html" with card_calendar_url="#calendar" %}{% endfor %}
+        </div>
+    </section>
+
+    {% comment %} Table {% endcomment %}
+    <section id="table" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Table</h2>
+        <div class="mt-4 card overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm whitespace-nowrap">
+                    <caption class="sr-only">Invoices</caption>
+                    <thead>
+                        <tr class="border-b border-line">
+                            <th class="label text-left py-3 px-5">Invoice</th>
+                            <th class="label text-left py-3 px-5">Contract</th>
+                            <th class="label text-right py-3 px-5">Total</th>
+                            <th class="label text-left py-3 px-5">State</th>
+                            <th class="label text-right py-3 px-5"><span class="sr-only">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="border-b border-line hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#table" class="link figures">202610-2</a></td>
+                            <td class="py-3 px-5 text-muted">Beispiel GmbH</td>
+                            <td class="py-3 px-5 text-right"><span class="money amount"><span>EUR</span><span>8 800.00</span></span></td>
+                            <td class="py-3 px-5"><span class="chip chip-draft">Draft</span></td>
+                            <td class="py-3 px-5 text-right"><form method="post" action="{% url 'design' %}?outcome=issue" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary btn-row">Issue</button></form></td>
+                        </tr>
+                        <tr class="border-b border-line hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#table" class="link figures">202609-2</a></td>
+                            <td class="py-3 px-5 text-muted">Muster AG</td>
+                            <td class="py-3 px-5 text-right"><span class="money amount"><span>CHF</span><span>119 596.79</span></span></td>
+                            <td class="py-3 px-5"><span class="chip chip-overdue">11 days late</span></td>
+                            <td class="py-3 px-5"></td>
+                        </tr>
+                        <tr class="hover:bg-hover/50">
+                            <td class="py-3 px-5"><a href="#table" class="link figures">202608-1</a></td>
+                            <td class="py-3 px-5 text-muted">Example Software B.V.</td>
+                            <td class="py-3 px-5 text-right"><span class="money amount"><span>PLN</span><span>-1 200.00</span></span></td>
+                            <td class="py-3 px-5"><span class="chip chip-paid">Paid</span></td>
+                            <td class="py-3 px-5"></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    {% comment %} Chips {% endcomment %}
+    <section id="chips" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Status chips</h2>
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+            <span class="chip chip-none">Not started</span>
+            <span class="chip chip-draft">Draft</span>
+            <span class="chip chip-sending">Sending</span>
+            <span class="chip chip-due">Due</span>
+            <span class="chip chip-blocked">Blocked</span>
+            <span class="chip chip-issued">Issued</span>
+            <span class="chip chip-paid">Paid</span>
+            <span class="chip chip-rejected">Rejected</span>
+            <span class="chip chip-overdue">11 days late</span>
+            <span class="chip chip-quiet">Correction</span>
+        </div>
+    </section>
+
+    {% comment %} Notices {% endcomment %}
+    <section id="notices" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Notices</h2>
+        <h3 class="mt-6 text-[15px] font-semibold">Stacked, 8px apart</h3>
+        <div class="mt-3 notices">
+            <p class="notice">No contribution bases for 2027 yet.</p>
+            <p class="notice notice-error">Not sent: KSeF rejected the token.</p>
+            <div class="notice notice-success flex items-start justify-between gap-3" role="status"><p>Contract created. Book your days off next.</p><button type="button" class="icon-button" aria-label="Dismiss" data-dismisses>{% icon "x" %}</button></div>
+            <p class="notice notice-neutral">Every month of 2026 is settled.</p>
+        </div>
+        <div class="mt-4">
+            <div class="info-box">{% icon "info" %}<div><p>Bring over your records from before November 2026.</p><p>Do the steps in any order. Each step is saved when you press Continue, so you can stop and come back later. More in the <a href="#notices" class="link">user guide</a>.</p></div></div>
+        </div>
+        <h3 class="mt-6 text-[15px] font-semibold">In a card</h3>
+        <div class="mt-3 card p-5 flex flex-col gap-5">
+            <p class="notice">Nothing selected: the calendar will be empty.</p>
+            <div class="notices">
+                <p class="notice">Open each foreign-currency invoice to enter its payment date.</p>
+                <p class="notice">Open each invoice without a buyer's tax ID to add it.</p>
+            </div>
+        </div>
+    </section>
+
+    {% comment %} Toasts, drawn in place here; on a page they float at its foot. {% endcomment %}
+    <section id="toast-specimens" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Toasts</h2>
+        <div class="mt-4 flex flex-wrap items-center gap-3">
+            <div class="toast toast-done !static !translate-x-0">{% icon "circle-check" %}<span>Seller saved.</span></div>
+            <div class="toast toast-error !static !translate-x-0">{% icon "circle-alert" %}<span>Not booked: the month is invoiced.</span><button type="button" class="icon-button" aria-label="Close">{% icon "x" %}</button></div>
+        </div>
+        <div class="mt-6 flex flex-wrap gap-3">
+            <form method="post" action="{% url 'design' %}?outcome=toast" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary">Done toast</button></form>
+            <form method="post" action="{% url 'design' %}?outcome=notice" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary">Success notice</button></form>
+            <form method="post" action="{% url 'design' %}?outcome=refuse" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary">Refusal</button></form>
+        </div>
+    </section>
+
+    {% comment %} Dialogs {% endcomment %}
+    <section id="dialogs" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Dialogs</h2>
+        <div class="mt-4 flex flex-wrap gap-3">
+            <button type="button" class="btn btn-secondary" data-opens="specimen-form-dialog">Form dialog</button>
+            <button type="button" class="btn btn-danger" data-opens="specimen-confirm-dialog">Confirm dialog</button>
+        </div>
+        <form method="dialog" data-asks="specimen-asks-dialog" class="mt-4 flex flex-wrap items-center gap-3" novalidate>
+            <label for="specimen-asks-email" class="sr-only">Email</label>
+            <input type="email" id="specimen-asks-email" name="email" class="field w-full max-w-sm" value="ann@example.com" autocomplete="off">
+            <button type="submit" class="btn btn-primary">Send invitation</button>
+        </form>
+    </section>
+
+    {% comment %} Other {% endcomment %}
+    <section id="other" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Tabs, steps, spinner</h2>
+        <nav class="tabs mt-4" aria-label="Specimen">
+            <a href="#other" class="tab" aria-current="page">Calendar</a>
+            <a href="#other" class="tab">Invoices</a>
+            <a href="#other" class="tab">Settings</a>
+        </nav>
+        <div class="mt-6 grid gap-6 md:grid-cols-2 items-start">
+            <ol class="card p-5 steps">
+                <li class="step step-done"><span class="step-mark" aria-hidden="true"></span><div><h3 class="font-semibold leading-7">KSeF</h3><p class="text-sm text-muted">Accepted 2 Nov.</p></div></li>
+                <li class="step step-current"><span class="step-mark" aria-hidden="true"></span><div><h3 class="font-semibold leading-7">Email to buyer</h3></div></li>
+                <li class="step"><span class="step-mark" aria-hidden="true"></span><div><h3 class="font-semibold leading-7">Payment</h3></div></li>
+            </ol>
+            <ol class="card p-5 steps">
+                <li class="step step-done"><span class="step-mark" aria-hidden="true"></span><div><h3 class="font-semibold leading-7">Produce</h3><p class="text-sm text-muted">Produced 2 Nov.</p></div></li>
+                <li class="step step-current"><span class="step-mark" aria-hidden="true"></span><div><h3 class="font-semibold leading-7">File</h3><p class="text-sm text-muted inline-flex items-center gap-2">{% include "wad/_spinner.html" with id="specimen-spinner" spinning=True %}<span>Sent. Waiting for the UPO.</span></p></div></li>
+            </ol>
+        </div>
+
+        {% comment %}
+        A wizard whose steps go in any order (Joining mid-year): a step's page, its list of steps
+        marking each step's own state, said in words for a screen reader too, the one in hand in
+        bold, its card ending with what its import read; then the hub's row for each step.
+        {% endcomment %}
+        <h3 class="mt-8 text-[15px] font-semibold">Steps in any order</h3>
+        <div class="mt-3 flex gap-10">
+            <div class="hidden w-48 shrink-0 md:block"><ol class="steps" aria-label="Steps">
+                <li class="step step-done"><span class="step-mark" aria-hidden="true"></span><a href="#other" class="text-sm leading-7 text-muted hover:text-ink">First month<span class="sr-only">, done</span></a></li>
+                <li class="step step-done"><span class="step-mark" aria-hidden="true"></span><a href="#other" class="text-sm leading-7 text-muted hover:text-ink">Earlier revenue<span class="sr-only">, done</span></a></li>
+                <li class="step step-open"><span class="step-mark" aria-hidden="true"></span><a href="#other" class="text-sm leading-7 text-muted hover:text-ink">Paid for 2025<span class="sr-only">, not done</span></a></li>
+                <li class="step step-open"><span class="step-mark" aria-hidden="true"></span><a href="#other" class="text-sm leading-7 text-muted hover:text-ink">Paid to ZUS<span class="sr-only">, not done</span></a></li>
+                <li class="step step-open"><span class="step-mark" aria-hidden="true"></span><a href="#other" class="text-sm leading-7 font-semibold text-ink" aria-current="step">Check DRAs<span class="sr-only">, optional</span></a></li>
+                <li class="step step-skipped"><span class="step-mark" aria-hidden="true"></span><div class="text-sm leading-7 text-subtle" role="link" aria-disabled="true">Ryczałt paid<span class="reason leading-normal">Not needed: two ryczałt rates in 2026.</span></div></li>
+                <li class="step step-skipped"><span class="step-mark" aria-hidden="true"></span><div class="text-sm leading-7 text-subtle" role="link" aria-disabled="true">Check e-Urząd Skarbowy<span class="reason leading-normal">Not needed: two ryczałt rates in 2026.</span></div></li>
+            </ol></div>
+            <div class="flex min-w-0 max-w-[44rem] flex-1 flex-col gap-6">
+                <div class="card">
+                    <div class="card-head"><div class="flex items-center gap-2"><h2>Check DRAs</h2><span class="chip chip-quiet">Optional</span></div></div>
+                    <div class="p-5 flex flex-col gap-5">
+                        <div class="info-box">{% icon "info" %}<div><p>Compare your DRAs with Work Another Day's figures.</p><p>In ePłatnik, open Dokumenty w ZUS, select the DRAs for 2026 and choose Eksport. Import the file below. To skip this step, press Continue.</p></div></div>
+                        <div>
+                            <label for="specimen-step-upload" class="form-label">KEDU file</label>
+                            <div class="file-upload"><input type="file" id="specimen-step-upload" accept=".xml,.kdu" class="file-input"><button type="button" class="btn btn-secondary">Import</button></div>
+                        </div>
+                    </div>
+                    {% comment %} What the import read, under its row: the differences. On a phone the table scrolls sideways inside the card. {% endcomment %}
+                    {% include "wad/_differences.html" with theirs_label="Your DRA" %}
+                </div>
+                <div class="flex flex-wrap gap-3">
+                    <button type="button" class="btn btn-primary">Continue</button>
+                    <button type="button" class="btn btn-secondary">Back</button>
+                </div>
+            </div>
+        </div>
+        <ul class="mt-6 card max-w-[44rem] divide-y divide-line">
+            <li class="px-5 py-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><a href="#other" class="link text-sm font-semibold text-ink">First month</a><span class="chip chip-paid">Done</span></li>
+            <li class="px-5 py-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><a href="#other" class="link text-sm font-semibold text-ink">Earlier revenue</a><span class="chip chip-paid">Done</span></li>
+            <li class="px-5 py-4">
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><a href="#other" class="link text-sm font-semibold text-ink">Paid for 2025</a><span class="chip chip-draft">In progress</span></div>
+                <p class="mt-3 notice">December's składki not recorded. Until you enter them, your PIT-28 will show more ryczałt than you owe.</p>
+            </li>
+            <li class="px-5 py-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><a href="#other" class="link text-sm font-semibold text-ink">Paid to ZUS</a><span class="chip chip-none">Not started</span></li>
+            <li class="px-5 py-4 flex flex-wrap items-center gap-2"><a href="#other" class="link text-sm font-semibold text-ink">Check DRAs</a><span class="chip chip-quiet">Optional</span></li>
+            <li class="px-5 py-4"><div class="text-sm font-semibold text-subtle"><span role="link" aria-disabled="true">Ryczałt paid</span><span class="reason font-normal">Not needed: 2026 has two ryczałt rates. File your PIT-28 in e-Urząd Skarbowy.</span></div></li>
+        </ul>
+    </section>
+
+    {% comment %} Calendar: a month as a contract's calendar draws it, and its legend. {% endcomment %}
+    <section id="calendar" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Calendar</h2>
+        {% include "wad/calendar.html#summary" with summary=calendar.summary summary_id="specimen-summary" %}
+        {% include "wad/calendar.html#summary" with summary=calendar.summary_over summary_id="specimen-summary-over" %}
+        <div class="mt-6 flex flex-wrap items-center gap-2.5">
+            <button type="button" data-opens="specimen-holiday-dialog" class="btn btn-secondary">Compare holidays</button>
+        </div>
+        <details class="fold-line mt-4">
+            <summary>{% icon "chevron-right" class="fold-chevron" %}Legend</summary>
+            {% include "wad/_calendar_legend.html" with class="mt-2" home_country=calendar.home_country client_country=calendar.client_country %}
+        </details>
+        <div class="mt-4 grid gap-6 grid-cols-[repeat(auto-fill,minmax(290px,1fr))]" data-home-country="{{ calendar.home_country }}" data-client-country="{{ calendar.client_country }}">
+            {% for month in calendar.months %}{% include "wad/_days_month.html" with inert=True %}{% endfor %}
+        </div>
+
+        {% include "wad/_hours_strip.html" with class="mt-8" strip=calendar.strip %}
+        <div class="mt-4" data-home-country="{{ calendar.home_country }}" data-client-country="{{ calendar.client_country }}">
+            {% include "wad/_hours_month.html" with contract=calendar.contract month=calendar.month weeks=calendar.weeks before="#calendar" after="#calendar" month_total=calendar.month_total %}
+        </div>
+    </section>
+
+    {% comment %} The guide's text, drawn by the guide's own renderer, which marks its terms. {% endcomment %}
+    <section id="guide" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Guide</h2>
+        <article class="guide mt-4 max-w-3xl" data-unmarked>{% terms %}{{ guide }}{% endterms %}</article>
+    </section>
+
+    {% comment %}
+    Every email about an account as it is sent. The invitation
+    again at a phone's width, and inverted, as a dark mail client that ignores the email's light
+    colour scheme shows it.
+    {% endcomment %}
+    <section id="emails" class="mt-10 scroll-mt-20">
+        <h2 class="text-[21px] font-bold tracking-tight leading-tight">Emails</h2>
+        {% include "wad/_design_emails.html" %}
+        <div class="mt-6 flex flex-wrap items-start gap-6">
+            <div class="w-[390px] max-w-full">
+                <div class="card overflow-hidden">
+                    <div class="card-head"><h2>At 390 pixels</h2></div>
+                    <iframe srcdoc="{{ invitation.html }}" title="{{ invitation.subject }} at 390 pixels" sandbox class="block w-full h-[480px]"></iframe>
+                </div>
+            </div>
+            <div class="flex-1 min-w-[300px]">
+                <div class="card overflow-hidden">
+                    <div class="card-head"><h2>Inverted by a dark mail client</h2></div>
+                    <iframe srcdoc="{{ invitation.html }}" title="{{ invitation.subject }}, inverted" sandbox class="block w-full h-[420px] invert hue-rotate-180"></iframe>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+{% include "wad/_dialog.html" with dialog_id="specimen-country-dialog" dialog_title="New country" dialog_class="dialog-wide" content_template="wad/_design_dialog_country.html" %}
+{% include "wad/_dialog.html" with dialog_id="specimen-form-dialog" dialog_title="Record payment" dialog_class="dialog-wide" content_template="wad/_design_dialog_form.html" %}
+{% include "wad/_dialog.html" with dialog_id="specimen-holiday-dialog" dialog_title="Compare holidays" dialog_class="dialog-large" content_template="wad/_holiday_comparison.html" contract=calendar.contract holiday_comparison=calendar.comparison %}
+{% url 'design' as design_url %}
+{% include "wad/_dialog.html" with dialog_id="specimen-confirm-dialog" dialog_title="Delete seller Example Software B.V.?" content_template="wad/_confirm.html" text="You can create it again from Sellers." action=design_url|add:"?outcome=refuse" confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="specimen-asks-dialog" dialog_title="Send invitation to" echoes="specimen-asks-email" content_template="wad/_confirm.html" action=design_url|add:"?outcome=toast" confirm="Send invitation" confirm_class="btn-primary" %}
+{% endblock %}

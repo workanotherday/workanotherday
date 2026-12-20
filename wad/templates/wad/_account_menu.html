@@ -1,0 +1,31 @@
+{% load addons icons %}
+{% comment %}
+The account menu at the right of the header once logged in, which says who is logged in and leads
+to Settings, the add-ons' links, and logging out (static/js/shell.js).
+
+/design/ draws it for a made-up account under ids of its own, so they do not clash with the
+header's: `menu_email`, `menu_id`, the ids' prefix (`account` when not given), and `logout_url`,
+where Log out posts (the account's own logout when not given). Named apart from what a page
+already holds: an invoice's page has an `email` of its own.
+{% endcomment %}
+{% firstof menu_email user.email user.get_username as account_email %}{% url "account_logout" as account_logout_url %}{% firstof logout_url account_logout_url as account_logout_action %}{% firstof menu_id "account" as account_menu_id %}
+<div class="relative min-w-0">
+    <button type="button" id="{{ account_menu_id }}-button" class="header-control max-w-full pl-1.5 pr-1.5 sm:pr-2" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ account_menu_id }}-menu">
+        <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-avatar text-on-primary text-xs font-semibold">{{ account_email|first|upper }}</span>
+        <span class="hidden sm:block min-w-0 truncate">{{ account_email }}</span>
+        {% icon "chevron-down" class="hidden sm:block h-4 w-4 shrink-0 text-faint" %}
+    </button>
+    <div id="{{ account_menu_id }}-menu" role="menu" hidden class="menu absolute right-0 top-10 z-30 w-64">
+        <div class="px-3 pt-1.5 pb-2 mb-1 border-b border-line">
+            <div class="text-[11px] uppercase tracking-wider text-subtle font-semibold">Logged in as</div>
+            <div class="text-sm truncate mt-0.5">{{ account_email }}</div>
+        </div>
+        <a href="{% url 'settings' %}" role="menuitem" class="menu-item">Settings</a>
+        {% account_links as links %}{% for label, address in links %}<a href="{{ address }}" role="menuitem" class="menu-item">{{ label }}</a>{% endfor %}
+        {% comment %} A button, logging out being something done rather than somewhere to go. {% endcomment %}
+        <form method="post" action="{{ account_logout_action }}" novalidate>
+            {% csrf_token %}
+            <button type="submit" role="menuitem" class="menu-item">Log out</button>
+        </form>
+    </div>
+</div>

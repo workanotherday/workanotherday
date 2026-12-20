@@ -1,0 +1,740 @@
+"""An active VAT payer's month: the VAT on foreign purchases it accounts for itself, its own sales
+abroad, and the JPK_V7M that states both.
+
+A sale abroad is taxed where the buyer is, so it goes in the records with no VAT (K_11, and K_12 too
+for a business in another member state). A foreign purchase is import of services: its VAT is due
+(K_28, K_30) and, where the purchase is used for the business alone, deducted in the same month
+(K_43).
+
+Invoices are read as `wad.vatue` reads them for the VAT-UE, for any foreign buyer, and a month they
+are dated or valued apart from their przychód in is refused and filed elsewhere, as there.
+
+The months are a chain: VAT deducted beyond what is due is carried over (P_62) into the next month
+(P_39), so a month waits for the one before it to be filed, and asks for a correction when that one's
+correction changes what it carries over.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import decimal
+import hashlib
+import json
+import re
+from collections import defaultdict
+from typing import TYPE_CHECKING, Final, NamedTuple
+
+from django.db import transaction
+from django.db.models import Exists, Q, Subquery
+
+from wad import jpk_v7m, purchases, vatue
+from wad.calendar_utils import now_in_poland, today_in_poland
+from wad.countries import EU_COUNTRY_CODES
+from wad.ewidencja import whole_zlote
+from wad.feedback import not_done
+from wad.models import POLAND, Contract, Invoice, RegisterEntry, Seller, VatReturn
+
+if TYPE_CHECKING:
+    from collections.abc import Container, Iterable, Sequence
+
+    from wad.models import Purchase
+
+# What every sentence sending a month to be filed elsewhere ends with.
+FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
+
+# What the form states for a supplier with no tax number.
+NO_NUMBER: Final = "BRAK"
+
+UNCONFIRMED_REFUSAL: Final = "Tick the box to confirm there is nothing else to report."
+
+
+class SalesRow(NamedTuple):
+    """One SprzedazWiersz: an own sale, or a foreign purchase whose VAT is due."""
+
+    country: str
+    number: str
+    name: str
+    document: str
+    issued_on: datetime.date
+    taxed_on: datetime.date
+    amounts: tuple[tuple[str, decimal.Decimal], ...]
+    # Empty for a document outside KSeF, marked BFK.
+    ksef_number: str = ""
+    gtu_12: bool = False
+
+
+class PurchaseRow(NamedTuple):
+    """One ZakupWiersz: a foreign purchase whose VAT is deducted."""
+
+    country: str
+    number: str
+    name: str
+    document: str
+    issued_on: datetime.date
+    received_on: datetime.date
+    amounts: tuple[tuple[str, decimal.Decimal], ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class Month:
+    """A month's sales and purchases that can be stated, and what stops its file from being produced.
+
+    `waits` go once something is done here: an invoice issued, a PLN amount found, the month before
+    filed. `elsewhere` stay, and send the month to be filed elsewhere. `carried_in` is the VAT the
+    month takes over, or nothing while it is not known.
+    """
+
+    year: int
+    month: int
+    invoices: tuple[Invoice, ...] = ()
+    purchases: tuple[Purchase, ...] = ()
+    carried_in: int | None = None
+    waits: tuple[str, ...] = ()
+    elsewhere: tuple[str, ...] = ()
+
+    @property
+    def date(self) -> datetime.date:
+        """The first of the month."""
+        return datetime.date(self.year, self.month, 1)
+
+    @property
+    def name(self) -> str:
+        """The month as a sentence names it: "November 2026"."""
+        return f"{self.date:%B %Y}"
+
+    @property
+    def ends(self) -> datetime.date:
+        """The first day after the month, from when its file can be produced."""
+        return _next(self.date)
+
+    @property
+    def refusals(self) -> tuple[str, ...]:
+        """Everything that stands in the way, what is waited for first."""
+        return (*self.waits, *self.elsewhere)
+
+    @property
+    def sales_rows(self) -> tuple[SalesRow, ...]:
+        """The sales side of the records: the own sales, then the purchases whose VAT is due."""
+        return (*map(_sale, self.invoices), *map(_import, self.purchases))
+
+    @property
+    def purchase_rows(self) -> tuple[PurchaseRow, ...]:
+        """The purchases side of the records: the purchases whose VAT is deducted."""
+        return tuple(_deduction(purchase) for purchase in self.purchases if purchase.deduct)
+
+    @property
+    def columns(self) -> defaultdict[str, decimal.Decimal]:
+        """The columns of the records the month has, each added up to the grosz, and 0 for any other."""
+        totals: defaultdict[str, decimal.Decimal] = defaultdict(decimal.Decimal)
+        for row in (*self.sales_rows, *self.purchase_rows):
+            for name, value in row.amounts:
+                totals[name] += value
+
+        return totals
+
+    @property
+    def declaration(self) -> dict[str, int]:
+        """The declaration's figures by field, in the form's order, which is the fields' own, in whole
+        złote: each column rounded on its own, and the totals added up from those (art. 63 Ordynacji
+        podatkowej). A field with nothing to state is left out, but for the two the form requires
+        (P_38, P_51)."""
+        fields = {name.replace("K_", "P_"): int(whole_zlote(total)) for name, total in self.columns.items()}
+        carried_in = self.carried_in or 0
+        due = fields.get("P_28", 0) + fields.get("P_30", 0)
+        deducted = carried_in + fields.get("P_43", 0)
+        over = max(deducted - due, 0)
+
+        if fields:
+            fields["P_37"] = sum(fields.get(name, 0) for name in ("P_11", "P_27", "P_29"))
+        if carried_in or "P_43" in fields:
+            fields["P_48"] = deducted
+        if carried_in:
+            fields["P_39"] = carried_in
+        if over:
+            fields["P_53"] = fields["P_62"] = over
+        fields["P_38"] = due
+        fields["P_51"] = max(due - deducted, 0)
+
+        return dict(sorted(fields.items()))
+
+    @property
+    def to_pay(self) -> int | None:
+        """The VAT to pay for the month, or nothing while it is not known."""
+        return None if self.refusals else self.declaration["P_51"]
+
+
+class PaymentDateMissing(NamedTuple):
+    """A purchase without its payment date, and the last day on which paying it changes what the month
+    states."""
+
+    purchase: Purchase
+    by: datetime.date
+
+
+class Parts(NamedTuple):
+    """Which parts of the file a correction has."""
+
+    records: bool
+    declaration: bool
+
+
+def first_month(seller: Seller) -> datetime.date:
+    """The first month whose JPK_V7M is kept here."""
+    return purchases.kept_from(seller).replace(day=1)
+
+
+def covers(seller: Seller, day: datetime.date) -> bool:
+    """Whether the JPK_V7M of the month `day` is in is kept here."""
+    return seller.keeps_vat and first_month(seller) <= day
+
+
+def has_page(seller: Seller, month: datetime.date) -> bool:
+    """Whether a month, given as its first, has a page: its JPK_V7M is kept here, or a file of it is,
+    from before the first month kept moved past it."""
+    return covers(seller, month) or (
+        seller.keeps_vat and seller.vat_returns.filter(year=month.year, month=month.month).exists()
+    )
+
+
+def asks_carry(seller: Seller, read: Month) -> bool:
+    """Whether the month asks for the VAT carried over from a JPK_V7M filed elsewhere
+    (`Seller.vat_carried_in`): the first month kept here, where the registration came before it."""
+    return covers(seller, read.date) and read.date == first_month(seller) and not _registered_in(seller, read.date)
+
+
+def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month]:
+    """Months of a year by number, each as `month` reads it, off one reading of the seller's
+    invoices, purchases, register and files."""
+    if not seller.keeps_vat:
+        return {number: Month(year, number) for number in numbers}
+
+    issued = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year)
+    bought: dict[int, list[Purchase]] = defaultdict(list)
+    for purchase in purchases.in_year(seller, year):
+        bought[purchase.tax_point.month].append(purchase)
+    elsewhere: dict[int, list[str]] = defaultdict(list)
+    entries = seller.register_entries.filter(
+        kind=RegisterEntry.Kind.DOCUMENT, issued_elsewhere=True, revenue_date__year=year
+    )
+    for entry in entries:
+        elsewhere[entry.revenue_date.month].append(entry.document)
+    carried = _carried_over(seller, year)
+
+    return {
+        number: _month(
+            seller,
+            datetime.date(year, number, 1),
+            issued.get(number, []),
+            bought[number],
+            elsewhere=elsewhere[number],
+            carried=carried,
+        )
+        for number in numbers
+    }
+
+
+def month(seller: Seller, year: int, number: int) -> Month:
+    """One month, and what stops its file from being produced."""
+    return months(seller, year, [number])[number]
+
+
+def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
+    """The contracts with a buyer abroad that ran in the month, invoice here, and have no invoice for
+    it."""
+    contracts = Contract.objects.filter(seller=seller).exclude(buyer__country=POLAND)
+
+    return vatue.without_invoice(contracts, read.date, read.ends)
+
+
+def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
+    """The purchases without their payment date that may be taxed in the month, whichever month they are
+    listed in. One paid by the month's last day belongs to it or to an earlier month. In the month its
+    period ends in, one paid before that end has another tax point, whose date and rate the month
+    states."""
+    day = datetime.timedelta(days=1)
+
+    return [
+        PaymentDateMissing(purchase, by=min(read.ends, purchase.service_end) - day)
+        for purchase in purchases.missing_payment_date(seller)
+        if purchase.invoice_date < read.ends and read.date <= purchase.service_end
+    ]
+
+
+def changed(read: Month, filed: VatReturn) -> Parts:
+    """Which parts of the file the month states otherwise now than when `filed` was made. While the
+    VAT the month takes over is not known, it is read as what it was then."""
+    carried_in = filed.carried_in if read.carried_in is None else read.carried_in
+    declaration = dataclasses.replace(read, carried_in=carried_in).declaration
+
+    return Parts(
+        records=_digest([read.sales_rows, read.purchase_rows]) != filed.records,
+        declaration=_digest(declaration) != filed.declaration,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Standing:
+    """Where a month's JPK_V7M stands, read off the month and its files. Never
+    `vatue.Status.NOTHING`, as an empty month is filed too."""
+
+    status: vatue.Status
+    due_on: datetime.date
+    # The month's latest filed file, which says what the month stands at with the tax office.
+    filed: VatReturn | None
+
+    @property
+    def is_settled(self) -> bool:
+        """Whether nothing is left to file for the month."""
+        return self.status is vatue.Status.FILED
+
+
+def standing(read: Month, documents: Iterable[VatReturn], *, due_on: datetime.date, today: datetime.date) -> Standing:
+    """Where the month's JPK_V7M stands: settled by its latest filed file, while the month is what that
+    states and nothing sends it elsewhere. One filed elsewhere is settled while the VAT carried over
+    from the month before is what it stated."""
+    filed = latest_filed(documents)
+    if filed is None:
+        if today < read.ends:
+            status = vatue.Status.NOT_DUE
+        else:
+            status = vatue.Status.DUE if today <= due_on else vatue.Status.LATE
+    elif filed.is_recorded_by_hand:
+        moved = read.carried_in is not None and read.carried_in != filed.carried_in
+        status = vatue.Status.CORRECTION if moved else vatue.Status.FILED
+    else:
+        moved = any(changed(read, filed)) or bool(read.elsewhere)
+        status = vatue.Status.CORRECTION if moved else vatue.Status.FILED
+
+    return Standing(status=status, due_on=due_on, filed=filed)
+
+
+def standings(
+    seller: Seller,
+    year: int,
+    holidays: Container[datetime.date],
+    today: datetime.date,
+    *,
+    numbers: Iterable[int] = range(1, 13),
+) -> dict[int, tuple[Month, Standing]]:
+    """The year's months that have a JPK_V7M kept here, by number, up to the current one, each read
+    and where it stands: all of them, or those of `numbers`. A month with a file kept for it is one
+    whatever the seller is now."""
+    documents: dict[int, list[VatReturn]] = defaultdict(list)
+    for document in seller.vat_returns.filter(year=year).defer("upo"):
+        documents[document.month].append(document)
+
+    each_month = (datetime.date(year, number, 1) for number in numbers)
+    kept = [day.month for day in each_month if documents[day.month] or (day <= today and covers(seller, day))]
+
+    return {
+        number: (
+            read,
+            standing(read, documents[number], due_on=vatue.due_on(year, number, holidays), today=today),
+        )
+        for number, read in months(seller, year, kept).items()
+    }
+
+
+def latest_filed(documents: Iterable[VatReturn]) -> VatReturn | None:
+    """The month's latest filed file: the latest filed, then the latest made
+    (`VatReturn.LATEST_FILED`)."""
+    filed = [document for document in documents if document.is_filed]
+
+    return max(filed, key=lambda document: (document.filed_on, document.created_at), default=None)
+
+
+def refusal(seller: Seller, read: Month, documents: Sequence[VatReturn]) -> str:  # noqa: PLR0911
+    """Why the month's next file cannot be produced now, or nothing where it can."""
+    if not covers(seller, read.date):
+        return f"JPK_V7M for {read.name} can't be produced here."
+
+    if today_in_poland() < read.ends:
+        return f"From {read.ends:%-d %B %Y}."
+
+    if any(document.is_in_flight for document in documents):
+        return f"The Ministry is still processing a file for {read.name}."
+
+    filed = latest_filed(documents)
+    if filed is not None and filed.is_recorded_by_hand:
+        return "File any correction elsewhere."
+
+    if reason := jpk_v7m.unfilable(seller, read) or next(iter(read.refusals), ""):
+        return reason
+
+    if filed is not None and not any(changed(read, filed)):
+        return "Already filed, and nothing has changed since."
+
+    return ""
+
+
+def produce(  # noqa: PLR0913
+    seller: Seller,
+    year: int,
+    number: int,
+    *,
+    drawn_beside: str,
+    complete: bool,
+    produced_at: datetime.datetime | None = None,
+) -> str:
+    """Produce the month's next file and keep it, or say why not, the whole sentence: both parts where
+    none is filed, otherwise a correction with the parts that changed.
+
+    `drawn_beside` is the key of the month's newest file on the page it was asked from, so a second
+    press or another tab makes no second file. `complete` is the tick that nothing else is to be
+    reported, where a contract has no invoice for the month (`uninvoiced`) or a purchase that may belong
+    to it has no payment date (`payment_dates_missing`). `produced_at` is now but where the seed
+    produces a file of an earlier day.
+
+    Read and written inside one transaction, which on this database takes the write lock first.
+
+    Raises SchemaValidationError where the file breaks its schema. Its message quotes what the file
+    holds, so only its elements are for a page or a log.
+    """
+    with transaction.atomic():
+        read = month(seller, year, number)
+        documents = list(seller.vat_returns.filter(year=year, month=number))
+        if reason := refusal(seller, read, documents):
+            return not_done("produced", reason)
+
+        newest = documents[0] if documents else None
+        if _key(newest) != drawn_beside or (newest is not None and not newest.is_filed):
+            return _moved("produced", read)
+
+        if not complete and (uninvoiced(seller, read) or payment_dates_missing(seller, read)):
+            return UNCONFIRMED_REFUSAL
+
+        filed = latest_filed(documents)
+        parts = Parts(records=True, declaration=True) if filed is None else changed(read, filed)
+        produced_at = produced_at or now_in_poland()
+        purpose = jpk_v7m.Purpose.FIRST if filed is None else jpk_v7m.Purpose.CORRECTION
+        xml = jpk_v7m.render(seller, read, produced_at=produced_at, purpose=purpose, **parts._asdict())
+        jpk_v7m.validate(xml)
+
+        figures = read.declaration
+        VatReturn.objects.create(
+            seller=seller,
+            year=year,
+            month=number,
+            xml=xml,
+            xml_sha256=hashlib.sha256(xml).hexdigest(),
+            produced_at=produced_at,
+            based_on=filed,
+            output_vat=figures["P_38"],
+            input_vat=figures.get("P_48", 0),
+            to_pay=figures["P_51"],
+            carried_over=figures.get("P_62", 0),
+            carried_in=read.carried_in,
+            records=_digest([read.sales_rows, read.purchase_rows]),
+            declaration=_digest(figures),
+        )
+
+    return ""
+
+
+def record_elsewhere(  # noqa: PLR0913
+    seller: Seller,
+    year: int,
+    number: int,
+    *,
+    drawn_beside: str,
+    filed_on: datetime.date,
+    carried_in: int,
+    to_pay: int,
+    carried_over: int,
+    upo: str = "",
+) -> str:
+    """Record a JPK_V7M of the month filed elsewhere, its first or a correction, with the VAT carried
+    in, to pay and carried over it stated (P_39, P_51, P_62), or say why not, the whole sentence. The
+    month is no longer checked here after, but for the VAT carried over from the month before.
+
+    Not while that is not known, nor beside a file produced here and not filed.
+    """
+    with transaction.atomic():
+        read = month(seller, year, number)
+        documents = list(seller.vat_returns.filter(year=year, month=number))
+        newest = documents[0] if documents else None
+        filed = latest_filed(documents)
+
+        if not covers(seller, read.date) or today_in_poland() < read.ends:
+            return not_done("recorded", f"JPK_V7M for {read.name} can't be filed yet.")
+
+        earlier = filed is not None and filed.filed_on is not None and filed_on < filed.filed_on
+        if _key(newest) != drawn_beside or earlier or any(not document.is_filed for document in documents):
+            return _moved("recorded", read)
+
+        if read.carried_in is None:
+            return not_done("recorded", _carry_wait(seller, read.date))
+
+        VatReturn.objects.create(
+            seller=seller,
+            year=year,
+            month=number,
+            state=VatReturn.State.FILED,
+            filed_on=filed_on,
+            upo=upo,
+            based_on=filed,
+            to_pay=to_pay,
+            carried_over=carried_over,
+            carried_in=carried_in,
+        )
+
+    return ""
+
+
+def record_filed(document: VatReturn, *, drawn_beside: str, filed_on: datetime.date | None, upo: str) -> str:
+    """Record a file as filed elsewhere, or as not filed after all, or say why not, the whole sentence.
+    One recorded by hand and not filed after all is deleted, there being nothing else of it.
+
+    Only the month's newest file, so nothing made against it is left on another, and conditional on
+    its state, so a send or an acceptance meanwhile stands.
+    """
+    with transaction.atomic():
+        newest = VatReturn.objects.filter(seller=document.seller, **document.period).first()
+        if newest is None or newest.pk != document.pk or _key(newest) != drawn_beside:
+            return _moved("recorded", Month(document.year, document.month))
+
+        standing_file = (
+            VatReturn.objects.filter(pk=document.pk)
+            .exclude(state=VatReturn.State.SENDING)
+            .exclude(VatReturn.accepted())
+        )
+        if filed_on is None and document.is_recorded_by_hand:
+            recorded, _ = standing_file.delete()
+        else:
+            state = VatReturn.State.FILED if filed_on else VatReturn.State.PRODUCED
+            recorded = standing_file.update(filed_on=filed_on, upo=upo, state=state)
+
+    if recorded:
+        return ""
+
+    return f"Not recorded: this file {newest.state_phrase}."
+
+
+def claim_condition(document: VatReturn) -> Q:
+    """What must hold of a file for it to be sent: its month is filed here, the VAT it carried in is
+    what the month before carries over now, and no file of that month is on its way, whose acceptance
+    would change it."""
+    seller, day = document.seller, datetime.date(document.year, document.month, 1)
+    if not covers(seller, day) or _split(seller, day):
+        return Q(pk__in=[])
+
+    if day > first_month(seller):
+        before = _before(day)
+        others = VatReturn.objects.filter(seller=seller, year=before.year, month=before.month)
+        carried = VatReturn.latest_filed(seller, before.year, before.month).values("carried_over")
+
+        return Q(carried_in=Subquery(carried)) & ~Q(Exists(others.filter(state=VatReturn.State.SENDING)))
+
+    if _registered_in(seller, day):
+        return Q(carried_in=0)
+
+    return Q(carried_in=Subquery(Seller.objects.filter(pk=seller.pk).values("vat_carried_in")[:1]))
+
+
+def claim_refusal(document: VatReturn) -> str:
+    """What a file the `claim_condition` refused says, or nothing where it holds now."""
+    if type(document).objects.filter(claim_condition(document), pk=document.pk).exists():
+        return ""
+
+    seller, day = document.seller, datetime.date(document.year, document.month, 1)
+    if not covers(seller, day):
+        return f"JPK_V7M for {day:%B %Y} can't be sent from here."
+
+    if split := _split(seller, day):
+        return split
+
+    before = _before(day)
+    others = VatReturn.objects.filter(seller=seller, year=before.year, month=before.month)
+    if others.filter(state=VatReturn.State.SENDING).exists():
+        return f"The Ministry is still processing JPK_V7M for {before:%B %Y}."
+
+    if _carry(seller, day, _carried_over(seller, day.year)) is None:
+        return _carry_wait(seller, day)
+
+    return f"The VAT carried over from {before:%B %Y} changed. Delete this file and produce it again."
+
+
+def _month(  # noqa: PLR0913
+    seller: Seller,
+    day: datetime.date,
+    invoices: list[Invoice],
+    bought: list[Purchase],
+    *,
+    elsewhere: list[str],
+    carried: dict[datetime.date, int],
+) -> Month:
+    """A month read off its invoices, its purchases, the invoices issued elsewhere in it and the VAT
+    carried over from the months before (`_carried_over`)."""
+    waits: list[str] = []
+    refused: list[str] = []
+    unconverted: list[str] = []
+    stated: list[Invoice] = []
+    for invoice in invoices:
+        if waiting := vatue.waited_on(invoice):
+            waits.append(waiting)
+        elif reason := _refused(invoice):
+            refused.append(reason)
+        elif invoice.revenue_pln is None:
+            unconverted.append(invoice.number)
+        else:
+            stated.append(invoice)
+
+    if unconverted:
+        waits.append(vatue.unconverted_wait("invoice", unconverted))
+    if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
+        waits.append(vatue.unconverted_wait("purchase", without_pln))
+
+    carried_in = _carry(seller, day, carried)
+    if carried_in is None:
+        waits.append(_carry_wait(seller, day))
+
+    refused += [f"Invoice {document} was issued elsewhere. {FILE_ELSEWHERE}" for document in elsewhere]
+    if split := _split(seller, day):
+        refused.append(split)
+
+    return Month(
+        year=day.year,
+        month=day.month,
+        invoices=tuple(stated),
+        purchases=tuple(purchase for purchase in bought if purchase.amount_pln is not None),
+        carried_in=carried_in,
+        waits=tuple(waits),
+        elsewhere=tuple(refused),
+    )
+
+
+def _refused(invoice: Invoice) -> str:
+    """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale taxed in
+    Poland, or one the VAT-UE's rules send elsewhere too."""
+    if invoice.buyer_country == POLAND:
+        return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
+
+    if not invoice.buyer_tax_id:
+        return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
+
+    return vatue.filed_elsewhere(invoice, FILE_ELSEWHERE)
+
+
+def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:
+    """The VAT carried over from each month of the year and the one before it, by the month's first,
+    as its latest filed file states it."""
+    filed = VatReturn.objects.filter(seller=seller, year__in=(year - 1, year), state=VatReturn.State.FILED)
+    stated = filed.order_by(*VatReturn.LATEST_FILED).values_list("year", "month", "carried_over")
+
+    carried: dict[datetime.date, int] = {}
+    for stated_year, number, amount in stated:
+        carried.setdefault(datetime.date(stated_year, number, 1), amount)
+
+    return carried
+
+
+def _carry(seller: Seller, day: datetime.date, carried: dict[datetime.date, int]) -> int | None:
+    """The VAT the month takes over, or nothing while it is not known: none in the month the
+    registration took effect, what was typed for the first month kept here otherwise, and for a later
+    one what the month before carries over as filed."""
+    if day > first_month(seller):
+        return carried.get(_before(day))
+
+    return 0 if _registered_in(seller, day) else seller.vat_carried_in
+
+
+def _carry_wait(seller: Seller, day: datetime.date) -> str:
+    """What a month says while the VAT it takes over is not known."""
+    before = f"{_before(day):%B %Y}"
+    if day > first_month(seller):
+        return f"File JPK_V7M for {before} first."
+
+    return f"Enter the VAT carried over from {before}."
+
+
+def _registered_in(seller: Seller, day: datetime.date) -> bool:
+    """Whether the VAT registration took effect in the month whose first day this is."""
+    return seller.vat_registered_from is not None and seller.vat_registered_from.replace(day=1) == day
+
+
+def _split(seller: Seller, day: datetime.date) -> str:
+    """Why the month whose first day this is is filed elsewhere, where the VAT registration took
+    effect later in it, or nothing."""
+    registered = seller.vat_registered_from
+    if registered is None or registered == day or not _registered_in(seller, day):
+        return ""
+
+    return f"You became an active VAT payer on {registered:%-d %B %Y}. {FILE_ELSEWHERE}"
+
+
+def _sale(invoice: Invoice) -> SalesRow:
+    country, number = _stated_number(invoice.buyer_country, invoice.buyer_tax_id)
+    columns = ("K_11", "K_12") if invoice.buyer_country in EU_COUNTRY_CODES else ("K_11",)
+
+    return SalesRow(
+        country=country,
+        number=number,
+        name=invoice.buyer_name,
+        document=invoice.number,
+        issued_on=invoice.issue_date,
+        taxed_on=invoice.revenue_date,
+        amounts=tuple((column, invoice.revenue_pln) for column in columns),  # ty: ignore[invalid-argument-type]
+        ksef_number=invoice.ksef_number,
+        gtu_12=invoice.contract.gtu_12,
+    )
+
+
+def _import(purchase: Purchase) -> SalesRow:
+    country, number = _stated_number(purchase.supplier_country, purchase.supplier_vat_number)
+    base, vat = ("K_29", "K_30") if purchase.from_eu else ("K_27", "K_28")
+
+    return SalesRow(
+        country=country,
+        number=number,
+        name=purchase.supplier_name,
+        document=purchase.invoice_number,
+        issued_on=purchase.invoice_date,
+        taxed_on=purchase.tax_point,
+        amounts=((base, purchase.amount_pln), (vat, purchase.vat)),  # ty: ignore[invalid-argument-type]
+    )
+
+
+def _deduction(purchase: Purchase) -> PurchaseRow:
+    country, number = _stated_number(purchase.supplier_country, purchase.supplier_vat_number)
+
+    return PurchaseRow(
+        country=country,
+        number=number,
+        name=purchase.supplier_name,
+        document=purchase.invoice_number,
+        issued_on=purchase.invoice_date,
+        received_on=purchase.received_on or purchase.invoice_date,
+        amounts=(("K_42", purchase.amount_pln), ("K_43", purchase.vat)),  # ty: ignore[invalid-argument-type]
+    )
+
+
+def _stated_number(country: str, number: str) -> tuple[str, str]:
+    """A business's country and tax number as the form takes them: a member state's as the VAT-UE
+    states it, and another's in capitals with its prefix, letters and digits alone."""
+    if country in EU_COUNTRY_CODES:
+        return vatue.stated_number(country, number)
+
+    return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or NO_NUMBER
+
+
+def _digest(part: object) -> str:
+    """A digest of what a part of the file states, the same for the same figures."""
+    return hashlib.sha256(json.dumps(part, default=str).encode()).hexdigest()
+
+
+def _key(document: VatReturn | None) -> str:
+    return str(document.pk) if document else ""
+
+
+def _moved(what: str, read: Month) -> str:
+    """What is said where the month's files are not the ones the page showed."""
+    return f"Not {what}: JPK_V7M for {read.name} has changed since you opened this page. Check it and try again."
+
+
+def _before(day: datetime.date) -> datetime.date:
+    return (day - datetime.timedelta(days=1)).replace(day=1)
+
+
+def _next(day: datetime.date) -> datetime.date:
+    return (day + datetime.timedelta(days=31)).replace(day=1)

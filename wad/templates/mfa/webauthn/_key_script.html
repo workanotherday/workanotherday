@@ -1,0 +1,7 @@
+{% comment %}
+What allauth's script needs to ask the browser for one of the account's security keys once the
+button `use-security-key` is pressed: `js_data`, from allauth's view, saying which keys to ask
+for, and which field of `key_form` takes the key's answer before its form is sent.
+{% endcomment %}
+{{ js_data|json_script:"js_data" }}
+<script data-allauth-onload="allauth.webauthn.forms.authenticateForm" type="application/json">{"ids": {"authenticate": "use-security-key", "credential": "{{ key_form.credential.auto_id }}", "data": "js_data"}}</script>

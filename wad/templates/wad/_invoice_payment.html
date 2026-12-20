@@ -1,0 +1,20 @@
+{% load feedback %}
+{% comment %}
+The day an issued invoice was paid, in its Payment step: recorded with `button`, changed, or
+taken off again by saving it empty.
+
+Bounded at both ends. Money cannot land on a day that has not arrived, and it cannot settle
+revenue that had not arisen: art. 24c measures the difference from the revenue date forward. The
+view refuses both as well.
+{% endcomment %}
+<form method="post" action="{% url 'invoice_payment' pk=invoice.pk %}" class="flex flex-wrap items-end gap-3" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="paid_on" class="form-label">Paid on</label>
+        <input id="paid_on" name="paid_on" type="date" class="field"
+               min="{{ invoice.revenue_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
+               value="{% typed 'paid_on' invoice.paid_on|date:'Y-m-d' %}" {% invalid "paid_on" %}>
+        {% field_error "paid_on" %}
+    </div>
+    <button type="submit" class="btn {{ button_class }}">{{ button }}</button>
+</form>

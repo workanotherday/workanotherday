@@ -1,0 +1,23 @@
+{% load icons wad_filters %}
+{% comment %}
+One field of an allauth form on the account's pages: its label, the box, what to enter there when
+the server refused it, and a line of help under it.
+
+    {% include "account/_field.html" with field=form.password1 hint="At least 8 characters." %}
+
+A password can be shown with the eye inside its box (static/js/ui.js). `forgot` puts the link to
+reset a forgotten password beside the label, `code` draws a box for a code from the app, and
+`hidden_label` leaves the label to a screen reader where the page says what goes there.
+{% endcomment %}
+<div>
+    <div class="field-head{% if hidden_label %} sr-only{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if forgot %}<a href="{% url 'account_reset_password' %}" class="ml-auto text-xs font-normal text-ink link">Forgot password?</a>{% endif %}</div>
+    {% if field.field.widget.input_type == "password" %}
+    <div class="relative">{{ field|as_field:"pr-10" }}<button type="button" class="icon-button field-reveal" data-shows-password aria-label="Show password">{% icon "eye" data_while_hidden="" %}{% icon "eye-off" data_while_shown="" %}</button></div>
+    {% elif code %}
+    {{ field|as_field:"figures tracking-[0.2em]" }}
+    {% else %}
+    {{ field|as_field }}
+    {% endif %}
+    {% if field.errors %}{% include "wad/_field_error.html" with field=field.id_for_label message=field.errors|join:" " %}{% endif %}
+    {% if hint %}<p class="field-note">{{ hint }}</p>{% endif %}
+</div>

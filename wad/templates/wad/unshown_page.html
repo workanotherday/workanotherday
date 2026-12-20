@@ -1,0 +1,16 @@
+{% extends "wad/base.html" %}
+{% comment %}
+A page that cannot be shown: one that is not there (404.html), gone wrong (500.html), or a form
+whose session has gone (403_csrf.html). Each fills in its title, its heading, what to
+do, and the way on where it has one.
+
+A page gone wrong is drawn without the request, and so as a visitor sees it, with no sidebar or
+account menu: what broke may be what the shell would need.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% block heading %}{% endblock %}</h1>
+    {% block text %}{% endblock %}
+    {% block way_on %}<a href="{% url 'index' %}" class="btn btn-secondary mt-4">Go to the dashboard</a>{% endblock %}
+</div>
+{% endblock %}

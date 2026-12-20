@@ -1,0 +1,31 @@
+{% load feedback %}
+{% comment %}
+A contract's limit, on the contract form and on the setup wizard's Contract step, each a partial,
+so the two name it the same way: in days the working days a year, beside it the days off that
+leaves (static/js/tracking.js), and in hours the hours a month. `contract` is the one stored,
+where there is one. Laid out by the caller: each grows to fill its row.
+    {% include "wad/_contract_limit.html#days" %}
+{% endcomment %}
+
+{% partialdef days %}
+<div class="min-w-0 flex-1" data-unit="day">
+    <label for="max_working_days" class="form-label">Max working days a year</label>
+    <div class="flex">
+        <input type="number" id="max_working_days" name="max_working_days" min="1" placeholder="No limit"
+               value="{% kept "max_working_days" contract.max_working_days|default_if_none:'' %}"
+               class="field field-joined min-w-24 flex-1 figures placeholder:font-sans" aria-describedby="cap-off{% if "max_working_days" in errors %} max_working_days-error{% endif %}"{% if "max_working_days" in errors %} aria-invalid="true"{% endif %}>
+        <span id="cap-off" class="field-addon"><span id="cap-left"></span></span>
+    </div>
+    {% field_error "max_working_days" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef hours %}
+<div class="min-w-0 flex-1" data-unit="hour">
+    <label for="max_hours_per_month" class="form-label">Max hours a month</label>
+    <input type="number" id="max_hours_per_month" name="max_hours_per_month" min="1" max="744" placeholder="No limit"
+           value="{% kept "max_hours_per_month" contract.max_hours_per_month|default_if_none:'' %}"
+           class="field w-full figures placeholder:font-sans" {% invalid "max_hours_per_month" %}>
+    {% field_error "max_hours_per_month" %}
+</div>
+{% endpartialdef %}

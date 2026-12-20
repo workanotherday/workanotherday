@@ -1,0 +1,14 @@
+{% comment %}
+Use security key in a form of its own, posting to `action` what the key answers, in the hidden
+field of `key_form` (mfa/webauthn/_key_script.html). The page loads the scripts
+(mfa/webauthn/_scripts.html). `button_class` is the button's kind and margins:
+
+    {% include "mfa/webauthn/_key_form.html" with action=action_url key_form=webauthn_form button_class="btn btn-primary" %}
+{% endcomment %}
+<form method="post" action="{{ action }}" novalidate>
+    {% csrf_token %}
+    {{ redirect_field }}
+    {{ key_form.credential }}
+    <button type="button" id="use-security-key" class="{{ button_class }}">Use security key</button>
+</form>
+{% include "mfa/webauthn/_key_script.html" %}

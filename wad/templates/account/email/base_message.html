@@ -1,0 +1,30 @@
+{% comment %}
+The HTML version of every email about an account, in the application's look as far as mail
+clients draw it: the wordmark, then a card holding what the email says, at most 600 pixels wide.
+Every style is inline, as clients strip style sheets and classes; the font is the system's, and
+nothing is loaded from anywhere. Light only, as the application is: the colour-scheme meta keeps a
+client that honours it from darkening the email, and the colours stay readable in one that inverts
+them anyway. Each email says the same words as its text version (base_message.txt).
+{% endcomment %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
+<tr><td align="center" style="padding:32px 16px;">
+<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+<tr><td style="padding:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:16px;line-height:24px;font-weight:600;letter-spacing:-0.01em;color:#0f172a;text-align:left;">Work Another Day</td></tr>
+<tr><td style="padding:24px 24px 8px 24px;border:1px solid #a3afbf;border-radius:6px;box-shadow:4px 4px 0 #cfd6e0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:24px;color:#0f172a;text-align:left;">
+{% block content %}{% endblock content %}
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>

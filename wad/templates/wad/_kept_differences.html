@@ -1,0 +1,9 @@
+{% comment %}
+A wizard step's differences (wad/_differences.html), kept in the tab's sessionStorage under the
+seller and the `step` (static/js/kept-differences.js), so going back and forth in the wizard shows
+them again; nothing of them is stored on the server. An import read replaces what is kept, or
+clears it where nothing came out of it; the step drawn without an import shows what is kept; a file
+refused leaves it as it is, unshown. Its glossary terms are left unmarked: on a later page their panels' ids
+could be another's.
+{% endcomment %}
+<div data-unmarked data-keeps="{{ seller.pk }}:{{ step }}"{% if imported %} data-kept="new"{% elif not refusal %} data-kept="shown"{% endif %}>{% if differences %}{% include "wad/_differences.html" %}{% endif %}</div>

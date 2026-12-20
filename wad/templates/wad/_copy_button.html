@@ -1,0 +1,5 @@
+{% load icons %}{% comment %}
+A button copying a value, which ticks for a moment once copied (static/js/ui.js): beside a value
+written out in its own cell, such as a transfer's field. `about` names it for a screen reader, and
+`button_class` adds to its classes.
+{% endcomment %}<button type="button" class="icon-button{% if button_class %} {{ button_class }}{% endif %}" data-copies="{{ value }}" aria-label="{{ about }}">{% icon "copy" data_copy_icon="" %}{% icon "check" data_copied="" %}</button>

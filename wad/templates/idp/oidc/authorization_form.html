@@ -1,0 +1,40 @@
+{% extends "allauth/layouts/entrance.html" %}
+{% comment %}
+What an AI assistant connecting by logging in sends the user to (wad.oauth.authorize): which assistant
+it is, where it takes them back to, and whether it may change records or only read them, as for an API
+token (wad/_new_token.html). An assistant that asked only to read offers no choice. Anything on the
+user's computer can stand in for one that runs there, so for that one they are told to have started
+this themselves. `asked` is what the assistant asked, to show the page again if Connect is pressed too
+long after the password was given.
+{% endcomment %}
+{% block head_title %}Connect {{ client.name }}{% endblock head_title %}
+{% block content %}
+    <h1 class="text-2xl font-bold tracking-tight">Connect {{ client.name }}</h1>
+    {% include "account/_errors.html" with class="mt-5" %}
+    <p class="mt-3 text-sm text-muted">{{ client.name }} gets access to the records in your account, <span class="text-ink break-all">{{ user.email }}</span>.</p>
+    <form method="post" action="{% url 'idp:oidc:authorization' %}" class="mt-5" novalidate>
+        {% csrf_token %}
+        {{ form.request }}
+        <input type="hidden" name="asked" value="{{ request.GET.urlencode }}">
+        <div class="field-head"><span id="access-label">Access</span></div>
+        {% if form.asks_to_write %}
+        <input type="hidden" id="access" name="can_write" value="">
+        <div class="segmented" role="group" aria-labelledby="access-label" data-sets="access">
+            <button type="button" data-value="" aria-current="true">Read</button>
+            <button type="button" data-value="1" aria-current="false">Read and change</button>
+        </div>
+        <p class="mt-2 text-sm text-muted">It can never issue invoices, send them or file returns.</p>
+        {% else %}
+        <p class="text-sm">Read</p>
+        {% endif %}
+        {% if on_computer %}
+        <p class="notice notice-neutral mt-5">Connect only if you started this from {{ client.name }} on this computer ({{ returns_to }}).</p>
+        {% else %}
+        <p class="mt-5 text-sm text-muted">You will return to {{ returns_to }}.</p>
+        {% endif %}
+        <div class="mt-5 flex flex-wrap justify-end gap-3">
+            <button type="submit" name="action" value="cancel" class="btn btn-secondary">Cancel</button>
+            <button type="submit" name="action" value="grant" class="btn btn-primary">Connect</button>
+        </div>
+    </form>
+{% endblock content %}

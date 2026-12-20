@@ -1,0 +1,347 @@
+{% extends "wad/base.html" %}
+{% load static feedback demo hint terms %}
+{% block title %}Set up - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/tracking.js' %}" defer></script><script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/seller-lookup.js' %}" defer></script><script src="{% static 'js/taxpayer.js' %}" defer></script><script src="{% static 'js/setup.js' %}" defer></script>{% endblock %}
+{% block demo_band %}{% demo_band %}{% endblock %}
+
+{% comment %}
+A new account's business, its first client and the contract with them (views.setup), one form
+shown a step at a time beside the list of steps, and sent once at Create from Check
+(static/js/setup.js). Each page is a [data-page] block named by its step; every page but the first
+opens hidden. The business's and the client's fields are the seller's and the buyer's own forms'
+(wad/_party_fields.html), the client's named after `buyer-`. Taxes, About you and ZUS are a Polish
+JDG's, Taxes asked while it invoices and the other two while it keeps its taxes here. About you,
+ZUS, Client and Contract can be set up later, each sending its `later` input in place of its
+fields, as is About you continued with nothing typed in. A question of Yes or No is a .segmented
+pair sending the hidden field it names (data-answers), the line after it saying what the answer
+chosen means (data-means). On a phone the list of steps is left out: each page's title says where
+you are. Leaving the page before Create loses what was entered, so the browser asks first once
+anything was (`data-entered` on a form sent back).
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Set up Work Another Day</h1>
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form id="setup" method="post" action="{% url 'setup' %}" class="mt-6 flex gap-10" data-weekdays="{{ weekdays }}" data-this-year="{{ this_year }}" data-place-url="{% url 'address_place' %}"{% if form_data %} data-entered{% endif %} novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="later" value="client"{% if "client" not in later %} disabled{% endif %}>
+        <input type="hidden" name="later" value="contract"{% if "contract" not in later %} disabled{% endif %}>
+        <input type="hidden" name="later" value="about-you"{% if "about-you" not in later %} disabled{% endif %}>
+        <input type="hidden" name="later" value="zus"{% if "zus" not in later %} disabled{% endif %}>
+
+        <div class="hidden w-48 shrink-0 md:block"><ol class="steps" aria-label="Steps" data-unmarked>
+            {% for step, label in steps %}
+            <li class="step group{% if forloop.first %} step-current{% endif %}" data-step="{{ step }}"{% if forloop.first %} aria-current="step"{% endif %}>
+                <span class="step-mark" aria-hidden="true"></span>
+                <span class="text-sm leading-7 text-muted group-aria-[current=step]:font-semibold group-aria-[current=step]:text-ink">{{ label }}<span class="text-subtle" data-later hidden> &middot; Later</span></span>
+            </li>
+            {% endfor %}
+        </ol></div>
+
+        <div class="flex min-w-0 max-w-[44rem] flex-1 flex-col gap-8">
+            {% comment %}
+            Business is one page: the country, then in Poland the NIP, whose lookup fills the details
+            under it. The button's column has a width of its own, so the country is as wide in Poland as
+            elsewhere, where the business's name stands beside it (static/js/setup.js). A grid whose
+            fields are all left out takes no room. CEIDG holds only businesses run by a person, so a business it finds is a JDG
+            (`jdg`, kept with `ceidg_found`), and the question is asked only while no lookup has
+            found the business: none was made, or it found nothing, or it failed. What the register
+            says of the business found (`ceidg_status`, `views.seller_lookup`'s state) decides what
+            follows: a suspended business is set up without taxes, and a closed one not at all. Its status
+            shows under the details only for a business that is not trading.
+            {% endcomment %}
+            <section data-card><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Your business</h2></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div class="flex flex-col gap-5" data-page="business" data-step="business">
+                        <div class="grid gap-y-5 md:grid-cols-[1fr_1.5rem_1fr_0.5rem_9rem]" data-country-row>
+                            {% include "wad/_party_fields.html#country" with is_seller=True selected_country="PL" %}
+                            {% include "wad/_party_fields.html#nip" with found="Found your business." row=True %}
+                        </div>
+                        {% kept "jdg" "yes" as jdg %}
+                        <input type="hidden" id="jdg" name="jdg" value="{{ jdg }}">
+                        <input type="hidden" id="ceidg_found" name="ceidg_found" value="{% if ceidg_lookup %}{% kept "ceidg_found" %}{% endif %}">
+                        <input type="hidden" id="ceidg_status" name="ceidg_status" value="{% if ceidg_lookup %}{% kept "ceidg_status" %}{% endif %}">
+                        {% comment %}
+                        The building and unit of the address Find my business put in, apart, for About
+                        you to take the home address from: the address joins them with a "/" that a
+                        building such as 12/14 holds too. Not stored.
+                        {% endcomment %}
+                        <input type="hidden" id="address_building" name="address_building" value="{% kept "address_building" %}">
+                        <input type="hidden" id="address_unit" name="address_unit" value="{% kept "address_unit" %}">
+                        {% comment %}
+                        In Poland what follows the NIP shows once Find my business has been used,
+                        filled if it found the business and empty if not, or once Continue is selected
+                        without it. A form sent back, or one without the lookup, shows it at once.
+                        {% endcomment %}
+                        <div class="flex flex-col gap-5" data-after-lookup{% if form_data or not ceidg_lookup %} data-shown{% endif %}>
+                            <div data-jdg-question>
+                                <div class="field-head"><span id="jdg-label">Is it a jednoosobowa działalność gospodarcza (JDG)?</span></div>
+                                <div class="segmented" role="group" aria-labelledby="jdg-label" data-answers="jdg">
+                                    <button type="button" data-value="yes" aria-current="{% if jdg == 'no' %}false{% else %}true{% endif %}">Yes</button>
+                                    <button type="button" data-value="no" aria-current="{% if jdg == 'no' %}true{% else %}false{% endif %}">No</button>
+                                </div>
+                                <p class="field-note" data-means="yes"{% if jdg == 'no' %} hidden{% endif %}>Work Another Day can manage your invoices, ryczałt, ZUS and JPK_EWP.</p>
+                                <p class="field-note" data-means="no"{% if jdg != 'no' %} hidden{% endif %}>Work Another Day can manage your invoices.</p>
+                            </div>
+                            {% comment %}
+                            Who a JDG's owner is and when the business started, which the seller keeps
+                            whether or not its taxes are on, and the Taxes and ZUS steps count from.
+                            {% endcomment %}
+                            <div class="grid gap-x-6 gap-y-5 md:grid-cols-2 [&:not(:has(>:not([hidden])))]:hidden">
+                                {% include "wad/_party_fields.html#name" %}
+                                <div data-jdg-only>{% include "wad/_party_fields.html#regon" %}</div>
+                                <div data-jdg-only>{% include "wad/_party_fields.html#first-name" %}</div>
+                                <div data-jdg-only>{% include "wad/_party_fields.html#last-name" %}</div>
+                            </div>
+                            {% include "wad/_party_fields.html#address" with is_seller=True %}
+                            <div class="grid gap-x-6 gap-y-5 md:grid-cols-2 [&:not(:has(>:not([hidden])))]:hidden">
+                                <div data-jdg-only>{% include "wad/_party_fields.html#business-started-on" %}</div>
+                                {% if ceidg_lookup %}
+                                <div data-polish><div id="ceidg-status"{% if not ceidg_status_label or ceidg_status_label == 'Active' %} hidden{% endif %}>
+                                    <div class="field-head"><span>Status</span></div>
+                                    <div class="static-value"><span class="chip chip-due">{{ ceidg_status_label }}</span></div>
+                                </div></div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div data-abroad>{% include "wad/_party_fields.html#tax-ids" %}</div>
+                    </div>
+                </div>
+            </div></section>
+
+            <section data-card data-page="invoicing" data-step="invoicing" hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Invoicing</h2></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div aria-live="polite">
+                        {% include "wad/_party_fields.html#invoicing" %}
+                        <p class="field-note" data-jdg-without-invoicing hidden>Without invoicing, Work Another Day can't manage your ryczałt, ZUS and JPK_EWP.</p>
+                    </div>
+                    <div data-invoicing class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#email" with is_seller=True %}
+                        {% include "wad/_party_fields.html#ksef-token" with keeps_token=True %}
+                    </div>
+                </div>
+            </div></section>
+
+            {% comment %}
+            Whether the taxes are kept here, and if so under which form and from which month. Where
+            the business started before that month, a pointer to bringing over what came before.
+            {% endcomment %}
+            <section data-card data-page="taxes" data-step="taxes" hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Taxes</h2></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div>
+                        <div class="field-head"><span id="taxes-label">Manage your taxes here?</span></div>
+                        {% kept "taxes_enabled" "1" as taxes_enabled %}
+                        <input type="hidden" id="taxes_enabled" name="taxes_enabled" value="{{ taxes_enabled }}">
+                        <div class="segmented" role="group" aria-labelledby="taxes-label" data-answers="taxes_enabled">
+                            <button type="button" data-value="1" aria-current="{% if taxes_enabled %}true{% else %}false{% endif %}">Yes</button>
+                            <button type="button" data-value="" aria-current="{% if taxes_enabled %}false{% else %}true{% endif %}">No</button>
+                        </div>
+                        <p class="field-note" data-means="1"{% if not taxes_enabled %} hidden{% endif %}>Ryczałt, składki, the ewidencja przychodów, PIT-28 and JPK_EWP.</p>
+                        <p class="field-note" data-means=""{% if taxes_enabled %} hidden{% endif %}>You can enable taxes later on the seller's page, in Sellers.</p>
+                        <p class="notice mt-3" data-suspended hidden>Your business is suspended. Choose No, or a first month after you resume trading.</p>
+                    </div>
+                    <div data-taxes class="flex flex-col gap-5">
+                        {% include "wad/_party_fields.html#tax-form" %}
+                        <div class="md:w-1/2 md:pr-3">{% include "wad/_party_fields.html#first-month" %}</div>
+                        {% url "guide_chapter" "taxes" as guide_taxes %}
+                        <p class="notice" id="joining" hidden>Your business started in <span id="joining-started"></span>. After setup, bring over your earlier records in <a href="{{ guide_taxes }}#joining" target="_blank" rel="noopener" class="link">Joining mid-year</a>.</p>
+                    </div>
+                </div>
+            </div></section>
+
+            {% comment %}
+            The taxpayer as a person, for the DRA, JPK_EWP and PIT-28, typed in: CEIDG holds none of it.
+            {% endcomment %}
+            <section data-card data-page="about-you" data-step="about-you" data-skippable hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">About you</h2><span class="text-xs text-subtle">For your DRA and tax returns.</span></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#date-of-birth" %}
+                        {% include "wad/_party_fields.html#pesel" %}
+                    </div>
+                    <div class="border-t border-line pt-5 flex flex-col gap-5">
+                        <h3 class="label">Home address</h3>
+                        {% comment %}
+                        Not stored: while ticked, the home address is the business's, its fields out
+                        of sight but sent (static/js/setup.js).
+                        {% endcomment %}
+                        <label class="choice"><input type="checkbox" class="check" id="home_is_business" name="home_is_business" value="1"{% if not form_data or form_data.home_is_business %} checked{% endif %}>Same as my business address</label>
+                        <div class="grid gap-x-6 gap-y-5 md:grid-cols-2 [&:not(:has(>:not([hidden])))]:hidden" data-home-grid>
+                            {% include "wad/_party_fields.html#home-address" %}
+                        </div>
+                        <div class="md:w-1/2 md:pr-3">{% include "wad/_party_fields.html#tax-office" %}</div>
+                    </div>
+                </div>
+            </div></section>
+
+            {% comment %}
+            Who the payer is to ZUS and what they are insured under. One question, whether either case
+            that rules both reliefs out applies, and after No whether to take ulga na start, tick the
+            reliefs' boxes, which are sent out of sight (static/js/setup.js); the months they come to
+            are drawn under the questions (`setup_reliefs`) once the answers settle them. Continue asks
+            for the answer until then. Each case names the time before the start date it is about, and
+            counts only what Polish social insurance covered: ZUS has ruled that a business, or
+            employment, abroad under another country's does not count. The answers are not stored; a
+            seller whose case fits neither ticks the boxes on the seller's page.
+            {% endcomment %}
+            <section data-card data-page="zus" data-step="zus" data-skippable hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">ZUS</h2></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#short-name" %}
+                        {% include "wad/_party_fields.html#zus-account" %}
+                    </div>
+                    <div class="flex flex-col gap-5">
+                        <div>
+                            <div class="field-head"><span id="excluded-label">Does either of these apply to you?</span>{% hint "hint-reliefs_excluded" about="About these questions" %}Abroad, under another country's social insurance, doesn't count.{% endhint %}</div>
+                            <ul id="excluded-cases" class="mb-3 flex list-disc flex-col gap-1 pl-5 text-sm text-muted">
+                                <li>You ran another business in Poland in the 60 months before <span data-started-on>your start date</span>.</li>
+                                <li><span data-employment-window>Before your start date, in that year or the year before</span>, you were employed in Poland by a client you now do the same work for.</li>
+                            </ul>
+                            {% kept "reliefs_excluded" "" as reliefs_excluded %}
+                            <input type="hidden" id="reliefs_excluded" name="reliefs_excluded" value="{{ reliefs_excluded }}">
+                            <div id="reliefs-excluded" tabindex="-1" class="segmented focus:outline-none" role="group" aria-labelledby="excluded-label" aria-describedby="excluded-cases" data-describes="excluded-cases" data-answers="reliefs_excluded">
+                                <button type="button" data-value="yes" aria-current="{% if reliefs_excluded == 'yes' %}true{% else %}false{% endif %}">Yes</button>
+                                <button type="button" data-value="no" aria-current="{% if reliefs_excluded == 'no' %}true{% else %}false{% endif %}">No</button>
+                            </div>
+                        </div>
+                        {% comment %}
+                        Ulga na start is the taxpayer's to take or not: without it, preferencyjne
+                        składki run from the start, with the social insurance ulga leaves out.
+                        {% endcomment %}
+                        <div data-ulga-question{% if reliefs_excluded != 'no' %} hidden{% endif %}>
+                            <div class="field-head"><span id="use-ulga-label">{% terms %}<span data-starts>Use ulga na start for the first 6 months?</span>{% endterms %}{% terms %}<span data-started hidden>Did you take ulga na start for your first 6 months?</span>{% endterms %}</span>{% hint "hint-use_ulga" about="About ulga na start" %}No social insurance for those months: no sickness or maternity pay, and no pension contributions.{% endhint %}</div>
+                            {% kept "use_ulga" "yes" as use_ulga %}
+                            <input type="hidden" id="use_ulga" name="use_ulga" value="{{ use_ulga }}">
+                            <div class="segmented" role="group" aria-labelledby="use-ulga-label" data-answers="use_ulga">
+                                <button type="button" data-value="yes" aria-current="{% if use_ulga == 'no' %}false{% else %}true{% endif %}">Yes</button>
+                                <button type="button" data-value="no" aria-current="{% if use_ulga == 'no' %}true{% else %}false{% endif %}">No</button>
+                            </div>
+                        </div>
+                        <div id="reliefs" data-url="{% url 'setup_reliefs' %}" aria-live="polite" hidden></div>
+                        <div hidden>
+                            {% include "wad/_party_fields.html#ulga-na-start" %}
+                            {% include "wad/_party_fields.html#preferential-contributions" %}
+                        </div>
+                    </div>
+                    <div class="flex flex-col gap-5">
+                        <div>
+                            <div class="field-head"><span id="chorobowe-label">Pay chorobowe, the voluntary sickness insurance?</span></div>
+                            {% kept "chorobowe" "" as chorobowe %}
+                            <input type="hidden" id="chorobowe" name="chorobowe" value="{{ chorobowe }}">
+                            <div class="segmented" role="group" aria-labelledby="chorobowe-label" data-answers="chorobowe">
+                                <button type="button" data-value="1" aria-current="{% if chorobowe %}true{% else %}false{% endif %}">Yes</button>
+                                <button type="button" data-value="" aria-current="{% if chorobowe %}false{% else %}true{% endif %}">No</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div></section>
+
+            <section data-card data-page="client" data-step="client" data-skippable hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Your client</h2></div>
+                <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+                    {% include "wad/_party_fields.html#name" with prefix="buyer-" %}
+                    {% include "wad/_party_fields.html#country" with prefix="buyer-" is_seller=False selected_country="" %}
+                    <div class="md:col-span-2">{% include "wad/_party_fields.html#address" with prefix="buyer-" is_seller=False %}</div>
+                    {% include "wad/_party_fields.html#tax-id" with prefix="buyer-" %}
+                    {% include "wad/_party_fields.html#email" with prefix="buyer-" is_seller=False %}
+                </div>
+            </div></section>
+
+            {% comment %}
+            The contract's term, the unit its time is tracked in, its cap in that unit, while it
+            is invoiced its rate, and while the taxes are kept here its ryczałt rate, named as the
+            contract form names them, the cap and the ryczałt rate from the contract form's own
+            partials. The currency follows the client's country until one is chosen by hand
+            (currency_chosen).
+            {% endcomment %}
+            <section data-card data-page="contract" data-step="contract" data-skippable hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Contract</h2></div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div class="grid grid-cols-2 gap-x-6">
+                        <div>
+                            <label for="start_date" class="form-label">Starts <span class="text-red-600" aria-hidden="true">*</span></label>
+                            <input type="date" id="start_date" name="start_date" value="{% kept "start_date" %}" required class="field w-full" {% invalid "start_date" %}>
+                            {% field_error "start_date" %}
+                        </div>
+                        <div>
+                            <label for="end_date" class="form-label">Ends <span class="text-red-600" aria-hidden="true">*</span></label>
+                            <input type="date" id="end_date" name="end_date" value="{% kept "end_date" %}" required class="field w-full" {% invalid "end_date" %}>
+                            {% field_error "end_date" %}
+                        </div>
+                    </div>
+                    <div>
+                        <div class="field-head"><span id="unit-label">Tracked in</span></div>
+                        {% kept "unit" "day" as unit %}
+                        <input type="hidden" id="unit-value" name="unit" value="{{ unit }}">
+                        <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
+                            <button type="button" data-value="day" aria-current="{% if unit == 'hour' %}false{% else %}true{% endif %}">Days</button>
+                            <button type="button" data-value="hour" aria-current="{% if unit == 'hour' %}true{% else %}false{% endif %}">Hours</button>
+                        </div>
+                        {% field_error "unit" %}
+                    </div>
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        <div>
+                            {% include "wad/_contract_limit.html#days" %}
+                            {% include "wad/_contract_limit.html#hours" %}
+                        </div>
+                        <div data-invoicing>
+                            <label for="rate" class="form-label"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <div class="flex gap-2">
+                                <input type="text" id="rate" name="rate" inputmode="decimal" value="{% kept "rate" %}" class="field min-w-0 flex-1 figures text-right" {% invalid "rate" %}>
+                                <div class="w-28 shrink-0">
+                                    {% kept "currency" "" as currency %}
+                                    <select data-dropdown id="currency" name="currency" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
+                                        <option value="">None</option>
+                                        {% include "wad/_currency_options.html" with selected=currency short=True %}
+                                    </select>
+                                </div>
+                            </div>
+                            {% field_error "rate" %}
+                            {% field_error "currency" %}
+                        </div>
+                    </div>
+                    <div data-taxes class="md:w-1/2 md:pr-3">{% include "wad/_ryczalt_rate.html" %}</div>
+                    <input type="hidden" id="currency_chosen" name="currency_chosen" value="{% kept "currency_chosen" %}">
+                </div>
+            </div></section>
+
+            {% comment %}
+            What each step holds, written in by the script as Check opens, a row left out where its
+            field holds nothing. A step set up later says what it is needed for instead.
+            {% endcomment %}
+            <section data-card data-page="check" data-step="check" hidden><div class="card">
+                <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Check and create</h2></div>
+                {% for section, title, rows, needed in summary %}
+                <div class="flex flex-col gap-3 px-5 py-4{% if not forloop.last %} border-b border-line{% endif %}" data-summary="{{ section }}">
+                    <div class="flex items-center justify-between gap-3">
+                        <h3 class="text-sm font-semibold">{{ title }}</h3>
+                        <button type="button" class="link text-sm" data-edits>Edit</button>
+                        <button type="button" class="link text-sm" data-sets-up hidden>Set up now</button>
+                    </div>
+                    <dl class="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1 text-sm">
+                        {% for key, label in rows %}
+                        <div class="contents" data-row><dt class="text-subtle">{{ label }}</dt><dd class="min-w-0 whitespace-pre-line break-words" data-shows="{{ key }}"></dd></div>
+                        {% endfor %}
+                    </dl>
+                    <p class="text-sm text-subtle" data-later-note hidden>Set up later. {{ needed }}</p>
+                </div>
+                {% endfor %}
+            </div></section>
+
+            <div class="flex flex-wrap gap-3">
+                <button type="submit" class="btn btn-primary" data-create hidden>Create</button>
+                <button type="button" class="btn btn-primary" data-continue>Continue</button>
+                <button type="button" class="btn btn-secondary" data-skips hidden>Set up later</button>
+                <button type="button" class="btn btn-secondary" data-back hidden>Back</button>
+            </div>
+        </div>
+    </form>
+</div>
+{% endblock %}

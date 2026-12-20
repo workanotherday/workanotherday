@@ -1,0 +1,674 @@
+from __future__ import annotations
+
+import decimal
+import logging
+import re
+from typing import TYPE_CHECKING, NamedTuple
+
+from django.db import transaction
+from django.db.models import prefetch_related_objects
+
+from wad import addons, nbp
+from wad.calendar_utils import today_in_poland
+from wad.ksef.invoice import Buyer, Correction, Invoice, InvoiceLine, Payment, Seller
+from wad.models import POLAND, RegisterEntry
+from wad.models import Buyer as BuyerRecord
+from wad.models import Invoice as InvoiceRecord
+from wad.models import Seller as SellerRecord
+
+if TYPE_CHECKING:
+    import datetime
+    from collections.abc import Iterable, Sequence
+
+    from django.contrib.auth.models import User
+
+    from wad.models import Contract
+
+logger = logging.getLogger(__name__)
+
+SERIES = "{year}{month:02d}"
+NUMBER = "{series}-{sequence}"
+# A correction says so in its number. Nothing requires that - art. 106e asks only that the
+# number identify the invoice - but the number is what both parties refer to the document by,
+# and one that reads like an ordinary invoice for the month is a document neither of them can
+# tell apart from the one it corrects.
+CORRECTION_NUMBER = "{series}-KOR-{sequence}"
+SEQUENCE_PATTERN = re.compile(r"-(\d+)$")
+NUMBERING_ATTEMPTS = 5
+
+# ISO 13616: a country code, two check digits, then the account number in that country's own
+# format. The shortest IBAN in use is 15 characters and the longest 34.
+IBAN_PATTERN = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
+ALPHANUMERIC_BASE = 36
+IBAN_MODULUS = 97
+IBAN_REMAINDER = 1
+# Written in fours from the country code on, the print form ISO 13616 gives an IBAN and the
+# one a bank statement shows it in.
+IBAN_GROUP = 4
+
+
+class InvoiceInputError(Exception):
+    """Raised when submitted invoice details cannot become a valid structured invoice."""
+
+
+class NumberTakenError(InvoiceInputError):
+    """Raised when a draft is saved under a number another invoice of its owner has."""
+
+
+class PaymentDateError(InvoiceInputError):
+    """Raised for a day an invoice cannot have been paid on: what to enter instead."""
+
+
+def next_number(user: User, period: datetime.date, *, correction: bool = False) -> str:
+    """Work out the next invoice number for a user, in the series for a month.
+
+    The series runs across all of one user's contracts, because art. 106e requires the
+    number to identify the invoice unambiguously for whoever issued it. A per-contract
+    series lets two contracts mint the same number.
+
+    Numbers already taken are read rather than counted, so deleting a draft does not hand
+    its number to the next invoice and leave two invoices numbered alike. The numbers of the
+    register's entries kept elsewhere are taken too, being invoices the seller issued before
+    (`number_taken`).
+
+    A correction takes the next number in the same series rather than one of its own, so the
+    two counters cannot hand out the same number and a month's documents sort together. Its
+    month is the month of the invoice it corrects, not the month it is issued in.
+    """
+    series = SERIES.format(year=period.year, month=period.month)
+    taken = [
+        *InvoiceRecord.objects.filter(user=user, number__startswith=f"{series}-").values_list("number", flat=True),
+        *RegisterEntry.objects.filter(seller__user=user, document__startswith=f"{series}-").values_list(
+            "document", flat=True
+        ),
+    ]
+
+    used = {int(match.group(1)) for number in taken if (match := SEQUENCE_PATTERN.search(number))}
+    template = CORRECTION_NUMBER if correction else NUMBER
+
+    return template.format(series=series, sequence=max(used, default=0) + 1)
+
+
+def number_taken(user: User, number: str, *, invoice: InvoiceRecord | None = None) -> bool:
+    """Whether an invoice of the user's other than `invoice`, or an entry of its register kept
+    elsewhere, already carries this number.
+
+    Art. 106e ust. 1 pkt 2 of the VAT act wants a number identifying the invoice for whoever
+    issued it, and KSeF refuses one it holds already (error 440). An invoice issued in another
+    tool before the first month in Work Another Day may be in KSeF too, so its register entry's
+    number is as taken as an invoice's.
+    """
+    invoices = InvoiceRecord.objects.filter(user=user, number=number)
+    if invoice is not None:
+        invoices = invoices.exclude(pk=invoice.pk)
+
+    return invoices.exists() or RegisterEntry.objects.filter(seller__user=user, document=number).exists()
+
+
+def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, str]:
+    """Copy the parties onto the invoice as they stand right now."""
+    return _seller_snapshot(seller) | _buyer_snapshot(buyer)
+
+
+class Missing(NamedTuple):
+    """A detail an invoice lacks before it can be issued: one of a party's, or one of its own."""
+
+    # "seller", "buyer", or "invoice" for what its own form holds.
+    party: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"the {self.party}'s {self.detail}"
+
+
+def missing_sentence(missing: Sequence[Missing], unpriced: str = "") -> str:
+    """What is missing, a sentence for each that lacks something: "The seller has no NIP or KSeF token."
+
+    Then the lines priced 0, as `unpriced_lines` names them, where a draft has any.
+    """
+    sentences = []
+    for party in ("seller", "buyer", "invoice"):
+        details = [each.detail for each in missing if each.party == party]
+        if details:
+            listed = ", ".join(details[:-1]) + " or " + details[-1] if len(details) > 1 else details[0]
+            sentences.append(f"The {party} has no {listed}.")
+
+    return " ".join([*sentences, unpriced] if unpriced else sentences)
+
+
+def missing_for_issue(parties: dict[str, str], token: bytes) -> list[Missing]:
+    """What an invoice still needs before it can be issued. Empty when it needs nothing.
+
+    Asked of the parties as `party_snapshot` copies them onto an invoice. An invoice states both
+    parties' addresses, and a Polish seller's NIP; one going to KSeF, from a Polish seller to a
+    buyer with a tax number, is sent with the seller's token. Each is named, being something its
+    owner can go and add.
+    """
+    polish = parties["seller_country"] == POLAND
+    needed = (
+        (Missing("seller", "address"), not parties["seller_address"]),
+        (Missing("buyer", "address"), not parties["buyer_address"]),
+        (Missing("seller", "NIP"), polish and not parties["seller_nip"]),
+        (Missing("seller", "KSeF token"), polish and bool(parties["buyer_tax_id"]) and not token),
+    )
+
+    return [detail for detail, missing in needed if missing]
+
+
+def contract_missing(contract: Contract) -> list[Missing]:
+    """What an invoice for this contract would lack, its parties standing as they are now."""
+    return missing_for_issue(
+        party_snapshot(contract.seller, contract.buyer),
+        bytes(contract.seller.ksef_token_sealed),
+    )
+
+
+def invoice_missing(record: InvoiceRecord) -> list[Missing]:
+    """What this stored draft lacks before it can be issued.
+
+    Asked of the invoice's own copy of the parties, which is what it states and what its XML is
+    rendered from, and of its own seller's token, which a send authenticates with. Saving a party
+    copies it onto its drafts (`refresh_drafts`), so a detail added to one reaches them as it is
+    saved.
+    """
+    copied = ("seller_address", "buyer_address", "seller_country", "seller_nip", "buyer_tax_id")
+
+    return missing_for_issue(
+        {field: getattr(record, field) for field in copied},
+        bytes(record.seller.ksef_token_sealed) if record.seller else b"",
+    )
+
+
+def draft_missing(record: InvoiceRecord) -> list[Missing]:
+    """What a draft lacks before it can be issued: its parties' details, then its own."""
+    return invoice_missing(record) + payment_missing(record)
+
+
+def payment_missing(record: InvoiceRecord) -> list[Missing]:
+    """What this draft's own payment details lack before it can be issued. Empty when nothing.
+
+    A draft is drawn up from the contract's last invoice, and the first one has none to take the
+    account from, so it can stand without one until its form is filled in. Issued without one, it
+    names nowhere to pay.
+
+    A correction is held to nothing here: it states the account of the invoice it corrects, which
+    its form cannot change, so one corrected without an account is corrected as it was issued.
+    """
+    if record.is_correction:
+        return []
+
+    needed = (
+        (Missing("invoice", "account holder"), not record.account_holder),
+        (Missing("invoice", "IBAN"), not record.iban),
+    )
+
+    return [detail for detail, missing in needed if missing]
+
+
+def unpriced_lines(record: InvoiceRecord) -> str:
+    """Name this draft's lines priced 0, which hold it back from being issued. Empty when none is.
+
+    A line carried over from the contract's last invoice starts at 0 when the currency changed
+    since, and the month's own line does when the contract has no rate. Issued, the 0 is charged,
+    and a send to KSeF cannot be taken back, so the draft waits until each is priced or removed.
+
+    A correction is held to nothing here: bringing a line down to 0 is one of the things a
+    correction is for, and its lines start from the corrected invoice's prices, never from 0.
+    """
+    if record.is_correction:
+        return ""
+
+    named = [f'"{line.description}"' for line in record.lines.all() if not line.unit_net_price]
+    if not named:
+        return ""
+
+    if len(named) == 1:
+        return f"The line {named[0]} has a price of 0."
+
+    return f"The lines {', '.join(named[:-1])} and {named[-1]} have a price of 0."
+
+
+def _seller_snapshot(seller: SellerRecord) -> dict[str, str]:
+    return {
+        "seller_name": seller.name,
+        "seller_address": seller.address,
+        "seller_nip": seller.nip,
+        "seller_country": seller.country,
+        "seller_tax_ids": seller.tax_ids,
+    }
+
+
+def _buyer_snapshot(buyer: BuyerRecord) -> dict[str, str]:
+    return {
+        "buyer_name": buyer.name,
+        "buyer_address": buyer.address,
+        "buyer_country": buyer.country,
+        "buyer_tax_id": buyer.tax_id,
+        "buyer_tax_ids": buyer.tax_ids,
+    }
+
+
+def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
+    """Copy a party, as just saved, onto the drafts that name it.
+
+    A draft states its parties as they are now, so a detail added to one reaches it without the
+    draft being saved again. Everything that reads the parties of a stored invoice - its page, its
+    PDF, its FA(3) XML, whether it goes to KSeF, the refusals to issue it - reads the copy, so
+    refreshing the copy is all it takes.
+
+    A draft whose FA(3) bytes are frozen keeps its copy, as does everything past a draft. Its
+    bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
+    draft again is what discards them and copies the parties afresh. A correction keeps the
+    parties of the document it corrects, which is what it restates.
+
+    The copy is written by one UPDATE conditional on there being no bytes, so a freeze cannot
+    store bytes for a copy this has replaced: landing first, it leaves the freeze rendering to
+    other bytes, which it refuses; landing after, it finds the bytes and leaves the draft alone.
+
+    Gives back the drafts whose seller moved country, whose revenue is to be converted again
+    once the caller's transaction is over, that asking NBP.
+    """
+    drafts = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT, corrects__isnull=True, xml_sha256="")
+
+    if isinstance(party, BuyerRecord):
+        drafts.filter(buyer=party).update(**_buyer_snapshot(party))
+        return []
+
+    drafts = drafts.filter(seller=party)
+    moved = list(drafts.exclude(seller_country=party.country).values_list("pk", flat=True))
+    drafts.update(**_seller_snapshot(party))
+
+    return list(InvoiceRecord.objects.filter(pk__in=moved))
+
+
+REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_rate_date")
+PAYMENT_FIELDS = ("paid_on", "payment_pln", "payment_rate", "payment_rate_table", "payment_rate_date")
+
+
+def record_revenue(record: InvoiceRecord) -> None:
+    """Freeze what this invoice's revenue is worth in PLN.
+
+    Art. 11a ust. 1 PIT converts it at the rate for the last working day before the revenue
+    date, and the figure is frozen rather than recomputed on demand for the same reason the
+    XML is: one invoice has one revenue, and deriving it twice is two chances to derive it
+    differently.
+
+    The four fields are the whole conversion or none of it, so an NBP that could not be
+    reached leaves the invoice stored and the figure missing rather than half stated. Nothing
+    is lost by that, because the conversion is a pure function of the net total, the currency
+    and the revenue date: a later attempt reaches the same answer.
+
+    A seller established outside Poland has no PLN revenue for any provision to count, so a
+    draft repointed at one loses the figure rather than keeping one that no longer describes
+    it.
+
+    NBP is asked outside any transaction, so another request may edit the invoice meanwhile.
+    The figure is written only where the invoice still converts from what it was worked out
+    from. Where it does not, the edit that moved it converts the new figures itself, and a
+    figure written now would put this one's amount beside that one's lines.
+    """
+    prefetch_related_objects([record], "lines")
+    basis = _revenue_basis(record)
+    conversion = _revenue_conversion(record) if record.converts_to_pln else None
+
+    with transaction.atomic():
+        if _revenue_basis(InvoiceRecord.objects.get(pk=record.pk)) != basis:
+            return
+
+        record.revenue_pln = conversion.amount if conversion else None
+        record.revenue_rate = conversion.rate if conversion else None
+        record.revenue_rate_table = conversion.table if conversion else ""
+        record.revenue_rate_date = conversion.effective_date if conversion else None
+        record.save(update_fields=REVENUE_FIELDS)
+
+
+def _revenue_basis(record: InvoiceRecord) -> tuple[object, ...]:
+    """What the PLN figure is worked out from: whether there is one, how much, in what, as of when."""
+    return (record.converts_to_pln, record.net_total, record.currency, record.revenue_date)
+
+
+def _revenue_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
+    """What this document's revenue comes to in PLN, or nothing where it cannot be established."""
+    if record.is_correction:
+        return _correction_conversion(record)
+
+    return converted(record.net_total, record.currency, before=record.revenue_date)
+
+
+def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
+    """A correction's difference in PLN, at the rate the document it corrects was converted at.
+
+    Not at a rate of its own, and not at the rate of the day the korekta was issued. What a
+    correction states is a difference between two states of one invoice, so the two have to be
+    converted alike for the difference to be the amount it says it is. A korekta unwinding an
+    invoice in full is the case that shows it - the register has to come back to exactly where
+    it would have been had neither document existed, and at any other rate a remainder in złote
+    survives both of them. That holds whichever month art. 14 ust. 1m puts the figure in: the
+    month it lands in is a question about the date, not about what the difference comes to.
+
+    Nothing where the corrected document has no figure of its own, there being nothing for a
+    difference to be a difference from.
+    """
+    corrected = record.corrects
+    if corrected is None or corrected.revenue_pln is None or record.difference is None:
+        return None
+
+    if corrected.revenue_rate is None:
+        # The corrected invoice was issued in PLN, so it was converted at no rate and neither
+        # is the difference.
+        return nbp.Conversion(amount=record.difference, rate=None, table="", effective_date=None)
+
+    return nbp.Conversion(
+        amount=(record.difference * corrected.revenue_rate).quantize(nbp.GROSZ, rounding=decimal.ROUND_HALF_UP),
+        rate=corrected.revenue_rate,
+        table=corrected.revenue_rate_table,
+        effective_date=corrected.revenue_rate_date,
+    )
+
+
+def record_ryczalt_rate(record: InvoiceRecord) -> None:
+    """Give an invoice that states no ryczałt rate the one its contract carries.
+
+    An invoice keeps the rate it was issued under, so a rate already on the row is never
+    touched. A row with none is a gap rather than a decision: an invoice stored before its
+    contract said anything about ryczałt has no rate, and without one it is absent from the
+    register whatever its revenue says - and unlike a missing PLN figure, nothing reports it.
+
+    Filled from the contract for the same reason the PLN figure is: the invoice is where both
+    have to be, no screen can put them there, and an invoice already issued cannot be saved
+    again to pick them up.
+
+    A correction takes the rate of the document it corrects rather than the contract's. The
+    rate follows the activity the revenue came from, and what a correction restates is the
+    corrected invoice's activity whichever month art. 14 ust. 1m puts the figure in - so a
+    contract moved onto another rate since must not restate it at the new one.
+    """
+    if record.ryczalt_rate is not None:
+        return
+
+    rate = record.corrects.ryczalt_rate if record.corrects is not None else record.contract.taxed_at
+    if rate is None:
+        return
+
+    record.ryczalt_rate = rate
+    record.save(update_fields=["ryczalt_rate"])
+
+
+def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
+    """Give these invoices whatever the register needs of them and they can still be given.
+
+    Called where the register is read rather than leaving it to somebody to open each invoice in
+    turn. Nothing here needs a decision: the rate comes off the contract, and the figure comes
+    off a rate NBP published on a day that has already been.
+
+    The rate costs nothing to fill and every year's is filled, because which years a taxpayer has
+    is read off the rates: a year whose invoices carry none is a year no page can be opened at.
+
+    The figure costs a request, so it is asked for where the answer can exist and the page asking
+    needs it - the year being read, whose revenue dates have arrived. A request that cannot be
+    answered stops the rest: NBP unreachable for one invoice is NBP unreachable for the next, and
+    walking a whole history into the same timeout is how one page load holds the process for
+    minutes. What is left keeps its gap until the page is opened again.
+    """
+    today = today_in_poland()
+    reachable = True
+
+    for record in records:
+        record_ryczalt_rate(record)
+
+        if not reachable or record.revenue_date.year != year:
+            continue
+
+        if record.converts_to_pln and record.revenue_pln is None and record.revenue_date <= today:
+            record_revenue(record)
+            reachable = record.revenue_pln is not None
+
+
+def unsettleable_reason(record: InvoiceRecord) -> str:
+    """Why no payment can be recorded against this document. Empty when one can.
+
+    Kept for issued invoices only. An invoice still open to change has not been sent to anybody,
+    so there is nothing for a payment to be settling.
+
+    A correction is not settled on its own: what is paid is the invoice as corrected, and the
+    day the money lands is recorded against that invoice, whose amount the correction moved.
+    """
+    if not record.converts_to_pln:
+        return "This invoice's revenue is not counted in PLN, so no rate applies to it."
+    if not record.is_issued:
+        return f"Invoice {record.number} {record.state_phrase}."
+    if record.is_correction:
+        return f"{record.number} corrects {record.original.number}, so record the payment against that invoice."
+
+    return ""
+
+
+def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
+    """Record the day an invoice that takes a payment (`unsettleable_reason`) was paid, or clear it.
+
+    A date entered wrongly has to be correctable, as it decides a figure that adjusts revenue, so
+    one recorded can be moved or cleared. Raises PaymentDateError for a day the money cannot have
+    landed on.
+
+    The day already recorded is converted again, which picks up a total a correction has moved
+    since, but where NBP cannot be asked now the conversion it gave for that day stands.
+    """
+    # A day still to come has no rate published for the working day before it, and no money
+    # has landed on it either.
+    if paid_on and paid_on > today_in_poland():
+        message = "Enter a date up to today."
+        raise PaymentDateError(message)
+
+    # Nor before the revenue it settles arose. Art. 24c measures the difference between what the
+    # revenue was booked at and what it was worth when the money came in, so a receipt dated
+    # before the revenue date is not an early payment but a date entered wrongly - and it would
+    # put the difference in the ewidencja before the invoice it arose on.
+    if paid_on and paid_on < record.revenue_date:
+        message = f"Enter a date from {record.revenue_date:%-d %B %Y} to today."
+        raise PaymentDateError(message)
+
+    conversion = _payment_conversion(record, paid_on)
+    if conversion is None and paid_on is not None and paid_on == record.paid_on:
+        return
+
+    _store_payment(record, paid_on, conversion)
+
+
+def record_payment(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
+    """Record the day the money landed, and what the revenue was worth on it.
+
+    Art. 24c ust. 4 PIT falls back to the NBP average from the last working day before the
+    inflow. The fallback is used for every payment, which assumes the money arrives in an account in
+    the invoice's currency, so no currency is bought or sold and there is no applied rate to use.
+
+    Clearing the date clears the conversion with it, so the two can never disagree. For an
+    invoice whose revenue is stated in PLN, which is the only invoice a payment date is kept
+    for.
+
+    The amount converted is what the invoice comes to after every correction issued against
+    it, because that is what the buyer owes and, net of anything refunded, what they will have
+    transferred. A correction issued after a payment was recorded therefore moves this figure,
+    which is why issuing one records the payment again.
+    """
+    _store_payment(record, paid_on, _payment_conversion(record, paid_on))
+
+
+def _payment_conversion(record: InvoiceRecord, paid_on: datetime.date | None) -> nbp.Conversion | None:
+    """What the invoice, as corrected, was worth in PLN on the day it was paid; nothing for no day."""
+    return converted(record.total_after_corrections, record.currency, before=paid_on) if paid_on else None
+
+
+def _store_payment(record: InvoiceRecord, paid_on: datetime.date | None, conversion: nbp.Conversion | None) -> None:
+    """Write the payment date and its conversion onto the invoice. The add-ons are told of a payment
+    cleared (`addons.Addon.payment_cleared`), and not of a date moved, as the same money still pays
+    the invoice."""
+    record.paid_on = paid_on
+    record.payment_pln = conversion.amount if conversion else None
+    record.payment_rate = conversion.rate if conversion else None
+    record.payment_rate_table = conversion.table if conversion else ""
+    record.payment_rate_date = conversion.effective_date if conversion else None
+    record.save(update_fields=PAYMENT_FIELDS)
+
+    if paid_on is None:
+        for addon in addons.installed():
+            addon.payment_cleared(record)
+
+
+def restate_payment(record: InvoiceRecord) -> None:
+    """Convert the payment again where issuing this correction moved what was owed.
+
+    A payment recorded before a correction was issued was converted at the amount the invoice
+    then came to. Nothing else about an issued document moves - the invoice keeps its own
+    revenue and the correction carries the difference - but what arrived is a payment of the
+    corrected amount, so what art. 24c measures against has to be taken again.
+
+    Does nothing for a document that corrects none, and nothing for a corrected invoice whose
+    payment was never recorded.
+    """
+    if not record.is_correction:
+        return
+
+    original = record.original
+    if original.paid_on is not None:
+        record_payment(original, original.paid_on)
+
+
+def converted(
+    amount: decimal.Decimal,
+    currency: str,
+    *,
+    before: datetime.date,
+) -> nbp.Conversion | None:
+    """This amount in PLN, or nothing where no rate could be established for the day.
+
+    A figure nobody could look up is left missing rather than guessed at. An invoice is a
+    legal record whether or not NBP was reachable when it was written, so being unable to
+    convert it must not be what stops it from being stored or issued.
+
+    A date still to come is reported at debug and without a traceback, because it is not a
+    fault: an invoice can be stored for a period that has not ended, and the rate for it does
+    not exist yet rather than having failed to arrive. A warning would make an ordinary
+    state of affairs look like an outage in the logs. The other two are worth a warning: one
+    says NBP could not be reached, and the other that it was reached and had nothing.
+    """
+    try:
+        return nbp.convert(amount, currency, before=before)
+    except nbp.DateNotArrivedError:
+        logger.debug("No NBP rate for %s before %s yet: that day has not arrived", currency, before)
+        return None
+    except nbp.RateUnavailableError:
+        logger.warning("No NBP rate for %s before %s", currency, before, exc_info=True)
+        return None
+
+
+def valid_iban(value: str) -> bool:
+    """Whether value passes the mod-97 check ISO 13616 defines for an IBAN.
+
+    The check digits are computed over every other character, so a single mistyped or
+    transposed one fails. Lengths per country are not known here, so an account number the
+    wrong length for the country it names can still pass; what this catches is the typo.
+
+    Written how an IBAN is written, spaces and either case, because that is how one is
+    copied off a bank statement.
+    """
+    iban = compact_iban(value)
+    if not IBAN_PATTERN.fullmatch(iban):
+        return False
+
+    # The country code and check digits move to the end, and each character becomes its
+    # value with the letters running on from the digits, which is base 36.
+    rearranged = iban[4:] + iban[:4]
+    digits = "".join(str(int(character, ALPHANUMERIC_BASE)) for character in rearranged)
+
+    return int(digits) % IBAN_MODULUS == IBAN_REMAINDER
+
+
+def formatted_iban(value: str) -> str:
+    """An IBAN written out in groups of four, or as given when it is not shaped like one.
+
+    Anything else is handed back untouched, for the same reason `nrb.formatted` does: a
+    number stored before it was checked is still worth showing to whoever has to correct it.
+    """
+    iban = compact_iban(value)
+    if not IBAN_PATTERN.fullmatch(iban):
+        return value
+
+    return " ".join(iban[at : at + IBAN_GROUP] for at in range(0, len(iban), IBAN_GROUP))
+
+
+def compact_iban(value: str) -> str:
+    """An IBAN as it is stored: no spaces, upper case."""
+    return "".join(value.split()).upper()
+
+
+def _payment(record: InvoiceRecord) -> Payment | None:
+    """How this invoice is to be settled, or nothing when it does not say.
+
+    The account holder is left out. FA(3) describes an account belonging to somebody other
+    than the seller with its own factoring fields, so writing a name into the account's
+    description would be saying something the schema has a proper way of saying - and where
+    the holder is the seller, the XML already names them.
+
+    The payment reference is left out too: FA(3) keeps no field for one, and the invoice
+    number it defaults to is already carried as the number.
+    """
+    account_number = "".join(record.iban.split())
+    if not (record.due_date or account_number):
+        return None
+
+    return Payment(due_date=record.due_date, account_number=account_number, bic=record.bic)
+
+
+def _lines(record: InvoiceRecord) -> tuple[InvoiceLine, ...]:
+    return tuple(
+        InvoiceLine(
+            description=line.description,
+            quantity=line.quantity,
+            unit=line.unit,
+            unit_net_price=line.unit_net_price,
+        )
+        for line in record.lines.all()
+    )
+
+
+def _correction(record: InvoiceRecord) -> Correction | None:
+    """What this document says about the invoice it corrects, or nothing where it corrects none.
+
+    The invoice named is the one at the head of the chain, because that is the invoice a
+    korekta corrects however many have gone before it. The lines it carries as the state before
+    the correction are the corrected document's own, which for a second correction is the state
+    the first one left rather than what was originally billed.
+    """
+    if record.corrects is None:
+        return None
+
+    original = record.original
+
+    return Correction(
+        reason=record.correction_reason,
+        number=original.number,
+        issue_date=original.issue_date,
+        ksef_number=original.ksef_number,
+        before=_lines(record.corrects),
+    )
+
+
+def to_domain(record: InvoiceRecord) -> Invoice:
+    """Describe a stored invoice the way the FA(3) serializer expects it."""
+    return Invoice(
+        number=record.number,
+        issue_date=record.issue_date,
+        seller=Seller(nip=record.seller_nip, name=record.seller_name, address=record.seller_address),
+        buyer=Buyer(
+            name=record.buyer_name,
+            country=record.buyer_country,
+            address=record.buyer_address,
+            tax_id=record.buyer_tax_id,
+        ),
+        lines=_lines(record),
+        currency=record.currency,
+        service_period=(record.period_start, record.period_end),
+        payment=_payment(record),
+        note=record.vat_note,
+        correction=_correction(record),
+    )

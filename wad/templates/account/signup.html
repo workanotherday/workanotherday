@@ -1,0 +1,23 @@
+{% extends "account/base_entrance.html" %}
+{% comment %}
+allauth's signup page. Opened through an invitation, the address is the invitation's: it is said,
+and the form's field for it, disabled, takes it from the invitation whatever is posted. Without
+one, the address is typed in, and confirmed from the email it is sent before the
+account can log in. Above the button, what the add-ons add (wad/addons.py).
+{% endcomment %}
+{% block head_title %}Create your account{% endblock head_title %}
+{% block content %}
+    <h1 class="text-2xl font-bold tracking-tight">Create your account</h1>
+    {% if form.email.field.disabled %}<p class="mt-2 text-sm text-muted">You will log in as <span class="font-semibold text-ink">{{ form.email.value }}</span>.</p>{% endif %}
+    {% include "wad/_notices.html" with class="mt-5" %}
+    {% include "account/_errors.html" with class="mt-5" %}
+    <form method="post" action="{% url 'account_signup' %}" class="mt-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        {% if not form.email.field.disabled %}{% include "account/_field.html" with field=form.email %}{% endif %}
+        {% include "account/_field.html" with field=form.password1 hint="At least 8 characters." %}
+        {% for field in form.addon_fields %}{{ field }}{% endfor %}
+        <button type="submit" class="btn btn-primary w-full">Create account</button>
+    </form>
+    <p class="mt-5 text-sm text-muted">Already have an account? <a href="{{ login_url }}" class="text-ink link">Log in</a></p>
+{% endblock content %}

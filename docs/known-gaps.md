@@ -1,0 +1,39 @@
+# Known gaps
+
+What the application does not do, where that is not obvious. The README lists the main ones, and the end of the
+[guide's chapter on taxes](../wad/guide/taxes.md) the months and returns to file elsewhere.
+
+- **A year at several ryczałt rates is not worked out.** Deductions would have to be split between the rates by revenue
+  (art. 11 ust. 3), so such a year has no ryczałt figure and no PIT-28. Record what you paid for each month, and file
+  the return elsewhere.
+- **Suspension is not recorded.** A business suspended in CEIDG owes no social or health contributions for a full
+  calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
+  not count towards the health contribution. Here every month is counted as active, so the dues and the health
+  settlement of a suspended business come out too high.
+- **VAT covers only services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods, credit notes,
+  partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **The DRA is not sent.** ZUS's web service takes only a qualified signature or a Polish e-dowód's, and Profil
+  Zaufany signs only inside eZUS. Sending from here would need one of those for every DRA.
+- **April's DRA has not been compared with a real one.** Its blok XII, the rozliczenie składki zdrowotnej, follows ZUS's
+  guide, and the file passes ZUS's schema, but no April DRA exported from ePłatnik has confirmed it. Before you send
+  it, compare it with the Overview of the year before. Check DRAs reads an April DRA by the same guide.
+- **Check e-Urząd Skarbowy knows two statuses of a booked payment,** Zaksięgowana and Rozliczona, and it is not confirmed
+  that the tax office uses no other. The file is refused as not booked yet if a payment counted in Ryczałt paid has
+  another. The step is optional: you can compare the payments yourself.
+- **A korekta of an invoice issued in another tool** can't be entered if its revenue date is before the first month's
+  year. A korekta of a mistake takes the revenue date of the invoice it corrects, one for a later event the day it is
+  issued.
+- **FX differences on your own currency** (art. 24c ust. 2 pkt 3), when it is sold or spent, are not computed. They need
+  the bank's records.
+- **A payment the bank converts to PLN on receipt** should use the bank's rate. Only NBP's is used, and there is no field
+  for another.
+- **Every line of an invoice is in the contract's unit.** An expense is stated, and sent to KSeF, as days or hours.
+- **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
+  token made a change.
+- **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,
+  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere or a year at
+  several ryczałt rates. A free form for contributions was left out on purpose: a transfer entered there and on its
+  month's page would be deducted twice, and no page would show it.
+- **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but
+  hold only what is in the register. Add such an invoice with Add entry. Both can also be produced before Earlier revenue
+  in Joining mid-year is done.

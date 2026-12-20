@@ -1,0 +1,19 @@
+{% comment %}
+Deleting an account, in its dialog (wad/_dialog.html): `text` on what follows, then Delete account,
+which can be pressed only once the account's `email` is typed in, and which posts it to `action`.
+The server checks the address again. Settings deletes your own account with it, and Accounts
+another's:
+
+    {% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete your account?" content_template="wad/_delete_account.html" text="Everything in your account is deleted." email=user.email action=delete_account_url %}
+{% endcomment %}
+<p class="text-sm text-muted leading-relaxed">{{ text }}</p>
+<form method="post" action="{{ action }}" novalidate>
+    {% csrf_token %}
+    <label for="{{ dialog_id }}-email" class="form-label mt-4">Type <span class="text-ink">{{ email }}</span> to confirm</label>
+    <input type="email" id="{{ dialog_id }}-email" name="email" class="field w-full" autocomplete="off" spellcheck="false"
+           data-expected="{{ email }}" data-enables="{{ dialog_id }}-confirm">
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" id="{{ dialog_id }}-confirm" class="btn btn-danger" disabled>Delete account</button>
+    </div>
+</form>

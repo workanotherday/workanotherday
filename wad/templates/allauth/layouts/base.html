@@ -1,0 +1,15 @@
+{% extends "wad/base.html" %}
+{% comment %}
+Every allauth page - logging in, signing up, confirming an address, resetting and changing a
+password, two-factor authentication - in the application's own layout. Before logging in, the
+header offers no way to log in, being on the way to it. entrance.html draws a page before the
+application as a card in the middle of the page, manage.html one Settings opens as a page of the
+application.
+{% endcomment %}
+{% block title %}{% block head_title %}{% endblock head_title %} - Work Another Day{% endblock %}
+{% block public_login %}{% endblock %}
+
+{% block body %}
+{% block layout %}{% block content %}{% endblock content %}{% endblock layout %}
+{% block extra_body %}{% endblock extra_body %}
+{% endblock %}

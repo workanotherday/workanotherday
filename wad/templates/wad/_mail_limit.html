@@ -1,0 +1,16 @@
+{% comment %}
+How many invoice and reminder emails an account can send its buyers in a day, in its dialog on the
+Accounts page (wad/_dialog.html): the number, `per_day` as it stands, and Save, which posts it to
+`action`. An account's dialog gives the default (`default_per_day`) under the field; the default's
+own dialog is given None for it.
+{% endcomment %}
+<form method="post" action="{{ action }}" novalidate>
+    {% csrf_token %}
+    <label for="{{ dialog_id }}-per-day" class="form-label">Emails a day</label>
+    <input type="number" id="{{ dialog_id }}-per-day" name="per_day" class="field w-32 figures" min="0" step="1" inputmode="numeric" value="{{ per_day }}"{% if default_per_day is not None %} aria-describedby="{{ dialog_id }}-default"{% endif %}>
+    {% if default_per_day is not None %}<p id="{{ dialog_id }}-default" class="mt-1 text-sm text-muted">Default: {{ default_per_day }}</p>{% endif %}
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+</form>

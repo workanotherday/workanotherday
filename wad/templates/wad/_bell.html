@@ -1,0 +1,27 @@
+{% load icons %}
+{% comment %}
+The bell in the header once logged in, between the guide and the account menu: a menu, as the
+account menu is (static/js/shell.js), listing what the account has to do next. The list is loaded
+once the page is drawn, from notifications/ (_notifications.html), so no page waits on it. Until
+it comes the panel says it is loading, and if it fails, to reload the page (static/js/ui.js).
+Under the bell, 320 pixels wide; on a phone, where the bell is not at the window's edge, across
+the window under the header (`.notifications-menu`).
+
+The badge on the bell (_notifications_badge.html) counts the lines not seen yet, filled in as the
+list loads. The bell's first press once the list has loaded marks its lines seen, from a form the
+list brings (_notifications.html), which is answered with the badge, empty unless a line came
+since, in place of the one inside the button, so the button keeps its state and the focus.
+
+The list loads again, its badge with it, each time a part of a page marked
+`data-changes-notifications`, where a press can take a line off it, is drawn again in place.
+
+/design/ draws it under ids of its own (`bell_id`, `notifications` when not given), with the
+lines it is given (`specimen`) and those of them new (`unread`) in place of loading them.
+{% endcomment %}
+{% firstof bell_id "notifications" as bell %}
+<div class="sm:relative">
+    <button type="button" id="{{ bell }}-button" class="icon-button header-icon" aria-label="Notifications" aria-describedby="{{ bell }}-badge" data-tip="Notifications" data-tip-below aria-haspopup="menu" aria-expanded="false" aria-controls="{{ bell }}-menu">{% icon "bell" class="h-[18px] w-[18px]" %}{% include "wad/_notifications_badge.html" %}</button>
+    <div id="{{ bell }}-menu" role="menu" hidden class="menu notifications-menu">
+        {% if specimen %}{% include "wad/_notifications.html" with notifications=specimen %}{% else %}<div hx-get="{% url 'notifications' %}" hx-trigger="load, htmx:afterSwap from:[data-changes-notifications]"><p class="px-3 py-2 text-sm text-subtle" data-pending>Loading...</p><p class="px-3 py-2 text-sm text-muted" data-failed hidden>Notifications not loaded. Reload the page.</p></div>{% endif %}
+    </div>
+</div>

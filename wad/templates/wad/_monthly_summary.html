@@ -1,0 +1,61 @@
+<!-- Mobile: card layout -->
+<div class="sm:hidden flex flex-col gap-2 text-[13px]">
+    {% for month in months %}
+    <div class="border-b border-line pb-2">
+        <div class="flex items-center justify-between gap-2">
+            <div class="font-medium">{{ month.month_name }} {{ month.year }}</div>
+            {% if month.can_invoice %}
+            <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline" novalidate>{% csrf_token %}<button type="submit" class="text-[11px] text-muted link">Create invoice</button></form>
+            {% endif %}
+        </div>
+        <div class="mt-1 flex gap-4 text-[12px] text-muted">
+            {% if contract.tracked_in_hours %}
+            <span class="font-semibold">Hours: {{ month.summary.hours|floatformat:"-1" }}</span>
+            {% if month.summary.max_hours_per_month is not None %}<span>Limit: {{ month.summary.max_hours_per_month }}</span>{% endif %}
+            {% else %}
+            <span>Weekdays: {{ month.summary.weekdays }}</span>
+            <span>Days off: {{ month.summary.time_off_days|floatformat:"1" }}</span>
+            <span class="font-semibold">Working days: {{ month.summary.net_working_days|floatformat:"1" }}</span>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- Desktop: table layout -->
+<table class="hidden sm:table w-full text-[13px]">
+    <thead>
+        <tr>
+            <th class="text-left px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Month</th>
+            {% if contract.tracked_in_hours %}
+            <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Limit</th>
+            <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Hours</th>
+            {% else %}
+            <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Weekdays</th>
+            <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Days off</th>
+            <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Working days</th>
+            {% endif %}
+            <th class="px-3 py-2 border-b-2 border-line"></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for month in months %}
+        <tr class="border-b border-line">
+            <td class="px-3 py-2 font-medium">{{ month.month_name }} {{ month.year }}</td>
+            {% if contract.tracked_in_hours %}
+            <td class="px-3 py-2 text-right">{{ month.summary.max_hours_per_month|default_if_none:"" }}</td>
+            <td class="px-3 py-2 text-right font-semibold">{{ month.summary.hours|floatformat:"-1" }}</td>
+            {% else %}
+            <td class="px-3 py-2 text-right">{{ month.summary.weekdays }}</td>
+            <td class="px-3 py-2 text-right">{{ month.summary.time_off_days|floatformat:"1" }}</td>
+            <td class="px-3 py-2 text-right font-semibold">{{ month.summary.net_working_days|floatformat:"1" }}</td>
+            {% endif %}
+            <td class="px-3 py-2 text-right">
+                {% if month.can_invoice %}
+                <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline" novalidate>{% csrf_token %}<button type="submit" class="text-[12px] text-muted link">Create invoice</button></form>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>

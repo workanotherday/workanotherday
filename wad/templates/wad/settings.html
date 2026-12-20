@@ -1,0 +1,259 @@
+{% extends "wad/base.html" %}
+{% load hint icons tz %}
+{% block title %}Settings - Work Another Day{% endblock %}
+
+{% block body %}
+{% url "guide_chapter" "account" as guide_account %}
+{% url "guide_chapter" "assistants" as guide_assistants %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Settings</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-2">
+        <div class="flex flex-col">
+            <section class="card">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>Account</h2></div></div>
+                <div class="p-5 flex flex-col gap-4">
+                    <p class="text-sm text-muted">You log in as <span class="font-semibold text-ink">{{ user.email }}</span>.</p>
+                    <div class="flex flex-wrap gap-3">
+                        <a href="{% url 'account_change_password' %}" class="btn btn-secondary">Change password</a>
+                    </div>
+                </div>
+            </section>
+
+            {% comment %}
+            allauth's own pages set up the authenticator app, add and rename a security key and
+            show the recovery codes, the dialogs post to its pages removing the app or a key, and
+            Replace opens the app's setup page in its replacing form. Each asks again for the
+            password, or for a code or a key once either is set up (wad.accounts.code_required),
+            unless it was given on such a page in the last five minutes. A code or key given at
+            login counts for Replace and Add key alone; allauth's own pages ask for one again. On a
+            staff account the Remove of the only app or key is greyed: staff keep one.
+            {% endcomment %}
+            <section class="card">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>Two-factor authentication</h2>
+                    {% hint "two-factor-hint" about="About two-factor authentication" guide=guide_account|add:"#two-factor" %}A second step at login: a code from an app on your phone, or a security key.{% endhint %}</div></div>
+                <div class="divide-y divide-line">
+                    <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-medium">Authenticator app</div>
+                            <div class="text-sm text-muted">{% if authenticator_app %}Set up {{ authenticator_app.created_at|timezone:"Europe/Warsaw"|date:"j M Y" }}.{% else %}Not set up.{% endif %}</div>
+                        </div>
+                        {% if authenticator_app %}
+                        <div class="flex flex-wrap items-start gap-3">
+                            <a href="{% url 'mfa_replace_totp' %}" class="btn btn-secondary">Replace</a>
+                            {% if staff_keeps_factor %}
+                            <span class="flex flex-col items-end"><button type="button" class="btn btn-danger" disabled>Remove</button><span class="reason">{{ staff_keeps_factor }}</span></span>
+                            {% else %}
+                            <button type="button" class="btn btn-danger" data-opens="remove-app-dialog">Remove</button>
+                            {% endif %}
+                        </div>
+                        {% else %}
+                        <a href="{% url 'mfa_activate_totp' %}" class="btn btn-secondary">Set up</a>
+                        {% endif %}
+                    </div>
+                    <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-medium">Security keys</div>
+                            {% if not security_keys %}<div class="text-sm text-muted">None added.</div>{% endif %}
+                        </div>
+                        <a href="{% url 'mfa_add_webauthn' %}" class="btn btn-secondary">Add key</a>
+                    </div>
+                    {% for key in security_keys %}
+                    <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-medium break-all" data-unmarked>{{ key.wrap.name }}</div>
+                            <div class="text-sm text-muted">Added {{ key.created_at|timezone:"Europe/Warsaw"|date:"j M Y" }}.</div>
+                        </div>
+                        <div class="flex flex-wrap items-start gap-3">
+                            <a href="{% url 'mfa_edit_webauthn' pk=key.pk %}" class="btn btn-secondary">Rename</a>
+                            {% if staff_keeps_factor %}
+                            <span class="flex flex-col items-end"><button type="button" class="btn btn-danger" disabled>Remove</button><span class="reason">{{ staff_keeps_factor }}</span></span>
+                            {% else %}
+                            <button type="button" class="btn btn-danger" data-opens="remove-key-{{ key.pk }}-dialog">Remove</button>
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                    {% if authenticator_app or security_keys %}
+                    <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-medium">Recovery codes</div>
+                            <div class="text-sm text-muted">{{ recovery_codes_left }} of {{ recovery_codes_total }} left.</div>
+                        </div>
+                        <a href="{% url 'mfa_view_recovery_codes' %}" class="btn btn-secondary">Show codes</a>
+                    </div>
+                    {% endif %}
+                </div>
+            </section>
+
+            <section class="card">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>AI assistants</h2>
+                    {% hint "assistants-hint" about="About AI assistants" guide=guide_assistants|add:"#connecting" %}Assistants you connected by logging in.{% endhint %}</div></div>
+                {% if assistants %}
+                <div class="border-b border-line overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead><tr class="border-b border-line"><th class="label text-left py-3 px-5">Name</th><th class="label text-left py-3 px-5">Access</th><th class="label text-left py-3 px-5">Last active</th><th class="py-3 px-5"><span class="sr-only">Disconnect</span></th></tr></thead>
+                        <tbody>
+                            {% for assistant in assistants %}
+                            <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                                <td class="py-2.5 px-5 font-medium break-all" data-unmarked>{{ assistant.name }}</td>
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">{% if assistant.can_write %}Read and change{% else %}Read{% endif %}</td>
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">{% if assistant.last_active == today %}today{% else %}{{ assistant.last_active|date:"j M Y" }}{% endif %}</td>
+                                <td class="py-2.5 px-5 text-right"><button type="button" class="icon-button icon-button-danger relative ml-auto" data-tip="Disconnect" data-tip-end data-opens="disconnect-assistant-{{ assistant.grant }}-dialog" aria-label="Disconnect {{ assistant.name }}">{% icon "trash-2" %}</button></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="px-5 pt-5 text-sm text-muted">None connected.</div>
+                {% endif %}
+                <div class="p-5">
+                    <div class="text-sm font-medium text-muted">MCP server</div>
+                    <div class="mt-1">{% include "wad/_copy_value.html" with value=mcp_url about="Copy the server address" long=True %}</div>
+                </div>
+            </section>
+
+            <section class="card">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>API tokens</h2>
+                    {% hint "api-tokens-hint" about="About API tokens" guide=guide_assistants|add:"#connecting" %}Access for AI assistants that can't connect by logging in.{% endhint %}</div></div>
+                {% if api_tokens %}
+                <div class="border-b border-line overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead><tr class="border-b border-line"><th class="label text-left py-3 px-5">Name</th><th class="label text-left py-3 px-5">Access</th><th class="label text-left py-3 px-5">Created</th><th class="label text-left py-3 px-5">Last used</th><th class="py-3 px-5"><span class="sr-only">Remove</span></th></tr></thead>
+                        <tbody>
+                            {% for token in api_tokens %}
+                            <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                                <td class="py-2.5 px-5 font-medium break-all" data-unmarked>{{ token.name }}</td>
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">{% if token.can_write %}Read and change{% else %}Read{% endif %}</td>
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">{{ token.created_at|timezone:"Europe/Warsaw"|date:"j M Y" }}</td>
+                                {% if not token.last_used_on %}
+                                <td class="py-2.5 px-5 text-subtle">never</td>
+                                {% elif token.last_used_on == today %}
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">today</td>
+                                {% else %}
+                                <td class="py-2.5 px-5 text-muted whitespace-nowrap">{{ token.last_used_on|date:"j M Y" }}</td>
+                                {% endif %}
+                                <td class="py-2.5 px-5 text-right"><button type="button" class="icon-button icon-button-danger relative ml-auto" data-tip="Remove token" data-tip-end data-opens="remove-token-{{ token.pk }}-dialog" aria-label="Remove {{ token.name }}">{% icon "trash-2" %}</button></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="px-5 pt-5 text-sm text-muted">None yet.</div>
+                {% endif %}
+                <div class="p-5"><button type="button" class="btn btn-secondary gap-2" data-opens="new-token-dialog">{% icon "plus" class="h-4 w-4 shrink-0" %}New token</button></div>
+            </section>
+        </div>
+
+        <div class="flex flex-col">
+            <section class="card">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>Calendar subscription</h2>
+                    {% hint "calendar-hint" about="About the calendar subscription" guide=guide_account|add:"#calendar" %}Your days off and tax dates in your calendar app.{% endhint %}</div></div>
+                <div class="p-5 flex flex-col gap-5">
+                    {% if calendar_token %}
+                    <div class="flex flex-wrap gap-3">
+                        <button type="button" class="btn btn-secondary" data-opens="reset-calendar-dialog">Reset address</button>
+                        <button type="button" class="btn btn-danger" data-opens="remove-calendar-dialog">Remove address</button>
+                    </div>
+                    {% include "wad/_calendar_contents.html" %}
+                    {% else %}
+                    <div class="flex flex-col gap-4">
+                        <form method="post" action="{% url 'create_calendar_token' %}" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">Create address</button>
+                        </form>
+                    </div>
+                    {% endif %}
+                </div>
+            </section>
+
+            {% comment %}
+            Which reminder emails the account gets (wad.notifications.send_reminders), each kind
+            saved as its checkbox changes, as the calendar's are, with nothing to put back: a
+            checkbox the server would not save goes back, with a red toast (static/js/feedback.js).
+            Only where reminders are emailed: not on the demo, nor without mail. A kind the account
+            can't choose now is disabled, with why under the last of those it holds for
+            (views._email_reminders). The emails' List-Unsubscribe header leads here by its id.
+            {% endcomment %}
+            {% if email_reminders %}
+            <section id="email-reminders" class="card scroll-mt-[calc(var(--header-bottom)+1.5rem)]">
+                <div class="card-head"><div class="flex items-center gap-1.5"><h2>Email reminders</h2>
+                    {% hint "email-reminders-hint" about="About email reminders" guide=guide_account|add:"#email-reminders" %}{{ email_reminders_sent }}{% endhint %}</div></div>
+                <div class="p-5 flex flex-col gap-3">
+                    {% for key, kind, on, reason in email_reminders %}
+                    <form method="post" action="{% url 'save_email_reminders' %}" hx-post="{% url 'save_email_reminders' %}"
+                          hx-trigger="change" hx-swap="none" hx-sync="closest div:queue all"
+                          data-saves-as-changed novalidate>
+                        {% csrf_token %}
+                        <input type="hidden" name="kind" value="{{ key }}">
+                        <label class="choice font-medium"><input type="checkbox" id="{{ key }}" name="on" value="1" class="check"{% if on %} checked{% endif %}{% if kind.reason %} disabled{% endif %}>{{ kind.label }}</label>
+                        {% if reason %}<span class="reason">{{ reason }}</span>{% endif %}
+                    </form>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% for each in addon_cards %}{% include each.template with card=each.context %}{% endfor %}
+        </div>
+    </div>
+
+    <div class="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <a href="{% url 'account_export' %}" class="btn btn-secondary">Download export</a>
+        <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete account</button>
+    </div>
+</div>
+
+{% if not staff_keeps_factor %}
+{% if authenticator_app %}
+{% url 'mfa_deactivate_totp' as remove_app_url %}
+{% include "wad/_dialog.html" with dialog_id="remove-app-dialog" dialog_title="Remove the authenticator app?" content_template="wad/_confirm.html" text=removal_text|default:"Codes from the app will stop working." action=remove_app_url confirm="Remove" %}
+{% endif %}
+{% for key in security_keys %}
+{% url 'mfa_remove_webauthn' pk=key.pk as remove_key_url %}
+{% with key_pk=key.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="remove-key-"|add:key_pk|add:"-dialog" dialog_title="Remove "|add:key.wrap.name|add:"?" title_holds_name=True content_template="wad/_confirm.html" text=removal_text|default:"The key will stop working." action=remove_key_url confirm="Remove" %}
+{% endwith %}
+{% endfor %}
+{% endif %}
+{% for assistant in assistants %}
+{% url 'assistant_disconnect' grant=assistant.grant as disconnect_assistant_url %}
+{% include "wad/_dialog.html" with dialog_id="disconnect-assistant-"|add:assistant.grant|add:"-dialog" dialog_title="Disconnect "|add:assistant.name|add:"?" title_holds_name=True content_template="wad/_confirm.html" text="It loses access to your account." action=disconnect_assistant_url confirm="Disconnect" %}
+{% endfor %}
+{% include "wad/_dialog.html" with dialog_id="new-token-dialog" dialog_title="New API token" content_template="wad/_new_token.html" %}
+{% if api_token %}
+{% include "wad/_dialog.html" with dialog_id="created-token-dialog" dialog_title="New API token" content_template="wad/_created_token.html" label="Token" value=api_token about="Copy the token" %}
+{% endif %}
+{% for token in api_tokens %}
+{% url 'api_token_delete' pk=token.pk as remove_token_url %}
+{% with token_pk=token.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="remove-token-"|add:token_pk|add:"-dialog" dialog_title="Remove token "|add:token.name|add:"?" title_holds_name=True content_template="wad/_confirm.html" text="Anything using it loses access." action=remove_token_url confirm="Remove" %}
+{% endwith %}
+{% endfor %}
+{% if calendar_url %}
+{% include "wad/_dialog.html" with dialog_id="created-calendar-dialog" dialog_title="New calendar address" content_template="wad/_created_token.html" label="Address" value=calendar_url about="Copy the calendar address" %}
+{% endif %}
+{% if calendar_token %}
+{% url 'reset_calendar_token' as reset_calendar_url %}
+{% include "wad/_dialog.html" with dialog_id="reset-calendar-dialog" dialog_title="Reset the calendar address?" content_template="wad/_confirm.html" text="The current address stops working. Subscribe to the new one." action=reset_calendar_url confirm="Reset" %}
+{% url 'remove_calendar_token' as remove_calendar_url %}
+{% include "wad/_dialog.html" with dialog_id="remove-calendar-dialog" dialog_title="Remove the calendar address?" content_template="wad/_confirm.html" text="Calendars subscribed to it stop updating." action=remove_calendar_url confirm="Remove" %}
+{% endif %}
+{% url 'account_delete' as delete_account_url %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete your account?" content_template="wad/_delete_account.html" text="Everything in your account is deleted from the site. Any backups made before then keep it. You must keep Polish invoices for five years, so download the export first." email=user.email action=delete_account_url %}
+
+{% if api_token or calendar_url or errors %}
+{% comment %}
+The token or calendar address just created opens in a dialog of its own, and a name refused in
+the dialog it was typed in. The address bar is moved to the settings page, so a reload is a plain
+visit there rather than the browser offering to post again, which would create another.
+{% endcomment %}
+<script {% csp_nonce_attr %}>
+document.getElementById('{% if api_token %}created-token-dialog{% elif calendar_url %}created-calendar-dialog{% else %}new-token-dialog{% endif %}').showModal();
+history.replaceState(null, '', '{% url "settings" %}');
+</script>
+{% endif %}
+{% endblock %}

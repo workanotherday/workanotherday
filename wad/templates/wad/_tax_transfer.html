@@ -1,0 +1,20 @@
+{% comment %}
+A transfer to the tax office, field by field as a bank's przelew podatkowy names them, each with a
+button copying what goes in it: the contents of a month's Ryczałt or VAT dialog. `amount` is
+ungrouped, as a bank's field takes it, `symbol` the form the tax is paid for and `title` the
+transfer's title. The okres names the month the tax is for, not the month it is paid in.
+{% endcomment %}
+{% load wad_filters %}
+<table class="w-full border-collapse text-sm">
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Rachunek odbiorcy</td><td class="py-2 text-right">{% if seller.mikrorachunek %}<span class="figures">{{ seller.mikrorachunek|account }}</span>{% else %}<span class="text-subtle">Needs a NIP</span>{% endif %}</td><td class="py-2 pl-2 w-px align-top">{% if seller.mikrorachunek %}{% include "wad/_copy_button.html" with value=seller.mikrorachunek about="Copy the account number" %}{% endif %}</td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Odbiorca</td><td class="py-2 text-right">Urząd Skarbowy</td><td></td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Kwota</td><td class="py-2 text-right"><span class="money font-semibold">{{ amount }}</span> PLN</td><td class="py-2 pl-2 align-top">{% include "wad/_copy_button.html" with value=amount about="Copy the amount" %}</td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Identyfikator</td><td class="py-2 text-right">{% if seller.nip %}NIP <span class="money">{{ seller.nip }}</span>{% else %}<span class="text-subtle">Needs a NIP</span>{% endif %}</td><td class="py-2 pl-2 align-top">{% if seller.nip %}{% include "wad/_copy_button.html" with value=seller.nip about="Copy the NIP" %}{% endif %}</td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Symbol</td><td class="py-2 text-right"><span class="money">{{ symbol }}</span></td><td></td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Okres</td><td class="py-2 text-right">Rok <span class="money">{{ month.year }}</span>, typ <span class="money">M</span>, miesiąc <span class="money">{{ month.date|date:"m" }}</span><div class="text-xs text-subtle mt-0.5">the month the tax is for</div></td><td></td></tr>
+    <tr class="border-b border-line"><td class="py-2 pr-4 text-muted align-top">Identyfikator zobowiązania</td><td class="py-2 text-right">Leave empty</td><td></td></tr>
+    <tr><td class="py-2 pr-4 text-muted align-top">Tytuł<div class="text-xs text-subtle mt-0.5">if your bank has no tax transfer form</div></td><td class="py-2 text-right">{% if title %}<span class="figures wrap-anywhere sm:whitespace-nowrap">{{ title }}</span>{% else %}<span class="text-subtle">Needs a NIP</span>{% endif %}</td><td class="py-2 pl-2 align-top">{% if title %}{% include "wad/_copy_button.html" with value=title about="Copy the title" %}{% endif %}</td></tr>
+</table>
+<div class="mt-5 flex justify-end">
+    <button type="button" class="btn btn-secondary" data-closes-dialog>Close</button>
+</div>

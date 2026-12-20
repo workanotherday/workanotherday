@@ -1,0 +1,50 @@
+{% extends "mfa/recovery_codes/base.html" %}
+{% load icons %}
+{% comment %}
+allauth's page of the recovery codes not yet used, each good for one login in place of the
+authenticator app or a security key. Just made (wad.accounts.RecoveryCodesView), with the app,
+the first key or in place of the last set, it asks for them to be saved and Done goes back to
+Settings; opened from Settings, it lists those left and offers a new set.
+{% endcomment %}
+{% block head_title %}{% if just_made %}Save your recovery codes{% else %}Recovery codes{% endif %}{% endblock head_title %}
+{% block content %}
+    {% if just_made %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Save your recovery codes</h1>
+    <p class="mt-1 max-w-[60ch] text-sm text-muted">If you lose your phone or security key, each code logs you in once in its place. Keep them somewhere safe.</p>
+    {% else %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Recovery codes</h1>
+    <p class="mt-1 max-w-[60ch] text-sm text-muted"><span class="figures">{{ unused_codes|length }}</span> of <span class="figures">{{ total_count }}</span> left. Each logs you in once in place of the app or a key.</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% endif %}
+    <section class="card mt-6 max-w-md">
+        {% if can_view_codes %}
+        <div class="p-5">
+            <ul class="grid grid-cols-2 gap-x-8 gap-y-2 figures text-[15px]">
+                {% for code in unused_codes %}<li>{{ code }}</li>{% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+        <div class="flex flex-wrap gap-3 border-t border-line px-5 py-4">
+            {% if can_download_codes %}
+            <a href="{% url 'mfa_download_recovery_codes' %}" class="btn btn-secondary gap-2">{% icon "download" %}Download</a>
+            {% endif %}
+            {% if can_view_codes %}
+            <button type="button" class="btn btn-secondary" data-copies="{{ codes_text }}"><span data-copy-icon>Copy</span><span data-copied>Copied</span></button>
+            {% endif %}
+            {% if can_generate_codes and not just_made %}
+            <button type="button" class="btn btn-secondary ml-auto" data-opens="generate-dialog">Generate new codes</button>
+            {% endif %}
+        </div>
+    </section>
+    <div class="mt-6 flex flex-wrap gap-3">
+        {% if just_made %}
+        <a href="{% url 'settings' %}" class="btn btn-primary">Done</a>
+        {% else %}
+        <a href="{% url 'settings' %}" class="btn btn-secondary">Back to Settings</a>
+        {% endif %}
+    </div>
+    {% if can_generate_codes and not just_made %}
+    {% url 'mfa_generate_recovery_codes' as generate_url %}
+    {% include "wad/_dialog.html" with dialog_id="generate-dialog" dialog_title="Generate new codes?" content_template="wad/_confirm.html" text="Your current codes will stop working." action=generate_url confirm="Generate" %}
+    {% endif %}
+{% endblock content %}

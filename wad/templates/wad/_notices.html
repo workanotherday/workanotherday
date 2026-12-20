@@ -1,0 +1,19 @@
+{% load feedback icons %}
+{% comment %}
+What the page before this one left to say (wad/feedback.py): something refused, in red, or just
+done, in green, each kept until closed or left. Written after a page's heading; margins are the
+caller's:
+    {% include "wad/_notices.html" with class="mt-4" %}
+A toast is drawn at the foot of the page instead, by wad/_toasts.html.
+{% endcomment %}
+{% notices as found %}
+{% if found %}
+<div class="notices {{ class }}">
+    {% for message in found %}
+    <div class="notice {{ message|notice_kind }} flex items-start justify-between gap-3" role="{% if message|is_error %}alert{% else %}status{% endif %}">
+        <p>{{ message }}</p>
+        <button type="button" class="icon-button" aria-label="Dismiss" data-dismisses>{% icon "x" %}</button>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}

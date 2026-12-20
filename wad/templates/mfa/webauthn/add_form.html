@@ -1,0 +1,30 @@
+{% extends "mfa/base_manage.html" %}
+{% comment %}
+allauth's page adding a security key, from Settings (wad.accounts.AddKeyView). Add asks the browser
+for a new key (allauth's script, from what `js_data` holds) and sends the form with what the key
+answers, in its hidden field. The first key goes on to the recovery codes it comes with; any
+other back to Settings.
+{% endcomment %}
+{% block head_title %}Add security key{% endblock head_title %}
+{% block scripts %}{% include "mfa/webauthn/_scripts.html" %}{% endblock %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Add security key</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    {% include "mfa/webauthn/_key_error.html" with text="Not added. Try again." already_added="Key already added." class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_add_webauthn' %}" novalidate>
+        {% csrf_token %}
+        {{ form.credential }}
+        <section class="card mt-6 max-w-md">
+            <div class="p-5 flex flex-col gap-4">
+                {% include "account/_field.html" with field=form.name %}
+            </div>
+        </section>
+        <div class="mt-6 flex flex-wrap gap-3">
+            <button type="button" id="add-security-key" class="btn btn-primary">Add</button>
+            <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+    {{ js_data|json_script:"js_data" }}
+    <script data-allauth-onload="allauth.webauthn.forms.addForm" type="application/json">{"ids": {"add": "add-security-key", "credential": "{{ form.credential.auto_id }}", "data": "js_data"}}</script>
+{% endblock content %}

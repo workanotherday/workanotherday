@@ -1,0 +1,22 @@
+name: Set up the project
+description: Installs uv, Python and the locked dependencies, for the code checked out
+
+runs:
+  using: composite
+  steps:
+    # The version the image is built with, which is written nowhere else.
+    - name: Find uv's version
+      id: uv
+      shell: bash
+      run: |
+        version=$(grep -oP '^FROM ghcr.io/astral-sh/uv:\K[0-9.]+' Dockerfile)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ steps.uv.outputs.version }}
+
+    - name: Install the dependencies
+      shell: bash
+      run: uv sync --locked

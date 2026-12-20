@@ -1,0 +1,27 @@
+{% comment %}
+What a seller whose taxes are kept here owes (wad/dashboard.py, TaxesDue), on the dashboard and the
+welcome page: the months to pay and file, then the years' dates.
+{% endcomment %}
+<section class="min-w-0">
+    <div class="card"><div class="card-head"><h2>Taxes due</h2></div><div class="divide-y divide-line">
+        {% for due in taxes.months %}
+        <div class="px-5 py-4">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <div class="font-semibold text-sm">{% if due.month.year == today.year %}{{ due.month.date|date:"F" }}{% else %}{{ due.month.date|date:"F Y" }}{% endif %} &middot; <span data-unmarked>{{ due.seller.name }}</span></div>
+                    <div class="text-xs text-subtle mt-0.5">by {{ due.month.due_on|date:"l j F" }}{% if due.under_ulga %} &middot; ulga na start{% endif %}{% if due.only_dra %} &middot; DRA to file{% endif %}</div>
+                </div>
+                {% if due.late_days %}<span class="chip chip-overdue">{{ due.late_days }} day{{ due.late_days|pluralize }} late</span>{% endif %}
+            </div>
+            <div class="mt-3 flex flex-wrap items-end justify-between gap-3">
+                <div class="flex gap-6">
+                    {% include "wad/_dashboard_transfer.html" with label="Ryczałt" transfer=due.ryczalt %}
+                    {% include "wad/_dashboard_transfer.html" with label="Składki" transfer=due.skladki %}
+                </div>
+                <a href="{% url 'month' pk=due.seller.pk year=due.month.year month=due.month.month %}" class="btn btn-primary">Open month</a>
+            </div>
+        </div>
+        {% endfor %}
+        {% for date in taxes.dates %}{% include "wad/_date_due.html" with several=taxes.several %}{% endfor %}
+    </div></div>
+</section>

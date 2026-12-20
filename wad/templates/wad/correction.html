@@ -1,0 +1,183 @@
+{% extends "wad/base.html" %}
+{% load explainer money %}
+{% block title %}{% if editing %}Edit correction {{ editing.number }}{% else %}Correct {{ corrected.number }}{% endif %} - Work Another Day{% endblock %}
+
+{% block body %}
+<div class="page mt-6 mb-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">
+        {% if editing %}Edit correction {{ editing.number }}{% else %}Correct {{ corrected.number }}{% endif %}
+    </h1>
+    <div class="text-xs text-subtle mt-1">
+        Faktura koryguj&#261;ca &middot; {{ corrected.period_start|date:"F Y" }}
+    </div>
+
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% comment %}
+    What the server would not save, at the form's head. Its messages are not tied to its fields.
+    {% endcomment %}
+    {% if errors %}
+    <div class="notice notice-error error-summary mt-4" role="alert" tabindex="-1" data-error-summary>
+        {% for error in errors %}<p>{{ error }}</p>{% endfor %}
+    </div>
+    {% endif %}
+
+    {% comment %}
+    That a month is going to move, said before the form rather than discovered afterwards.
+    Which month it is depends on what caused the correction, so it is stated against each of
+    the two answers below rather than here.
+    {% endcomment %}
+    <div class="notice mt-4">
+        If the month this correction counts in already has its rycza&#322;t paid, or the year's
+        JPK_EWP is filed, you will need to correct them.
+    </div>
+
+    <div class="card-heading">
+        <h2>Correcting</h2>
+    </div>
+    <div class="mt-2 card px-5 py-5">
+        <table class="w-full border-collapse text-sm mt-2">
+            <tr class="border-b border-line">
+                <td class="py-2 text-subtle w-[210px]">Invoice</td>
+                <td class="py-2 text-right">
+                    <a class="link" href="{% url 'invoice_detail' pk=corrected.pk %}">{{ corrected.number }}</a>
+                    <div class="text-xs text-subtle mt-0.5">issued {{ corrected.issue_date|date:"j F Y" }}</div>
+                </td>
+            </tr>
+            {% if corrected.ksef_number %}
+            <tr class="border-b border-line">
+                <td class="py-2 text-subtle align-top">KSeF number</td>
+                <td class="py-2 text-right money text-xs break-all">{{ corrected.ksef_number }}</td>
+            </tr>
+            {% endif %}
+            <tr>
+                <td class="py-2 text-subtle">Total</td>
+                <td class="py-2 text-right money font-semibold">{{ corrected.currency }} {{ corrected.net_total|money }}</td>
+            </tr>
+        </table>
+    </div>
+
+    <div class="card-heading">
+        <h2>The correction</h2>
+        {% explainer "correction-help" %}
+        <p>
+            The correction shows the lines before and after. To cancel the invoice, withdraw every
+            line.
+        </p>
+        <p>
+            Saved as a draft dated today. Issue it from its page. It uses {{ corrected.number }}'s
+            exchange rate.
+        </p>
+        {% endexplainer %}
+    </div>
+    <div class="mt-2 card px-5 py-5">
+        <form method="post" class="grid gap-4" novalidate>
+            {% csrf_token %}
+            <div>
+                <label for="reason" class="block text-sm font-medium text-muted mb-1">Reason <span class="text-red-600" aria-hidden="true">*</span></label>
+                <input type="text" id="reason" name="reason" required maxlength="{{ max_reason_length }}"
+                       value="{{ reason }}" placeholder="Day count corrected to the days approved"
+                       class="w-full field">
+                <div class="text-xs text-subtle mt-1">
+                    Printed on the correction, up to {{ max_reason_length }} characters.
+                </div>
+            </div>
+
+            {% comment %}
+            The reason above is free text and says what happened; this says which of the two
+            art. 14 ust. 1m dates apart it was. Each answer says which month it puts the figure
+            in, because that is the whole of what the answer decides here. The labels are
+            Invoice.CorrectionCause's.
+            {% endcomment %}
+            <fieldset>
+                <legend class="block text-sm font-medium text-muted mb-1">Cause <span class="text-red-600" aria-hidden="true">*</span></legend>
+                <div class="grid gap-2">
+                    <label class="field flex gap-3 items-start">
+                        {% comment %}
+                        Neither is checked to begin with. It decides which month is going to be
+                        settled again, so it is answered rather than accepted.
+                        {% endcomment %}
+                        <input type="radio" name="cause" value="{{ causes.MISTAKE }}" required
+                               {% if cause == causes.MISTAKE %}checked{% endif %} class="mt-1">
+                        <span class="text-sm">
+                            {{ causes.MISTAKE.label }}
+                            <span class="block text-xs text-subtle mt-0.5">
+                                Counts in {{ corrected.revenue_date|date:"F Y" }}.
+                            </span>
+                        </span>
+                    </label>
+                    <label class="field flex gap-3 items-start">
+                        <input type="radio" name="cause" value="{{ causes.LATER_EVENT }}" required
+                               {% if cause == causes.LATER_EVENT %}checked{% endif %} class="mt-1">
+                        <span class="text-sm">
+                            {{ causes.LATER_EVENT.label }}
+                            <span class="block text-xs text-subtle mt-0.5">
+                                For example a discount, or work returned or refused.
+                                Counts in the month of its issue date, which is the day you last saved it.
+                            </span>
+                        </span>
+                    </label>
+                </div>
+            </fieldset>
+
+            <div class="text-[11px] uppercase tracking-wider text-subtle font-semibold border-b border-line pb-1 mt-2">Corrected lines</div>
+            <div>
+                <div class="hidden sm:flex gap-2 mb-2 text-sm font-medium text-muted">
+                    <div class="flex-[56]">Description</div>
+                    <div class="flex-[14]">Qty</div>
+                    <div class="flex-[14]">Price</div>
+                    <div class="flex-[16]">Withdraw</div>
+                </div>
+                <div class="grid gap-3">
+                    {% for line in lines %}
+                    <div class="flex flex-col gap-3 sm:flex-row sm:gap-2 sm:items-center">
+                        {% comment %}
+                        The position of the line this row restates, travelling with the row
+                        rather than being counted off the form. A correction that withdrew a
+                        line leaves gaps in the positions, so the row's place in the form and
+                        the position it corrects stop agreeing as soon as there is one.
+                        {% endcomment %}
+                        <input type="hidden" name="position" value="{{ line.position }}">
+                        <label class="block sm:flex-[56] min-w-0">
+                            <span class="block text-sm font-medium text-muted mb-1 sm:hidden">Description</span>
+                            <input type="text" name="description" required value="{{ line.description }}"
+                                   class="w-full field">
+                        </label>
+                        <label class="block sm:flex-[14]">
+                            <span class="block text-sm font-medium text-muted mb-1 sm:hidden">Qty</span>
+                            <input type="number" inputmode="decimal" name="days" required min="0" step="0.5"
+                                   value="{{ line.days }}"
+                                   class="w-full field">
+                        </label>
+                        <label class="block sm:flex-[14]">
+                            <span class="block text-sm font-medium text-muted mb-1 sm:hidden">Price</span>
+                            <input type="number" inputmode="decimal" name="rate" required min="0" step="any"
+                                   value="{{ line.rate }}"
+                                   class="w-full field">
+                        </label>
+                        {% comment %}
+                        The box carries the corrected line's own position, because an unticked
+                        checkbox is not submitted at all: what arrives is the positions to take
+                        off, matched against the positions submitted beside them.
+                        {% endcomment %}
+                        <label class="flex items-center gap-2 sm:flex-[16] text-sm text-muted">
+                            <input type="checkbox" class="check" name="withdraw" value="{{ line.position }}"
+                                   {% if line.withdrawn %}checked{% endif %}>
+                            <span class="sm:hidden">Withdraw this line</span>
+                        </label>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="flex gap-3 items-center mt-2">
+                <button type="submit"
+                        class="btn btn-primary">
+                    Save correction
+                </button>
+                <a href="{% url 'invoice_detail' pk=corrected.pk %}"
+                   class="btn btn-secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

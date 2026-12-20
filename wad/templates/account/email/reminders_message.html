@@ -1,0 +1,7 @@
+{% extends "account/email/base_message.html" %}{% comment %}
+The HTML version of reminders_message.txt, which says what it is sent with: each line's headline is
+its link, and its amounts are under it in `muted`.
+{% endcomment %}{% block content %}{% for heading, lines in sections %}{% if sections|length > 1 %}<p style="margin:0 0 8px 0;font-weight:600;">{{ heading }}</p>
+{% endif %}{% for reminder in lines %}<p style="margin:0 0 16px 0;"><a href="{{ reminder.url }}" style="color:#155e75;font-weight:600;text-decoration:underline;">{{ reminder.headline }}</a>{% if reminder.details %}<br>
+<span style="font-size:14px;line-height:20px;color:#475569;">{{ reminder.details }}</span>{% endif %}</p>
+{% endfor %}{% endfor %}<p style="margin:0 0 16px 0;font-size:13px;line-height:20px;color:#64748b;">Turn these emails off in <a href="{{ settings_url }}" style="color:#64748b;text-decoration:underline;">Settings</a>.</p>{% endblock content %}

@@ -1,0 +1,25 @@
+{% comment %}
+The year's months of a contract in hours at a glance, each its hours over a bar, the month shown
+ringed (wad/contract_page.py, month_strip): above the month on the calendar, and on /design/.
+Margins are the caller's.
+{% endcomment %}
+<div class="{{ class }}">
+    <p class="label mb-2">Hours by month</p>
+    <div class="grid grid-cols-6 gap-1.5 md:grid-cols-12">
+        {% for each in strip %}
+        {% if each.outside %}
+        <span class="flex flex-col gap-1 rounded-small border border-edge bg-hover px-2 py-1.5 cursor-not-allowed">
+            <span class="text-xs text-muted">{{ each.date|date:"M" }}</span>
+            <span class="text-sm font-semibold figures text-subtle">&nbsp;</span>
+            <span class="block h-1 rounded-full bg-line"></span>
+        </span>
+        {% else %}
+        <a href="{{ each.url }}" data-strip="{{ each.date.month }}" data-strip-total="{{ each.total }}" class="flex flex-col gap-1 rounded-small border px-2 py-1.5 {% if each.current %}border-primary ring-1 ring-primary{% else %}border-edge hover:bg-hover{% endif %}"{% if each.current %} aria-current="true"{% endif %}>
+            <span class="text-xs text-muted">{{ each.date|date:"M" }}</span>
+            <span data-strip-hours class="text-sm font-semibold figures{% if each.over %} text-red-700{% endif %}">{{ each.hours }}</span>
+            <span class="block h-1 rounded-full bg-line"><span data-strip-bar class="block h-1 rounded-full {% if each.over %}bg-red-600{% else %}bg-progress{% endif %}" style="width:{{ each.bar }}%"></span></span>
+        </a>
+        {% endif %}
+        {% endfor %}
+    </div>
+</div>

@@ -1,0 +1,55 @@
+{% load feedback icons money %}
+{% comment %}
+Producing the year's PIT-28: the 1.5% for an OPP, folded, offered where the year has a tax to
+give it from; the pouczenia the return states were read, to accept, opening where the year's form
+states them and where the guide gives them in English; and the button. Drawn in the
+Produce step for the year's first return, and in the correction dialog, holding the 1.5% the
+return it corrects asked for (`opp`): a correction replaces the return, so what it leaves out is
+no longer asked for. `after` names the return it is drawn beside, nothing for a year with none,
+so a second press or another tab does not make a second draft. The two are never drawn on one
+page, so the fields' ids are the same in both.
+{% endcomment %}
+<form method="post" action="{% url 'tax_return_create' pk=seller.pk year=year %}" class="flex flex-col items-start gap-3" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="after" value="{{ after|default:'' }}">
+    {% if opp_amount and not produce_reason %}
+    <details class="fold-line w-full"{% if opp %} open{% endif %}>
+        <summary>{% icon "chevron-right" class="fold-chevron" %}1.5% for an OPP</summary>
+        <div class="mt-3 flex flex-col gap-3">
+            <div>
+                <label for="krs" class="form-label">KRS number</label>
+                <input id="krs" name="krs" class="field w-full figures" inputmode="numeric" maxlength="10" autocomplete="off" spellcheck="false"
+                       value="{% typed "krs" opp.krs %}" {% invalid "krs" %}>
+                {% field_error "krs" %}
+            </div>
+            <div>
+                <label for="opp_purpose" class="form-label">Specific purpose</label>
+                <input id="opp_purpose" name="opp_purpose" class="field w-full" maxlength="240"
+                       value="{% typed "opp_purpose" opp.purpose %}" {% invalid "opp_purpose" %}>
+                {% field_error "opp_purpose" %}
+            </div>
+            {% typed "opp_consent" opp.consent|yesno:"1," as consent %}
+            <label class="choice"><input type="checkbox" name="opp_consent" class="check"{% if consent == "1" %} checked{% endif %}>Share my name, address and the amount with the OPP</label>
+            <p class="text-sm text-muted">Amount: <span class="money">{{ opp_amount|money }}</span>, the maximum allowed.</p>
+        </div>
+    </details>
+    {% endif %}
+    {% if not produce_reason %}
+    <div>
+        {% comment %}
+        The pouczenia open as a glossary term does (static/js/terms.js), naming where the year's form
+        states them and where the guide gives them in English. Only the box and the words before
+        the term are its label, so a press on the term or its panel leaves the box as it is.
+        {% endcomment %}
+        <div class="choice">
+            <input type="checkbox" id="pouczenia" name="pouczenia" class="check" {% invalid "pouczenia" %}>
+            <span><label for="pouczenia">I accept the</label> <span class="term"><button type="button" class="term-button" aria-expanded="false" aria-controls="pouczenia-panel"><span class="term-written">pouczenia</span></button><span id="pouczenia-panel" hidden class="term-panel"><strong>Notices</strong><span class="term-meaning">They are under Pouczenia on page {{ form.pouczenia_page }}, the last page, of the <a href="{{ form.pouczenia_url }}" target="_blank" rel="noopener" class="link">{{ form.system_code|cut:" " }} form</a>. The guide has them <a href="{% url 'guide_chapter' 'taxes' %}#pouczenia-{{ year }}" target="_blank" class="link">in English</a>.</span></span></span></span>
+        </div>
+        {% field_error "pouczenia" %}
+    </div>
+    {% endif %}
+    <div class="flex flex-col items-start">
+        <button type="submit" id="produce-button" class="btn {{ button_class|default:'btn-primary' }}"{% if produce_reason %} disabled{% endif %}>{{ button_label|default:"Produce the file" }}</button>
+        {% include "wad/_produce_reason.html" %}
+    </div>
+</form>

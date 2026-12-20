@@ -1,0 +1,29 @@
+{% extends "mfa/base_manage.html" %}
+{% comment %}
+allauth's page taking a code from the app, or a recovery code, before two-factor authentication
+changes, the recovery codes are shown, access that outlives the session is given or the account is
+deleted (wad.accounts.confirmation_required): an account with the app or a security key is never asked
+for the password (account/reauthenticate.html) instead. An account with keys and no app gives a
+recovery code here, and is sent to the page asking for a key first
+(mfa/webauthn/reauthenticate.html); Use security key under the buttons leads there.
+{% endcomment %}
+{% block head_title %}Confirm with a code{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Confirm with a code</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_reauthenticate' %}" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        <section class="card mt-6 max-w-md">
+            <div class="p-5 flex flex-col gap-4">
+                {% if form.has_app %}
+                {% include "account/_field.html" with field=form.code code=True hint="Lost your phone? Enter a recovery code instead." %}
+                {% else %}
+                {% include "account/_field.html" with field=form.code %}
+                {% endif %}
+            </div>
+        </section>
+        {% include "account/_reauthenticate_actions.html" %}
+    </form>
+{% endblock content %}

@@ -1,0 +1,7 @@
+{% load icons %}
+{% comment %}
+What to enter in a field the server refused, under it, after an icon so the colour is not all
+that says so. Drawn by the field_error tag (wad/templatetags/feedback.py), whose invalid tag on
+the field names this line as what describes it.
+{% endcomment %}
+<p class="field-error" id="{{ field }}-error">{% icon "circle-alert" class="size-3.5" %}<span>{{ message }}</span></p>

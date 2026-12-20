@@ -1,0 +1,8 @@
+{% comment %}
+What a page asking for a security key says when the browser could not use one, hidden until then
+(static/js/security-key.js). `text` is what it says; `already_added`, on the page adding a key,
+what it says instead when the key touched is one the account has; margins are the caller's:
+
+    {% include "mfa/webauthn/_key_error.html" with text="Security key not used. Try again." class="mt-5" %}
+{% endcomment %}
+<p id="security-key-error" class="notice notice-error {{ class }}" role="alert" data-text="{{ text }}"{% if already_added %} data-already-added="{{ already_added }}"{% endif %} hidden>{{ text }}</p>

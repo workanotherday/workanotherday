@@ -1,0 +1,4 @@
+{% comment %}
+What allauth sends to confirm the address at a sign-up without an invitation: the
+same as at a login with an address not yet confirmed.
+{% endcomment %}{% include "account/email/email_confirmation_message.txt" %}

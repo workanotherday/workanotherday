@@ -1,0 +1,41 @@
+{% extends "wad/base.html" %}
+{% block title %}Fakes - Work Another Day{% endblock %}
+
+{% block body %}
+{% comment %}
+The fakes' page (wad/fakes/views.py): the business clock's card, the account's business elsewhere
+where it has one, then one card per fake, each showing what it received and choosing what it
+answers next.
+{% endcomment %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Fakes</h1>
+    <p class="mt-2 text-sm text-muted">Nothing here reaches the real services.</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    <div class="mt-6">
+        {% include "wad/_fake_clock.html" %}
+    </div>
+
+    {% if records %}
+    <div class="mt-6">
+        {% include "wad/_fake_elsewhere.html" %}
+    </div>
+    {% endif %}
+
+    <div class="mt-6">
+        {% include "wad/_fake_ceidg.html" %}
+    </div>
+
+    <div class="mt-6">
+        {% include "wad/_fake_ksef.html" %}
+    </div>
+
+    <div class="mt-6">
+        {% include "wad/_fake_gateway.html" %}
+    </div>
+
+    <div class="mt-6">
+        {% include "wad/_fake_edeklaracje.html" %}
+    </div>
+</div>
+{% endblock %}

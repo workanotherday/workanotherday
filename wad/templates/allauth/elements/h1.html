@@ -1,0 +1,5 @@
+{% load allauth %}{% comment %}
+The heading of an allauth page not drawn by hand, and under it what the page before said
+(wad/_notices.html), as every other page has it.
+{% endcomment %}<h1 class="text-2xl font-bold tracking-tight">{% slot %}{% endslot %}</h1>
+{% include "wad/_notices.html" with class="mt-5" %}

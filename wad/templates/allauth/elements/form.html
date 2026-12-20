@@ -1,0 +1,15 @@
+{% load allauth %}
+{% comment %}
+An allauth form not drawn by hand, checked by the server on submit. One it would not save opens
+at a red box listing each message, those about a field as a link to it (account/_errors.html).
+{% endcomment %}
+{% include "account/_errors.html" with form=attrs.form class="mt-5" %}
+<form method="{{ attrs.method }}" class="mt-5 flex flex-col gap-4" novalidate
+      {% if attrs.action %}action="{{ attrs.action }}"{% endif %}>
+    {% slot body %}
+    {% endslot %}
+    <div class="flex flex-wrap gap-3">
+        {% slot actions %}
+        {% endslot %}
+    </div>
+</form>

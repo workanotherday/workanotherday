@@ -1,0 +1,24 @@
+{% extends "wad/base.html" %}
+{% load static sites %}
+{% block title %}Glossary - Work Another Day{% endblock %}
+{% block meta %}{% app_url as origin %}{% url 'glossary' as path %}{% include "wad/_site_meta.html" with path=path description="Polish tax, ZUS and KSeF terms a JDG meets, explained in English." origin=origin %}{% endblock %}
+{% block scripts %}<script src="{% static 'js/guide.js' %}" defer></script>{% endblock %}
+
+{% block body %}
+{% comment %}
+The glossary (wad/glossary.py), laid out as a chapter of the guide is (wad/guide.html): its bands
+down the side, the one being read marked as the reader scrolls (static/js/guide.js).
+{% endcomment %}
+<div class="page py-8 md:grid md:grid-cols-[14rem_1fr] md:gap-10">
+    <nav class="guide-toc hidden md:block md:sticky md:top-[calc(var(--header-height)+1.5rem)] md:self-start" aria-label="Glossary">
+        <div class="guide-toc-sections">
+            {% for section in sections %}<a href="#{{ section.anchor }}">{{ section.title }}</a>{% endfor %}
+        </div>
+    </nav>
+    <article class="guide">
+        <h1>Glossary</h1>
+        <p>The Polish terms and abbreviations you'll see on Polish forms and portals, under the names the forms and portals use.</p>
+        {{ html }}
+    </article>
+</div>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% comment %}
+One day of a year in days (wad/contract_page.py, day_cell). A weekday of the term is a button
+cycling it through a day off, half of one and working; a weekend, or a day the term does not run
+through, cannot be booked. What it is decides only its classes; what it is called is said when it
+is pointed at (static/js/day_tips.js), from its data attributes. Drawn again in place, with `oob`,
+once booking changes it. /design/ draws it `inert`: pressing it books nothing, and a day with
+nothing to say when pointed at is left out of the order Tab moves in.
+{% endcomment %}
+{% if day.bookable %}<button type="button" id="day-{{ day.date|date:'Y-m-d' }}" data-date="{{ day.date|date:'Y-m-d' }}" class="day day-work{% if day.look %} {{ day.look }}{% endif %}{% if day.marked %} day-marked{% endif %}{% if day.past %} day-past{% endif %}{% if day.today %} day-today{% endif %}"{% if inert %}{% if not day.home and not day.client and not day.booked %} tabindex="-1"{% endif %}{% else %} hx-post="{{ day.toggle_url }}" hx-swap="none"{% endif %}{% if day.home %} data-home="{{ day.home }}"{% endif %}{% if day.client %} data-client="{{ day.client }}"{% endif %}{% if day.booked %} data-booked="{{ day.booked }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ day.date.day }}</button>{% else %}<div class="day day-disabled{% if day.today %} day-today{% endif %}">{{ day.date.day }}</div>{% endif %}

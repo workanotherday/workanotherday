@@ -1,0 +1,22 @@
+{% extends "mfa/base_manage.html" %}
+{% comment %}
+allauth's page renaming a security key, from Settings, which it goes back to once saved.
+{% endcomment %}
+{% block head_title %}Rename security key{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Rename security key</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_edit_webauthn' pk=authenticator.pk %}" novalidate>
+        {% csrf_token %}
+        <section class="card mt-6 max-w-md">
+            <div class="p-5 flex flex-col gap-4">
+                {% include "account/_field.html" with field=form.name %}
+            </div>
+        </section>
+        <div class="mt-6 flex flex-wrap gap-3">
+            <button type="submit" class="btn btn-primary">Save</button>
+            <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+{% endblock content %}

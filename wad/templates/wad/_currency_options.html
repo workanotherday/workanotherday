@@ -1,0 +1,7 @@
+{% comment %}
+The currencies a contract or an invoice may be stated in, which are the only ones the server
+takes. With `short`, each is named by its code alone, for a dropdown beside an amount.
+{% endcomment %}
+{% for code, name in currencies %}
+<option value="{{ code }}" {% if code == selected %}selected{% endif %}>{% if short %}{{ code }}{% else %}{{ name }} ({{ code }}){% endif %}</option>
+{% endfor %}

@@ -1,0 +1,38 @@
+{% load wad_filters %}
+{% comment %}
+Where a month stands, in a chip or two. Written once because the year's table, its Next due and
+the month's own page all say it, and copies would come to disagree about what "settled" means.
+
+A month still running is Upcoming. Once it is over a transfer left to record is Due, or late by
+so many days once its date has gone by; the DRA left to file is a chip of its own beside it,
+owed whatever the transfers stand at. A month with nothing left is Settled, or Nothing to pay
+where no transfer was owed a figure this application could state. A month before the seller's
+first month in Work Another Day was handled elsewhere, and says so. Where a label beside it says
+Due already (`due_said`), as Next due does, a plain Due is left out.
+{% endcomment %}
+<span class="inline-flex flex-wrap items-center gap-2">
+    {% with late=month.due_on|days_late:today %}
+    {% if month.is_open %}
+        {% if today < month.declarable_from %}
+            <span class="chip chip-quiet">Upcoming</span>
+        {% else %}
+            {% if month.is_payable %}
+                {% if late %}
+                    <span class="chip chip-overdue">{{ late }} day{{ late|pluralize }} late</span>
+                {% elif not due_said %}
+                    <span class="chip chip-due">Due</span>
+                {% endif %}
+            {% endif %}
+            {% if month.owes_declaration and not month.is_declared %}
+                <span class="chip {% if late %}chip-overdue{% else %}chip-due{% endif %}">DRA to file</span>
+            {% endif %}
+        {% endif %}
+    {% elif month.handled_elsewhere %}
+        <span class="chip chip-quiet">Handled elsewhere</span>
+    {% elif month.settled_on %}
+        <span class="chip chip-paid">Settled</span>
+    {% else %}
+        <span class="chip chip-quiet">Nothing to pay</span>
+    {% endif %}
+    {% endwith %}
+</span>

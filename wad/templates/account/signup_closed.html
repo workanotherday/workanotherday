@@ -1,0 +1,11 @@
+{% extends "account/base_entrance.html" %}
+{% comment %}
+What the signup page shows where sign-up is not open (OPEN_SIGNUP) without an invitation it can
+take up: none followed, or one already used or expired.
+{% endcomment %}
+{% block head_title %}Invitation needed{% endblock head_title %}
+{% block content %}
+    <h1 class="text-2xl font-bold tracking-tight">Invitation needed</h1>
+    <p class="mt-2 text-sm text-muted">An invitation link works once and expires. If yours no longer works, ask the person who invited you for a new one.</p>
+    <a href="{% url 'account_login' %}" class="btn btn-secondary mt-5">Log in</a>
+{% endblock content %}

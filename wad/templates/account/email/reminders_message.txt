@@ -1,0 +1,12 @@
+{% extends "account/email/base_message.txt" %}{% comment %}
+Sent by wad.notifications.send_reminders to an account's login address: what is due, each line
+with its page's address under it, under a heading for each kind where there are both
+(`sections`), and where in Settings the emails are turned off (`settings_url`).
+{% endcomment %}{% block content %}{% for heading, lines in sections %}{% if sections|length > 1 %}{{ heading }}
+
+{% endif %}{% for reminder in lines %}{{ reminder.headline }}
+{% if reminder.details %}{{ reminder.details }}
+{% endif %}{{ reminder.url }}
+
+{% endfor %}{% endfor %}Turn these emails off in Settings.
+{{ settings_url }}{% endblock content %}

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<JPK xmlns="http://crd.gov.pl/wzor/2025/12/19/14090/" xmlns:etd="http://crd.gov.pl/xml/schematy/dziedzinowe/mf/2022/09/13/eD/DefinicjeTypy/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="JPK_V7M (3)" wersjaSchemy="1-0E">JPK_VAT</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaJPK>2026-12-14T16:05:00+01:00</DataWytworzeniaJPK>
+    <NazwaSystemu>Work Another Day</NazwaSystemu>
+    <CelZlozenia poz="P_7">2</CelZlozenia>
+    <KodUrzedu>1438</KodUrzedu>
+    <Rok>2026</Rok>
+    <Miesiac>11</Miesiac>
+  </Naglowek>
+  <Podmiot1 rola="Podatnik">
+    <OsobaFizyczna>
+      <etd:NIP>1234563218</etd:NIP>
+      <etd:ImiePierwsze>Jan</etd:ImiePierwsze>
+      <etd:Nazwisko>Przykładowy</etd:Nazwisko>
+      <etd:DataUrodzenia>1980-01-01</etd:DataUrodzenia>
+      <Email>jan.przykladowy@example.com</Email>
+    </OsobaFizyczna>
+  </Podmiot1>
+  <Deklaracja>
+    <Naglowek>
+      <KodFormularzaDekl kodSystemowy="VAT-7 (23)" kodPodatku="VAT" rodzajZobowiazania="Z" wersjaSchemy="1-0E">VAT-7</KodFormularzaDekl>
+      <WariantFormularzaDekl>23</WariantFormularzaDekl>
+    </Naglowek>
+    <PozycjeSzczegolowe>
+      <P_11>50000</P_11>
+      <P_12>30000</P_12>
+      <P_27>500</P_27>
+      <P_28>115</P_28>
+      <P_29>1200</P_29>
+      <P_30>276</P_30>
+      <P_37>51700</P_37>
+      <P_38>391</P_38>
+      <P_42>1200</P_42>
+      <P_43>276</P_43>
+      <P_48>276</P_48>
+      <P_51>115</P_51>
+      <P_ORDZU>Korekta kwoty importu usług z faktury IE-INV-2026-118833 (1200.00 zamiast 1000.00).</P_ORDZU>
+    </PozycjeSzczegolowe>
+    <Pouczenia>1</Pouczenia>
+  </Deklaracja>
+  <Ewidencja>
+    <!-- Own sale, place of supply outside Poland, buyer outside the EU: np I, K_11 only. -->
+    <SprzedazWiersz>
+      <LpSprzedazy>1</LpSprzedazy>
+      <KodKrajuNadaniaTIN>US</KodKrajuNadaniaTIN>
+      <NrKontrahenta>123456789</NrKontrahenta>
+      <NazwaKontrahenta>Example Software Inc.</NazwaKontrahenta>
+      <DowodSprzedazy>FV/2026/11/01</DowodSprzedazy>
+      <DataWystawienia>2026-11-30</DataWystawienia>
+      <NrKSeF>1234563218-20261130-010080DD2B5E-26</NrKSeF>
+      <K_11>20000.00</K_11>
+    </SprzedazWiersz>
+    <!-- Own sale to an EU taxable person (art. 100 ust. 1 pkt 4): np II, K_11 and K_12, also on VAT-UE. -->
+    <SprzedazWiersz>
+      <LpSprzedazy>2</LpSprzedazy>
+      <KodKrajuNadaniaTIN>DE</KodKrajuNadaniaTIN>
+      <NrKontrahenta>123456789</NrKontrahenta>
+      <NazwaKontrahenta>Beispiel GmbH</NazwaKontrahenta>
+      <DowodSprzedazy>FV/2026/11/02</DowodSprzedazy>
+      <DataWystawienia>2026-11-30</DataWystawienia>
+      <DataSprzedazy>2026-11-28</DataSprzedazy>
+      <NrKSeF>1234563218-20261130-020080EE3C6F-4B</NrKSeF>
+      <K_11>30000.00</K_11>
+      <K_12>30000.00</K_12>
+    </SprzedazWiersz>
+    <!-- Import of services from an EU VAT taxpayer (art. 28b): the supplier's invoice, K_29/K_30. -->
+    <SprzedazWiersz>
+      <LpSprzedazy>3</LpSprzedazy>
+      <KodKrajuNadaniaTIN>IE</KodKrajuNadaniaTIN>
+      <NrKontrahenta>1234567T</NrKontrahenta>
+      <NazwaKontrahenta>Example Cloud Ireland Ltd</NazwaKontrahenta>
+      <DowodSprzedazy>IE-INV-2026-118833</DowodSprzedazy>
+      <DataWystawienia>2026-11-01</DataWystawienia>
+      <DataSprzedazy>2026-11-30</DataSprzedazy>
+      <BFK>1</BFK>
+      <K_29>1200.00</K_29>
+      <K_30>276.00</K_30>
+    </SprzedazWiersz>
+    <!-- Import of services from outside the EU: K_27/K_28. Not deducted, so no purchase row. -->
+    <SprzedazWiersz>
+      <LpSprzedazy>4</LpSprzedazy>
+      <KodKrajuNadaniaTIN>US</KodKrajuNadaniaTIN>
+      <NrKontrahenta>BRAK</NrKontrahenta>
+      <NazwaKontrahenta>Example Tools LLC</NazwaKontrahenta>
+      <DowodSprzedazy>INV-55821</DowodSprzedazy>
+      <DataWystawienia>2026-11-15</DataWystawienia>
+      <BFK>1</BFK>
+      <K_27>500.00</K_27>
+      <K_28>115.00</K_28>
+    </SprzedazWiersz>
+    <SprzedazCtrl>
+      <LiczbaWierszySprzedazy>4</LiczbaWierszySprzedazy>
+      <PodatekNalezny>391.00</PodatekNalezny>
+    </SprzedazCtrl>
+    <!-- The EU import deducted: the same invoice on the purchase side, K_42/K_43. -->
+    <ZakupWiersz>
+      <LpZakupu>1</LpZakupu>
+      <KodKrajuNadaniaTIN>IE</KodKrajuNadaniaTIN>
+      <NrDostawcy>1234567T</NrDostawcy>
+      <NazwaDostawcy>Example Cloud Ireland Ltd</NazwaDostawcy>
+      <DowodZakupu>IE-INV-2026-118833</DowodZakupu>
+      <DataZakupu>2026-11-01</DataZakupu>
+      <DataWplywu>2026-11-02</DataWplywu>
+      <BFK>1</BFK>
+      <K_42>1200.00</K_42>
+      <K_43>276.00</K_43>
+    </ZakupWiersz>
+    <ZakupCtrl>
+      <LiczbaWierszyZakupow>1</LiczbaWierszyZakupow>
+      <PodatekNaliczony>276.00</PodatekNaliczony>
+    </ZakupCtrl>
+  </Ewidencja>
+</JPK>

@@ -1,0 +1,28 @@
+{% load feedback %}
+{% comment %}
+The seller is who the invoice is issued by, and the From block on every invoice is filled in
+from it. Its country is the contract's home country. What the rest of the form offers follows
+it (static/js/contract-form.js): the ryczałt rate where it is taxed on ryczałt, a new contract's
+offered at the seller's first-contract rate (`data-rate`) or the usual one, GTU_12 where it is an
+active VAT payer, invoicing only where it
+invoices, and invoicing always where its taxes are kept here.
+
+The last choice makes a seller rather than choosing one (_contract_party_dialogs.html). Each
+option is drawn by the partial below, which the dialog's endpoint draws the one it adds with.
+{% endcomment %}
+<div>
+    <div class="field-head"><label for="seller">Seller <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <select data-dropdown id="seller" name="seller" required data-adds="new-seller-dialog"{% if default_ryczalt_rate %} data-default-rate="{{ default_ryczalt_rate }}"{% endif %}
+            class="w-full field" {% invalid "seller" %}>
+        <option value="">Choose a seller</option>
+        {% for option in sellers %}
+        {% partialdef seller-option inline %}
+        <option value="{{ option.pk }}" data-name="{{ option.name }}" data-country="{{ option.country }}"{% if option.invoicing_enabled %} data-invoicing{% endif %}{% if option.keeps_taxes %} data-taxes{% endif %}{% if option.on_ryczalt %} data-ryczalt{% endif %}{% if option.keeps_vat %} data-vat{% endif %}{% if option.first_contract_rate %} data-rate="{{ option.first_contract_rate }}"{% endif %} {% if option.pk|stringformat:"s" == selected_seller %}selected{% endif %}>
+            {{ option.name }}{% if option.nip %} &middot; NIP {{ option.nip }}{% endif %}
+        </option>
+        {% endpartialdef %}
+        {% endfor %}
+        <option value="" data-add>Add seller</option>
+    </select>
+    {% field_error "seller" %}
+</div>

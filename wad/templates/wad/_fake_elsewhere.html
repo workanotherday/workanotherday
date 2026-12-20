@@ -1,0 +1,157 @@
+{% load money %}
+{% comment %}
+The card of an account seeded with a business run elsewhere, on /fake/ (wad/fakes/elsewhere.py):
+the records its user would hold as of the business clock's today. The taxpayer's details with the
+przychód their last PIT return states, the
+invoices issued elsewhere, the previous program's register where there was one, the bank statement's
+transfers to ZUS and the tax office, and the documents the services would give for download.
+{% endcomment %}
+{% with taxpayer=records.taxpayer business=records.business %}
+<section class="card" id="elsewhere">
+    <div class="card-head"><h2>Your business elsewhere</h2></div>
+
+    <div class="flex flex-col gap-3 px-5 py-4 border-b border-line">
+        <h3 class="text-sm font-semibold">Your details</h3>
+        <dl class="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt class="text-subtle">Name</dt><dd class="min-w-0 break-words">{{ taxpayer.name }}</dd>
+            <dt class="text-subtle">Business name</dt><dd class="min-w-0 break-words">{{ taxpayer.business_name }}</dd>
+            <dt class="text-subtle">NIP</dt><dd class="figures">{{ taxpayer.nip }}</dd>
+            <dt class="text-subtle">REGON</dt><dd class="figures">{{ taxpayer.regon }}</dd>
+            <dt class="text-subtle">Business started</dt><dd>{{ taxpayer.started|date:"j M Y" }}</dd>
+            <dt class="text-subtle">Business address</dt><dd class="min-w-0 break-words">{{ taxpayer.address }}</dd>
+            <dt class="text-subtle">PESEL</dt><dd class="figures">{{ taxpayer.pesel }}</dd>
+            <dt class="text-subtle">Date of birth</dt><dd>{{ taxpayer.born|date:"j M Y" }}</dd>
+            <dt class="text-subtle">Home address</dt><dd class="min-w-0 break-words">{{ taxpayer.home_address }}</dd>
+            <dt class="text-subtle">Tax office</dt><dd class="min-w-0 break-words">{{ taxpayer.tax_office_name }}</dd>
+            <dt class="text-subtle">Nazwa skrócona</dt><dd class="min-w-0 break-words">{{ taxpayer.short_name }}</dd>
+            <dt class="text-subtle">ZUS account</dt><dd class="figures min-w-0 break-words">{{ taxpayer.zus_account }}</dd>
+            <dt class="text-subtle">Bank account</dt><dd class="figures min-w-0 break-words">{{ taxpayer.bank_account }}</dd>
+            <dt class="text-subtle">BIC</dt><dd class="figures">{{ taxpayer.bic }}</dd>
+            <dt class="text-subtle">Przychód in your PIT return for {{ business.returned_year }}</dt><dd class="money">{{ business.returned_revenue|money }}</dd>
+            <dt class="text-subtle">Another business in the 60 months before, or a former employer as client</dt><dd>{{ taxpayer.excluded|yesno:"Yes,No" }}</dd>
+            <dt class="text-subtle">Ulga na start</dt><dd>{{ taxpayer.ulga|yesno:"Yes,No" }}</dd>
+            <dt class="text-subtle">Preferencyjne składki</dt><dd>{{ taxpayer.preferential|yesno:"Yes,No" }}</dd>
+            <dt class="text-subtle">Chorobowe</dt><dd>{{ taxpayer.chorobowe|yesno:"Yes,No" }}</dd>
+            <dt class="text-subtle">Stopa wypadkowa</dt><dd class="figures">{{ taxpayer.accident_rate }}%</dd>
+        </dl>
+    </div>
+
+    <div class="flex flex-col gap-3 py-4 border-b border-line">
+        <h3 class="px-5 text-sm font-semibold">Invoices issued elsewhere</h3>
+        {% if records.sales %}
+        <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-2 px-5">Invoice</th>
+                        <th class="label text-left py-2 px-5">Issued</th>
+                        <th class="label text-left py-2 px-5">Revenue date</th>
+                        <th class="label text-left py-2 px-5">Client</th>
+                        <th class="label text-right py-2 px-5">Amount</th>
+                        <th class="label text-left py-2 px-5">Rate</th>
+                        <th class="label text-left py-2 px-5">Paid</th>
+                        <th class="label text-left py-2 px-5">KSeF</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for issued in records.sales %}
+                    <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                        <td class="py-2 px-5 whitespace-nowrap">{{ issued.sale.number }}{% if issued.sale.corrects %}<div class="text-xs text-muted">Corrects {{ issued.sale.corrects }}: {{ issued.sale.service }}</div>{% endif %}</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{{ issued.sale.issued|date:"j M Y" }}</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{{ issued.sale.revenue_on|date:"j M Y" }}</td>
+                        <td class="py-2 px-5">{{ issued.sale.client.name }}<div class="text-xs text-muted">{{ issued.sale.client.tax_number }}, {{ issued.sale.client.address }}</div></td>
+                        <td class="py-2 px-5 text-right whitespace-nowrap"><span class="money amount"><span>{{ issued.sale.currency }}</span><span class="money">{{ issued.sale.amount|money }}</span></span></td>
+                        <td class="py-2 px-5 figures whitespace-nowrap">{{ issued.sale.rate|floatformat:"-2" }}%</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{% if issued.paid_on %}{{ issued.paid_on|date:"j M Y" }}{% elif not issued.sale.corrects %}<span class="text-muted">Not yet</span>{% endif %}</td>
+                        <td class="py-2 px-5">{% if issued.in_ksef %}In KSeF{% if issued.ksef_number %}<div class="text-xs text-muted figures whitespace-nowrap">{{ issued.ksef_number }}</div>{% endif %}{% else %}<span class="text-muted">Not in KSeF</span>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="px-5 text-sm text-muted">None.</p>
+        {% endif %}
+    </div>
+
+    {% if business.keeps_register %}
+    <div class="flex flex-col gap-3 py-4 border-b border-line">
+        <h3 class="px-5 text-sm font-semibold">Your register in the previous program</h3>
+        {% if records.register %}
+        <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-2 px-5">Entered</th>
+                        <th class="label text-left py-2 px-5">Revenue date</th>
+                        <th class="label text-left py-2 px-5">Document</th>
+                        <th class="label text-left py-2 px-5">Note</th>
+                        <th class="label text-left py-2 px-5">Rate</th>
+                        <th class="label text-right py-2 px-5">Przychód</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in records.register %}
+                    <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                        <td class="py-2 px-5 whitespace-nowrap">{{ row.entered_on|date:"j M Y" }}</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{{ row.revenue_on|date:"j M Y" }}</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{{ row.document }}</td>
+                        <td class="py-2 px-5">{{ row.note }}</td>
+                        <td class="py-2 px-5 figures whitespace-nowrap">{{ row.rate|floatformat:"-2" }}%</td>
+                        <td class="py-2 px-5 text-right whitespace-nowrap"><span class="money amount"><span>PLN</span><span class="money">{{ row.amount|money }}</span></span></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="px-5 text-sm text-muted">The exported file holds the rows entered before {{ business.first_month|date:"F Y" }}.</p>
+        {% else %}
+        <p class="px-5 text-sm text-muted">None.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="flex flex-col gap-3 py-4 border-b border-line">
+        <h3 class="px-5 text-sm font-semibold">Bank statement</h3>
+        {% if records.transfers %}
+        <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-2 px-5">Date</th>
+                        <th class="label text-left py-2 px-5">To</th>
+                        <th class="label text-left py-2 px-5">Title</th>
+                        <th class="label text-right py-2 px-5">Amount</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for transfer in records.transfers %}
+                    <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                        <td class="py-2 px-5 whitespace-nowrap">{{ transfer.day|date:"j M Y" }}</td>
+                        <td class="py-2 px-5 whitespace-nowrap">{{ transfer.payee }}</td>
+                        <td class="py-2 px-5">{{ transfer.title }}</td>
+                        <td class="py-2 px-5 text-right whitespace-nowrap"><span class="money amount"><span>PLN</span><span class="money">{{ transfer.amount|money }}</span></span></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="px-5 text-sm text-muted">None.</p>
+        {% endif %}
+    </div>
+
+    <div class="flex flex-col gap-3 px-5 py-4">
+        <h3 class="text-sm font-semibold">Downloads</h3>
+        {% if records.register_rows or records.dras or records.taxes %}
+        <ul class="flex flex-col gap-2 text-sm">
+            {% if records.register_rows %}<li><a href="{% url 'fake_elsewhere_register' %}" class="link">Your register (JPK_EWP)</a> <span class="text-muted">from the previous program</span></li>{% endif %}
+            {% if records.dras %}<li><a href="{% url 'fake_elsewhere_dras' %}" class="link">Your DRAs (KEDU)</a> <span class="text-muted">from ePłatnik</span></li>{% endif %}
+            {% if records.taxes %}<li><a href="{% url 'fake_elsewhere_payments' %}" class="link">Payments (XLSX)</a> <span class="text-muted">from e-Urząd Skarbowy</span></li>{% endif %}
+        </ul>
+        {% else %}
+        <p class="text-sm text-muted">Nothing to download yet.</p>
+        {% endif %}
+    </div>
+</section>
+{% endwith %}

@@ -1,0 +1,10 @@
+{% comment %}
+The mark and the name, leading `home`: the dashboard, or for a visitor the site the instance belongs to. In the
+header, and atop the sidebar's drawer on a phone, drawn by {% logo %}. On the demo (`demo`), the demo's mark follows, outside the link so it still
+reads as the name. The name then gives way to it, shown to a screen reader alone, where there is
+no room for both: in the header on a phone, and in the drawer (`in_drawer`) always.
+{% endcomment %}
+<div class="flex items-center gap-4">
+    <a href="{{ home }}" class="flex items-center gap-2 text-[15px] font-bold tracking-tight">{% include "wad/_mark.html" with class="h-6 w-6 text-primary" %}<span{% if demo %} class="{% if in_drawer %}sr-only{% else %}max-sm:sr-only{% endif %}"{% endif %}>Work Another Day</span></a>
+    {% if demo %}<span class="demo-mark">Demo</span>{% endif %}
+</div>

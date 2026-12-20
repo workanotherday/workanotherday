@@ -1,0 +1,60 @@
+# The dependencies updated by themselves. dependencies.yml tests and merges the pull requests of uv and docker. Those of
+# github-actions wait for a person.
+#
+# A new version is taken once it is 7 days old, which is when most bad releases have been withdrawn. A security fix is
+# taken at once.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Europe/Warsaw
+    cooldown:
+      default-days: 7
+    # The dependencies of the dependencies too, such as certifi.
+    allow:
+      - dependency-type: all
+    # uv.lock alone, so the limits in pyproject.toml stay as written.
+    versioning-strategy: lockfile-only
+    # The limits in pyproject.toml keep Django and django-allauth from their next major versions, which are taken by
+    # hand, in security fixes too. django-stubs is numbered as Django is.
+    ignore:
+      - dependency-name: "django-stubs*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      updates:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      # On their own, so one that breaks a test holds up nothing but the other major versions.
+      major-updates:
+        patterns: ["*"]
+        update-types: [major]
+
+  # uv and Python, which stays at its version, in the tag's suffix.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+      time: "05:00"
+      timezone: Europe/Warsaw
+    cooldown:
+      default-days: 7
+
+  # The workflows' actions, and those inside the composite actions.
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/*]
+    schedule:
+      interval: monthly
+      time: "05:00"
+      timezone: Europe/Warsaw
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,49 @@
+{% extends "wad/base.html" %}
+{% load hint money %}
+{% block title %}VAT {{ year }} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+An active VAT payer's year as the year's VAT tab: a row per month with a JPK_V7M to file, up to the
+current one, with its VAT to pay and where its filing and its payment stand. Each month links to its own page.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% include "wad/_holidays_stale.html" %}
+
+    <section class="mt-6">
+        <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>VAT for {{ year }}</h2>
+            {% hint "hint-vat" about="About VAT" guide=guide_taxes|add:"#vat" %}File a JPK_V7M for every month, even with nothing to report.{% endhint %}</div></div>
+            {% if months %}
+            <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm whitespace-nowrap">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Month</th>
+                        <th class="label text-right py-3 px-5">VAT to pay, PLN</th>
+                        <th class="label text-left py-3 px-5">Due</th>
+                        <th class="label text-left py-3 px-5">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for each in months %}
+                    <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                        <td class="py-2.5 px-5"><a href="{% url 'vat_month' pk=seller.pk year=year month=each.owing.month.month %}" class="link">{{ each.owing.month|date:"F" }}</a></td>
+                        <td class="py-2.5 px-5 text-right money">{{ each.owing.to_pay|money }}</td>
+                        <td class="py-2.5 px-5">{{ each.owing.due_on|date:"j M Y" }}</td>
+                        <td class="py-2.5 px-5"><span class="flex gap-2">{% for mark in each.chips %}<span class="chip {{ mark.chip }}">{{ mark.chip_text }}</span>{% endfor %}</span></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% else %}
+            <p class="px-5 py-4 text-sm text-muted">No JPK_V7M to file for {{ year }}.</p>
+            {% endif %}
+        </div>
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% comment %}
+What each way of drawing a calendar day means, at the key's size: under the calendar's Legend, and
+on /design/. Names the contract's two countries, `home_country` and `client_country`; margins are
+the caller's.
+{% endcomment %}
+<ul class="{{ class }} flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs text-muted">
+    <li class="flex items-center gap-2"><span class="day day-key day-off">28</span>Booked off</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-half">27</span>Half day</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-off day-marked">25</span>Day off on a holiday</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-home">24</span>Holiday in {{ home_country }}</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-client">14</span>Holiday in {{ client_country }}</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-both">25</span>Holiday in both</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-disabled">14</span>Can't be booked</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-today">16</span>Today</li>
+    <li class="flex items-center gap-2"><span class="day day-key day-off day-past">20</span>Past day off</li>
+</ul>

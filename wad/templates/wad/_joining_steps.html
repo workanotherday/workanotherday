@@ -1,0 +1,17 @@
+{% comment %}
+The joining mid-year wizard's list of its steps, beside a step's page and the Done page: each step
+marked by its own state and saying it to a screen reader too, the step in hand (`step`) in bold, a
+step not needed greyed with why, not a link. Left out on a phone.
+{% endcomment %}
+<div class="hidden w-48 shrink-0 md:block"><ol class="steps" aria-label="Steps">
+    {% for each in progress.steps %}
+    {% if each.skipped %}
+    <li class="step step-skipped"><span class="step-mark" aria-hidden="true"></span><div class="text-sm leading-7 text-subtle" role="link" aria-disabled="true">{{ each.name }}<span class="reason leading-normal">Not needed: {{ each.brief }}</span></div></li>
+    {% else %}
+    <li class="step {% if each.done %}step-done{% else %}step-open{% endif %}">
+        <span class="step-mark" aria-hidden="true"></span>
+        <a href="{% url each.url_name seller.pk %}" class="text-sm leading-7 {% if each == step %}font-semibold text-ink{% else %}text-muted hover:text-ink{% endif %}"{% if each == step %} aria-current="step"{% endif %}>{{ each.name }}<span class="sr-only">{% if each.done %}, done{% elif each.optional %}, optional{% else %}, not done{% endif %}</span></a>
+    </li>
+    {% endif %}
+    {% endfor %}
+</ol></div>

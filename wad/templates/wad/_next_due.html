@@ -1,0 +1,28 @@
+{% comment %}
+What the year is waiting on (`schedule`), on its Overview and on Joining mid-year's Done page: the
+earliest month still open, what each of its two transfers comes to or has left to pay, and the day
+they and the DRA fall due. No total, because there is no transfer that size: the ryczałt goes to
+the Urząd Skarbowy and the składki to ZUS. It opens the month, where the transfers are stated and
+recorded.
+{% endcomment %}
+{% with due=schedule.next_due %}
+{% if due %}
+<section class="mt-6 card p-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-4" aria-label="Next due">
+    <div>
+        <div class="label">Next due</div>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+            <span class="text-[20px] font-bold tracking-tight leading-tight">{{ due.date|date:"F" }}</span>
+            {% include "wad/_month_status.html" with month=due due_said=True %}
+        </div>
+        <div class="text-xs text-subtle mt-1">by {{ due.due_on|date:"l j F" }}</div>
+    </div>
+    <div class="flex flex-wrap items-end gap-x-8 gap-y-4">
+        {% include "wad/_dashboard_transfer.html" with label="Ryczałt" transfer=due.obligations.0 %}
+        {% include "wad/_dashboard_transfer.html" with label="Składki" transfer=due.obligations.1 %}
+        <a href="{% url 'month' pk=seller.pk year=due.year month=due.month %}" class="btn btn-primary">Open month</a>
+    </div>
+</section>
+{% else %}
+<p class="notice notice-neutral mt-6">Every month of {{ year }} is settled.</p>
+{% endif %}
+{% endwith %}

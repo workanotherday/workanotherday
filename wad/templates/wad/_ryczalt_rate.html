@@ -1,0 +1,15 @@
+{% load feedback hint %}
+{% comment %}
+A contract's ryczałt rate, on the contract form and on the setup wizard's Contract step: each rate
+with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen.
+{% endcomment %}
+<div>
+    {% url "guide_chapter" "taxes" as guide_taxes %}
+    <div class="field-head"><label for="ryczalt_rate">Ryczałt rate</label>{% hint "hint-ryczalt_rate" about="About the ryczałt rate" guide=guide_taxes|add:"#month-by-month" %}Set by the PKWiU of the service you bill. Beside each rate is the most common service it covers.{% endhint %}</div>
+    <select data-dropdown id="ryczalt_rate" name="ryczalt_rate" class="field w-full" {% invalid "ryczalt_rate" %}>
+        {% for value, label in ryczalt_rates %}
+        <option value="{{ value }}" {% if value == selected_ryczalt_rate %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+    {% field_error "ryczalt_rate" %}
+</div>

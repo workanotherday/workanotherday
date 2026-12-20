@@ -1,0 +1,42 @@
+{% extends "wad/base.html" %}
+{% load icons %}
+{% block title %}{{ step.name }} - Joining mid-year - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+A step's page of the joining mid-year wizard (views._joining_step), which each step's template
+extends: the list of steps (`_joining_steps.html`) beside one card. The card's title is the step's name, an info box opens
+it (`info`: what to do in bold, then how), and the step's fields follow (`fields`), an Optional chip
+after an optional step's title. A differences table closes the card (`closing`). Continue saves
+the step and opens the next, posting to the page's own address unless it names another (`action`);
+Back opens the one before, or the hub. On a phone the list is left out: the card's title says where
+you are. A step's dialogs (`dialogs`) sit outside the step's form, as each holds a form of its own;
+a step whose fields are all in a dialog leaves out the box at the page's head (`error_summary`).
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Joining mid-year</h1>
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% block error_summary %}{% include "wad/_error_summary.html" with class="mt-6" %}{% endblock %}
+
+    <div class="mt-6 flex gap-10">
+        {% include "wad/_joining_steps.html" %}
+
+        <form method="post"{% if action %} action="{{ action }}"{% endif %} class="flex min-w-0 max-w-[44rem] flex-1 flex-col gap-6" novalidate>
+            {% csrf_token %}
+            <section class="card">
+                <div class="card-head">{% if step.optional %}<div class="flex items-center gap-2"><h2>{{ step.name }}</h2><span class="chip chip-quiet">Optional</span></div>{% else %}<h2>{{ step.name }}</h2>{% endif %}</div>
+                <div class="p-5 flex flex-col gap-5">
+                    <div class="info-box">{% icon "info" %}<div>{% block info %}{% endblock %}</div></div>
+                    {% block fields %}{% endblock %}
+                </div>
+                {% block closing %}{% endblock %}
+            </section>
+            <div class="flex flex-wrap gap-3">
+                <button type="submit" class="btn btn-primary">Continue</button>
+                <a href="{% url back seller.pk %}" class="btn btn-secondary">Back</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% block dialogs %}{% endblock %}
+{% endblock %}

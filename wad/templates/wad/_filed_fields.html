@@ -1,0 +1,19 @@
+{% load feedback %}
+{% comment %}
+The day a VAT-UE or a JPK_V7M was filed and its UPO, as each form recording one asks for them
+(vat_ue_month.html, vat_month.html). Two of those forms can be on the page at once, so each names its fields'
+ids with its own `prefix`; the names the server reads are the same in both.
+{% endcomment %}
+{% with filed_id=prefix|add:"filed_on" upo_id=prefix|add:"upo" %}
+<div>
+    <label for="{{ filed_id }}" class="form-label">Filed on</label>
+    <input type="date" id="{{ filed_id }}" name="filed_on" class="field"
+           min="{{ earliest_filed_on|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
+           value="{% typed filed_id today|date:'Y-m-d' %}" {% invalid filed_id %}>
+    {% field_error filed_id %}
+</div>
+<div>
+    <label for="{{ upo_id }}" class="form-label">UPO</label>
+    <textarea id="{{ upo_id }}" name="upo" rows="3" spellcheck="false" class="field w-full figures text-[13px]" placeholder="Paste the UPO here"></textarea>
+</div>
+{% endwith %}

@@ -1,0 +1,4 @@
+{% load icons %}{% comment %}
+Rendered by the {% templatetag openblock %} hint {% templatetag closeblock %} tag
+(wad/templatetags/hint.py). One line, so no space opens up beside the mark.
+{% endcomment %}<span class="hint"><button type="button" class="icon-button hint-button" aria-expanded="false" aria-controls="{{ id }}" aria-label="{{ about }}">{% icon "circle-help" %}</button><span id="{{ id }}" hidden class="hint-panel">{{ text }}{% if guide %}<a href="{{ guide }}" target="_blank" class="hint-more">More in the guide{% icon "arrow-right" class="h-3.5 w-3.5" %}</a>{% endif %}</span></span>

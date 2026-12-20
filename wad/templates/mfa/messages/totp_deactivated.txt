@@ -1,0 +1,1 @@
+{% if two_factor_on %}Authenticator app removed.{% else %}Two-factor authentication is off.{% endif %}

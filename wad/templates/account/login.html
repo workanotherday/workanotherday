@@ -1,0 +1,28 @@
+{% extends "account/base_entrance.html" %}
+{% load sites wad_filters %}
+{% comment %}
+allauth's login page. Under the form, the ways to an account for someone without one: the sign-up,
+and here also the demo's. A password just set from a reset link is said above the form, to
+someone who plainly has an account. Staying logged in keeps the login for two weeks; unticked, it ends
+with the browser (ACCOUNT_SESSION_REMEMBER).
+{% endcomment %}
+{% block head_title %}Log in{% endblock head_title %}
+{% block content %}
+    <h1 class="text-2xl font-bold tracking-tight">Log in</h1>
+    {% include "wad/_notices.html" with class="mt-5" %}
+    {% include "account/_errors.html" with class="mt-5" %}
+    <form method="post" action="{% url 'account_login' %}" class="mt-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        {% include "account/_field.html" with field=form.login %}
+        {% include "account/_field.html" with field=form.password forgot=True %}
+        <label class="choice">{{ form.remember|as_check }}{{ form.remember.label }}</label>
+        <button type="submit" class="btn btn-primary mt-1 w-full">Log in</button>
+    </form>
+    {% demo_url as demo_site %}
+    {% if open_signup %}
+    <p class="mt-5 text-sm text-muted">No account? <a href="{% url 'account_signup' %}" class="text-ink link">Sign up</a>{% if demo_site and not demo %} or <a href="{{ demo_site }}{% url 'account_signup' %}" class="text-ink link">try the demo</a>{% endif %}.</p>
+    {% elif demo_site and not demo %}
+    <p class="mt-5 text-sm text-muted">No account? <a href="{{ demo_site }}{% url 'account_signup' %}" class="text-ink link">Try the demo</a>.</p>
+    {% endif %}
+{% endblock content %}

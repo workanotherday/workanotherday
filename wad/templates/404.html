@@ -1,0 +1,5 @@
+{% extends "wad/unshown_page.html" %}
+{% block title %}Page not found - Work Another Day{% endblock %}
+{% block heading %}Page not found{% endblock %}
+{% comment %}A visitor's way on is logging in, which is where the dashboard's address sends them.{% endcomment %}
+{% block way_on %}{% if user.is_authenticated %}{{ block.super }}{% else %}<a href="{% url 'account_login' %}" class="btn btn-secondary mt-4">Log in</a>{% endif %}{% endblock %}

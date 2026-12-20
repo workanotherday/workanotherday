@@ -1,0 +1,100 @@
+{% extends "wad/base.html" %}
+{% load hint money %}
+{% block title %}Register {{ year }} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+A seller's revenue register for the year, the ewidencja przychodów, as the year's Register tab:
+one row an entry, newest first, each keeping its Lp., the sum at the foot. Where the entries come
+from, what is missing from them and the VAT record it doubles as are in the guide. An entry kept
+elsewhere before the first month in Work Another Day opens its form, and the year of the first
+month offers to add one, to upload the JPK_EWP the other tool produced, or to import the invoices
+KSeF holds, which needs the seller's KSeF token. The newest row of each month carries the month's
+id (month-03), which Joining mid-year's Earlier revenue links each month to.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% comment %}
+    What is left after the page has filled in everything it could: an issued invoice with no PLN
+    figure is not entered. Two reasons remain, told apart per invoice: one passes on its own and
+    the other is worth trying again.
+    {% endcomment %}
+    {% if unconverted %}
+    <div class="notice mt-6">
+        <p>No PLN figure yet, so not entered:</p>
+        <ul class="mt-1">
+            {% for invoice in unconverted %}
+            <li><a class="link figures" href="{% url 'invoice_detail' pk=invoice.pk %}">{{ invoice.number }}</a>: {% if invoice.revenue_date > today %}entered on {{ invoice.revenue_date|date:"j F Y" }}.{% else %}NBP's rate could not be fetched. Reload to try again.{% endif %}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    {% if adds_entries %}
+    <div class="mt-6 flex flex-wrap items-start justify-end gap-3">
+        {% if uploads_entries %}
+        <div><button type="button" class="btn btn-secondary" data-opens="import-dialog"{% if not seller.ksef_token_sealed %} disabled{% endif %}>Import from KSeF</button><span class="reason">Requires a KSeF token.</span></div>
+        <button type="button" class="btn btn-secondary" data-opens="upload-dialog">Upload JPK_EWP</button>
+        {% endif %}
+        <a href="{% url 'register_entry_create' pk=seller.pk %}?year={{ register.year }}" class="btn btn-secondary">Add entry</a>
+    </div>
+    {% endif %}
+
+    <section class="mt-6">
+        <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Ewidencja przychodów</h2>
+            {% hint "hint-register" about="About the register" guide=guide_taxes|add:"#register" %}Every invoice, correction and FX difference issued here, and the entries you add.{% endhint %}</div></div>
+            {% if register.entries %}
+            <div class="overflow-x-auto">
+            <table class="w-full min-w-[56rem] border-collapse text-sm whitespace-nowrap">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-right py-3 px-5">Lp.</th>
+                        <th class="label text-left py-3 px-5">Entered</th>
+                        <th class="label text-left py-3 px-5">Data uzyskania przychodu</th>
+                        <th class="label text-left py-3 px-5">Document</th>
+                        <th class="label text-left py-3 px-5">Description</th>
+                        <th class="label text-right py-3 px-5">Przychód</th>
+                        <th class="label text-right py-3 px-5">Rate</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for entry in register.entries reversed %}
+                    <tr{% ifchanged entry.revenue_date.month %} id="month-{{ entry.revenue_date|date:'m' }}"{% endifchanged %}{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                        <td class="py-2.5 px-5 text-right text-subtle figures">{{ entry.position }}</td>
+                        <td class="py-2.5 px-5 text-muted">{% if entry.entered_on.year == year %}{{ entry.entered_on|date:"j M" }}{% else %}{{ entry.entered_on|date:"j M Y" }}{% endif %}</td>
+                        <td class="py-2.5 px-5">{{ entry.revenue_date|date:"j M" }}</td>
+                        <td class="py-2.5 px-5">{% if entry.invoice_id %}<a href="{% url 'invoice_detail' pk=entry.invoice_id %}" class="link figures">{{ entry.document }}</a>{% else %}<a href="{% url 'register_entry_edit' pk=entry.entry_id %}" class="link figures">{{ entry.document }}</a>{% endif %}</td>
+                        <td class="py-2.5 px-5 text-muted max-w-[22rem] truncate" title="{{ entry.note }}">{{ entry.note }}</td>
+                        <td class="py-2.5 px-5 text-right money">{{ entry.amount|money }}</td>
+                        <td class="py-2.5 px-5 text-right">{{ entry.rate|floatformat:"-2" }}%</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="border-t border-line bg-hover/60 font-semibold">
+                        <td></td>
+                        <td class="py-3 px-5" colspan="4">Suma przychodów</td>
+                        <td class="py-3 px-5 text-right money">{{ register.revenue|money }}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            </table>
+            </div>
+            {% else %}
+            <p class="px-5 py-8 text-sm text-muted">Nothing entered for {{ year }}.</p>
+            {% endif %}
+        </div>
+    </section>
+</div>
+{% if uploads_entries %}
+{% with kept_from=seller.taxes_from|date:"F Y" %}
+{% include "wad/_dialog.html" with dialog_id="upload-dialog" dialog_title="Upload JPK_EWP" dialog_note="Adds the entries before "|add:kept_from|add:" and replaces those from your last upload. Entries you typed in stay." content_template="wad/_upload_entries.html" %}
+{% if seller.ksef_token_sealed %}
+{% include "wad/_dialog.html" with dialog_id="import-dialog" dialog_title="Import from KSeF" dialog_note="Adds the invoices for months before "|add:kept_from|add:" and replaces those from your last import." content_template="wad/_import_entries.html" %}
+{% endif %}
+{% endwith %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "mfa/totp/base.html" %}
+{% comment %}
+allauth's page for removing the authenticator app, which without a security key takes the
+recovery codes with it (`form.turns_off`). Settings asks in a dialog and posts here; this page is
+what that post comes back to when it is refused, as a staff account's only app is, or what its
+address opens.
+{% endcomment %}
+{% block head_title %}Remove the authenticator app{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Remove the authenticator app?</h1>
+    <p class="mt-1 max-w-[60ch] text-sm text-muted">{% if form.turns_off %}Logging in will take only your password. Your recovery codes are removed too.{% else %}Codes from the app will stop working.{% endif %}</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_deactivate_totp' %}" class="mt-6 flex flex-wrap gap-3" novalidate>
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Remove</button>
+        <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+    </form>
+{% endblock content %}

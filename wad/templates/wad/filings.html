@@ -1,0 +1,188 @@
+{% extends "wad/base.html" %}
+{% load feedback hint icons money static tz %}
+{% block title %}JPK_EWP {{ year }} - {{ seller.name }} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/filing.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+The year's JPK_EWP as the year's tab, on the month page's pattern: on the left the file, what it
+holds and the file to download; on the right its two steps, producing it and filing it, sent to
+the Ministry from here, authorised with the przychód from the PIT return for the year two years
+before the one it is sent in, or filed elsewhere and recorded with its UPO. Once filed, a correction
+is another file, produced from the file's card; the earlier files of the year are listed under it. A
+year that lists nothing says why in place of its figures, as the Overview does.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% include "wad/_holidays_stale.html" %}
+
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+
+        <aside class="lg:order-2">
+            <ol class="card p-5 steps">
+                <li class="step{% if filing %} step-done{% else %} step-current{% endif %}">
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">Produce</h2>
+                            {% if filing %}<p class="text-sm text-muted">Produced {{ filing.produced_at|timezone:"Europe/Warsaw"|date:"j M" }}.</p>{% endif %}
+                        </div>
+                        {% if not filing %}
+                        <form method="post" action="{% url 'filing_create' pk=seller.pk year=year %}" class="flex flex-col items-start gap-3 self-start" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" id="produce-button" class="btn btn-primary"{% if produce_reason %} disabled{% endif %}>Produce the file</button>
+                            {% include "wad/_produce_reason.html" %}
+                        </form>
+                        {% endif %}
+                    </div>
+                </li>
+                <li class="step{% if filing.is_filed %} step-done{% elif filing %} step-current{% endif %}"{% if filing.is_sendable or filing.is_in_flight %} data-sends="{% url 'filing_status' pk=filing.pk %}" data-csrf="{{ csrf_token }}" data-noun="file"{% if filing.is_in_flight %} data-in-flight{% endif %}{% endif %}>
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">File</h2>
+                            {% if not filing %}
+                            <p class="text-sm text-subtle">Produce it first.</p>
+                            {% elif filing.is_in_flight %}
+                            {% include "wad/_awaiting_upo.html" %}
+                            {% elif filing.is_filed %}
+                            <p class="text-sm text-muted">Filed {{ filing.filed_on|date:"j M" }}.</p>
+                            {% else %}
+                            <p class="text-sm text-muted">By {{ due_on|date:"j M Y" }}.</p>
+                            {% endif %}
+                        </div>
+                        {% url 'filing_send' pk=filing.pk as send_url %}
+                        {% include "wad/_send_form.html" with document=filing action=send_url %}
+                        {% if filing.is_sendable %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
+                            <form method="post" action="{% url 'filing_record' pk=filing.pk %}" class="mt-3 flex flex-col gap-3" novalidate>
+                                {% csrf_token %}
+                                <div>
+                                    <label for="filed_on" class="form-label">Filed on</label>
+                                    <input type="date" id="filed_on" name="filed_on" class="field"
+                                           min="{{ produced_on|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
+                                           value="{% typed "filed_on" today|date:'Y-m-d' %}" {% invalid "filed_on" %}>
+                                    {% field_error "filed_on" %}
+                                </div>
+                                <div>
+                                    <label for="upo" class="form-label">UPO</label>
+                                    <textarea id="upo" name="upo" rows="3" spellcheck="false" class="field w-full figures text-[13px]" placeholder="Paste the UPO here"></textarea>
+                                </div>
+                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
+                            </form>
+                        </details>
+                        {% elif filing.is_filed %}
+                        <div class="flex flex-wrap gap-3">
+                            {% if filing.upo %}<button type="button" class="btn btn-secondary" data-opens="upo-dialog">Show UPO</button>{% endif %}
+                            {% if filed_elsewhere %}
+                            <form method="post" action="{% url 'filing_record' pk=filing.pk %}" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="filed_on" value="">
+                                <button type="submit" class="btn btn-secondary">Mark as not filed</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </li>
+            </ol>
+        </aside>
+
+        <div class="lg:order-1 min-w-0 flex flex-col gap-8">
+            <section>
+                <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>JPK_EWP for {{ year }}</h2>
+                    {% hint "hint-jpk" about="About JPK_EWP" guide=guide_taxes|add:"#jpk-ewp" %}A second file for the year is a correction of the first.{% endhint %}</div></div>
+                    <div class="px-5 py-4">
+                        {% if filing or listed %}
+                        <table class="w-full border-collapse text-sm">
+                            {% if filing %}
+                            <tr class="border-b border-line"><td class="py-2 text-muted">Produced</td><td class="py-2 text-right">{{ filing.produced_at|timezone:"Europe/Warsaw"|date:"j M Y, H:i" }}</td></tr>
+                            <tr class="border-b border-line"><td class="py-2 text-muted">Purpose</td><td class="py-2 text-right">{{ purpose }}</td></tr>
+                            <tr class="border-b border-line"><td class="py-2 text-muted">Entries</td><td class="py-2 text-right figures">{{ filing.entry_count }}</td></tr>
+                            <tr><td class="py-2 font-semibold">Przychód</td><td class="py-2 text-right money font-semibold">{{ filing.revenue|money }}</td></tr>
+                            {% else %}
+                            <tr class="border-b border-line"><td class="py-2 text-muted">Entries</td><td class="py-2 text-right figures">{{ register.entries|length }}</td></tr>
+                            <tr><td class="py-2 font-semibold">Przychód</td><td class="py-2 text-right money font-semibold">{{ register.revenue|money }}</td></tr>
+                            {% endif %}
+                        </table>
+                        {% if filing %}
+                        <div class="mt-4 flex flex-wrap gap-3">
+                            <a href="{% url 'filing_download' pk=filing.pk %}" class="btn btn-secondary">Download</a>
+                            {% if filing.is_sendable %}
+                            <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
+                            {% elif filing.is_filed %}
+                            <form method="post" action="{% url 'filing_create' pk=seller.pk year=year %}" class="flex flex-col items-start gap-3" novalidate>
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-secondary"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>
+                                {% include "wad/_produce_reason.html" %}
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% else %}
+                        <p class="mt-2 text-sm text-subtle">Figures from the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>.</p>
+                        {% endif %}
+                        {% else %}
+                        <p class="text-sm text-muted">{% include "wad/_year_not_listed.html" %}</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+
+            {% if earlier %}
+            <section>
+                <div class="card"><div class="card-head"><h2>Earlier files</h2></div>
+                    <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm whitespace-nowrap">
+                        <thead>
+                            <tr class="border-b border-line">
+                                <th class="label text-left py-3 px-5">Produced</th>
+                                <th class="label text-left py-3 px-5">Purpose</th>
+                                <th class="label text-right py-3 px-5">Przychód</th>
+                                <th class="label text-left py-3 px-5">Status</th>
+                                <th class="py-3 px-5"><span class="sr-only">UPO and download</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for each, each_purpose in earlier %}
+                            <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                                <td class="py-2.5 px-5">{{ each.produced_at|timezone:"Europe/Warsaw"|date:"j M Y, H:i" }}</td>
+                                <td class="py-2.5 px-5 text-muted">{{ each_purpose }}</td>
+                                <td class="py-2.5 px-5 text-right money">{{ each.revenue|money }}</td>
+                                <td class="py-2.5 px-5">{% if each.is_filed %}<span class="chip chip-paid">Filed {{ each.filed_on|date:"j M Y" }}</span>{% elif each.is_in_flight %}<span class="chip chip-sending">Awaiting UPO</span>{% elif each.state == "rejected" %}<span class="chip chip-rejected">Rejected</span>{% else %}<span class="chip chip-quiet">Not filed</span>{% endif %}</td>
+                                <td class="py-2.5 px-5 text-right">{% if each.is_filed and each.upo %}<button type="button" class="link mr-4" data-opens="upo-{{ each.pk }}-dialog">UPO</button>{% endif %}<a href="{% url 'filing_download' pk=each.pk %}" class="link">Download</a></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% if filing.is_filed and filing.upo %}
+{% include "wad/_dialog.html" with dialog_id="upo-dialog" dialog_title=upo_title dialog_class="dialog-wide" content_template="wad/_upo.html" upo=filing.upo %}
+{% endif %}
+{% for each, each_purpose in earlier %}
+{% if each.is_filed and each.upo %}
+{% with each_id=each.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="upo-"|add:each_id|add:"-dialog" dialog_title=upo_title dialog_class="dialog-wide" content_template="wad/_upo.html" upo=each.upo %}
+{% endwith %}
+{% endif %}
+{% endfor %}
+{% if filing.is_sendable %}
+{% url 'filing_delete' pk=filing.pk as delete_filing_url %}
+{% with year_text=year|stringformat:"s" %}
+{% with delete_title="Delete JPK_EWP for "|add:year_text|add:"?" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="It has not been filed. You can produce it again." action=delete_filing_url confirm="Delete" %}
+{% endwith %}
+{% endwith %}
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,23 @@
+name: CI
+
+# Every action in these workflows is pinned to the commit of the version beside it, as a tag can be moved to other code.
+# Dependabot updates them (.github/dependabot.yml).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A push to a pull request cancels the run before it. Each run on main has a group of its own and finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Dependabot's pull requests are checked in dependencies.yml, but for those that update the actions.
+  checks:
+    name: Checks
+    if: github.actor != 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/github_actions/')
+    uses: $/.github/workflows/checks.yml

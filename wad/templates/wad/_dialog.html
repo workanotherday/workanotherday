@@ -1,0 +1,34 @@
+{% load icons %}
+{% comment %}
+A question put over the page: the panel, its title, and the cross closing it. Held in one place
+because the same dialog is written out by more than one page, and two copies of a panel under one
+id are two panels that can come to disagree.
+
+What goes inside arrives one of two ways. `content_template` is rendered with the page, for a
+dialog whose contents the page already has. `content_id` names the box for a dialog whose
+contents an opener fetches, which arrive when it is opened.
+
+`dialog_class` widens it: dialog-wide for a form, dialog-large for tables side by side. A button
+with data-opens naming the dialog opens it, and one inside it with data-closes-dialog closes it
+(static/js/ui.js), as do Escape and a press on the page around it. `dialog_note`, when given, is
+a line under the title.
+
+A form on the page carrying data-asks with the dialog's id, and method="dialog" so that it never
+goes anywhere itself, opens the dialog, which asks about what was typed into it and sends it
+(`_confirm.html`). `echoes` names
+that form's field, whose value, trimmed, ends the title and a question mark follows:
+dialog_title="Send invitation to" reads "Send invitation to ann@example.com?".
+
+`title_holds_name` is given for a title holding a name someone typed, whose words the glossary's
+terms are not marked in.
+{% endcomment %}
+<dialog id="{{ dialog_id }}" class="dialog {{ dialog_class }}" aria-labelledby="{{ dialog_id }}-title" data-closes-on-backdrop>
+    <div class="flex items-center justify-between gap-3">
+        <h2 id="{{ dialog_id }}-title" class="min-w-0 break-words text-lg font-semibold"{% if title_holds_name %} data-unmarked{% endif %}>{{ dialog_title }}{% if echoes %} <span data-echoes="{{ echoes }}"></span>?{% endif %}</h2>
+        <button type="button" data-closes-dialog class="icon-button -mr-1.5" aria-label="Close">{% icon "x" %}</button>
+    </div>
+    {% if dialog_note %}<p class="mt-1 text-sm text-muted">{{ dialog_note }}</p>{% endif %}
+    <div{% if content_id %} id="{{ content_id }}"{% endif %} class="mt-4">
+        {% if content_template %}{% include content_template %}{% endif %}
+    </div>
+</dialog>

@@ -1,0 +1,68 @@
+{% load icons money %}
+{% comment %}
+Invoices by the year of the month each bills (wad/contract_page.py, invoice_years), the latest
+year open and the rest folded. A correction sits above the invoice it corrects, the one marked
+Correction and the other Corrected. A month that is over and has no invoice yet is a row of its
+own, its work and what it would come to, with Create invoice. Each year ends in what it invoiced
+and what is still to be paid. Shared by a contract's Invoices tab and the Invoices list, which
+names each row's contract (`show_contract`).
+{% endcomment %}
+{% for year in years %}
+<section>
+    {% if forloop.first %}<div class="card"><div class="card-head"><h2>{{ year.year }}</h2></div><div class="overflow-hidden">
+    {% else %}<details class="card fold-card overflow-hidden"><summary class="card-head"><h2>{{ year.year }}</h2>{% icon "chevron-right" class="fold-chevron" %}</summary>{% endif %}
+        <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-sm whitespace-nowrap">
+            <caption class="sr-only">Invoices for {{ year.year }}</caption>
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 pl-5 pr-4">Invoice</th>
+                    {% if show_contract %}<th class="label text-left py-3 px-4">Contract</th>{% endif %}
+                    <th class="label text-left py-3 px-4">Month</th>
+                    <th class="label text-right py-3 px-4">Total</th>
+                    <th class="label text-left py-3 px-4">State</th>
+                    <th class="label text-left py-3 px-4">Issued</th>
+                    <th class="label text-left py-3 pl-4 pr-5">Paid</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for row in year.rows %}
+            <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover/50">
+                {% if row.invoice %}
+                <td class="py-3 pl-5 pr-4"><a href="{% url 'invoice_detail' pk=row.invoice.pk %}" class="link font-medium figures">{{ row.invoice.number }}</a></td>
+                {% if show_contract %}<td class="py-3 px-4" data-unmarked>{{ row.contract.name }}</td>{% endif %}
+                <td class="py-3 px-4 text-muted">{{ row.month|date:"F" }}</td>
+                {% else %}
+                <td class="py-3 pl-5 pr-4">
+                    <form method="post" action="{% url 'invoice_create' pk=row.contract.pk year=row.month.year month=row.month.month %}" novalidate>
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-primary btn-row">Create invoice</button>
+                    </form>
+                </td>
+                {% if show_contract %}<td class="py-3 px-4" data-unmarked>{{ row.contract.name }}</td>{% endif %}
+                <td class="py-3 px-4 text-muted">{{ row.month|date:"F" }} <span class="text-subtle">&middot; {{ row.worked }}</span></td>
+                {% endif %}
+                <td class="py-3 px-4 text-right">{% if row.total is not None %}<span class="money amount{% if not row.invoice %} text-subtle{% endif %}"><span>{{ row.currency }}</span><span class="money">{{ row.total|money }}</span></span>{% endif %}</td>
+                <td class="py-3 px-4"><div class="flex flex-wrap gap-1"><span class="chip {{ row.chip_class }}">{% if row.chip_class == "chip-sending" %}{% icon "loader-circle" class="h-3 w-3 animate-spin motion-reduce:animate-none" stroke_width=3 %}{% endif %}{{ row.chip }}</span>{% if row.tag %} <span class="chip chip-quiet">{{ row.tag }}</span>{% endif %}</div></td>
+                <td class="py-3 px-4 {% if row.issued %}text-muted{% else %}text-subtle{% endif %}">{% if row.issued %}{{ row.issued }}{% else %}not yet{% endif %}</td>
+                <td class="py-3 pl-4 pr-5 {% if row.chip_class == 'chip-overdue' %}text-red-700{% else %}text-muted{% endif %}">{{ row.paid }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot>
+            <tr class="border-t-2 border-line">
+                <td colspan="{% if show_contract %}3{% else %}2{% endif %}" class="pl-5 pr-4 py-2.5 text-muted">Invoiced in {{ year.year }}</td>
+                <td class="px-4 py-2.5 text-right">{% for currency, amount in year.invoiced %}<span class="money amount font-semibold"><span>{{ currency }}</span><span class="money">{{ amount|money }}</span></span>{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="text-subtle">none</span>{% endfor %}</td>
+                <td colspan="3"></td>
+            </tr>
+            <tr class="border-t border-line">
+                <td colspan="{% if show_contract %}3{% else %}2{% endif %}" class="pl-5 pr-4 py-2.5 text-muted">Outstanding</td>
+                <td class="px-4 py-2.5 text-right">{% for currency, amount in year.outstanding %}<span class="money amount font-semibold"><span>{{ currency }}</span><span class="money">{{ amount|money }}</span></span>{% if not forloop.last %}<br>{% endif %}{% empty %}{% if not year.untracked %}<span class="text-subtle">none</span>{% endif %}{% endfor %}{% if year.untracked %}{% if year.outstanding %}<br>{% endif %}<span class="text-subtle">not tracked</span>{% endif %}</td>
+                <td colspan="3"></td>
+            </tr>
+            </tfoot>
+        </table>
+        </div>
+    {% if forloop.first %}</div></div>{% else %}</details>{% endif %}
+</section>
+{% endfor %}

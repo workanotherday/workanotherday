@@ -1,0 +1,163 @@
+{% extends "wad/base.html" %}
+{% load feedback icons tz wad_filters %}
+{% block title %}Accounts - Work Another Day{% endblock %}
+
+{% comment %}
+Every account on the instance, a row each, newest first: what it logs in with, when it signed up
+and last logged in, whether two-factor authentication is on, and how many invoice and reminder
+emails it can send in a day. Nothing an account keeps here. Every row has Change limit, whose
+dialog sets that number. Under the table, the default for an account with no number of its own,
+with Change default. Every row but your own has Delete, whose dialog asks for the account's
+address to be typed in; your own account is deleted in Settings.
+Staff without admin access (`accounts.has_admin_access`) get the title and a notice in place of
+the table: to turn two-factor authentication on, or to give it again in this session.
+
+Under the table, inviting an address, and the invitations not yet taken up, newest first. Invite
+again replaces an invitation with a fresh one. Each asks first in a dialog, as every button here
+that changes something does; Send invitation's names the address typed into the form. An
+invitation just made whose email was not sent opens in a dialog with its link, the one time it is
+shown.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Accounts</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    {% if admin_access %}
+    <div class="mt-6 card overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm whitespace-nowrap">
+                <caption class="sr-only">Accounts</caption>
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Email</th>
+                        <th class="label text-left py-3 px-5">Signed up</th>
+                        <th class="label text-left py-3 px-5">Last login</th>
+                        <th class="label text-left py-3 px-5">Two-factor</th>
+                        {% if email_limit %}<th class="label text-right py-3 px-5">Emails a day</th>{% endif %}
+                        <th class="py-3 px-5"><span class="sr-only">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for account in accounts %}
+                <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover/50">
+                    <td class="py-3 px-5"><span class="flex items-center gap-2"><span class="font-medium">{{ account.email }}</span>{% if account.is_staff %}<span class="chip chip-quiet">Staff</span>{% endif %}</span></td>
+                    <td class="py-3 px-5 text-muted">{{ account.date_joined|timezone:"Europe/Warsaw"|short_date }}</td>
+                    <td class="py-3 px-5 text-muted">{% if account.last_login %}{{ account.last_login|timezone:"Europe/Warsaw"|short_date }}{% else %}<span class="text-subtle">Never</span>{% endif %}</td>
+                    <td class="py-3 px-5 text-muted">{% if account.two_factor %}On{% else %}<span class="text-subtle">Off</span>{% endif %}</td>
+                    {% if email_limit %}<td class="py-3 px-5 text-muted text-right figures">{{ account.emails_per_day }}</td>{% endif %}
+                    <td class="py-2.5 px-5">
+                        <div class="flex justify-end gap-2">
+                            {% if email_limit %}<button type="button" class="btn btn-secondary btn-row" data-opens="mail-limit-{{ account.pk }}-dialog">Change limit</button>{% endif %}
+                            {% if account.pk != user.pk %}<button type="button" class="btn btn-danger btn-row" data-opens="delete-account-{{ account.pk }}-dialog">Delete</button>{% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if email_limit %}
+    <section class="mt-6 card">
+        <div class="card-head"><h2>Email limit</h2></div>
+        <div class="p-5 flex flex-wrap items-center justify-between gap-3">
+            <p class="text-sm">Default: <span class="figures">{{ default_per_day }}</span> invoice and reminder emails a day</p>
+            <button type="button" class="btn btn-secondary" data-opens="mail-default-dialog">Change default</button>
+        </div>
+    </section>
+    {% endif %}
+
+    <section class="mt-6 card">
+        <div class="card-head"><h2>Invitations</h2></div>
+        <form method="dialog" data-asks="invite-dialog" class="p-5" novalidate>
+            <div class="field-head"><label for="invite-email">Email</label></div>
+            <div class="flex flex-wrap items-center gap-3">
+                <input type="email" id="invite-email" name="email" class="field w-full max-w-sm" autocomplete="off" spellcheck="false"
+                       value="{% typed "invite-email" %}" {% invalid "invite-email" %}>
+                <button type="submit" class="btn btn-primary">Send invitation</button>
+            </div>
+            {% field_error "invite-email" %}
+        </form>
+        {% if invitations %}
+        <div class="border-t border-line overflow-x-auto">
+            <table class="w-full border-collapse text-sm whitespace-nowrap">
+                <caption class="sr-only">Invitations</caption>
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Email</th>
+                        <th class="label text-left py-3 px-5">Invited</th>
+                        <th class="label text-left py-3 px-5">Expires</th>
+                        <th class="py-3 px-5"><span class="sr-only">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for invitation in invitations %}
+                <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover/50">
+                    <td class="py-2.5 px-5 font-medium">{{ invitation.email }}</td>
+                    <td class="py-2.5 px-5 text-muted">{{ invitation.created_at|timezone:"Europe/Warsaw"|short_date }}</td>
+                    <td class="py-2.5 px-5 text-muted"><span class="flex items-center gap-2">{{ invitation.expires_at|timezone:"Europe/Warsaw"|short_date }}{% if invitation.expires_at <= now %}<span class="chip chip-quiet">Expired</span>{% endif %}</span></td>
+                    <td class="py-2.5 px-5">
+                        <div class="flex justify-end gap-2">
+                            <button type="button" class="btn btn-secondary btn-row" data-opens="resend-invitation-{{ invitation.pk }}-dialog">Invite again</button>
+                            <button type="button" class="btn btn-danger btn-row" data-opens="revoke-invitation-{{ invitation.pk }}-dialog">Revoke</button>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </section>
+    {% elif confirm_url %}
+    <p class="notice mt-6"><a href="{{ confirm_url }}?next={{ request.path|urlencode }}" class="link">Confirm with two-factor authentication</a> to use Admin.</p>
+    {% else %}
+    <p class="notice mt-6">Turn on two-factor authentication in <a href="{% url 'settings' %}" class="link">Settings</a> to use Admin.</p>
+    {% endif %}
+</div>
+
+{% for account in accounts %}
+{% if email_limit %}
+{% url 'admin_account_mail_limit' pk=account.pk as mail_limit_url %}
+{% with account_pk=account.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="mail-limit-"|add:account_pk|add:"-dialog" dialog_title="Change email limit for "|add:account.email content_template="wad/_mail_limit.html" per_day=account.emails_per_day action=mail_limit_url %}
+{% endwith %}
+{% endif %}
+{% if account.pk != user.pk %}
+{% url 'admin_account_delete' pk=account.pk as delete_account_url %}
+{% with account_pk=account.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="delete-account-"|add:account_pk|add:"-dialog" dialog_title="Delete account "|add:account.email|add:"?" content_template="wad/_delete_account.html" text="Everything in the account is deleted from the site. Any backups made before then keep it." email=account.email action=delete_account_url %}
+{% endwith %}
+{% endif %}
+{% endfor %}
+{% if admin_access %}
+{% if email_limit %}
+{% url 'admin_mail_default' as mail_default_url %}
+{% include "wad/_dialog.html" with dialog_id="mail-default-dialog" dialog_title="Change default email limit" content_template="wad/_mail_limit.html" per_day=default_per_day default_per_day=None action=mail_default_url %}
+{% endif %}
+{% url 'admin_invite' as invite_url %}
+{% include "wad/_dialog.html" with dialog_id="invite-dialog" dialog_title="Send invitation to" echoes="invite-email" content_template="wad/_confirm.html" action=invite_url confirm="Send invitation" confirm_class="btn-primary" %}
+{% endif %}
+{% for invitation in invitations %}
+{% url 'admin_invitation_resend' pk=invitation.pk as resend_url %}
+{% url 'admin_invitation_delete' pk=invitation.pk as revoke_url %}
+{% with invitation_pk=invitation.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="resend-invitation-"|add:invitation_pk|add:"-dialog" dialog_title="Invite "|add:invitation.email|add:" again?" content_template="wad/_confirm.html" text="The earlier link stops working." action=resend_url confirm="Invite again" confirm_class="btn-primary" %}
+{% include "wad/_dialog.html" with dialog_id="revoke-invitation-"|add:invitation_pk|add:"-dialog" dialog_title="Revoke invitation for "|add:invitation.email|add:"?" content_template="wad/_confirm.html" text="The link stops working." action=revoke_url confirm="Revoke" %}
+{% endwith %}
+{% endfor %}
+{% if link %}
+{% include "wad/_dialog.html" with dialog_id="invitation-dialog" dialog_title="New invitation" content_template="wad/_created_invitation.html" %}
+{% comment %}
+The invitation just made opens in its dialog. The address bar is moved to the Accounts page, so a
+reload is a plain visit there rather than the browser offering to post again, which would replace
+the invitation.
+{% endcomment %}
+<script {% csp_nonce_attr %}>
+document.getElementById('invitation-dialog').showModal();
+history.replaceState(null, '', '{% url "admin_accounts" %}');
+</script>
+{% endif %}
+{% endblock %}

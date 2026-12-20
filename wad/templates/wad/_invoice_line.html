@@ -1,0 +1,23 @@
+{% load feedback icons %}
+{% comment %}
+One line of an invoice's form: its description, quantity and price, each refused under its own
+id, and the bin taking it off, greyed while it is the only one. Without a `line`, the empty one
+the form adds (static/js/invoice-form.js numbers its ids). Below the width the column headings
+show at, the description takes a row of its own so the fixed columns cannot squeeze it away.
+{% endcomment %}
+<div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px] sm:grid-cols-[minmax(0,1fr)_96px_140px_28px] gap-3 items-start" data-line>
+    <div class="col-span-full sm:col-span-1">
+        <input id="{{ line.description_id }}" name="description" class="field w-full" value="{{ line.description }}" aria-label="Description" data-field="description" {% invalid line.description_id %}>
+        {% field_error line.description_id %}
+    </div>
+    <div>
+        <input id="{{ line.quantity_id }}" name="quantity" class="field w-full figures text-right" value="{{ line.quantity }}" inputmode="decimal" aria-label="Quantity" data-field="quantity" {% invalid line.quantity_id %}>
+        {% field_error line.quantity_id %}
+    </div>
+    <div>
+        <input id="{{ line.price_id }}" name="price" class="field w-full figures text-right" value="{{ line.price }}" inputmode="decimal" aria-label="Price" data-field="price" {% invalid line.price_id %}>
+        {% field_error line.price_id %}
+    </div>
+    <div class="grid h-9 place-items-center"><button type="button" class="icon-button icon-button-danger relative" data-removes-line aria-label="Remove line" data-tip="Remove line" {% if lines|length == 1 %}disabled{% endif %}>{% icon "trash-2" %}</button></div>
+    <span class="reason col-span-full text-right">An invoice needs a line.</span>
+</div>

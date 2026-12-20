@@ -1,0 +1,12 @@
+{% comment %}
+A seller whose joining mid-year wizard has required steps not done (wad/dashboard.py, JoiningDue), on
+the dashboard and the welcome page: how many of them are done, and a button to the hub.
+{% endcomment %}
+<section class="card p-5 flex flex-col items-start gap-4 min-w-0">
+    <div class="min-w-0 flex-1">
+        <h2 class="font-semibold">Joining mid-year</h2>
+        <p class="text-xs text-subtle mt-0.5" data-unmarked>{{ due.seller.name }}</p>
+        <p class="text-sm text-muted mt-1">{{ due.progress.done }} of {{ due.progress.required }} required step{{ due.progress.required|pluralize }} done</p>
+    </div>
+    <a href="{% url 'joining' due.seller.pk %}" class="btn btn-primary">Bring over your earlier records</a>
+</section>

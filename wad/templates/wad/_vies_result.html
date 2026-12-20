@@ -1,0 +1,5 @@
+{% load wad_filters %}{% comment %}
+What VIES last said of a buyer's VAT number, with the day it was asked: plain text where it is
+valid, a red chip where it is not, and an amber one where VIES gave no answer, which saving the
+buyer again asks for.
+{% endcomment %}{% if buyer.vies_result == 'valid' %}<span class="text-muted">{% else %}<span class="chip {% if buyer.vies_result == 'not_valid' %}chip-rejected{% else %}chip-blocked{% endif %}">{% endif %}{{ buyer.get_vies_result_display }} on {{ buyer.vies_checked_on|short_date }}</span>

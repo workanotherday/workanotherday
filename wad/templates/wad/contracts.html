@@ -1,0 +1,92 @@
+{% extends "wad/base.html" %}
+{% load icons money wad_filters %}
+{% block title %}Contracts - Work Another Day{% endblock %}
+
+{% comment %}
+Every contract: those running now, then those starting later, then the ended ones, folded. The
+sidebar lists only those running now, so this is where an ended contract is found and a new one
+made. The tables share their columns' widths, so they read as one.
+
+Each section draws its table with the partial below, given the contracts it lists as `shown`, a
+`caption` for a screen reader, and `ended_table` for the ended ones, which have no days off left.
+An hourly contract's rate says so; the column is then a rate, not a day's.
+{% endcomment %}
+{% partialdef contract-table %}
+<div class="overflow-x-auto">
+<table class="w-full min-w-[60rem] table-fixed border-collapse text-sm whitespace-nowrap">
+    {% if sellers_shown %}
+    <colgroup><col class="w-[18%]"><col class="w-[18%]"><col class="w-[20%]"><col class="w-[14%]"><col class="w-[19%]"><col class="w-[11%]"></colgroup>
+    {% else %}
+    <colgroup><col class="w-[24%]"><col class="w-[26%]"><col class="w-[16%]"><col class="w-[22%]"><col class="w-[12%]"></colgroup>
+    {% endif %}
+    <caption class="sr-only">{{ caption }}</caption>
+    <thead>
+        <tr class="border-b border-line">
+            <th class="label text-left py-3 px-5">Contract</th>
+            {% if sellers_shown %}<th class="label text-left py-3 px-5">Seller</th>{% endif %}
+            <th class="label text-left py-3 px-5">Countries</th>
+            <th class="label text-right py-3 px-5">{% if hours_shown %}Rate{% else %}Day rate{% endif %}</th>
+            <th class="label text-left py-3 px-5">Term</th>
+            <th class="label text-right py-3 px-5">{% if not ended_table %}Days off left{% endif %}</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for contract in shown %}
+    <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover/50">
+        <td class="py-3 px-5 truncate"><a href="{% url 'calendar' pk=contract.pk %}" class="link font-medium">{{ contract.name }}</a></td>
+        {% if sellers_shown %}<td class="py-3 px-5 truncate text-muted" data-unmarked>{{ contract.seller.name }}</td>{% endif %}
+        <td class="py-3 px-5 truncate text-muted">{{ contract.home_country|country }} to {{ contract.client_country|country }}</td>
+        <td class="py-3 px-5 text-right">
+            {% if not contract.invoicing_enabled %}<span class="text-subtle">Invoicing off</span>
+            {% elif contract.rate is not None %}<span class="money amount"><span>{{ contract.currency }}</span><span class="money">{{ contract.rate|money }}{% if contract.tracked_in_hours %}/h{% endif %}</span></span>
+            {% endif %}
+        </td>
+        <td class="py-3 px-5 text-muted">{{ contract.start_date|date:"j M Y" }} to {{ contract.end_date|date:"j M Y" }}</td>
+        <td class="py-3 px-5 text-right figures">{% if ended_table %}{% elif contract.tracked_in_hours %}{% elif contract.days_off %}<strong class="text-ink">{{ contract.days_off.left|floatformat:"-1" }}</strong> of {{ contract.days_off.budget }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% endpartialdef %}
+
+{% block body %}
+<div class="page py-6 md:py-8">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-[28px] font-bold tracking-tight leading-tight">Contracts</h1>
+        <a href="{% url 'contract_create' %}" class="btn btn-secondary">New contract</a>
+    </div>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    {% if contracts %}
+    <div class="mt-4 flex flex-col gap-8">
+        {% if running %}
+        <section>
+            <div class="card"><div class="card-head"><h2>Running</h2></div><div class="overflow-hidden">
+                {% with shown=running caption="Contracts running now" %}{% partial contract-table %}{% endwith %}
+            </div></div>
+        </section>
+        {% endif %}
+
+        {% if later %}
+        <section>
+            <div class="card"><div class="card-head"><h2>Starting later</h2></div><div class="overflow-hidden">
+                {% with shown=later caption="Contracts starting later" %}{% partial contract-table %}{% endwith %}
+            </div></div>
+        </section>
+        {% endif %}
+
+        {% if ended %}
+        <section>
+            <details class="card fold-card overflow-hidden">
+                <summary class="card-head"><h2>Ended</h2>{% icon "chevron-right" class="fold-chevron" %}</summary>
+                {% with shown=ended caption="Ended contracts" ended_table=True %}{% partial contract-table %}{% endwith %}
+            </details>
+        </section>
+        {% endif %}
+    </div>
+    {% else %}
+    <section class="mt-6 card p-6 text-sm text-muted">No contracts yet.</section>
+    {% endif %}
+</div>
+{% endblock %}

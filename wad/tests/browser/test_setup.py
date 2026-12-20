@@ -1,0 +1,183 @@
+"""The setup wizard (static/js/setup.js, seller-lookup.js, taxpayer.js): its pages opened one at a
+time as each is checked, Find my business filling Business from CEIDG's stand-in, and the tax
+offices offered for the home address's województwo."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+import pytest
+from django.urls import reverse
+from playwright.sync_api import expect
+
+from wad.tests.browser.conftest import choose, dropdown, option
+from wad.tests.test_ceidg import CORRESPONDENCE_ADDRESS, KEY, NIP, OTHER_NIP, business_entry
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Locator, Page
+    from pytest_django.fixtures import Settings
+
+    from wad.tests.http import Publisher
+
+pytestmark = pytest.mark.browser
+
+# The register's details of the business under NIP, as Find my business puts them in.
+ADDRESS = "ul. Krucza 149/7\n00-522 Warszawa"
+WARSAW_OFFICE = "Pierwszy Urząd Skarbowy Warszawa-Śródmieście"
+OPOLE_OFFICE = "Urząd Skarbowy w Kędzierzynie-Koźlu"
+
+
+@pytest.fixture
+def setup(logged_in: Page) -> Page:
+    """The wizard, which an account with no seller yet is sent to."""
+    logged_in.goto(reverse("setup"))
+
+    return logged_in
+
+
+@pytest.fixture
+def lookup(settings: Settings, publisher: Publisher) -> Publisher:
+    """Find my business offered, CEIDG's stand-in holding a sole trader under NIP, and under OTHER_NIP
+    another, in Wrocław, whose entry gives no REGON."""
+    settings.CEIDG_API_KEY = KEY
+    publisher.add_business(NIP, business_entry())
+    publisher.add_business(
+        OTHER_NIP,
+        business_entry(
+            nazwa="Anna Jesionczyk Consulting",
+            adresDzialalnosci=CORRESPONDENCE_ADDRESS,
+            wlasciciel={"imie": "Anna", "nazwisko": "Jesionczyk", "nip": OTHER_NIP},
+        ),
+    )
+
+    return publisher
+
+
+def _heading(page: Page, name: str) -> Locator:
+    return page.get_by_role("heading", name=name, exact=True)
+
+
+def _press(page: Page, name: str) -> None:
+    page.get_by_role("button", name=name, exact=True).click()
+
+
+def _find_my_business(page: Page, nip: str) -> None:
+    """Type `nip` and look it up, until the lookup has filled the form and said it found the business.
+
+    Typing the NIP, and the press, take away what an earlier lookup said."""
+    page.locator("#nip").fill(nip)
+    _press(page, "Find my business")
+    expect(page.locator("#ceidg-notice")).to_have_text("Found your business.")
+
+
+def test_continue_checks_the_page_before_moving_on_and_back_goes_back(setup: Page) -> None:
+    """A field left empty is drawn as refused and the page stays; filled in, Continue opens the next
+    page with its title focused, and the list of steps follows."""
+    _press(setup, "No")
+    _press(setup, "Continue")
+
+    expect(setup.locator("#nip")).to_have_attribute("aria-invalid", "true")
+    expect(setup.locator("#nip-error")).to_be_visible()
+    expect(_heading(setup, "Invoicing")).to_be_hidden()
+
+    setup.locator("#nip").fill(NIP)
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill(ADDRESS)
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Invoicing")).to_be_focused()
+    expect(setup.locator("#nip-error")).to_have_count(0)
+    expect(setup.locator(".steps [aria-current=step]")).to_contain_text("Invoicing")
+    expect(setup.locator(".steps [data-step=business]")).to_have_class(re.compile(r"\bstep-done\b"))
+
+    _press(setup, "Back")
+
+    expect(_heading(setup, "Your business")).to_be_focused()
+    expect(_heading(setup, "Invoicing")).to_be_hidden()
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+
+
+@pytest.mark.usefixtures("lookup")
+def test_find_my_business_fills_the_empty_fields_and_leaves_those_typed(setup: Page) -> None:
+    """Continue without the lookup shows the details to be typed; the lookup then fills the rest,
+    shown as the register's text, and answers the JDG question."""
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "Continue")
+    setup.locator("#name").fill("Modrzewiak IT")
+
+    _find_my_business(setup, NIP)
+
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+    expect(setup.locator("#name")).to_be_visible()
+    expect(setup.locator("#address")).to_have_value(ADDRESS)
+    expect(setup.locator("#regon")).to_have_value("946102739")
+    expect(setup.locator("#business_started_on")).to_have_value("2021-03-01")
+    expect(setup.get_by_text("Tomasz", exact=True)).to_be_visible()
+    expect(setup.locator("[data-jdg-question]")).to_be_hidden()
+
+
+@pytest.mark.usefixtures("lookup")
+def test_a_later_lookup_replaces_only_what_the_earlier_one_filled(setup: Page) -> None:
+    """Another NIP makes the register's details fields again; one typed into then is kept, and the
+    rest are the second business's, a detail it has none of emptied."""
+    _find_my_business(setup, NIP)
+    setup.locator("#nip").fill(OTHER_NIP)
+    setup.locator("#first_name").fill("Ania")
+
+    _find_my_business(setup, OTHER_NIP)
+
+    expect(setup.locator("#first_name")).to_have_value("Ania")
+    expect(setup.locator("#name")).to_have_value("Anna Jesionczyk Consulting")
+    expect(setup.locator("#last_name")).to_have_value("Jesionczyk")
+    expect(setup.locator("#address")).to_have_value("ul. Krzycka 912\n53-020 Wrocław")
+    expect(setup.locator("#regon")).to_have_value("")
+    expect(setup.locator("#regon")).to_be_visible()
+
+
+def test_the_pkd_codes_are_the_last_lookup_s_and_go_with_another_nip(lookup: Publisher, setup: Page) -> None:
+    """Hidden, the register's alone: each lookup that finds the business sets them, whatever they
+    held, and another NIP typed empties them, as they are the last NIP's."""
+    lookup.add_business(OTHER_NIP, business_entry(rokPkd="2025", pkd=[{"kod": "6210B"}, {"kod": "7022Z"}]))
+    codes, version = setup.locator("#pkd_codes"), setup.locator("#pkd_version")
+
+    _find_my_business(setup, NIP)
+
+    expect(codes).to_have_value("6201Z")
+    expect(version).to_have_value("2007")
+
+    setup.locator("#nip").fill(OTHER_NIP)
+
+    expect(codes).to_have_value("")
+    expect(version).to_have_value("")
+
+    _find_my_business(setup, OTHER_NIP)
+
+    expect(codes).to_have_value("6210B 7022Z")
+    expect(version).to_have_value("2025")
+
+
+@pytest.mark.usefixtures("lookup")
+def test_the_tax_offices_are_those_of_the_home_address_s_wojewodztwo(setup: Page) -> None:
+    """Through Business, Invoicing and Taxes to About you, where the home address is typed in: once
+    it names its województwo, only that one's offices are offered, and another clears the office
+    chosen."""
+    _find_my_business(setup, NIP)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    _press(setup, "Continue")
+    expect(_heading(setup, "About you")).to_be_focused()
+    setup.get_by_label("Same as my business address").uncheck()
+
+    choose(setup, "residence_voivodeship", "mazowieckie")
+    choose(setup, "kod_urzedu", WARSAW_OFFICE)
+
+    expect(setup.locator("#kod_urzedu")).to_have_value("1435")
+
+    choose(setup, "residence_voivodeship", "opolskie")
+
+    expect(setup.locator("#kod_urzedu")).to_have_value("")
+    dropdown(setup, "kod_urzedu").click()
+    expect(option(setup, OPOLE_OFFICE)).to_be_visible()
+    expect(option(setup, WARSAW_OFFICE)).to_have_count(0)

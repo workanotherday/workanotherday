@@ -1,0 +1,84 @@
+"""A new contract's form (static/js/contract-form.js, tracking.js): what the unit, the cap and the
+email's wording each bring with them as they are chosen and typed."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from django.urls import reverse
+from playwright.sync_api import expect
+
+from wad.models import Buyer, Seller
+from wad.tests.browser.conftest import choose
+from wad.tests.factories import PARTY_ADDRESS
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User
+    from playwright.sync_api import Page
+
+pytestmark = pytest.mark.browser
+
+
+@pytest.fixture
+def form(logged_in: Page, user: User) -> Page:
+    """The form, its seller and buyer chosen: until both are, it shows nothing past them."""
+    Seller.objects.create(user=user, name="Modrzewiak IT", address=PARTY_ADDRESS, country="NL")
+    Buyer.objects.create(
+        user=user, name="Alderpine Systems", address=PARTY_ADDRESS, country="CH", email="ap@alderpine.example"
+    )
+    logged_in.goto(reverse("contract_create"))
+    time = logged_in.get_by_role("heading", name="Time")
+    expect(time).to_be_hidden()
+
+    choose(logged_in, "seller", "Modrzewiak IT")
+    choose(logged_in, "buyer", "Alderpine Systems")
+
+    expect(time).to_be_visible()
+    return logged_in
+
+
+def test_the_unit_decides_the_cap_and_the_rate_asked_for(form: Page) -> None:
+    days, hours = form.get_by_label("Max working days a year"), form.get_by_label("Max hours a month")
+    expect(days).to_be_visible()
+    expect(hours).to_be_hidden()
+    expect(form.get_by_text("Day rate")).to_be_visible()
+
+    form.get_by_role("button", name="Hours", exact=True).click()
+
+    expect(days).to_be_hidden()
+    expect(hours).to_be_visible()
+    expect(form.get_by_text("Hourly rate")).to_be_visible()
+    expect(form.locator("#unit-value")).to_have_value("hour")
+
+
+def test_the_cap_says_the_days_off_it_leaves(form: Page) -> None:
+    """Against 2026's 261 weekdays; none typed is no limit, and says nothing."""
+    cap, left = form.get_by_label("Max working days a year"), form.locator("#cap-left")
+
+    cap.fill("220")
+    expect(left).to_have_text("leaves 41 days off a year")
+
+    cap.fill("300")
+    expect(left).to_have_text("leaves 0 days off a year")
+
+    cap.fill("")
+    expect(left).to_be_hidden()
+
+
+def test_the_email_previews_follow_the_wording(form: Page) -> None:
+    """The placeholders filled in as the latest invoice would have them, the parties' names from the
+    choice made, and a doubled brace written as one. Wording left empty previews the application's
+    own."""
+    expect(form.locator("#preview-to")).to_have_text("ap@alderpine.example")
+    expect(form.locator("#preview-subject")).to_have_text("Invoice 202512-1 from Modrzewiak IT")
+
+    form.locator("#invoice_email_subject").fill("{seller_name} bills {buyer_name} for {period}")
+    form.locator("#reminder_email_body").fill("Dear {buyer_name},\n{{nothing}} is filled in here.")
+
+    expect(form.locator("#preview-subject")).to_have_text("Modrzewiak IT bills Alderpine Systems for December 2025")
+    expect(form.locator("#preview-reminder-body")).to_have_text("Dear Alderpine Systems,\n{nothing} is filled in here.")
+
+    form.get_by_label("Email invoices").uncheck()
+
+    expect(form.get_by_role("heading", name="Invoice email")).to_be_hidden()

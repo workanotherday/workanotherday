@@ -1,0 +1,33 @@
+{% load wad_filters %}
+{% comment %}
+The bell's list (wad/notifications.py), which notifications/ answers into the bell's panel
+(_bell.html): a line for each thing to do, leading to the page it is done from. The title, and
+under it the date (now, for one due at once) and whom or what it is about, parted by dots as the dashboard parts them; a
+chip at the right only where it is late, the date beside it saying the rest. A title is semibold
+while its line is new (`unread`, the keys not seen), until the list loads again. Under an overdue
+invoice's line whose buyer can be reminded, Remind buyer, leading to the invoice's page with its
+reminder's dialog open. /design/ draws it with lines of its own.
+
+Loaded into the bell (`badge`), it also fills the bell's badge, out of band, and brings the form
+the bell's first press then sends to mark them seen (notifications/seen/): one `key` field for each
+line drawn, holding the line's key and the keys it covers, parted by spaces. Brought with the list,
+it cannot be sent before the list is shown, and it marks nothing that came due since. Its answer is
+the badge, out of band too, so it takes the place of the one there by then, though the list loaded
+again meanwhile. The badge fades while it goes, the bell staying as it is.
+{% endcomment %}
+{% for notification in notifications %}
+<a href="{{ notification.url }}" role="menuitem" class="menu-item notification">
+    <span class="min-w-0">
+        <span class="block text-ink{% if notification.key in unread %} font-semibold{% endif %}">{{ notification.title }}</span>
+        {% if notification.due or notification.names %}<span class="block mt-0.5 text-xs text-subtle">{% if notification.due_now %}Due now{% elif notification.due %}Due {{ notification.due|short_date }}{% endif %}{% for name in notification.names %}{% if notification.due or not forloop.first %} &middot; {% endif %}{{ name }}{% endfor %}</span>{% endif %}
+    </span>
+    {% if notification.late_days %}<span class="chip chip-overdue shrink-0">{{ notification.late_days }} day{{ notification.late_days|pluralize }} late</span>{% endif %}
+</a>
+{% if notification.remind_url %}<div class="px-3 pb-2"><a href="{{ notification.remind_url }}" role="menuitem" class="btn btn-secondary btn-row">Remind buyer</a></div>{% endif %}
+{% empty %}
+<p class="px-3 py-2 text-sm text-muted">No notifications.</p>
+{% endfor %}
+{% if badge %}
+<form hidden novalidate hx-post="{% url 'notifications_seen' %}" hx-trigger="click once from:#notifications-button" hx-swap="none" hx-indicator="#notifications-badge">{% for notification in notifications %}<input type="hidden" name="key" value="{{ notification.keys|join:" " }}">{% endfor %}</form>
+{% include "wad/_notifications_badge.html" with bell="notifications" oob=True %}
+{% endif %}

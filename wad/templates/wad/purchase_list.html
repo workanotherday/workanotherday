@@ -1,0 +1,74 @@
+{% extends "wad/base.html" %}
+{% load hint money %}
+{% block title %}Purchases {{ year }} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+The year's purchases from foreign suppliers as the year's tab: a group of rows per month they are
+taxed in, newest month first, each purchase opening its form. A purchase without a PLN amount says
+why above the table, and one whose payment date may move its tax point has a chip beside it.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% if unconverted %}
+    <div class="notice mt-6">
+        <p>No PLN amount yet:</p>
+        <ul class="mt-1">
+            {% for purchase in unconverted %}
+            <li><a class="link figures" href="{% url 'purchase_edit' pk=purchase.pk %}">{{ purchase.invoice_number }}</a>: {% if purchase.tax_point > today %}converted on {{ purchase.tax_point|date:"j F Y" }}.{% else %}NBP's rate could not be fetched. Reload to try again.{% endif %}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="mt-6 flex flex-wrap items-start justify-end gap-3">
+        <a href="{% url 'purchase_create' pk=seller.pk %}?year={{ year }}" class="btn btn-secondary">Add purchase</a>
+    </div>
+
+    <section class="mt-6">
+        <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Purchases from abroad</h2>
+            {% hint "hint-purchases" about="About purchases" guide=guide_taxes|add:"#vat-purchases" %}Services from suppliers outside Poland, by the month their VAT is due for.{% endhint %}</div></div>
+            {% if months %}
+            <div class="overflow-x-auto">
+            <table class="w-full min-w-[56rem] border-collapse text-sm whitespace-nowrap">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Supplier</th>
+                        <th class="label text-left py-3 px-5">Invoice</th>
+                        <th class="label text-left py-3 px-5">Taxed on</th>
+                        <th class="label text-right py-3 px-5">Amount</th>
+                        <th class="label text-right py-3 px-5">PLN</th>
+                        <th class="label text-right py-3 px-5">VAT</th>
+                        <th class="label text-left py-3 px-5">Deducted</th>
+                        <th class="py-3 px-5"><span class="sr-only">PDF</span></th>
+                    </tr>
+                </thead>
+                {% for each in months %}
+                <tbody{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                    <tr class="border-b border-line bg-hover/60"><th scope="rowgroup" colspan="8" class="py-2.5 px-5 text-left font-semibold">{{ each.month|date:"F" }}</th></tr>
+                    {% for purchase in each.purchases %}
+                    <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                        <td class="py-2.5 px-5 max-w-[12rem] truncate" title="{{ purchase.supplier_name }}" data-unmarked>{{ purchase.supplier_name }}</td>
+                        <td class="py-2.5 px-5"><a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a></td>
+                        <td class="py-2.5 px-5">{{ purchase.tax_point|date:"j M" }}{% if purchase.payment_date_missing %} <span class="chip chip-due ml-2">Payment date missing</span>{% endif %}</td>
+                        <td class="py-2.5 px-5 text-right"><span class="money amount"><span>{{ purchase.currency }}</span><span class="money">{{ purchase.amount|money }}</span></span></td>
+                        <td class="py-2.5 px-5 text-right money">{% if purchase.amount_pln is not None %}{{ purchase.amount_pln|money }}{% endif %}</td>
+                        <td class="py-2.5 px-5 text-right money">{% if purchase.vat is not None %}{{ purchase.vat|money }}{% endif %}</td>
+                        <td class="py-2.5 px-5">{{ purchase.deduct|yesno:"Yes,No" }}</td>
+                        <td class="py-2.5 px-5 text-right">{% if purchase.file %}<a href="{% url 'purchase_pdf' pk=purchase.pk %}" class="link">PDF</a>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                {% endfor %}
+            </table>
+            </div>
+            {% else %}
+            <p class="px-5 py-4 text-sm text-muted">No purchases in {{ year }}.</p>
+            {% endif %}
+        </div>
+    </section>
+</div>
+{% endblock %}

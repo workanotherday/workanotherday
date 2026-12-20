@@ -1,0 +1,33 @@
+{% extends "wad/_joining_step.html" %}
+{% load feedback %}
+
+{% comment %}
+The joining mid-year wizard's First month (views.joining_first_month): the start date as the seller
+holds it, and the first month in Work Another Day chosen from the month the business started to this
+month. Someone joining early in a month has usually not invoiced the month before yet, and the info
+box says to choose that one then. A month sent that the menu no longer offers comes back unchosen,
+under a prompt, so the menu's first month is never shown as if it were the choice. Required, so the
+shared dropdown takes the prompt for one rather than for a month to choose (static/js/dropdown.js).
+{% endcomment %}
+{% block info %}<p>Choose your first month in Work Another Day.</p><p>If you haven't invoiced {{ last_month|date:"F Y" }} yet, choose {{ last_month|date:"F Y" }}.</p>{% endblock %}
+
+{% block fields %}
+<div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+    <div>
+        <div class="field-head"><span>Business start date</span></div>
+        <p class="static-value">{{ seller.business_started_on|date:"j F Y" }}</p>
+    </div>
+    <div>
+        <label for="first_month" class="form-label">First month in Work Another Day</label>
+        {% kept "first_month" seller.taxes_from|date:"Y-m" as chosen %}
+        <select data-dropdown id="first_month" name="first_month" required class="field w-full" {% invalid "first_month" %}>
+            {% if not chosen %}<option value="" selected>Choose a month</option>{% endif %}
+            {% for month in months %}
+            {% with value=month|date:"Y-m" %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ month|date:"F Y" }}</option>{% endwith %}
+            {% endfor %}
+        </select>
+        <p class="field-note">The first month whose invoice you issue here.</p>
+        {% field_error "first_month" %}
+    </div>
+</div>
+{% endblock %}

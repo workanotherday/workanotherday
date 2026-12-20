@@ -1,0 +1,41 @@
+{% load allauth %}
+{% comment %}
+One answer that allauth spells out itself rather than handing over a form field. A box the browser draws itself takes its label
+after it; any other is a field with its label above.
+{% endcomment %}
+<div>
+    {% if attrs.type == "radio" %}
+    <label class="flex items-center gap-2 text-sm text-ink">
+        <input type="radio" {% if attrs.required %}required{% endif %} {% if attrs.disabled %}disabled{% endif %} {% if attrs.checked %}checked{% endif %}
+               {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %}
+               {% if attrs.value is not None %}value="{{ attrs.value }}"{% endif %}>
+        <span>{% slot label %}{% endslot %}</span>
+    </label>
+    {% elif attrs.type == "checkbox" %}
+    <label class="flex items-center gap-2 text-sm text-ink">
+        <input type="checkbox" class="check" {% if attrs.required %}required{% endif %} {% if attrs.disabled %}disabled{% endif %} {% if attrs.checked %}checked{% endif %}
+               {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %}
+               {% if attrs.value is not None %}value="{{ attrs.value }}"{% endif %}>
+        <span>{% slot label %}{% endslot %}</span>
+    </label>
+    {% else %}
+    <label for="{{ attrs.id }}" class="block text-sm font-medium text-muted mb-1">{% slot label %}{% endslot %}</label>
+    {% if attrs.type == "textarea" %}
+    <textarea class="w-full field" {% if attrs.required %}required{% endif %} {% if attrs.rows %}rows="{{ attrs.rows }}"{% endif %}
+              {% if attrs.disabled %}disabled{% endif %} {% if attrs.readonly %}readonly{% endif %}
+              {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %}
+              {% if attrs.placeholder %}placeholder="{{ attrs.placeholder }}"{% endif %}>{% slot value %}{% endslot %}</textarea>
+    {% else %}
+    <input class="w-full field" type="{{ attrs.type }}" {% if attrs.required %}required{% endif %}
+           {% if attrs.disabled %}disabled{% endif %} {% if attrs.readonly %}readonly{% endif %}
+           {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %}
+           {% if attrs.placeholder %}placeholder="{{ attrs.placeholder }}"{% endif %}
+           {% if attrs.autocomplete %}autocomplete="{{ attrs.autocomplete }}"{% endif %}
+           {% if attrs.value is not None %}value="{{ attrs.value }}"{% endif %}>
+    {% endif %}
+    {% endif %}
+    {% if attrs.errors %}{% include "wad/_field_error.html" with field=attrs.id message=attrs.errors %}{% endif %}
+    {% if slots.help_text %}
+    <div class="text-xs text-subtle mt-1">{% slot help_text %}{% endslot %}</div>
+    {% endif %}
+</div>

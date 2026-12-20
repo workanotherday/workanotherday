@@ -1,0 +1,49 @@
+{% extends "wad/base.html" %}
+{% load wad_filters %}
+{% block title %}Sellers - Work Another Day{% endblock %}
+
+{% comment %}
+Who invoices are issued as: a row each, naming what each is to the application. The NIP and the
+KSeF token are Polish, so a seller established elsewhere has neither column filled.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-[28px] font-bold tracking-tight leading-tight">Sellers</h1>
+        <a href="{% url 'seller_create' %}" class="btn btn-secondary">New seller</a>
+    </div>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    {% if sellers %}
+    <div class="mt-6 card overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-sm whitespace-nowrap">
+                <caption class="sr-only">Sellers</caption>
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Seller</th>
+                        <th class="label text-left py-3 px-5">Country</th>
+                        <th class="label text-left py-3 px-5">NIP</th>
+                        <th class="label text-left py-3 px-5">KSeF token</th>
+                        <th class="label text-right py-3 px-5">Contracts</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for seller in sellers %}
+                <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover/50">
+                    <td class="py-3 px-5"><a href="{% url 'seller_edit' pk=seller.pk %}" class="link font-medium">{{ seller.name }}</a></td>
+                    <td class="py-3 px-5 text-muted">{{ seller.country|country }}</td>
+                    <td class="py-3 px-5 text-muted">{% if seller.country == "PL" %}{% if seller.nip %}<span class="figures">{{ seller.nip }}</span>{% else %}<span class="text-subtle">none</span>{% endif %}{% endif %}</td>
+                    <td class="py-3 px-5 text-muted">{% if seller.country == "PL" %}{% if seller.ksef_token_sealed %}saved{% else %}<span class="text-subtle">none</span>{% endif %}{% endif %}</td>
+                    <td class="py-3 px-5 text-right figures">{{ seller.contract_count }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% else %}
+    <section class="mt-6 card p-6 text-sm text-muted">No sellers yet.</section>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}{% comment %}
+Sent when an account whose address is not confirmed logs in, and, as email_confirmation_signup,
+at a sign-up without an invitation. An invitation confirms the address it was sent
+to, so only an account made otherwise gets it.
+{% endcomment %}{% block content %}To confirm this address for your Work Another Day account, open this link:
+{{ activate_url }}
+
+If you did not ask for this, ignore this email.{% endblock content %}

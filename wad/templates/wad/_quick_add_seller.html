@@ -1,0 +1,40 @@
+{% comment %}
+A seller made from only what it requires, so the contract form under the dialog keeps what was
+typed into it. The fields are the seller form's own names, checked as that form checks them.
+{% endcomment %}
+<form data-quick-add="{% url 'seller_quick_add' %}" data-for="seller" novalidate>
+    {% csrf_token %}
+    <div class="flex flex-col gap-4">
+        <p class="notice notice-error" data-errors hidden>Not added. Reload the page and try again.</p>
+        <div>
+            <div class="field-head"><label for="new-seller-name">Name <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            <input type="text" id="new-seller-name" name="name" required autofocus class="field w-full">
+        </div>
+        <div>
+            <div class="field-head"><label for="new-seller-country">Country <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            <select data-dropdown id="new-seller-country" name="country" required class="field w-full">
+                {% for code, label in countries %}
+                <option value="{{ code }}" {% if code == "PL" %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="flex items-center gap-1.5">
+            <label class="choice"><input type="checkbox" class="check" id="new-seller-invoicing" name="invoicing_enabled" value="1" checked>Enable invoicing</label>
+        </div>
+        <div data-invoicing class="flex flex-col gap-4">
+            <div>
+                <div class="field-head"><label for="new-seller-address">Address <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                <textarea id="new-seller-address" name="address" rows="2" required
+                          placeholder="Street and number&#10;Postcode and city" class="field w-full"></textarea>
+            </div>
+            <div data-polish>
+                <div class="field-head"><label for="new-seller-nip">NIP <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                <input type="text" id="new-seller-nip" name="nip" inputmode="numeric" required class="field w-full figures">
+            </div>
+        </div>
+    </div>
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" data-closes-dialog class="btn btn-secondary">Cancel</button>
+        <button type="submit" class="btn btn-primary">Add seller</button>
+    </div>
+</form>

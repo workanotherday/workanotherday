@@ -1,0 +1,86 @@
+{% extends "wad/base.html" %}
+{% load money %}
+{% block title %}Dashboard - Work Another Day{% endblock %}
+
+{% comment %}
+The dashboard, by contract (wad/dashboard.py): a card per seller whose joining mid-year wizard has
+required steps not done, then a card per contract still in hand, saying where the month just over
+stands for it and what to do next, then what is waiting to be paid, with the add-ons' buttons
+beside it (`addons.Addon.waiting_links`), and, for a seller whose taxes are kept here, what is owed.
+
+On the demo, what an account starts with (wad/seeding.py) and what to try with it, on every visit.
+{% endcomment %}
+{% load demo %}
+{% block demo_band %}{% demo_band %}{% endblock %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Dashboard</h1>
+    <p class="text-sm text-subtle mt-1">{{ today|date:"l, j F Y" }}</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% if demo %}
+    <div class="notice notice-neutral mt-4 space-y-2">
+        <p>Your account has a sample contract with invoices and taxes since January last year. Try booking days off, invoicing a month, sending it to KSeF and by email, and filing last year's JPK_EWP.</p>
+        {% if demo_seller.nip %}
+        <p>To see your invoices in KSeF's test environment, log in at <a href="https://ap-test.ksef.mf.gov.pl/" target="_blank" rel="noopener" class="link">ap-test.ksef.mf.gov.pl</a> with test authentication for NIP {{ demo_seller.nip }}, generate a token, and enter it on <a href="{% url 'seller_edit' pk=demo_seller.pk %}" class="link">{{ demo_seller.name }}</a>. Anyone who logs in there with that NIP can see them.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if joining_due %}
+    <div class="mt-6 grid gap-6 lg:grid-cols-2">
+        {% for due in joining_due %}{% include "wad/_joining_card.html" %}{% endfor %}
+    </div>
+    {% endif %}
+
+    {% if cards %}
+    <div class="card-heading"><h2>{{ month_over|date:"F" }}, by contract</h2></div>
+    <div class="mt-2 grid gap-6 lg:grid-cols-2">
+        {% for card in cards %}{% include "wad/_dashboard_card.html" %}{% endfor %}
+    </div>
+    {% else %}
+    <p class="mt-6 text-sm text-muted">No running contracts.</p>
+    {% endif %}
+
+    {% if taxes.anything_due %}{% include "wad/_holidays_stale.html" with holidays_stale=taxes.holidays_stale %}{% endif %}
+    {% if waiting or taxes.anything_due %}
+    <div class="mt-6 grid gap-6 lg:grid-cols-2">
+        {% if waiting %}
+        {% comment %} The bell's line for several invoices overdue leads here. {% endcomment %}
+        <section id="waiting-for-payment" class="min-w-0 scroll-mt-[calc(var(--header-bottom)+1.5rem)]">
+            <div class="card"><div class="card-head{% if waiting_links %} flex items-center justify-between gap-3{% endif %}"><h2>Waiting for payment</h2>
+                {% if waiting_links %}<div class="flex flex-wrap gap-3">{% for label, url in waiting_links %}<a href="{{ url }}" class="btn btn-secondary">{{ label }}</a>{% endfor %}</div>{% endif %}</div><div class="overflow-hidden">
+                <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm">
+                    <thead>
+                        <tr class="border-b border-line">
+                            <th class="label text-left py-3 px-5">Invoice</th>
+                            <th class="label text-right py-3 px-5">Total</th>
+                            <th class="label text-left py-3 px-5">Due</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in waiting %}{% with invoice=row.invoice %}
+                        <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-bg">
+                            <td class="py-3 px-5"><a href="{% url 'invoice_detail' pk=invoice.pk %}" class="link font-medium whitespace-nowrap">{{ invoice.number }}</a><div class="text-xs text-subtle"><span data-unmarked>{{ invoice.contract.name }}</span> &middot; {{ invoice.period_start|date:"F" }}</div></td>
+                            <td class="py-3 px-5 text-right"><span class="money">{{ invoice.currency }} {{ row.total|money }}</span></td>
+                            {% if row.late_days %}
+                            <td class="py-3 px-5"><span class="chip chip-overdue">{{ row.late_days }} day{{ row.late_days|pluralize }} late</span><div class="text-xs text-subtle mt-1">{{ invoice.due_date|date:"j M" }}</div></td>
+                            {% elif invoice.due_date %}
+                            <td class="py-3 px-5 text-muted">{{ invoice.due_date|date:"j M" }}<div class="text-xs text-subtle">{% if row.days_left %}in {{ row.days_left }} day{{ row.days_left|pluralize }}{% else %}today{% endif %}</div></td>
+                            {% else %}
+                            <td class="py-3 px-5"></td>
+                            {% endif %}
+                        </tr>
+                        {% endwith %}{% endfor %}
+                    </tbody>
+                </table>
+                </div>
+            </div></div>
+        </section>
+        {% endif %}
+
+        {% if taxes.anything_due %}{% include "wad/_taxes_due.html" %}{% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

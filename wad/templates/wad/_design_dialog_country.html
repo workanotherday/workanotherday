@@ -1,0 +1,13 @@
+{% comment %}
+The form the dropdown specimen's Add country opens on /design/ (wad/design.html), as Add seller
+opens one on a contract's form: a field, then Cancel and the action at the foot.
+{% endcomment %}
+<form method="post" action="{% url 'design' %}?outcome=country" novalidate>
+    {% csrf_token %}
+    <div class="field-head"><label for="specimen-new-country">Name</label></div>
+    <input id="specimen-new-country" type="text" class="field w-full">
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Add country</button>
+    </div>
+</form>

@@ -1,0 +1,144 @@
+# Invoices
+
+## Creating an invoice {#creating}
+
+A month can be invoiced from its last day. Its invoice bills the part of the month inside the contract, for the days
+worked or the hours logged, at the contract's rate. The note, the bank account and the payment terms are copied from the
+contract's last invoice.
+
+The first line is always described as "Software development services" and the month. If you supply something else, edit
+it on each draft: your przychód register repeats it.
+
+A draft is updated when you change its seller's or buyer's details.
+
+![A draft's page: the NOT ISSUED document and the steps beside it](screenshot:invoice-draft)
+
+## Numbers {#numbers}
+
+- `YYYYMM-n`, where YYYYMM is the month billed, not the month issued: October's invoice issued on 2 November is
+  202610-1.
+- One series for all your contracts and sellers.
+- A number can be changed while it is a draft, to any you have not used.
+- Deleting the latest draft frees its number; deleting an earlier one leaves a gap.
+- A correction is `YYYYMM-KOR-n`, in the month of the invoice it corrects.
+
+## Issuing {#issuing}
+
+- A seller in Poland issues an invoice to a business by sending it to [KSeF](/guide/ksef/).
+- Any other invoice is issued with **Mark as issued**.
+
+You can't change or delete an issued invoice. A seller in Poland fixes it with a [correction](#corrections). Any other
+seller can't correct it in Work Another Day.
+
+A seller in Poland must issue an invoice by the 15th of the month after the one billed (art. 106i ust. 1 of the
+[VAT act](https://eli.gov.pl/eli/DU/2026/1263)).
+
+## VAT {#vat}
+
+Work Another Day cannot add Polish VAT yet. A seller in Poland can use Work Another Day only for services to businesses
+abroad, which are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says **odwrotne
+obciążenie** (art. 106e ust. 1 pkt 18). To invoice a buyer in Poland, use another tool, then
+[add the invoice to your register](/guide/taxes/#register).
+
+- If you supply services to businesses in other EU countries,
+  [register as a VAT-UE taxpayer](https://www.biznes.gov.pl/pl/portal/ou305) and file a
+  [VAT-UE](/guide/taxes/#vat-ue) for each month with such services, even if you are exempt from VAT. Work Another Day
+  produces the VAT-UE from your invoices; the registration is up to you.
+- If you are an active VAT payer, your invoices to buyers abroad are the same. Each month's
+  [JPK_V7M](/guide/taxes/#vat) lists them.
+- When you save a buyer in another EU country, their VAT number is checked in
+  [VIES](https://ec.europa.eu/taxation_customs/vies/). If it is **Not valid**, check the number with the buyer: a VAT-UE
+  return needs a valid one. If it is **No answer**, save the buyer again later.
+- [Services supplied abroad](https://www.biznes.gov.pl/pl/portal/00272) do not count towards the limit of the VAT
+  exemption (art. 113).
+- The **Note** is printed on the invoice. Put any other legal basis there.
+
+<div class="on-demo" markdown>
+
+On the demo, VAT numbers starting with 999 show as **Not valid**. All others show as **Valid**.
+
+</div>
+
+## Przychód in PLN {#pln}
+
+An invoice of a seller in Poland in another currency is restated in złote:
+
+- przychód arises on the last day of the period billed (art. 14 ust. 1e of the
+  [PIT act](https://eli.gov.pl/eli/DU/2026/592));
+- at the [NBP table A](https://nbp.pl/statystyka-i-sprawozdawczosc/kursy/tabela-a/) rate of the last working day before
+  it (art. 11a ust. 1).
+
+The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**.
+
+## Payments {#payments}
+
+A seller in Poland records one **Paid on** date for an invoice: the day the whole amount reached your account. Payments
+in instalments are not tracked. Recording another date replaces the first.
+
+For a seller in Poland, the payment of an invoice in another currency gives an FX (foreign exchange) difference (art. 24c
+of the PIT act). It is the invoice's total, after any corrections, at the NBP rate of the last working day before that day, less
+its przychód after corrections (the **After corrections** figure on the invoice's page, where it has any). A gain adds
+to the year's przychód and a loss reduces it, both on the day of the payment.
+
+![The Przychód in PLN card after a payment: both rates and the FX difference](screenshot:invoice-pln)
+
+## Emailing {#email}
+
+<div class="with-email" markdown>
+
+With **Email invoices** on, an issued invoice's page has an **Email to buyer** step. **Send** emails the PDF to the
+buyer under the seller's name, and replies go to the seller's email.
+
+The step shows when the email was sent, not whether the buyer has read it.
+
+</div>
+
+<div class="without-email" markdown>
+
+Email is not available on this site. Download each invoice's PDF and send it to the buyer yourself.
+
+</div>
+
+<div class="with-email with-email-limit" markdown>
+
+There is a daily limit on emails, invoices and reminders together. If you reach it, try again the next day.
+
+</div>
+
+<div class="with-email with-email-limit with-support" markdown>
+
+For a higher limit, write to {{ support }}.
+
+</div>
+
+## Payment reminders {#reminders}
+
+<div class="with-email" markdown>
+
+If an invoice is overdue and you have not recorded its payment, **Remind buyer** in its **Payment** step emails the
+buyer a reminder with the PDF and any corrections of it attached. It is sent the way the invoice is, so it needs **Email invoices** on. The bell's
+line for the invoice has **Remind buyer** too.
+
+Reminders are sent only when you press the button. Each one sent is listed in the **Payment** step. To change the
+reminder's wording, edit **Reminder email** on the contract.
+
+</div>
+
+<div class="without-email" markdown>
+
+Email is not available on this site, so remind the buyer yourself.
+
+</div>
+
+## Corrections {#corrections}
+
+A seller in Poland fixes an issued invoice with a correction.
+
+- A correction shows each line before and after. To cancel the invoice, withdraw every line.
+- If an invoice already has a correction, correct that correction instead.
+
+The month a correction counts in depends on its cause (art. 14 ust. 1m of the PIT act):
+
+- a mistake: the corrected invoice's month;
+- a later event, such as a discount or work returned: the month of the correction's issue date. That date is the day
+  you last saved the draft. To change it, edit the draft and save it again.

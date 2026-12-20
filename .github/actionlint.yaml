@@ -1,0 +1,7 @@
+# What actionlint 1.7.12 doesn't know yet of GitHub's syntax.
+paths:
+  .github/workflows/*.yml:
+    ignore:
+      - unexpected key "queue" for "concurrency" section
+      - reusable workflow call "\$/
+      - specifying action "\$/

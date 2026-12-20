@@ -1,0 +1,5 @@
+{% load allauth %}
+<span class="ml-1 text-xs text-subtle" {% if attrs.title %}title="{{ attrs.title }}"{% endif %}>
+    {% slot %}
+    {% endslot %}
+</span>

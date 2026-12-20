@@ -1,0 +1,19 @@
+{% extends "wad/_joining_step.html" %}
+
+{% comment %}
+The joining mid-year wizard's Earlier revenue (views.joining_revenue): where the register of the
+months handled elsewhere was kept, the answer chosen or saved (`way`) sent with Continue, which
+saves it and opens its way in (joining_revenue_entries.html), or for no revenue the check, sent
+with the months the page is about (`months`).
+{% endcomment %}
+{% block info %}<p>Bring over your register entries for {{ period }}.</p><p>How depends on where you kept your register.</p>{% endblock %}
+
+{% block fields %}
+{% url 'joining_revenue' seller.pk as revenue %}
+<div>
+    <div class="field-head"><span id="register-question">Where did you keep your register?</span></div>
+    <input type="hidden" name="from" value="{{ way }}">
+    <input type="hidden" name="months" value="{{ months }}">
+    <div class="segmented segmented-grid" role="group" aria-labelledby="register-question"><a href="{{ revenue }}?from=app"{% if way == "app" %} aria-current="true"{% endif %}>In an invoicing or accounting app</a><a href="{{ revenue }}?from=ksef"{% if way == "ksef" %} aria-current="true"{% endif %}>I issued my invoices in KSeF</a><a href="{{ revenue }}?from=typed"{% if way == "typed" %} aria-current="true"{% endif %}>Somewhere else</a><a href="{{ revenue }}?from=none"{% if way == "none" %} aria-current="true"{% endif %}>I had no revenue before {{ seller.taxes_from|date:"F" }}</a></div>
+</div>
+{% endblock %}

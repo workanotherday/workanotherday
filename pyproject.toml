@@ -1,0 +1,109 @@
+[project]
+name = "wad"
+# Fixed, and not the release: releases are numbered by the git tags alone. uv requires a
+# version, and a dynamic one would have it build the project with setuptools to read it.
+# wad.VERSION repeats this one.
+version = "0.1.0"
+description = "Work Another Day"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = [
+    "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
+    # Their next major versions are taken by hand, not by Dependabot (.github/dependabot.yml).
+    "django>=6.1.4,<7",
+    "django-allauth[idp-oidc,mfa]>=65.23.1,<66",
+    "gunicorn>=27.0.1",
+    "httpx>=0.29.0",
+    "ksef2>=1.3.0",
+    "lxml>=6.2.1",
+    "markdown>=3.11.4",
+    "pillow>=13.0.0",
+    "pypdf>=7.4.0",
+    "requests>=2.34.2",
+    "sentry-sdk>=3.1.0",
+    "weasyprint>=70.0",
+    "whitenoise>=6.12.0",
+]
+
+[dependency-groups]
+dev = [
+    "django-stubs>=6.1.3",
+    "playwright>=1.66.0",
+    "prek>=0.6.1",
+    "pytest>=9.2.0",
+    "pytest-django>=4.14.0",
+    "pytest-playwright>=0.10.0",
+    "pytest-split>=0.11.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+    "types-lxml>=2026.2.16",
+]
+# Apart from dev, so that the tests don't install them: actionlint-py downloads its binary from GitHub.
+workflows = [
+    "actionlint-py>=1.7.12.25",
+    "zizmor>=1.33.1",
+]
+
+[tool.pytest.ini_options]
+# The tests' settings, given as an option so that a DJANGO_SETTINGS_MODULE the shell exports does not replace them.
+addopts = ["--ds=wad.tests.settings"]
+# The application's alone, without an add-on. An add-on's run with it: see `make test`.
+testpaths = ["wad/tests"]
+# Everything else is answered by the stand-in in wad/tests/http.py.
+markers = [
+    "live: reaches a real server rather than the stand-in",
+    "browser: drives the pages in Chromium (wad/tests/browser/)",
+]
+# A mistyped or dropped marker would otherwise only warn, and a test that quietly
+# stopped being live would still pass against the pinned copy.
+strict_markers = true
+# An unrecognised key in this section is otherwise ignored, which would let a
+# misspelled strict_markers switch off the guard above without a word.
+strict_config = true
+# allauth builds its Fido2Server without verify_top_origin, which fido2 warns about. A
+# cross-origin response needs the page in another site's frame, and frame-ancestors 'none'
+# forbids that.
+filterwarnings = ["ignore:The default verify_top_origin accepts cross-origin responses:DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+# Not the application's code.
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+ignore = [
+    "D", # Docstrings
+    "COM812",
+    "CPY001", # Copyright notices
+    "ICN001", # datetime is imported whole, not as dt
+    "TD",
+    "TRY003",
+    "EM101",
+    "C901",
+    "PLC0415",
+    "PLR2004",
+    "PLR0912",
+]
+select = ["ALL"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = [
+    "S101",
+    "S105", # Fake credentials compared against token fields
+    "S106", # Fake credentials passed to token arguments
+    "SLF001", # Unit-testing internal helpers
+    "S603", # A command the test itself spells out
+]
+"**/migrations/**" = ["RUF012"]
+"scripts/*" = [
+    "INP001", # Run as files
+    "T201", # Says what it wrote
+]
+
+[tool.ty.src]
+# As for ruff.
+exclude = ["docs"]

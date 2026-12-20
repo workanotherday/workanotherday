@@ -1,0 +1,49 @@
+{% load icons tz %}
+{% comment %}
+The documents kept for a month, a VAT-UE's or a JPK_V7M's, newest first, with the dialogs showing a
+UPO and deleting the newest while it is not filed. `documents` holds each with its form and what it
+is called where it was filed elsewhere; `download` and `delete` are the routes' names, and
+`form_name` is what the newest (`document`) is.
+{% endcomment %}
+{% if documents %}
+<section>
+    <div class="card"><div class="card-head"><h2>{{ heading }}</h2></div>
+        <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-sm whitespace-nowrap">
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 px-5">Produced</th>
+                    <th class="label text-left py-3 px-5">Form</th>
+                    <th class="label text-left py-3 px-5">Status</th>
+                    <th class="py-3 px-5"><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for each, each_form, hand_label in documents %}
+                <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                    <td class="py-2.5 px-5">{% if each.produced_at %}{{ each.produced_at|timezone:"Europe/Warsaw"|date:"j M Y, H:i" }}{% else %}<span class="text-subtle">{{ hand_label }}</span>{% endif %}</td>
+                    <td class="py-2.5 px-5 text-muted">{{ each_form }}</td>
+                    <td class="py-2.5 px-5">{% if each.is_filed %}<span class="chip chip-paid">Filed {{ each.filed_on|date:"j M Y" }}</span>{% elif each.is_in_flight %}<span class="chip chip-sending">Awaiting UPO</span>{% elif each.state == "rejected" %}<span class="chip chip-rejected">Rejected</span>{% else %}<span class="chip chip-quiet">Not filed</span>{% endif %}</td>
+                    <td class="py-2.5 px-5 text-right"><span class="inline-flex items-center gap-4">{% if each.is_filed and each.upo %}<button type="button" class="link" data-opens="upo-{{ each.pk }}-dialog">UPO</button>{% endif %}{% if each.produced_at %}<a href="{% url download pk=each.pk %}" class="link">Download</a>{% endif %}{% if each == document and each.is_sendable and not each.may_have_arrived %}<button type="button" class="btn btn-danger btn-row" data-opens="delete-dialog">Delete</button>{% endif %}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </div>
+</section>
+
+{% for each, each_form, hand_label in documents %}
+{% if each.is_filed and each.upo %}
+{% with each_id=each.pk|stringformat:"s" %}
+{% include "wad/_dialog.html" with dialog_id="upo-"|add:each_id|add:"-dialog" dialog_title=upo_title dialog_class="dialog-wide" content_template="wad/_upo.html" upo=each.upo %}
+{% endwith %}
+{% endif %}
+{% endfor %}
+{% if document.is_sendable and not document.may_have_arrived %}
+{% url delete pk=document.pk as deletes %}
+{% with delete_title="Delete "|add:form_name|add:" for "|add:month.name|add:"?" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." action=deletes confirm="Delete" %}
+{% endwith %}
+{% endif %}
+{% endif %}

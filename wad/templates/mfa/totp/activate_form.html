@@ -1,0 +1,39 @@
+{% extends "mfa/totp/base.html" %}
+{% load wad_filters %}
+{% comment %}
+allauth's page for setting up an authenticator app, from Settings. The QR code is drawn inline:
+allauth's own page shows it as a data: image, which the Content-Security-Policy refuses, images
+coming from this origin only. The SVG is the qrcode library's, drawn from the account's own new
+secret. Set up, it goes on to the recovery codes.
+
+With `replacing`, the same page puts a new app in place of the one set up (wad.accounts.ReplaceAppView),
+which goes back to Settings.
+{% endcomment %}
+{% block head_title %}{% if replacing %}Replace{% else %}Set up{% endif %} authenticator app{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% if replacing %}Replace{% else %}Set up{% endif %} authenticator app</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    <form method="post" action="{% if replacing %}{% url 'mfa_replace_totp' %}{% else %}{% url 'mfa_activate_totp' %}{% endif %}" novalidate>
+        {% csrf_token %}
+        <section class="card mt-6 max-w-xl">
+            <div class="p-5 flex flex-col gap-5 text-sm">
+                <div>
+                    <p class="font-medium">1. Scan this QR code with your authenticator app.</p>
+                    <div class="mt-3 inline-block rounded-control border border-edge p-2 [&>svg]:size-44" role="img" aria-label="QR code">{{ totp_svg|safe }}</div>
+                    <p class="mt-3 text-muted">Cannot scan it? Enter this key:</p>
+                    <div class="mt-1">{% include "wad/_copy_value.html" with value=form.secret shown=form.secret|in_fours about="Copy the key" long=True %}</div>
+                </div>
+                <div class="border-t border-line pt-5">
+                    <p class="font-medium">2. Enter the code the app shows.</p>
+                    <div class="mt-3 max-w-[16rem] [&_.field]:max-w-[12rem]">
+                        {% include "account/_field.html" with field=form.code code=True hidden_label=True %}
+                    </div>
+                </div>
+            </div>
+        </section>
+        <div class="mt-6 flex flex-wrap gap-3">
+            <button type="submit" class="btn btn-primary">{% if replacing %}Replace{% else %}Set up{% endif %}</button>
+            <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+{% endblock content %}

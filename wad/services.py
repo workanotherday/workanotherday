@@ -1,0 +1,402 @@
+from __future__ import annotations
+
+import contextlib
+import datetime
+import logging
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+import httpx
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+from django.db import transaction
+from django.utils import timezone
+
+from wad import tls
+from wad.models import Contract, Holiday
+
+logger = logging.getLogger(__name__)
+
+NAGER_API_URL = "https://date.nager.at/api/v3/PublicHolidays/{year}/{country_code}"
+# Measured on the real clock, as is when a holiday was fetched: it is the age of a copy of what
+# the service publishes, which a business clock moved on (wad/fakes/clock.py) does not age.
+CACHE_MAX_AGE = datetime.timedelta(days=30)
+
+# Holidays are asked for while somebody is waiting for a page, holding one of the worker's few
+# threads, so a slow third party is a slow page and a thread fewer for everyone else. Short
+# enough that an outage costs a noticeable pause rather than a broken page.
+HOLIDAY_API_TIMEOUT = 5
+
+HOLIDAY_NAME_LENGTH = 200
+
+# The countries date.nager.at publishes public holidays for (its /api/v3/AvailableCountries, read
+# 5 December 2026). Any other it answers with nothing at all, which is not an outage: their holidays
+# are not asked for, and the contract's calendar says they are not available.
+HOLIDAY_COUNTRIES = frozenset(
+    {
+        "AD",
+        "AG",
+        "AI",
+        "AL",
+        "AM",
+        "AO",
+        "AR",
+        "AT",
+        "AU",
+        "AW",
+        "AX",
+        "BA",
+        "BB",
+        "BD",
+        "BE",
+        "BF",
+        "BG",
+        "BH",
+        "BI",
+        "BJ",
+        "BL",
+        "BM",
+        "BO",
+        "BQ",
+        "BR",
+        "BS",
+        "BW",
+        "BY",
+        "BZ",
+        "CA",
+        "CC",
+        "CD",
+        "CF",
+        "CG",
+        "CH",
+        "CI",
+        "CK",
+        "CL",
+        "CM",
+        "CN",
+        "CO",
+        "CR",
+        "CU",
+        "CV",
+        "CW",
+        "CX",
+        "CY",
+        "CZ",
+        "DE",
+        "DJ",
+        "DK",
+        "DM",
+        "DO",
+        "DZ",
+        "EC",
+        "EE",
+        "EG",
+        "ER",
+        "ES",
+        "ET",
+        "FI",
+        "FK",
+        "FM",
+        "FO",
+        "FR",
+        "GA",
+        "GB",
+        "GD",
+        "GE",
+        "GF",
+        "GG",
+        "GH",
+        "GI",
+        "GL",
+        "GM",
+        "GN",
+        "GP",
+        "GQ",
+        "GR",
+        "GT",
+        "GW",
+        "GY",
+        "HK",
+        "HN",
+        "HR",
+        "HT",
+        "HU",
+        "ID",
+        "IE",
+        "IM",
+        "IQ",
+        "IS",
+        "IT",
+        "JE",
+        "JM",
+        "JP",
+        "KE",
+        "KH",
+        "KI",
+        "KM",
+        "KN",
+        "KR",
+        "KY",
+        "KZ",
+        "LC",
+        "LI",
+        "LR",
+        "LS",
+        "LT",
+        "LU",
+        "LV",
+        "LY",
+        "MA",
+        "MC",
+        "MD",
+        "ME",
+        "MF",
+        "MG",
+        "MH",
+        "MK",
+        "ML",
+        "MN",
+        "MP",
+        "MQ",
+        "MR",
+        "MS",
+        "MT",
+        "MW",
+        "MX",
+        "MZ",
+        "NA",
+        "NC",
+        "NE",
+        "NF",
+        "NG",
+        "NI",
+        "NL",
+        "NO",
+        "NR",
+        "NU",
+        "NZ",
+        "PA",
+        "PE",
+        "PF",
+        "PG",
+        "PH",
+        "PL",
+        "PM",
+        "PN",
+        "PR",
+        "PT",
+        "PW",
+        "PY",
+        "RO",
+        "RS",
+        "RU",
+        "RW",
+        "SB",
+        "SC",
+        "SD",
+        "SE",
+        "SG",
+        "SH",
+        "SI",
+        "SJ",
+        "SK",
+        "SL",
+        "SM",
+        "SN",
+        "SO",
+        "SR",
+        "SS",
+        "ST",
+        "SV",
+        "SX",
+        "SY",
+        "SZ",
+        "TC",
+        "TD",
+        "TG",
+        "TK",
+        "TN",
+        "TO",
+        "TR",
+        "TT",
+        "TV",
+        "TZ",
+        "UA",
+        "UG",
+        "US",
+        "UY",
+        "VA",
+        "VC",
+        "VE",
+        "VG",
+        "VI",
+        "VN",
+        "VU",
+        "WF",
+        "WS",
+        "YE",
+        "ZA",
+        "ZM",
+        "ZW",
+    }
+)
+
+# Northern Ireland, which JPK_EWP and FA(3) code apart from the rest of the United Kingdom, has the
+# holidays Nager.Date publishes under GB, as a buyer entered as the United Kingdom does.
+HOLIDAY_FEEDS = {"XI": "GB"}
+
+
+def holiday_feed(country_code: str) -> str:
+    """The code Nager.Date publishes a country's holidays under, or nothing where it publishes
+    none (`HOLIDAY_COUNTRIES`)."""
+    feed = HOLIDAY_FEEDS.get(country_code, country_code)
+    return feed if feed in HOLIDAY_COUNTRIES else ""
+
+
+def _get_holidays(client: httpx.Client, country_code: str, year: int) -> tuple[list[Holiday], bool]:
+    """One country-year, fetched over a client the caller decides the lifetime of.
+
+    A span of years shares one, because opening a client builds a TLS context and reads the
+    system's certificates, and doing that once per year of a long contract costs more than
+    the requests do.
+    """
+    cached = list(Holiday.objects.filter(country_code=country_code, year=year))
+
+    if cached:
+        newest = max(h.fetched_at for h in cached)
+        if timezone.now() - newest < CACHE_MAX_AGE:
+            return cached, False
+
+    url = NAGER_API_URL.format(year=year, country_code=country_code)
+    try:
+        response = client.get(url)
+        response.raise_for_status()
+        holidays_data = response.json()
+        fetched = _parse_holidays(country_code, year, holidays_data)
+    except httpx.HTTPError, ValueError, TypeError, KeyError:
+        logger.warning("Could not refresh holidays for %s %s", country_code, year, exc_info=True)
+        return cached, True
+
+    # Replaced together, so a year is never half-written: an exception between the delete
+    # and the insert would otherwise leave nothing where the cache used to be.
+    with transaction.atomic():
+        Holiday.objects.filter(country_code=country_code, year=year).delete()
+        Holiday.objects.bulk_create(fetched)
+
+    return fetched, False
+
+
+def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holiday]:
+    """Read the API's answer, raising rather than storing anything it cannot account for.
+
+    The API can return several holidays on one date, and only one of them can be kept:
+    the date is what the calendar marks, and the constraint allows one row per date.
+    """
+    if not isinstance(payload, list) or not all(isinstance(entry, dict) for entry in payload):
+        message = "Holiday API returned something other than a list of holidays."
+        raise TypeError(message)
+
+    # Established by the check above, which the checker cannot follow through `all`. A key
+    # that is missing or holds the wrong sort of value still raises, and the caller treats
+    # that the same as the API being unreachable.
+    entries = cast("list[dict[str, str]]", payload)
+
+    now = timezone.now()
+    seen_dates = set()
+    holidays = []
+    for entry in entries:
+        date = datetime.date.fromisoformat(str(entry["date"]))
+        if date in seen_dates:
+            continue
+
+        seen_dates.add(date)
+        holidays.append(
+            Holiday(
+                country_code=country_code,
+                year=year,
+                date=date,
+                name=str(entry["localName"])[:HOLIDAY_NAME_LENGTH],
+                fetched_at=now,
+            )
+        )
+
+    return holidays
+
+
+def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[list[Holiday], bool]:
+    """Fetch holidays for a country across multiple years in one query.
+
+    Returns (list[Holiday], is_stale: bool).
+    Fetches only the years that aren't freshly cached, over a single client: a contract
+    spanning a decade is a decade of requests, and a client per request would spend more on
+    opening connections than on making them. The client is opened on the first year that
+    actually needs fetching, so a span already cached opens none. A country with no holidays
+    published (`holiday_feed`) has none, and that is not stale.
+    """
+    feed = holiday_feed(country_code)
+    if not feed:
+        return [], False
+
+    years = list(years)
+    cached = list(Holiday.objects.filter(country_code=feed, year__in=years))
+
+    # Group by year to check staleness per year
+    by_year = {}
+    for h in cached:
+        by_year.setdefault(h.year, []).append(h)
+
+    now = timezone.now()
+    all_holidays = []
+    any_stale = False
+
+    with contextlib.ExitStack() as connections:
+        client = None
+
+        for year in years:
+            year_holidays = by_year.get(year, [])
+            if year_holidays:
+                newest = max(h.fetched_at for h in year_holidays)
+                if now - newest < CACHE_MAX_AGE:
+                    all_holidays.extend(year_holidays)
+                    continue
+
+            if client is None:
+                client = connections.enter_context(httpx.Client(timeout=HOLIDAY_API_TIMEOUT, verify=tls.context()))
+
+            hh, stale = _get_holidays(client, feed, year)
+            all_holidays.extend(hh)
+            if stale:
+                any_stale = True
+
+    return all_holidays, any_stale
+
+
+def get_overlapping_holidays(
+    home_holidays: Iterable[Holiday], client_holidays: Iterable[Holiday]
+) -> set[datetime.date]:
+    """Return dates that appear in both holiday lists (weekday or not)."""
+    home_dates = {h.date for h in home_holidays}
+    client_dates = {h.date for h in client_holidays}
+    return home_dates & client_dates
+
+
+class ContractHolidays(NamedTuple):
+    """A contract's two holiday calendars, cut down to the period it covers."""
+
+    home: list[Holiday]
+    client: list[Holiday]
+    stale: bool
+
+
+def contract_holidays(contract: Contract) -> ContractHolidays:
+    """Both countries' holidays for the years this contract spans, within its dates."""
+    years = range(contract.start_date.year, contract.end_date.year + 1)
+    home, home_stale = get_holidays_for_years(contract.home_country, years)
+    client, client_stale = get_holidays_for_years(contract.client_country, years)
+
+    return ContractHolidays(
+        home=[h for h in home if contract.start_date <= h.date <= contract.end_date],
+        client=[h for h in client if contract.start_date <= h.date <= contract.end_date],
+        stale=home_stale or client_stale,
+    )

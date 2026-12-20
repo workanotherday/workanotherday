@@ -1,0 +1,260 @@
+{% extends "wad/base.html" %}
+{% load feedback icons money static wad_filters %}
+{% block title %}{% if invoice.is_correction %}Correction{% else %}Invoice{% endif %} {{ invoice.number }} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/invoice.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+An invoice's page, one for its whole life (wad/views.py, invoice_detail): the document as it
+prints on the left, and on the right its steps on a line, KSeF (Issue for an invoice that does
+not go there), Email to buyer where its contract emails invoices, and Payment, each with where it
+stands and its one action, an overdue invoice's Payment step its reminders to the buyer as well.
+What one of them refused is said in it. While KSeF has it, the page
+asks after it and reloads once KSeF has answered (static/js/invoice.js). Printed, the page is
+the document alone: the rest is the owner's own business, not the buyer's.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8 print:py-0">
+    <div class="flex flex-wrap items-start justify-between gap-3 print:hidden">
+        <div>
+            <div class="flex flex-wrap items-center gap-3">
+                <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% if invoice.is_correction %}Correction{% else %}Invoice{% endif %} <span class="figures">{{ invoice.number }}</span></h1>
+                <span class="chip {{ chip_class }}">{% if chip_class == "chip-sending" %}{% icon "loader-circle" class="h-3 w-3 animate-spin motion-reduce:animate-none" stroke_width=3 %}{% endif %}{{ chip }}</span>
+            </div>
+            <p class="text-sm text-subtle mt-1"><a href="{% url 'calendar' pk=contract.pk %}" class="link">{{ contract.name }}</a> &middot; {{ invoice.period_start|date:"F Y" }}{% if invoice.is_correction %} &middot; corrects <a href="{% url 'invoice_detail' pk=invoice.corrects.pk %}" class="link figures">{{ invoice.corrects.number }}</a>{% endif %}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            {% if invoice.is_editable %}
+            <a href="{% if invoice.is_correction %}{% url 'correction_edit' pk=invoice.pk %}{% else %}{% url 'invoice_edit' pk=invoice.pk %}{% endif %}" class="btn btn-secondary">Edit</a>
+            {% endif %}
+            {% if invoice.is_issued and corrections_apply and not uncorrectable_reason %}
+            <a href="{% url 'invoice_correct' pk=invoice.pk %}" class="btn btn-secondary">Issue a correction</a>
+            {% endif %}
+            {% comment %}
+            The server prints it, so what is downloaded here is the same file the buyer is sent.
+            {% endcomment %}
+            <a href="{% url 'invoice_document' pk=invoice.pk %}" class="btn btn-secondary">Download PDF</a>
+            {% if invoice.is_editable %}
+            <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
+            {% endif %}
+        </div>
+    </div>
+    {% include "wad/_notices.html" with class="mt-4 print:hidden" %}
+    {% comment %}
+    What stops a correction being drawn up against a document that is put right by one: one
+    already drawn up against it, issued or not.
+    {% endcomment %}
+    {% if invoice.is_issued and corrections_apply and uncorrectable_reason %}
+    <p class="notice notice-neutral mt-4 print:hidden">{{ uncorrectable_reason }}</p>
+    {% endif %}
+
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px] print:mt-0 print:block">
+        <aside class="flex flex-col gap-6 lg:order-2 print:hidden">
+            <ol class="card p-5 steps"{% if invoice.is_in_flight %} data-polls="{% url 'invoice_status' pk=invoice.pk %}"{% endif %}>
+                <li class="step{% if issue.mark %} step-{{ issue.mark }}{% endif %}">
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">{% if invoice.goes_to_ksef %}KSeF{% else %}Issue{% endif %}</h2>
+                            {% if invoice.is_in_flight %}
+                            <p class="text-sm text-muted inline-flex items-center gap-2" data-poll-status>{% icon "loader-circle" class="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-amber-700" stroke_width=3 %}Waiting for KSeF.</p>
+                            {% elif issue.line %}
+                            <p class="text-sm text-muted">{{ issue.line }}</p>
+                            {% endif %}
+                        </div>
+                        <div class="notices">
+                            {% if invoice.is_in_flight %}<p class="notice notice-error" role="alert" data-poll-error hidden></p>{% endif %}
+                            {% refusal "issue" as refused %}
+                            {% if refused %}<p class="notice notice-error" role="alert">{{ refused }}</p>{% endif %}
+                            {% if issue.blocked %}<p class="notice">{{ issue.blocked }}</p>{% endif %}
+                            {% if invoice.state == "rejected" %}
+                            <p class="notice notice-error">KSeF rejected it: {{ invoice.error|sentence }}</p>
+                            {% elif invoice.error and not invoice.is_issued %}
+                            <p class="notice notice-error">{{ invoice.error }}</p>
+                            {% endif %}
+                        </div>
+                        {% if invoice.ksef_number %}
+                        <div>
+                            <div class="label">KSeF number</div>
+                            <div class="mt-0.5 figures text-xs break-all">{{ invoice.ksef_number }}</div>
+                        </div>
+                        {% endif %}
+                        {% if issue.fix %}
+                        <a href="{{ issue.fix.url }}" class="btn btn-primary self-start">{{ issue.fix.label }}</a>
+                        {% elif invoice.state == "draft" and not issue.blocked %}
+                        {% if invoice.goes_to_ksef %}
+                        <button type="button" class="btn btn-primary self-start" data-opens="send-dialog">Send to KSeF</button>
+                        {% else %}
+                        <button type="button" class="btn btn-primary self-start" data-opens="issue-dialog">Mark as issued</button>
+                        {% endif %}
+                        {% endif %}
+                        {% comment %}
+                        A rehearsal puts the draft through KSeF demo, where nothing accepted is issued.
+                        The token is typed in each time and never stored: KSeF demo clears its
+                        credentials along with its data. Not on the demo, whose Send already reaches
+                        KSeF's test environment with a real token.
+                        {% endcomment %}
+                        {% if invoice.goes_to_ksef and invoice.state == "draft" and not issue.blocked and not demo %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Test in KSeF {{ rehearsal_environment|lower }}</summary>
+                            <div class="mt-3 flex flex-col gap-3" data-rehearsal="{% url 'invoice_rehearse_stored' pk=invoice.pk %}">
+                                {% csrf_token %}
+                                <div>
+                                    <label for="rehearsal-token" class="form-label">KSeF {{ rehearsal_environment|lower }} token</label>
+                                    <input id="rehearsal-token" type="password" class="field w-full" autocomplete="off" spellcheck="false">
+                                </div>
+                                <button type="button" class="btn btn-secondary self-start" data-rehearses>Send to {{ rehearsal_environment|lower }}</button>
+                                <div class="notice" data-rehearsal-answer hidden></div>
+                            </div>
+                        </details>
+                        {% endif %}
+                    </div>
+                </li>
+
+                {% if email %}
+                <li class="step{% if email.mark %} step-{{ email.mark }}{% endif %}">
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">Email to buyer</h2>
+                            {% if email.line %}<p class="text-sm {% if email.mark %}text-muted{% else %}text-subtle{% endif %} break-words">{{ email.line }}</p>{% endif %}
+                        </div>
+                        {% refusal "email" as refused %}
+                        {% if refused %}<p class="notice notice-error" role="alert">{{ refused }}</p>{% endif %}
+                        {% if email.blocked %}<p class="notice{% if email.failed %} notice-error{% endif %}">{{ email.blocked }}</p>{% endif %}
+                        {% if email.fix %}
+                        <a href="{{ email.fix.url }}" class="btn btn-primary self-start">{{ email.fix.label }}</a>
+                        {% elif email.mark == "done" %}
+                        <button type="button" class="btn btn-secondary self-start" data-opens="email-dialog">Send again</button>
+                        {% elif email.mark == "current" and email.failed %}
+                        <button type="button" class="btn btn-primary self-start" data-opens="email-dialog">Send again</button>
+                        {% elif email.mark == "current" and not email.blocked %}
+                        <button type="button" class="btn btn-primary self-start" data-opens="email-dialog">Send</button>
+                        {% endif %}
+                    </div>
+                </li>
+                {% endif %}
+
+                {% if payment %}
+                <li class="step{% if payment.mark %} step-{{ payment.mark }}{% endif %}">
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">Payment</h2>
+                            {% if payment.line %}<p class="text-sm {% if chip_class == 'chip-overdue' %}text-red-700{% elif invoice.is_issued %}text-muted{% else %}text-subtle{% endif %}">{{ payment.line }}</p>{% endif %}
+                            {% for line, failed in reminders %}<p class="text-sm {% if failed %}text-red-700{% else %}text-muted{% endif %} break-words">{{ line }}</p>{% endfor %}
+                        </div>
+                        {% refusal "remind" as remind_refused %}
+                        {% if remind_refused %}<p class="notice notice-error" role="alert">{{ remind_refused }}</p>{% endif %}
+                        {% comment %}
+                        A refused change keeps its fold open, the refusal being in it.
+                        {% endcomment %}
+                        {% if invoice.is_issued and invoice.converts_to_pln %}
+                        {% if invoice.paid_on %}
+                        {% refusal "paid_on" as payment_refused %}
+                        <details{% if payment_refused %} open{% endif %}>
+                            <summary class="btn btn-secondary">Change</summary>
+                            <div class="mt-3">{% include "wad/_invoice_payment.html" with button="Save" button_class="btn-secondary" %}</div>
+                        </details>
+                        {% else %}
+                        {% include "wad/_invoice_payment.html" with button="Record payment" button_class=payment.mark|yesno:"btn-primary,btn-secondary" %}
+                        {% endif %}
+                        {% endif %}
+                        {% comment %}
+                        A reminder to the buyer of an overdue invoice, sent as the invoice is. The
+                        bell's line for the invoice leads here with #remind, which opens its dialog
+                        (static/js/invoice.js).
+                        {% endcomment %}
+                        {% if reminding %}
+                        <div class="self-start">
+                            <button type="button" class="btn btn-secondary" data-opens="remind-dialog"{% if remind_reason %} disabled{% endif %}>Remind buyer</button>
+                            {% if remind_reason %}<span class="reason">{{ remind_reason }}</span>{% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </li>
+                {% endif %}
+            </ol>
+
+            {% comment %}
+            What the invoice's revenue is in PLN, the currency every Polish threshold, rate and
+            return is written in: at NBP's rate of the working day before the revenue date and,
+            once paid, of the one before the day it was paid, the two apart by the exchange
+            difference. Beside the invoice rather than on it, no element of art. 106e asking for it.
+            {% endcomment %}
+            {% if invoice.is_issued and invoice.converts_to_pln %}
+            {% with issued_corrections=invoice.issued_corrections %}
+            <section class="card">
+                <div class="card-head"><h2>Przychód in PLN</h2></div>
+                <div class="p-5">
+                    <dl class="flex flex-col text-sm">
+                        <div>
+                            <div class="flex justify-between gap-3"><dt class="text-muted">{% if invoice.is_correction %}Correction{% else %}Przychód{% endif %}</dt>{% if invoice.revenue_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money font-semibold">PLN {% if invoice.revenue_pln > 0 and invoice.is_correction %}+{% endif %}{{ invoice.revenue_pln|money }}</dd>{% endif %}</div>
+                            {% if invoice.revenue_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.revenue_rate|floatformat:4 }} ({{ invoice.revenue_rate_date|date:"j M" }})</dd>{% endif %}
+                        </div>
+                        {% if issued_corrections %}
+                        <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">After corrections</dt><dd class="money">PLN {{ invoice.revenue_after_corrections|money }}</dd></div>
+                        {% endif %}
+                        {% if invoice.is_paid %}
+                        <div class="mt-2.5 pt-2.5 border-t border-line">
+                            <div class="flex justify-between gap-3"><dt class="text-muted">Paid</dt>{% if invoice.payment_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money">PLN {{ invoice.payment_pln|money }}</dd>{% endif %}</div>
+                            {% if invoice.payment_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.payment_rate|floatformat:4 }} ({{ invoice.payment_rate_date|date:"j M" }})</dd>{% endif %}
+                        </div>
+                        {% if invoice.exchange_difference is not None %}
+                        <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">FX difference</dt><dd class="money">PLN {% if invoice.exchange_difference > 0 %}+{% endif %}{{ invoice.exchange_difference|money }}</dd></div>
+                        {% endif %}
+                        {% endif %}
+                    </dl>
+                </div>
+            </section>
+            {% endwith %}
+            {% endif %}
+
+            {% if corrections %}
+            <section class="card">
+                <div class="card-head"><h2>Corrected by</h2></div>
+                <div class="p-5 flex flex-col gap-3 text-sm">
+                    {% for correction in corrections %}
+                    <div>
+                        <div class="flex justify-between gap-3">
+                            <a href="{% url 'invoice_detail' pk=correction.pk %}" class="link figures">{{ correction.number }}</a>
+                            <span class="money">{{ correction.currency }} {% if correction.difference > 0 %}+{% endif %}{{ correction.difference|money }}</span>
+                        </div>
+                        <div class="mt-0.5 text-xs text-subtle">{{ correction.get_state_display }} &middot; {{ correction.correction_reason }}</div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+        </aside>
+
+        {% include "wad/_invoice_document.html" with document_class="card min-w-0 lg:order-1 px-8 py-10 sm:px-12 sm:py-12" %}
+    </div>
+</div>
+
+{% if invoice.goes_to_ksef and invoice.state == "draft" and not issue.blocked %}
+{% url 'invoice_send_stored' pk=invoice.pk as send_url %}
+{% include "wad/_dialog.html" with dialog_id="send-dialog" dialog_title="Send "|add:invoice.number|add:" to KSeF?" content_template="wad/_confirm.html" text="Once KSeF accepts it, it can no longer be changed or deleted." action=send_url confirm="Send" confirm_class="btn-primary" %}
+{% endif %}
+{% if not invoice.goes_to_ksef and invoice.state == "draft" and not issue.blocked %}
+{% url 'invoice_mark_issued' pk=invoice.pk as issue_url %}
+{% include "wad/_dialog.html" with dialog_id="issue-dialog" dialog_title="Mark "|add:invoice.number|add:" as issued?" content_template="wad/_confirm.html" text=issue_confirm_text action=issue_url confirm="Mark as issued" confirm_class="btn-primary" %}
+{% endif %}
+{% if email.mark and not email.fix %}
+{% url 'invoice_deliver' pk=invoice.pk as deliver_url %}
+{% include "wad/_dialog.html" with dialog_id="email-dialog" dialog_title="Email "|add:invoice.number|add:" to "|add:recipient|add:"?" content_template="wad/_confirm.html" action=deliver_url confirm="Send" confirm_class="btn-primary" %}
+{% endif %}
+{% if reminder_recipient %}
+{% url 'invoice_remind' pk=invoice.pk as remind_url %}
+{% include "wad/_dialog.html" with dialog_id="remind-dialog" dialog_title="Email a payment reminder to "|add:reminder_recipient|add:"?" content_template="wad/_confirm.html" action=remind_url confirm="Send" confirm_class="btn-primary" %}
+{% endif %}
+{% if invoice.is_editable %}
+{% url 'invoice_delete' pk=invoice.pk as discard_url %}
+{% if invoice.is_correction %}
+{% with recreate="You can create it again from invoice "|add:invoice.corrects.number|add:"." %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete draft "|add:invoice.number|add:"?" content_template="wad/_confirm.html" text=recreate action=discard_url confirm="Delete" %}
+{% endwith %}
+{% else %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete draft "|add:invoice.number|add:"?" content_template="wad/_confirm.html" text="You can create it again from the calendar." action=discard_url confirm="Delete" %}
+{% endif %}
+{% endif %}
+{% endblock %}

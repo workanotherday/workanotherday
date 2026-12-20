@@ -1,0 +1,68 @@
+{% load tz %}
+{% comment %}
+The fake JPK gateway's card on /fake/ (wad/fakes/gateway.py): the answer it gives the next
+document, and every document handed over to it, the latest first, each it opened with the XML
+it read. A document kept processing is accepted or refused from a row under it.
+{% endcomment %}
+<section class="card" id="gateway">
+    <div class="card-head"><h2>JPK gateway</h2></div>
+    <form method="post" action="{% url 'fake_gateway_next' %}" class="p-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+                <div class="field-head"><label for="gateway-outcome">Next answer</label></div>
+                <select data-dropdown id="gateway-outcome" name="outcome" class="field w-full">
+                    {% for outcome in gateway_outcomes %}
+                    <option value="{{ outcome.value }}" {% if outcome == gateway_next %}selected{% endif %}>{{ outcome.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div><button type="submit" class="btn btn-secondary">Save</button></div>
+    </form>
+
+    {% if gateway_documents %}
+    <div class="border-t border-line overflow-x-auto">
+        <table class="w-full border-collapse text-sm">
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 px-5">Received</th>
+                    <th class="label text-left py-3 px-5">Document</th>
+                    <th class="label text-left py-3 px-5">NIP</th>
+                    <th class="label text-left py-3 px-5">Status</th>
+                    <th class="label text-left py-3 px-5">Reference</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for document in gateway_documents %}
+                <tr class="{% if not forloop.last and not document.processing %}border-b border-line{% endif %}">
+                    <td class="py-2.5 px-5 text-muted whitespace-nowrap">{{ document.received_at|timezone:"Europe/Warsaw"|date:"j M Y H:i:s" }}</td>
+                    <td class="py-2.5 px-5 whitespace-nowrap">{% if document.opened %}<a href="{% url 'fake_gateway_xml' reference=document.reference %}" class="link">{{ document.name }}</a>{% else %}{{ document.name }}{% endif %}</td>
+                    <td class="py-2.5 px-5 text-muted figures">{{ document.nip }}</td>
+                    <td class="py-2.5 px-5">
+                        {% if document.status == "accepted" %}<span class="chip chip-paid">Accepted</span>
+                        {% elif document.status == "processing" %}<span class="chip chip-sending">Processing</span>
+                        {% else %}<span class="chip chip-rejected">Refused</span>
+                        <div class="mt-1 text-xs text-muted">{{ document.code }} {{ document.description }}</div>{% endif %}
+                    </td>
+                    <td class="py-2.5 px-5 text-muted figures whitespace-nowrap">{{ document.reference }}</td>
+                </tr>
+                {% if document.processing %}
+                <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                    <td colspan="5" class="px-5 pb-3">
+                        <form method="post" action="{% url 'fake_gateway_settle' reference=document.reference %}" class="flex flex-wrap items-center gap-2" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" name="outcome" value="accept" class="btn btn-secondary">Accept</button>
+                            <button type="submit" name="outcome" value="refuse" class="btn btn-danger">Refuse the authorising data</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="px-5 pb-5 text-sm text-muted">No documents received yet.</div>
+    {% endif %}
+</section>

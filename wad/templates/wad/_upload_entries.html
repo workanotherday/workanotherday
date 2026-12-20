@@ -1,0 +1,16 @@
+{% comment %}
+What the register's Upload JPK_EWP dialog holds (wad/ewidencja.html): the file from the tool kept
+before the first month in Work Another Day, and the button sending it. What it added or why it was
+refused is said at the top of the register.
+{% endcomment %}
+<form method="post" action="{% url 'register_entries_upload' pk=seller.pk %}" enctype="multipart/form-data" class="flex flex-col gap-5" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="upload-file" class="form-label">JPK_EWP file</label>
+        <input type="file" id="upload-file" name="file" accept=".xml,application/xml,text/xml" required class="file-input">
+    </div>
+    <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Upload</button>
+    </div>
+</form>

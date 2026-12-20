@@ -1,0 +1,18 @@
+{% extends "mfa/base_manage.html" %}
+{% comment %}
+allauth's page removing a security key (wad.accounts.RemoveKeyView). Settings asks in a dialog and
+posts here; this page is what that post comes back to when it is refused, as a staff account's
+only key is, or what the key's address opens.
+{% endcomment %}
+{% block head_title %}Remove security key{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Remove {{ authenticator.wrap.name }}?</h1>
+    <p class="mt-1 max-w-[60ch] text-sm text-muted">{% if turns_off %}Logging in will take only your password. Your recovery codes are removed too.{% else %}The key will stop working.{% endif %}</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_remove_webauthn' pk=authenticator.pk %}" class="mt-6 flex flex-wrap gap-3" novalidate>
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Remove</button>
+        <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+    </form>
+{% endblock content %}

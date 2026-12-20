@@ -1,0 +1,5 @@
+{% extends "account/email/base_notification.txt" %}{% comment %}
+Sent by the wrong code that reaches the day's limit (wad.accounts.DailyCodeLimit), at login or where
+a code is asked for again. `reset_restarts` is whether a password reset lets codes work again that
+day, which only the day's first does.
+{% endcomment %}{% block notification_message %}{{ wrong_codes }} wrong two-factor codes were entered for your Work Another Day account, the last on {{ when }}. No code will work until the next day{% if reset_restarts %} or until you reset your password{% endif %}.{% endblock notification_message %}{% block not_you %}somebody else may know your password. Reset it now{% endblock not_you %}

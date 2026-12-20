@@ -1,0 +1,23 @@
+{% extends "wad/_joining_step.html" %}
+{% load static %}
+{% block scripts %}<script src="{% static 'js/kept-differences.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+The joining mid-year wizard's Check e-Urząd Skarbowy, optional (views.joining_tax_office): the XLSX
+file of the tax account's transactions that e-Urząd Skarbowy exports, imported on the page by its
+own button, which sends the step's form as a file upload. What the import stored, or why it refused
+the file, goes under the row, and the differences between the tax office's figures and Work Another
+Day's close the card, kept in the tab so that coming back to the step shows them again
+(`_kept_differences.html`).
+{% endcomment %}
+{% block info %}<p>Compare the tax office's figures with Work Another Day's.</p><p>In e-Urząd Skarbowy, open Rozliczenia, then Szczegóły transakcji PPE under Konto osobiste. Export them to XLSX and import the file below. Ryczałt paid is then set to the payments the tax office received. To skip this step, press Continue.</p>{% endblock %}
+
+{% block fields %}
+<div>
+    <label for="ppe-file" class="form-label">XLSX file</label>
+    <div class="file-upload"><input type="file" id="ppe-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="file-input"><button type="submit" name="import" value="1" formenctype="multipart/form-data" class="btn btn-secondary">Import</button></div>
+    {% if refusal %}<p class="mt-3 notice notice-error">{{ refusal }}</p>{% elif imported %}<p class="mt-3 notice notice-success">{{ imported }}</p>{% endif %}
+</div>
+{% endblock %}
+
+{% block closing %}{% include "wad/_kept_differences.html" with step="tax-office" theirs_label="Tax office" %}{% endblock %}

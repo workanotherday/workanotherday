@@ -1,0 +1,24 @@
+{% load feedback wad_filters %}
+{% comment %}
+Every contract is billed to someone, whether or not it is invoiced here. Each option names the
+currency a new contract starts in, and the name and address its invoices are emailed to, which
+the email preview shows. The last choice makes a buyer rather than choosing one
+(_contract_party_dialogs.html), and each option is drawn by the partial below, which the
+dialog's endpoint draws the one it adds with.
+{% endcomment %}
+<div>
+    <div class="field-head"><label for="buyer">Buyer <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <select data-dropdown id="buyer" name="buyer" required data-adds="new-buyer-dialog"
+            class="w-full field" {% invalid "buyer" %}>
+        <option value="">Choose a buyer</option>
+        {% for option in buyers %}
+        {% partialdef buyer-option inline %}
+        <option value="{{ option.pk }}" {% if option.pk|stringformat:"s" == selected_buyer %}selected{% endif %} data-name="{{ option.name }}" data-email="{{ option.email }}" data-currency="{{ country_currencies|lookup:option.country }}">
+            {{ option.name }}{% if option.tax_id %} &middot; {{ option.country }} {{ option.tax_id }}{% endif %}
+        </option>
+        {% endpartialdef %}
+        {% endfor %}
+        <option value="" data-add>Add buyer</option>
+    </select>
+    {% field_error "buyer" %}
+</div>

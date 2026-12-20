@@ -1,0 +1,41 @@
+{% extends "mfa/base_entrance.html" %}
+{% comment %}
+The second step of logging in, for an account with an authenticator app or a security key. With
+the app: a code from it, or one of the recovery codes, and Use security key under it for an
+account with keys too. With keys alone: Use security key first, and a recovery code under it for a
+lost key. Use security key asks the browser for the key and posts what it answers in a form of
+its own (mfa/webauthn/_key_form.html), whose refusal is listed with the code's. Back to log in is
+a button drawn as a link: it posts to log out of the login the password began, since the login
+page sends a half-finished login straight back here, and then opens Log in.
+{% endcomment %}
+{% block head_title %}{% if form.has_app %}Two-factor code{% else %}Security key{% endif %}{% endblock head_title %}
+{% block scripts %}{% if form.has_keys %}{% include "mfa/webauthn/_scripts.html" %}{% endif %}{% endblock %}
+{% block content %}
+    {% url 'mfa_authenticate' as authenticate_url %}
+    <h1 class="text-2xl font-bold tracking-tight">{% if form.has_app %}Two-factor code{% else %}Security key{% endif %}</h1>
+    {% include "wad/_notices.html" with class="mt-5" %}
+    {% include "account/_errors.html" with class="mt-5" %}
+    {% include "account/_errors.html" with form=webauthn_form class="mt-5" %}
+    {% if form.has_keys %}{% include "mfa/webauthn/_key_error.html" with text="Security key not used. Try again." class="mt-5" %}{% endif %}
+    {% if form.has_keys and not form.has_app %}
+    {% include "mfa/webauthn/_key_form.html" with action=authenticate_url key_form=webauthn_form button_class="btn btn-primary mt-5 w-full" %}
+    {% endif %}
+    <form method="post" action="{{ authenticate_url }}" class="mt-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        {% if form.has_app %}
+        {% include "account/_field.html" with field=form.code code=True hint="Lost your phone? Enter a recovery code instead." %}
+        <button type="submit" class="btn btn-primary mt-1 w-full">Log in</button>
+        {% else %}
+        {% include "account/_field.html" with field=form.code %}
+        <button type="submit" class="btn btn-secondary mt-1 w-full">Log in</button>
+        {% endif %}
+    </form>
+    {% if form.has_keys and form.has_app %}
+    {% include "mfa/webauthn/_key_form.html" with action=authenticate_url key_form=webauthn_form button_class="btn btn-secondary mt-4 w-full" %}
+    {% endif %}
+    <form method="post" action="{% url 'account_logout' %}" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{% url 'account_login' %}">
+        <button type="submit" class="mt-5 inline-block text-sm text-muted link">Back to log in</button>
+    </form>
+{% endblock content %}

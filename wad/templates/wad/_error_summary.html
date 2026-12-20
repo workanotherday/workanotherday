@@ -1,0 +1,14 @@
+{% comment %}
+A form the server would not save, at its head: every field's message, one to a line, each a link
+moving to its field. Focused as the page comes back (static/js/feedback.js), so a screen reader
+reads it first. `errors` maps each field's id to its message; margins are the caller's:
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+A dialog has none: it holds a field or two, its first in error focused.
+{% endcomment %}
+{% if errors %}
+<div class="notice notice-error error-summary {{ class }}" role="alert" tabindex="-1" data-error-summary>
+    <ul class="flex flex-col gap-1">
+        {% for field, message in errors.items %}<li><a href="#{{ field }}" data-focuses>{{ message }}</a></li>{% endfor %}
+    </ul>
+</div>
+{% endif %}

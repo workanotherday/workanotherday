@@ -1,0 +1,77 @@
+{% load tz %}
+{% comment %}
+The fake KSeF's card on /fake/ (wad/fakes/ksef.py): which environments it stands in for and what
+token it takes, the answer it gives next, and every invoice it received, the latest first, each
+with the XML it arrived as. An invoice kept processing is accepted or refused from a row under it.
+{% endcomment %}
+<section class="card" id="ksef">
+    <div class="card-head"><h2>KSeF</h2></div>
+    <form method="post" action="{% url 'fake_ksef_next' %}" class="p-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        <p class="text-sm text-muted">Stands in for KSeF's test, demo and production environments. Any token works, for any NIP.</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+                <div class="field-head"><label for="ksef-outcome">Next answer</label></div>
+                <select data-dropdown id="ksef-outcome" name="outcome" class="field w-full">
+                    {% for outcome in ksef_outcomes %}
+                    <option value="{{ outcome.value }}" {% if outcome == ksef_next.outcome %}selected{% endif %}>{{ outcome.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <div class="field-head"><label for="ksef-reason">Reason to refuse</label></div>
+                <input id="ksef-reason" name="reason" class="field w-full" value="{{ ksef_next.reason }}" placeholder="{{ ksef_default_reason }}">
+            </div>
+        </div>
+        <div><button type="submit" class="btn btn-secondary">Save</button></div>
+    </form>
+
+    {% if ksef_invoices %}
+    <div class="border-t border-line overflow-x-auto">
+        <table class="w-full border-collapse text-sm">
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 px-5">Received</th>
+                    <th class="label text-left py-3 px-5">Environment</th>
+                    <th class="label text-left py-3 px-5">Invoice</th>
+                    <th class="label text-left py-3 px-5">NIP</th>
+                    <th class="label text-left py-3 px-5">Status</th>
+                    <th class="label text-left py-3 px-5">KSeF number</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for invoice in ksef_invoices %}
+                <tr class="{% if not forloop.last and not invoice.processing %}border-b border-line{% endif %}">
+                    <td class="py-2.5 px-5 text-muted whitespace-nowrap">{{ invoice.received_at|timezone:"Europe/Warsaw"|date:"j M Y H:i:s" }}</td>
+                    <td class="py-2.5 px-5 text-muted">{{ invoice.environment }}</td>
+                    <td class="py-2.5 px-5 whitespace-nowrap"><a href="{% url 'fake_ksef_xml' reference=invoice.reference %}" class="link">{{ invoice.number }}</a></td>
+                    <td class="py-2.5 px-5 text-muted figures">{{ invoice.nip }}</td>
+                    <td class="py-2.5 px-5">
+                        {% if invoice.status == "accepted" %}<span class="chip chip-paid">Accepted</span>
+                        {% elif invoice.status == "duplicate" %}<span class="chip chip-quiet">Duplicate</span>
+                        {% elif invoice.status == "processing" %}<span class="chip chip-sending">Processing</span>
+                        {% else %}<span class="chip chip-rejected">Refused</span>{% endif %}
+                        {% if invoice.reason %}<div class="mt-1 text-xs text-muted">{{ invoice.reason }}</div>{% endif %}
+                    </td>
+                    <td class="py-2.5 px-5 text-muted figures whitespace-nowrap">{{ invoice.ksef_number }}</td>
+                </tr>
+                {% if invoice.processing %}
+                <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                    <td colspan="6" class="px-5 pb-3">
+                        <form method="post" action="{% url 'fake_ksef_settle' reference=invoice.reference %}" class="flex flex-wrap items-center gap-2" novalidate>
+                            {% csrf_token %}
+                            <input name="reason" class="field w-64 max-w-full" placeholder="Reason to refuse" aria-label="Reason to refuse {{ invoice.number }}">
+                            <button type="submit" name="outcome" value="accept" class="btn btn-secondary">Accept</button>
+                            <button type="submit" name="outcome" value="refuse" class="btn btn-danger">Refuse</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="px-5 pb-5 text-sm text-muted">No invoices received yet.</div>
+    {% endif %}
+</section>

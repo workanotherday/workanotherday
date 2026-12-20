@@ -1,0 +1,46 @@
+{% comment %}
+The records a tax office asks for to see that the services were supplied, in one file.
+A plain GET: it changes nothing, and the period is what the URL says.
+
+A whole year is what is usually asked for, so that is the choice; a range of months is
+there beside it. The range is left out of the form until it is chosen, disabled as well as
+hidden, so a year is sent as a year and nothing else. The choice is not restored on a
+reload, which would bring back "Custom range" with the range it reveals still hidden.
+{% endcomment %}
+<form method="get" action="{% url 'contract_records' pk=contract.pk %}" data-downloads novalidate>
+    <div class="flex flex-col gap-4">
+        <div class="max-w-[12rem]">
+            <div class="field-head"><label for="records-period">Period</label></div>
+            <select data-dropdown id="records-period" name="period" class="field w-full" autocomplete="off"
+                    data-reveals="records-range" data-reveals-for="custom">
+                {% for year in records_years %}
+                <option value="{{ year }}" {% if year == records_year %}selected{% endif %}>{{ year }}</option>
+                {% endfor %}
+                <option value="custom">Custom range</option>
+            </select>
+        </div>
+        <fieldset id="records-range" class="m-0 grid gap-4 border-0 p-0 sm:grid-cols-2" hidden disabled>
+            <div>
+                <div class="field-head"><label for="records-from">From</label></div>
+                <select data-dropdown id="records-from" name="from" class="field w-full">
+                    {% for month in records_months %}
+                    <option value="{{ month|date:'Y-m' }}" {% if month == records_range.0 %}selected{% endif %}>{{ month|date:"F Y" }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <div class="field-head"><label for="records-to">To</label></div>
+                <select data-dropdown id="records-to" name="to" class="field w-full">
+                    {% for month in records_months %}
+                    <option value="{{ month|date:'Y-m' }}" {% if month == records_range.1 %}selected{% endif %}>{{ month|date:"F Y" }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <p class="-mt-2 text-xs text-subtle sm:col-span-2">Up to {{ records_max_months }} months.</p>
+        </fieldset>
+    </div>
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Download</button>
+    </div>
+</form>

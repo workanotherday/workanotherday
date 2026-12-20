@@ -1,0 +1,23 @@
+# Only what the application runs from.
+*
+!config/
+!wad/
+!static/
+!manage.py
+!pyproject.toml
+!uv.lock
+!.python-version
+!run.sh
+!gunicorn.conf.py
+!LICENSE
+
+# What .gitignore keeps private, wherever it lies inside the directories above.
+**/*.pdf
+**/*.sqlite3*
+**/.envrc
+**/data/
+**/fake-submissions/
+
+# Python-generated files
+**/__pycache__/
+**/*.py[oc]

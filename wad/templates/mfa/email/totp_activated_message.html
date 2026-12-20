@@ -1,0 +1,1 @@
+{% extends "account/email/base_notification.html" %}{% block notification_message %}{% if second_factors > 1 %}An authenticator app was added to your Work Another Day account on {{ when }}.{% else %}Two-factor authentication was turned on for your Work Another Day account on {{ when }}.{% endif %}{% endblock notification_message %}

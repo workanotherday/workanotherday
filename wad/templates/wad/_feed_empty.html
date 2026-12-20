@@ -1,0 +1,6 @@
+{% comment %}
+The line under the calendar's switches when the feed carries nothing (wad/_calendar_contents.html),
+put back as each switch is saved. Always drawn, so there is a place to put it back in; empty, it
+takes no room.
+{% endcomment %}
+<div id="feed-empty" class="empty:hidden">{% if not calendar_token.includes_time_off and not calendar_token.includes_deadlines %}<p class="notice">Nothing selected: the calendar will be empty.</p>{% endif %}</div>

@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}{% comment %}
+Sent in place of a confirmation when someone signs up with an address that has an account, so the
+signup page tells nobody whether it has one: typed in, and from an invitation of an address that has
+an account since.
+{% endcomment %}{% block content %}Someone tried to create a Work Another Day account with this address, which already has one. If you forgot your password, reset it:
+{{ password_reset_url }}
+
+If you did not ask for this, ignore this email.{% endblock content %}

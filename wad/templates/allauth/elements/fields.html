@@ -1,0 +1,17 @@
+{% load wad_filters %}
+{% comment %}
+A whole allauth form, one field at a time, each drawn as the account's own pages draw theirs
+(account/_field.html).
+{% endcomment %}
+{% for field in attrs.form %}
+{% if field.is_hidden %}
+{{ field }}
+{% elif field.widget_type == "checkbox" %}
+<div>
+    <label class="choice">{{ field|as_check }} <span>{{ field.label }}</span></label>
+    {% if field.errors %}{% include "wad/_field_error.html" with field=field.id_for_label message=field.errors|join:" " %}{% endif %}
+</div>
+{% else %}
+{% include "account/_field.html" %}
+{% endif %}
+{% endfor %}

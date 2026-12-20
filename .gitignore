@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Django
+*.sqlite3
+*.sqlite3-*
+# Held by `manage.py send_reminders` beside the database.
+send_reminders.lock
+# What the fakes received (WAD_FAKE_SUBMISSIONS), invoice XML included.
+fake-submissions/
+# The database `make run` runs the demo on.
+demo-data/
+data/
+staticfiles/
+
+# Local environment. Holds secrets, so it must never be committable by accident.
+.envrc
+*.env
+
+# Invoices and their PDFs are real documents about real people; the working tree is not
+# where they belong.
+*.pdf
+
+# Tailwind
+tailwindcss

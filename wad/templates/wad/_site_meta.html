@@ -1,0 +1,10 @@
+{% comment %}
+What a search engine and a shared link show of a page for anyone: its description, and its address at the
+`origin` given. The title is the page's own <title>, which a link preview falls back to.
+{% endcomment %}
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="{{ origin }}{{ path }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Work Another Day">
+<meta property="og:url" content="{{ origin }}{{ path }}">
+<meta property="og:description" content="{{ description }}">

@@ -1,0 +1,238 @@
+{% extends "wad/base.html" %}
+{% load static feedback hint %}
+{% block title %}{% if contract %}{{ contract.name }}{% else %}New contract{% endif %} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/tracking.js' %}" defer></script><script src="{% static 'js/contract-form.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+A contract's terms, as the form that sets them: its Settings tab, and with no contract the form
+that makes one. The fields are grouped by what each decides, and what follows from a field is
+said under it (static/js/contract-form.js). Nothing past the parties shows until both are chosen,
+nothing about invoices while invoicing is off, and no email wording while invoices are not
+emailed; what a switch hides is kept, so turning it back on finds it as it was.
+
+Its time is tracked in days or in hours, chosen when it is made and fixed once anything is
+recorded on it (`unit_locked` says what); the rate is a day's or an hour's to match.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    {% if contract %}
+    {% include "wad/_contract_header.html" %}
+    {% else %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">New contract</h1>
+    {% endif %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form id="contract-form" method="post" action="{% if contract %}{% url 'contract_settings' pk=contract.pk %}{% else %}{% url 'contract_create' %}{% endif %}"
+          class="mt-6 flex flex-col gap-8" data-weekdays="{{ weekdays }}" novalidate>
+        {% csrf_token %}
+        <section>
+            <div class="card"><div class="card-head"><h2>Contract</h2></div><div class="p-5 flex flex-col gap-5">
+                <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                    <div>
+                        <label for="name" class="form-label">Name <span class="text-red-600" aria-hidden="true">*</span></label>
+                        <input type="text" id="name" name="name" value="{% kept "name" contract.name %}" required class="field w-full" {% invalid "name" %}>
+                        {% field_error "name" %}
+                    </div>
+                    <div class="grid grid-cols-2 gap-x-6">
+                        <div>
+                            <label for="start_date" class="form-label">Starts <span class="text-red-600" aria-hidden="true">*</span></label>
+                            <input type="date" id="start_date" name="start_date" value="{% kept "start_date" contract.start_date|date:'Y-m-d' %}" required class="field w-full" {% invalid "start_date" %}>
+                            {% field_error "start_date" %}
+                        </div>
+                        <div>
+                            <label for="end_date" class="form-label">Ends <span class="text-red-600" aria-hidden="true">*</span></label>
+                            <input type="date" id="end_date" name="end_date" value="{% kept "end_date" contract.end_date|date:'Y-m-d' %}" required class="field w-full" {% invalid "end_date" %}>
+                            {% field_error "end_date" %}
+                        </div>
+                    </div>
+                </div>
+                <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                    {% include "wad/_contract_seller_field.html" %}
+                    {% include "wad/_contract_buyer_field.html" %}
+                </div>
+            </div></div>
+        </section>
+
+        <div class="grid gap-x-6 gap-y-8 lg:grid-cols-2" data-needs-parties>
+            <div class="flex flex-col gap-8">
+            <section>
+                <div class="card"><div class="card-head"><h2>Time</h2></div><div class="@container p-5 flex flex-col gap-5">
+                    <div>
+                        <div class="field-head"><span id="unit-label">Tracked in</span></div>
+                        {% comment %}
+                        The choice is sent as the hidden field; greyed, it sends nothing, and the
+                        contract keeps its unit.
+                        {% endcomment %}
+                        <input type="hidden" id="unit-value" name="unit" value="{{ selected_unit }}"{% if unit_locked %} disabled{% endif %}>
+                        <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
+                            {% for value, label in units %}
+                            <button type="button" data-value="{{ value }}" aria-current="{% if value == selected_unit %}true{% else %}false{% endif %}"{% if unit_locked and value != selected_unit %} disabled aria-disabled="true"{% endif %}>{{ label }}</button>
+                            {% endfor %}
+                        </div>
+                        {% if unit_locked %}<span class="field-note">{{ unit_locked }}</span>{% endif %}
+                        {% field_error "unit" %}
+                    </div>
+                    <div class="flex flex-col gap-5 @md:flex-row @md:gap-6">
+                        {% include "wad/_contract_limit.html#days" %}
+                        {% include "wad/_contract_limit.html#hours" %}
+                        <div class="shrink-0 @md:w-44">
+                            <label for="working_hours_per_day" class="form-label">Hours in a working day</label>
+                            <input type="number" id="working_hours_per_day" name="working_hours_per_day" min="1" max="24"
+                                   value="{% if form_data %}{{ form_data.working_hours_per_day }}{% else %}{{ contract.working_hours_per_day|default:8 }}{% endif %}"
+                                   class="field w-full figures" {% invalid "working_hours_per_day" %}>
+                            {% field_error "working_hours_per_day" %}
+                        </div>
+                    </div>
+                </div></div>
+            </section>
+            <section data-needs-ryczalt>
+                <div class="card"><div class="card-head"><h2>Taxes</h2></div><div class="p-5 flex flex-col gap-5">
+                    {% include "wad/_ryczalt_rate.html" %}
+                    <div data-needs-vat class="flex items-center gap-1.5">
+                        <label class="choice"><input type="checkbox" class="check" id="gtu_12" name="gtu_12" value="1"{% if gtu_12 %} checked{% endif %}>Consulting or management services (GTU_12)</label>
+                        {% hint "hint-gtu_12" about="About GTU_12" %}PKWiU 62.02.1, 62.02.2 and 62.03. Programming isn't included.{% endhint %}
+                    </div>
+                </div></div>
+            </section>
+            </div>
+
+            <section>
+                <div class="card"><div class="card-head"><h2>Invoices</h2></div><div class="p-5 flex flex-col gap-5">
+                    <div>
+                        <label class="choice"><input type="checkbox" class="check" id="invoicing_enabled" name="invoicing_enabled" value="1"{% if invoicing_enabled %} checked{% endif %}>Enable invoicing</label>
+                        <span class="reason" id="invoicing-reason"></span>
+                    </div>
+                    <div data-needs-invoicing class="flex flex-col gap-5">
+                        <div>
+                            <label for="rate" class="form-label"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <div class="flex gap-2">
+                                <input type="text" id="rate" name="rate" inputmode="decimal"
+                                       value="{% if form_data %}{{ form_data.rate }}{% else %}{{ contract.rate|default_if_none:'' }}{% endif %}"
+                                       class="field w-32 figures text-right" {% invalid "rate" %}>
+                                <div class="w-28">
+                                    <select data-dropdown id="currency" name="currency" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
+                                        <option value="">None</option>
+                                        {% if form_data %}
+                                        {% include "wad/_currency_options.html" with selected=form_data.currency short=True %}
+                                        {% else %}
+                                        {% include "wad/_currency_options.html" with selected=contract.currency short=True %}
+                                        {% endif %}
+                                    </select>
+                                </div>
+                            </div>
+                            {% field_error "rate" %}
+                            {% field_error "currency" %}
+                        </div>
+                        <label class="choice"><input type="checkbox" class="check" id="email_invoices" name="email_invoices" value="1"{% if email_invoices %} checked{% endif %}>Email invoices</label>
+                    </div>
+                </div></div>
+            </section>
+        </div>
+
+        {% if not contract %}
+        {% comment %}
+        Whether the currency was chosen by hand, posted back so a form returned with errors still
+        knows: a currency the buyer set keeps following the buyer.
+        {% endcomment %}
+        <input type="hidden" id="currency_chosen" name="currency_chosen" value="{{ form_data.currency_chosen|default:'' }}">
+        {% comment %}
+        Whether the ryczałt rate was chosen by hand, posted back alike: a rate the seller set keeps
+        following the seller.
+        {% endcomment %}
+        <input type="hidden" id="ryczalt_rate_chosen" name="ryczalt_rate_chosen" value="{{ form_data.ryczalt_rate_chosen|default:'' }}">
+        {% endif %}
+
+        <div class="grid gap-x-6 gap-y-8 lg:grid-cols-2" data-needs-parties data-needs-invoicing data-needs-email>
+            <section>
+                <div class="card"><div class="card-head"><h2>Invoice email</h2></div><div class="p-5 flex flex-col gap-5">
+                    {% comment %}
+                    Both are optional: left empty, the application writes the message itself, which
+                    is the wording shown in each. The placeholders come from the view, so what the
+                    form offers is what the server checks the text against.
+                    {% endcomment %}
+                    <div>
+                        <label for="invoice_email_subject" class="form-label">Subject</label>
+                        <input type="text" id="invoice_email_subject" name="invoice_email_subject" maxlength="200" placeholder="{{ preview.subject }}"
+                               value="{% if form_data %}{{ form_data.invoice_email_subject }}{% else %}{{ contract.invoice_email_subject }}{% endif %}"
+                               class="field w-full" {% invalid "invoice_email_subject" %}>
+                        {% field_error "invoice_email_subject" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="invoice_email_body">Message</label>{% hint "hint-body" about="About the message" %}Leave empty for the text shown. Placeholders: {% for placeholder in message_placeholders %}{% if forloop.last %} and {% elif not forloop.first %}, {% endif %}<span class="figures">{{ "{" }}{{ placeholder }}{{ "}" }}</span>{% endfor %} (corrections only).{% endhint %}</div>
+                        <textarea id="invoice_email_body" name="invoice_email_body" rows="5" maxlength="10000"
+                                  placeholder="{{ preview.body }}"
+                                  class="field w-full resize-none overflow-hidden font-mono text-[13px]" {% invalid "invoice_email_body" %}>{% if form_data %}{{ form_data.invoice_email_body }}{% else %}{{ contract.invoice_email_body }}{% endif %}</textarea>
+                        {% field_error "invoice_email_body" %}
+                    </div>
+                </div></div>
+            </section>
+
+            <section>
+                <div class="card"><div class="card-head"><h2>Email preview</h2></div><div class="p-5 text-sm">
+                    {{ preview.values|json_script:"email-values" }}
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-b border-line pb-3">
+                        <dt class="text-subtle">To</dt><dd id="preview-to"></dd>
+                        <dt class="text-subtle">Subject</dt><dd class="font-semibold" id="preview-subject"></dd>
+                        <dt class="text-subtle">Attached</dt><dd><span class="figures">{{ preview.values.number }}.pdf</span></dd>
+                    </dl>
+                    <div class="mt-3 whitespace-pre-line text-muted" id="preview-body"></div>
+                </div></div>
+            </section>
+
+            <section>
+                <div class="card"><div class="card-head"><h2>Reminder email</h2></div><div class="p-5 flex flex-col gap-5">
+                    {% comment %}
+                    What Remind buyer sends on an overdue invoice, written as the invoice email is
+                    and checked against the same placeholders.
+                    {% endcomment %}
+                    <div>
+                        <label for="reminder_email_subject" class="form-label">Subject</label>
+                        <input type="text" id="reminder_email_subject" name="reminder_email_subject" maxlength="200" placeholder="{{ preview.reminder_subject }}"
+                               value="{% if form_data %}{{ form_data.reminder_email_subject }}{% else %}{{ contract.reminder_email_subject }}{% endif %}"
+                               class="field w-full" {% invalid "reminder_email_subject" %}>
+                        {% field_error "reminder_email_subject" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="reminder_email_body">Message</label>{% hint "hint-reminder-body" about="About the reminder" %}Leave empty for the text shown. Placeholders: {% for placeholder in reminder_placeholders %}{% if forloop.last %} and {% elif not forloop.first %}, {% endif %}<span class="figures">{{ "{" }}{{ placeholder }}{{ "}" }}</span>{% endfor %}.{% endhint %}</div>
+                        <textarea id="reminder_email_body" name="reminder_email_body" rows="5" maxlength="10000"
+                                  placeholder="{{ preview.reminder_body }}"
+                                  class="field w-full resize-none overflow-hidden font-mono text-[13px]" {% invalid "reminder_email_body" %}>{% if form_data %}{{ form_data.reminder_email_body }}{% else %}{{ contract.reminder_email_body }}{% endif %}</textarea>
+                        {% field_error "reminder_email_body" %}
+                    </div>
+                </div></div>
+            </section>
+
+            <section>
+                <div class="card"><div class="card-head"><h2>Reminder preview</h2></div><div class="p-5 text-sm">
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-b border-line pb-3">
+                        <dt class="text-subtle">To</dt><dd id="preview-reminder-to"></dd>
+                        <dt class="text-subtle">Subject</dt><dd class="font-semibold" id="preview-reminder-subject"></dd>
+                        <dt class="text-subtle">Attached</dt><dd><span class="figures">{{ preview.values.number }}.pdf</span></dd>
+                    </dl>
+                    <div class="mt-3 whitespace-pre-line text-muted" id="preview-reminder-body"></div>
+                </div></div>
+            </section>
+        </div>
+
+        <div class="flex flex-wrap gap-3">
+            <button type="submit" class="btn btn-primary">{% if contract %}Save{% else %}Create contract{% endif %}</button>
+            <a href="{% if contract %}{% url 'calendar' pk=contract.pk %}{% else %}{% url 'contract_list' %}{% endif %}" class="btn btn-secondary">Cancel</a>
+            {% if contract %}
+            {% comment %}
+            Any invoice holds the contract, a draft included, so Delete is greyed while it has one,
+            saying why.
+            {% endcomment %}
+            <div class="ml-auto text-right">
+                <button type="button" class="btn btn-danger" data-opens="delete-dialog"{% if invoice_count %} disabled{% endif %}>Delete contract</button>
+                <span class="reason">Has {{ invoice_count }} invoice{{ invoice_count|pluralize }}.</span>
+            </div>
+            {% endif %}
+        </div>
+    </form>
+</div>
+{% include "wad/_contract_party_dialogs.html" %}
+{% if contract %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete "|add:contract.name|add:"?" title_holds_name=True content_template="wad/_delete_contract.html" %}
+{% endif %}
+{% endblock %}

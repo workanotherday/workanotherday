@@ -1,0 +1,30 @@
+{% extends "wad/base.html" %}
+{% block title %}Dashboard - Work Another Day{% endblock %}
+
+{% comment %}
+The dashboard of an account with a seller and no contract yet, its client or contract set up later
+in the setup wizard: a Welcome title, then one thing to do, the first contract, whose invoices it
+mentions only where a seller invoices, and beside it a card per seller whose joining mid-year wizard
+has required steps not done and, for a seller whose taxes are kept here, what is owed, as on the
+dashboard.
+{% endcomment %}
+{% load demo %}
+{% block demo_band %}{% demo_band %}{% endblock %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Welcome</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% if taxes.anything_due %}{% include "wad/_holidays_stale.html" with holidays_stale=taxes.holidays_stale %}{% endif %}
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-2">
+        <section class="card p-5 flex flex-col items-start gap-4 min-w-0">
+            <div class="min-w-0 flex-1">
+                <h2 class="font-semibold">Contracts</h2>
+                <p class="text-sm text-muted mt-1">Each contract has its own calendar{% if invoicing %} and invoices{% endif %}.</p>
+            </div>
+            <a href="{% url 'contract_create' %}" class="btn btn-primary">Add your first contract</a>
+        </section>
+        {% for due in joining_due %}{% include "wad/_joining_card.html" %}{% endfor %}
+        {% if taxes.anything_due %}{% include "wad/_taxes_due.html" %}{% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% load icons wad_filters %}{% comment %}
+A month of a contract in hours (wad/contract_page.py, hours_weeks): a week a row, each day a box
+its hours are typed into, and each week's total. On the calendar, and on /design/, where what is
+typed is not saved: static/js/calendar.js, which saves it, is the calendar's alone. The card
+carries what that script counts its figures from as hours are typed: the cap, and the rest of the
+year's hours and months over it. Its month's total is that script's to write, or
+`month_total`'s where it does not run.
+{% endcomment %}
+<div class="card" data-hours-month="{{ month|date:'F' }}" data-year="{{ month.year }}" data-cap="{{ contract.max_hours_per_month|default_if_none:'' }}"
+     data-other-hours="{{ other_hours }}" data-other-over="{{ other_over }}">
+    {% csrf_token %}
+    <div class="card-head">
+        <div class="flex items-center gap-1">
+            {% if before %}<a href="{{ before }}" class="icon-button" aria-label="Previous month">{% icon "chevron-left" class="h-4 w-4" %}</a>{% else %}<span class="w-7"></span>{% endif %}
+            <h2 class="min-w-36 text-center">{{ month|date:"F Y" }}</h2>
+            {% if after %}<a href="{{ after }}" class="icon-button" aria-label="Next month">{% icon "chevron-right" class="h-4 w-4" %}</a>{% else %}<span class="w-7"></span>{% endif %}
+        </div>
+        <span id="month-total" class="text-sm text-muted">{{ month_total }}</span>
+    </div>
+    <div class="overflow-x-auto p-4">
+        <div class="grid min-w-[40rem] grid-cols-[repeat(7,minmax(0,1fr))_4.5rem] gap-1.5">
+            {% for label in "Mo,Tu,We,Th,Fr,Sa,Su"|split:"," %}<div class="label px-2">{{ label }}</div>{% endfor %}
+            <div class="label px-2 text-right">Week</div>
+            {% for week in weeks %}
+            {% for day in week.days %}
+            {% if day is None %}
+            <div></div>
+            {% elif not day.in_term %}
+            <div class="flex min-h-20 min-w-0 flex-col gap-1 rounded-small p-2 text-left bg-hover text-subtle"><span class="text-[13px]">{{ day.date.day }}</span></div>
+            {% else %}
+            <label data-date="{{ day.date|date:'Y-m-d' }}"{% if day.home %} data-home="{{ day.home }}"{% endif %}{% if day.client %} data-client="{{ day.client }}"{% endif %}
+                   class="flex min-h-20 min-w-0 flex-col gap-1 rounded-small p-2 text-left cursor-text border {% if day.today %}border-ink{% else %}border-edge{% endif %} focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30">
+                <span class="flex items-center gap-2">
+                    <span class="text-[13px] font-semibold{% if day.light %} text-subtle{% endif %}">{{ day.date.day }}</span>
+                    {% if day.home or day.client %}<span class="flex gap-1{% if day.past %} opacity-40{% endif %}">{% if day.home %}<span class="h-2 w-2 rounded-full bg-home-mark"></span>{% endif %}{% if day.client %}<span class="h-2 w-2 rounded-full bg-client-mark"></span>{% endif %}</span>{% endif %}
+                </span>
+                <span class="mt-auto flex items-baseline justify-end gap-1">
+                    <input data-hours="{{ day.url }}" data-week="{{ forloop.parentloop.counter0 }}" inputmode="decimal" autocomplete="off"
+                           aria-label="Hours on {{ day.date|date:'j F' }}" value="{{ day.hours }}" data-saved="{{ day.saved }}"
+                           class="field field-bare w-full min-w-0 text-right font-semibold figures">
+                    <span class="text-xs text-subtle">h</span>
+                </span>
+            </label>
+            {% endif %}
+            {% endfor %}
+            <div data-week-total="{{ forloop.counter0 }}"{% if week.total %} data-started{% endif %} class="flex items-end justify-end p-2 text-sm font-semibold figures text-muted">{{ week.total }}</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>

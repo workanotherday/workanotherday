@@ -1,0 +1,341 @@
+{% extends "wad/base.html" %}
+{% load feedback hint money wad_filters %}
+{% block title %}{{ month.date|date:"F Y" }} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+A month of a seller's tax year, on the invoice page's pattern: the month's sums on the left, for
+checking, and on the right its steps, each recorded on its own with its date and undone with
+its own button (Mark as unpaid, Mark as not filed). The DRA comes first, ZUS dividing a payment up according to the last DRA it holds, and
+the składki wait for it; the ryczałt goes to another payee and waits for nothing, so it stands
+under a rule. The first step in hand has the filled button. What to type into the bank is in a
+dialog per transfer, each field with a button copying it.
+
+A month kept here records its DRA's filing with the składka zdrowotna it declared, the figure worked
+out here unless the DRA said otherwise, which can be changed once filed; where the figure worked
+out moves after the filing the step says so, offering the new one for the corrected DRA. A month handled elsewhere filed and paid
+elsewhere: its DRA step takes the składka zdrowotna its DRA declared, which the year's settlement
+takes off, and its transfers the amounts paid. One Paid to ZUS left unpaid (`left_unpaid`) has no
+DRA filed yet: its step doesn't say Filed elsewhere, and its składka zdrowotna shows its band, as a
+month kept here does.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    <div class="flex flex-wrap items-center gap-3">
+        <h1 class="text-[28px] font-bold tracking-tight leading-tight">{{ month.date|date:"F Y" }}</h1>
+        {% include "wad/_month_status.html" %}
+    </div>
+    <p class="text-sm text-subtle mt-1"><span data-unmarked>{{ seller.name }}</span>{% if not month.handled_elsewhere %} &middot; due {{ month.due_on|date:"l j F" }}{% endif %}</p>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    {% include "wad/_holidays_stale.html" %}
+
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+
+        <aside class="lg:order-2">
+            <div class="card p-5">
+                <ol class="steps">
+                    {% if steps.dra and month.handled_elsewhere %}
+                    <li class="step{% if steps.dra == 'done' %} step-done{% endif %}">
+                        <span class="step-mark" aria-hidden="true"></span>
+                        <div class="flex flex-col gap-3 min-w-0">
+                            <div>
+                                <div class="flex items-center gap-1.5">
+                                    <h2 class="font-semibold leading-7">DRA</h2>
+                                    {% hint "hint-dra" about="About the DRA" guide=guide_taxes|add:"#earlier-payments" %}Copy the składka zdrowotna from the DRA you filed. The rozliczenie składki zdrowotnej needs it.{% endhint %}
+                                </div>
+                                {% if month.health_declared is not None %}<p class="text-sm text-muted">Składka zdrowotna <span class="money">{{ month.health_declared|money }}</span>{% if month.health_estimated %}, worked out here. Enter the one from your DRA.{% else %}.{% endif %}</p>{% elif not month.left_unpaid %}<p class="text-sm text-muted">Filed elsewhere.</p>{% endif %}
+                            </div>
+                            {% if month.health_declared is None or month.health_estimated %}
+                            <form method="post" action="{% url 'declaration_health' pk=seller.pk year=month.year month=month.month %}" class="flex flex-wrap items-end gap-3" novalidate>
+                                {% csrf_token %}
+                                <div>
+                                    <label for="dra_health" class="form-label">Składka zdrowotna</label>
+                                    <div class="flex">
+                                        <input type="text" id="dra_health" name="health" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                                               value="{% typed "dra_health" %}" class="field field-joined w-32 figures" {% invalid "dra_health" %}>
+                                        <span class="field-addon">PLN</span>
+                                    </div>
+                                    {% field_error "dra_health" %}
+                                </div>
+                                <button type="submit" class="btn btn-secondary">Save</button>
+                            </form>
+                            {% endif %}
+                            {% if month.health_declared is not None and not month.health_estimated %}
+                            <form method="post" action="{% url 'declaration_remove' pk=seller.pk year=month.year month=month.month %}" novalidate>
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-secondary">Clear</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                    </li>
+                    {% elif steps.dra %}
+                    <li class="step{% if steps.dra == 'done' %} step-done{% elif steps.dra == 'open' %} step-current{% endif %}">
+                        <span class="step-mark" aria-hidden="true"></span>
+                        <div class="flex flex-col gap-3 min-w-0">
+                            <div>
+                                <div class="flex items-center gap-1.5">
+                                    <h2 class="font-semibold leading-7">DRA</h2>
+                                    {% hint "hint-dra" about="About the DRA" guide=guide_taxes|add:"#dra" %}Import the KEDU file into ePłatnik, before paying the składki.{% endhint %}
+                                </div>
+                                <p class="text-sm text-muted">{% if month.is_declared %}Filed {{ month.dra_filed_on|date:"j M" }}.{% if month.health_declared is not None %} Składka zdrowotna <span class="money">{{ month.health_declared|money }}</span>.{% endif %}{% else %}Not filed.{% endif %}</p>
+                            </div>
+                            {% if month.is_declared %}
+                            {% if month.health_differs %}
+                            <p class="notice">Now <span class="money">{{ month.health_worked_out|money }}</span>: 9% of <span class="money">{{ month.bracket.base|money }}</span>, przychód for the band <span class="money">{{ month.declared_revenue|money }}</span>. If that's right, file a corrected DRA and enter its składka zdrowotna.</p>
+                            {% endif %}
+                            <form method="post" action="{% url 'declaration_health' pk=seller.pk year=month.year month=month.month %}" class="flex flex-wrap items-end gap-3" novalidate>
+                                {% csrf_token %}
+                                <div>
+                                    <label for="dra_health" class="form-label">Składka zdrowotna</label>
+                                    <div class="flex">
+                                        <input type="text" id="dra_health" name="health" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                                               value="{% if month.health_differs %}{% typed "dra_health" month.health_worked_out|floatformat:2 %}{% else %}{% typed "dra_health" month.health|floatformat:2 %}{% endif %}" class="field field-joined w-32 figures" {% invalid "dra_health" %}>
+                                        <span class="field-addon">PLN</span>
+                                    </div>
+                                    {% field_error "dra_health" %}
+                                </div>
+                                <button type="submit" class="btn btn-secondary">Save</button>
+                            </form>
+                            <form method="post" action="{% url 'declaration_remove' pk=seller.pk year=month.year month=month.month %}" novalidate>
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-secondary">Mark as not filed</button>
+                            </form>
+                            {% else %}
+                            {% if dra_refusal %}
+                            <p class="text-sm text-muted">{{ dra_refusal }}</p>
+                            {% else %}
+                            <a href="{% url 'declaration_file' pk=seller.pk year=month.year month=month.month %}" class="btn btn-secondary self-start">Download KEDU file</a>
+                            {% if settlement %}
+                            <p class="text-sm text-muted">Includes the <a href="{% url 'obligations' pk=seller.pk year=settlement.year %}" class="link">rozliczenie składki zdrowotnej for {{ settlement.year }}</a>.</p>
+                            {% endif %}
+                            {% endif %}
+                            {% if steps.dra == "open" %}
+                            <form method="post" action="{% url 'declaration_record' pk=seller.pk year=month.year month=month.month %}" class="flex flex-wrap items-end gap-3" novalidate>
+                                {% csrf_token %}
+                                <div>
+                                    <label for="dra_filed_on" class="form-label">Filed on</label>
+                                    <input type="date" id="dra_filed_on" name="filed_on" class="field"
+                                           min="{{ month.declarable_from|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
+                                           value="{% typed "dra_filed_on" today|date:'Y-m-d' %}" {% invalid "dra_filed_on" %}>
+                                    {% field_error "dra_filed_on" %}
+                                </div>
+                                <div>
+                                    <label for="dra_health" class="form-label">Składka zdrowotna</label>
+                                    <div class="flex">
+                                        <input type="text" id="dra_health" name="health" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                                               value="{% typed "dra_health" month.health_worked_out|floatformat:2 %}" class="field field-joined w-32 figures" {% invalid "dra_health" %}>
+                                        <span class="field-addon">PLN</span>
+                                    </div>
+                                    {% field_error "dra_health" %}
+                                </div>
+                                {% if primary == 'dra' %}<button type="submit" class="btn btn-primary">Record filing</button>{% else %}<button type="submit" class="btn btn-secondary">Record filing</button>{% endif %}
+                            </form>
+                            {% endif %}
+                            {% endif %}
+                        </div>
+                    </li>
+                    {% endif %}
+
+                    <li class="step{% if steps.skladki == 'done' %} step-done{% elif steps.skladki == 'open' %} step-current{% endif %}">
+                        <span class="step-mark" aria-hidden="true"></span>
+                        {% include "wad/_transfer_step.html" with obligation=skladki state=steps.skladki name="Składki" kind="skladki" payee="To ZUS" dialog="zus-dialog" %}
+                    </li>
+                </ol>
+
+                {% comment %} The ryczałt goes to the tax office and waits for no DRA. {% endcomment %}
+                <div class="mt-5 border-t border-edge pt-5">
+                    <div class="step{% if steps.ryczalt == 'done' %} step-done{% elif steps.ryczalt == 'open' or steps.ryczalt == 'typed' %} step-current{% endif %}">
+                        <span class="step-mark" aria-hidden="true"></span>
+                        {% include "wad/_transfer_step.html" with obligation=ryczalt state=steps.ryczalt name="Ryczałt" kind="ryczalt" payee="To the tax office" dialog="tax-dialog" %}
+                    </div>
+                </div>
+
+                {% comment %}
+                The month's VAT-UE, where it has one: produced and filed on a page of its own,
+                which has room for its returns.
+                {% endcomment %}
+                {% if vat_ue %}
+                <div class="mt-5 border-t border-edge pt-5 flex flex-wrap items-center justify-between gap-3">
+                    <a href="{% url 'vat_ue_month' pk=seller.pk year=month.year month=month.month %}" class="link font-semibold">VAT-UE</a>
+                    <span class="chip {{ vat_ue.chip }}">{{ vat_ue.chip_text }}</span>
+                </div>
+                {% endif %}
+                {% if vat %}
+                <div class="mt-5 border-t border-edge pt-5 flex flex-wrap items-center justify-between gap-3">
+                    <a href="{% url 'vat_month' pk=seller.pk year=month.year month=month.month %}" class="link font-semibold">VAT</a>
+                    <span class="flex flex-wrap items-center gap-2">
+                        {% if vat.owing.to_pay is not None %}<span class="money text-sm">{{ vat.owing.to_pay|money }}</span>{% endif %}
+                        {% for each in vat.chips %}<span class="chip {{ each.chip }}">{{ each.chip_text }}</span>{% endfor %}
+                    </span>
+                </div>
+                {% endif %}
+            </div>
+        </aside>
+
+        <div class="flex flex-col gap-8 min-w-0 lg:order-1">
+            <div class="grid gap-x-6 gap-y-8 md:grid-cols-2 items-start">
+                {% comment %}
+                The two transfers written as the sums they are: an operator to a line, standing
+                against the figures, where it acts, and hidden from a screen reader, the labels
+                saying what each line is. The rule under a line is where the running figure is
+                struck.
+                {% endcomment %}
+                <section>
+                    <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Ryczałt</h2>
+                        {% hint "hint-tax" about="About the ryczałt" guide=guide_taxes|add:"#month-by-month" %}Deducted in the month you pay them: all of społeczne, half of zdrowotne. Any amount above the przychód moves to the next month, and December's to the PIT-28.{% endhint %}</div></div>
+                        <div class="px-5 py-4">
+                            <table class="w-full border-collapse text-sm">
+                                {% comment %}
+                                The przychód written as the sum of the register's entries for the month,
+                                each on a line of its own, the operator carrying its sign. An entry based
+                                on an invoice - an invoice, a correction, or the invoice an exchange
+                                difference arose on - links to it, in a tab of its own so the month stays
+                                open beside it, and one kept elsewhere before the first month to its form. Each entry keeps to one line where the card is narrow: its
+                                label gives way first, and the document is cut only when it alone is wider
+                                than the line.
+                                {% endcomment %}
+                                {% for entry in month.revenue_entries %}
+                                <tr>
+                                    <td class="py-1 pr-3 w-full text-subtle"><div class="flex gap-1 whitespace-nowrap [contain:inline-size]" title="{{ entry.kind|entry_label }} {{ entry.document }}"><span class="truncate" data-unmarked>{{ entry.kind|entry_label }}</span>{% if entry.invoice_id %}<a href="{% url 'invoice_detail' pk=entry.invoice_id %}" target="_blank" class="link shrink-0 max-w-full truncate">{{ entry.document }}</a>{% else %}<a href="{% url 'register_entry_edit' pk=entry.entry_id %}" target="_blank" class="link shrink-0 max-w-full truncate">{{ entry.document }}</a>{% endif %}</div></td>
+                                    <td class="py-1 pr-5 text-right text-subtle" aria-hidden="true">{% if entry.amount < 0 %}&minus;{% elif not forloop.first %}+{% endif %}</td>
+                                    <td class="py-1 text-right money text-subtle whitespace-nowrap">{% if entry.amount < 0 %}<span class="sr-only">minus </span>{% endif %}{{ entry.amount|magnitude }}</td>
+                                </tr>
+                                {% endfor %}
+                                <tr{% if month.revenue_entries %} class="border-t border-edge"{% endif %}>
+                                    <td class="py-2 w-full text-muted">Przychód</td>
+                                    <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">{% if month.revenue_entries %}={% endif %}</td>
+                                    <td class="py-2 text-right money whitespace-nowrap">{{ month.revenue|money }}</td>
+                                </tr>
+                                <tr>
+                                    <td class="py-2 text-muted">Odliczenia{% if month.deduction_sources %}<div class="text-xs text-subtle mt-0.5">{% for amount, source in month.deduction_sources %}{% if amount is not None %}<span class="money">{{ amount|money }}</span> {{ source }}{% else %}{{ source|capfirst }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
+                                    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
+                                    <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.deducted|money }}</td>
+                                </tr>
+                                <tr class="border-t border-edge">
+                                    <td class="py-2 font-semibold">Podstawa<div class="text-xs font-normal text-subtle mt-0.5"><span class="money">{{ month.taxable|money }}</span>, rounded to whole złote</div></td>
+                                    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">=</td>
+                                    <td class="py-2 text-right money font-semibold align-top whitespace-nowrap">{{ month.base|money }}</td>
+                                </tr>
+                                {% if month.tax is not None %}
+                                {% if schedule.rate is not None %}
+                                <tr>
+                                    <td class="py-2 text-muted">Ryczałt rate</td>
+                                    <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&times;</td>
+                                    <td class="py-2 text-right whitespace-nowrap">{{ schedule.rate|floatformat:"-2" }}%</td>
+                                </tr>
+                                {% endif %}
+                                <tr class="border-t border-edge">
+                                    <td class="py-2 font-semibold">Ryczałt</td>
+                                    <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                                    <td class="py-2 text-right money font-semibold whitespace-nowrap">{{ month.tax|money }}</td>
+                                </tr>
+                                {% endif %}
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <section>
+                    <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Składki</h2>
+                        {% hint "hint-zus" about="About the składki" guide=guide_taxes|add:"#contributions" %}The składka zdrowotna's band follows the year's przychód so far.{% endhint %}</div></div>
+                        <div class="px-5 py-4">
+                            <table class="w-full border-collapse text-sm">
+                                {% if month.social %}
+                                {% comment %}
+                                The base heads the card because that is where its arithmetic starts:
+                                every social component below is that percentage of it. Ulga na start
+                                has no base at all, and so has no row here.
+                                {% endcomment %}
+                                {% if month.social.base %}
+                                <tr class="border-b border-edge">
+                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}</div></td>
+                                </tr>
+                                {% endif %}
+                                {% if month.social.not_charged %}
+                                <tr>
+                                    <td class="py-2 w-full font-semibold">Społeczne<div class="text-xs font-normal text-subtle mt-0.5">{{ month.social.not_charged }}</div></td>
+                                    <td class="py-2 pr-5"></td>
+                                    <td class="py-2 text-right money font-semibold align-top whitespace-nowrap">{{ month.social.total|money }}</td>
+                                </tr>
+                                {% else %}
+                                {% comment %}
+                                FP + FS, the last component, is not one of the społeczne, so their sum
+                                stands above it.
+                                {% endcomment %}
+                                {% for part in month.social.components %}
+                                {% if forloop.last %}
+                                <tr class="border-t border-edge">
+                                    <td class="py-2 font-semibold">Społeczne</td>
+                                    <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                                    <td class="py-2 text-right money font-semibold whitespace-nowrap">{{ month.social.insurances|money }}</td>
+                                </tr>
+                                {% endif %}
+                                {% include "wad/_contribution_line.html" with first=forloop.first %}
+                                {% endfor %}
+                                {% endif %}
+                                {% endif %}
+                                <tr>
+                                    <td class="py-2 w-full text-muted">Zdrowotne{% if month.health_declared is not None %}<div class="text-xs text-subtle mt-0.5">From the DRA</div>{% elif month.bracket and not month.undeclared %}<div class="text-xs text-subtle mt-0.5">9% of <span class="money">{{ month.bracket.base|money }}</span>, the {{ month.bracket.share }}% band</div><div class="text-xs text-subtle mt-0.5">Przychód for the band: <span class="money">{{ month.declared_revenue|money }}</span></div>{% endif %}</td>
+                                    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">{% if month.social %}+{% endif %}</td>
+                                    <td class="py-2 text-right money align-top whitespace-nowrap">{% if month.health %}{{ month.health|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                                </tr>
+                                <tr class="border-t border-edge">
+                                    <td class="py-2 font-semibold">Składki</td>
+                                    <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                                    <td class="py-2 text-right money font-semibold whitespace-nowrap">{% if month.dra_total is not None %}{{ month.dra_total|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                                </tr>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            {% comment %}
+            Wakacje składkowe, recorded against the month claimed once ZUS has granted it: one month
+            a calendar year, never one under ulga na start.
+            {% endcomment %}
+            {% if holiday_offered %}
+            <section>
+                <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Wakacje składkowe</h2>
+                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before.{% endhint %}</div></div>
+                    <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                        {% if holiday_granted %}
+                        <p class="text-sm text-muted">Granted for {{ month.date|date:"F" }}: no składki społeczne.</p>
+                        <form method="post" action="{% url 'contribution_holiday_remove' pk=seller.pk year=month.year month=month.month %}" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">Mark as not granted</button>
+                        </form>
+                        {% else %}
+                        <p class="text-sm text-muted">Not taken for {{ month.date|date:"F" }}.</p>
+                        {% if holiday_taken or not holiday_claimable %}
+                        <div class="flex flex-col items-end"><button type="button" class="btn btn-secondary" disabled>Record as granted</button><span class="reason">{% if holiday_taken %}Taken in {{ holiday_taken|date:"F" }}.{% else %}Only if you owed składki społeczne two months before.{% endif %}</span></div>
+                        {% else %}
+                        <button type="button" class="btn btn-secondary" data-opens="holiday-dialog">Record as granted</button>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% if holiday_offered and not holiday_granted and not holiday_taken and holiday_claimable %}
+{% url 'contribution_holiday_record' pk=seller.pk year=month.year month=month.month as holiday_url %}
+{% with month_name=month.date|date:"F" %}
+{% include "wad/_dialog.html" with dialog_id="holiday-dialog" dialog_title="Record "|add:month_name|add:" as wakacje składkowe?" content_template="wad/_confirm.html" text="Record only after ZUS grants it. You won't owe "|add:month_name|add:"'s składki społeczne." action=holiday_url confirm="Record" confirm_class="btn-primary" %}
+{% endwith %}
+{% endif %}
+{% if steps.ryczalt == "open" %}
+{% with month_name=month.date|date:"F" due_day=month.due_on|date:"j F" symbol=ryczalt_symbol title=ryczalt_title amount=transfer_amounts.ryczalt %}
+{% include "wad/_dialog.html" with dialog_id="tax-dialog" dialog_title="Ryczałt for "|add:month_name dialog_note="A przelew podatkowy, due "|add:due_day|add:"." dialog_class="dialog-wide" content_template="wad/_tax_transfer.html" %}
+{% endwith %}
+{% endif %}
+{% if steps.skladki == "open" %}
+{% with month_name=month.date|date:"F" due_day=month.due_on|date:"j F" %}
+{% include "wad/_dialog.html" with dialog_id="zus-dialog" dialog_title="Składki for "|add:month_name dialog_note="A regular transfer, due "|add:due_day|add:"." dialog_class="dialog-wide" content_template="wad/_zus_transfer.html" %}
+{% endwith %}
+{% endif %}
+{% endblock %}

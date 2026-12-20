@@ -1,0 +1,9 @@
+{% comment %}
+A date a tax year carries, or one of an add-on's (wad/dashboard.py, DateDue), a row of a card on the
+dashboard and on Joining mid-year's Done page: what is due, leading to the page it is done from for an
+add-on's, the sellers it falls to where there are `several`, and the day, none where it has none.
+{% endcomment %}
+<div class="px-5 py-3 text-sm flex items-center justify-between gap-3">
+    <span>{% if date.url %}<a href="{{ date.url }}" class="link">{{ date.what }}</a>{% else %}{{ date.what }}{% endif %}{% if several %}<span class="block text-xs text-subtle" data-unmarked>{{ date.sellers|join:", " }}</span>{% endif %}</span>
+    <span class="text-subtle shrink-0">{% if date.late_days %}<span class="chip chip-overdue mr-2">{{ date.late_days }} day{{ date.late_days|pluralize }} late</span>{% endif %}{% if date.by %}apply by {{ date.on|date:"j M" }}{% elif date.due_now %}due now{% else %}{{ date.on|date:"j M Y" }}{% endif %}</span>
+</div>

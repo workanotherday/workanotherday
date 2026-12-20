@@ -1,0 +1,96 @@
+{% load icons money tz wad_filters %}
+{% comment %}
+One contract on the dashboard (wad/dashboard.py, Card): its name and terms, the chip saying where
+its month stands (none with invoicing off, which its terms say, nor where it is invoiced
+elsewhere for good), the figure and the two lines
+under it, the one thing to do next, and beneath them how much of its limit is left. A month blocked for a missing detail or a line priced 0, rejected by
+KSeF or whose email failed says so in a notice, and its button goes to put it right. /design/
+draws it for contracts never saved, its name leading to `card_calendar_url`.
+{% endcomment %}
+{% with contract=card.contract invoice=card.invoice foot=card.foot %}
+<article class="card p-5 flex flex-col gap-4 min-w-0">
+    <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+            <h3 class="font-semibold truncate" title="{{ contract.name }}">{% url 'calendar' pk=contract.pk as contract_calendar_url %}<a href="{% firstof card_calendar_url contract_calendar_url %}" class="hover:underline underline-offset-2">{{ contract.name }}</a></h3>
+            <p class="text-xs text-subtle mt-0.5" data-unmarked>{% for term in card.terms %}{% if not forloop.first %} &middot; {% endif %}{% if term.amount is not None %}<span class="money">{{ term.currency }} {{ term.amount|money }}</span>&nbsp;{% endif %}{{ term.text }}{% endfor %}</p>
+        </div>
+        {% if card.blocked %}<span class="chip chip-blocked">Blocked</span>
+        {% elif card.state == "calendar" or card.state == "domestic" %}{# Nothing that changes: no chip, and not Issued. #}
+        {% elif card.state == "starts" %}<span class="chip chip-quiet">Starts {{ contract.start_date|date:"j M" }}</span>
+        {% elif card.state == "started" %}<span class="chip chip-quiet">Started {{ contract.start_date|date:"j M" }}</span>
+        {% elif card.state == "elsewhere" %}<span class="chip chip-quiet">Handled elsewhere</span>
+        {% elif card.state == "registered" %}<span class="chip chip-paid">In register</span>
+        {% elif card.state == "not_started" %}<span class="chip chip-none">Not invoiced</span>
+        {% elif card.state == "no_work" %}<span class="chip chip-quiet">No work</span>
+        {% elif card.state == "draft" %}<span class="chip chip-draft">Draft</span>
+        {% elif card.state == "sending" %}<span class="chip chip-sending">{% icon "loader-circle" class="h-3 w-3 animate-spin motion-reduce:animate-none" stroke_width=3 %}Sending</span>
+        {% elif card.state == "rejected" %}<span class="chip chip-rejected">Rejected</span>
+        {% elif card.state == "late" %}<span class="chip chip-overdue">{{ card.late_days }} day{{ card.late_days|pluralize }} late</span>
+        {% elif card.state == "paid" %}<span class="chip chip-paid">Paid</span>
+        {% else %}<span class="chip chip-issued">Issued</span>{% endif %}
+    </div>
+
+    {% if card.missing or card.unpriced %}
+    <p class="notice">{{ card.missing_sentence }}</p>
+    {% elif card.state == "rejected" %}
+    <p class="notice notice-error">KSeF rejected {{ invoice.number }}{% if invoice.error %}: {{ invoice.error|sentence }}{% else %}.{% endif %}</p>
+    {% elif card.failed_delivery %}
+    <p class="notice">The email to {{ card.failed_delivery.recipient }} failed on {{ card.failed_delivery.attempted_at|timezone:"Europe/Warsaw"|date:"j M" }}.</p>
+    {% endif %}
+
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="min-w-0">
+            {% if invoice %}
+            <div class="money text-[20px] font-bold tracking-tight">{{ invoice.currency }} {{ card.total|money }}</div>
+            <div class="text-xs text-subtle mt-0.5">{% spaceless %}
+                <a href="{% url 'invoice_detail' pk=invoice.pk %}" class="hover:underline underline-offset-2">{{ invoice.number }}</a>
+                {% if card.worked %} &middot; {{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }}{% endif %}
+                {% if card.correction %}{% if card.state == "issued" or card.state == "late" or card.state == "paid" %} &middot; corrected by {{ card.correction.number }} (<span class="money">{{ invoice.currency }} {% if card.correction_difference > 0 %}+{% endif %}{{ card.correction_difference|money }}</span>){% endif %}{% endif %}
+            {% endspaceless %}</div>
+            {% if card.state != "rejected" and card.state != "sending" %}
+            <div class="text-xs text-subtle mt-0.5">{% spaceless %}
+                {% if card.state == "draft" %}Saved {{ invoice.created_at|timezone:"Europe/Warsaw"|date:"j M" }}
+                {% elif card.state == "paid" %}Paid {{ invoice.paid_on|date:"j M" }}{% if invoice.payment_pln is not None and invoice.payment_rate %} &middot; <span class="money">PLN {{ invoice.payment_pln|money }}</span> at NBP rate {{ invoice.payment_rate|floatformat:"4" }}{% endif %}
+                {% else %}
+                    {% if invoice.delivered_at %}Emailed {{ invoice.delivered_at|timezone:"Europe/Warsaw"|date:"j M" }}
+                    {% else %}{% if invoice.state == "accepted" %}In KSeF{% else %}Issued{% endif %} {{ invoice.issue_date|date:"j M" }}{% endif %}
+                    {% if invoice.due_date %} &middot; {% if card.state == "late" %}was due{% else %}due{% endif %} {{ invoice.due_date|date:"j M" }}{% endif %}
+                {% endif %}
+            {% endspaceless %}</div>
+            {% endif %}
+            {% elif card.state == "not_started" %}
+            {% if card.estimate is not None %}<div class="money text-[20px] font-bold tracking-tight text-subtle">{{ contract.currency }} {{ card.estimate|money }}</div>{% endif %}
+            <div class="text-xs text-subtle mt-0.5">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }} worked in {{ card.month|date:"F" }}</div>
+            {% elif card.state == "calendar" or card.state == "domestic" or card.state == "elsewhere" or card.state == "registered" %}
+            <div class="text-[20px] font-bold tracking-tight">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }}</div>
+            <div class="text-xs text-subtle mt-0.5">worked in {{ card.month|date:"F" }}{% if card.off %}, {{ card.off|floatformat:"-1" }} off{% endif %}</div>
+            {% elif card.state == "no_work" %}
+            <div class="text-xs text-subtle">{% if contract.tracked_in_hours %}No hours in {{ card.month|date:"F" }}.{% else %}All of {{ card.month|date:"F" }} booked off.{% endif %}</div>
+            {% elif card.state == "starts" and card.first_year_days_off is not None %}
+            <div class="text-xs text-subtle">{{ card.first_year_days_off }} days off for {{ contract.start_date|date:"Y" }}.</div>
+            {% endif %}
+        </div>
+        {% if card.action.posts %}
+        <form method="post" action="{{ card.action.url }}" novalidate>
+            {% csrf_token %}
+            {% if card.action.primary %}<button type="submit" class="btn btn-primary">{{ card.action.label }}</button>{% else %}<button type="submit" class="btn btn-secondary">{{ card.action.label }}</button>{% endif %}
+        </form>
+        {% elif card.action.primary %}
+        <a href="{{ card.action.url }}" class="btn btn-primary">{{ card.action.label }}</a>
+        {% elif card.action %}
+        <a href="{{ card.action.url }}" class="btn btn-secondary">{{ card.action.label }}</a>
+        {% endif %}
+    </div>
+
+    {% if foot %}
+    <div class="border-t border-line pt-3">
+        <div class="flex justify-between gap-3 text-xs text-muted">
+            <span>{{ foot.label }}</span><span><strong class="{% if foot.over %}text-red-700{% else %}text-ink{% endif %}">{{ foot.figure }}</strong>{% if foot.of is not None %} of {{ foot.of }}{% endif %}</span>
+        </div>
+        {% if foot.bar is not None %}
+        <div class="mt-1.5 h-1.5 rounded-small {% if foot.over %}bg-red-100{% else %}bg-line{% endif %}"><div class="h-1.5 rounded-small bg-progress" style="width:{{ foot.bar }}%"></div></div>
+        {% endif %}
+    </div>
+    {% endif %}
+</article>
+{% endwith %}

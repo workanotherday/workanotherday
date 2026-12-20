@@ -1,0 +1,21 @@
+{% extends "mfa/base_manage.html" %}
+{% comment %}
+allauth's page taking a security key, in place of the password, where mfa/reauthenticate.html takes
+a code (wad.accounts.ReauthenticateWithKeyView). An account with
+keys and no app is sent here first; under the buttons, the page asking for a code is the other way.
+{% endcomment %}
+{% block head_title %}Confirm with your security key{% endblock head_title %}
+{% block scripts %}{% include "mfa/webauthn/_scripts.html" %}{% endblock %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Confirm with your security key</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    {% include "mfa/webauthn/_key_error.html" with text="Security key not used. Try again." class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_reauthenticate_webauthn' %}" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        {{ form.credential }}
+        {% include "account/_reauthenticate_actions.html" with key=True %}
+    </form>
+    {% include "mfa/webauthn/_key_script.html" with key_form=form %}
+{% endblock content %}

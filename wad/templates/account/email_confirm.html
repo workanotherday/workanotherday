@@ -1,0 +1,34 @@
+{% extends "account/base_entrance.html" %}
+{% load allauth %}
+{% comment %}
+The page a confirmation link opens. Only the address an account logs in with is ever confirmed,
+and a fresh link for it is mailed by logging in with it, so that is where a dead link sends.
+{% endcomment %}
+{% block head_title %}Confirm email address{% endblock head_title %}
+{% block content %}
+    {% element h1 %}Confirm email address{% endelement %}
+    {% if confirmation %}
+        {% if can_confirm %}
+            {% element p %}
+                Confirm that {{ confirmation.email_address.email }} is your address.
+            {% endelement %}
+            {% url 'account_confirm_email' confirmation.key as action_url %}
+            {% element form method="post" action=action_url %}
+                {% slot actions %}
+                    {% csrf_token %}
+                    {{ redirect_field }}
+                    {% element button type="submit" %}Confirm{% endelement %}
+                {% endslot %}
+            {% endelement %}
+        {% else %}
+            {% element p %}
+                {{ confirmation.email_address.email }} belongs to another account.
+            {% endelement %}
+        {% endif %}
+    {% else %}
+        {% url 'account_login' as login_url %}
+        {% element p %}
+            This link has expired or is invalid. <a href="{{ login_url }}" class="link">Log in</a> to get a new one.
+        {% endelement %}
+    {% endif %}
+{% endblock content %}

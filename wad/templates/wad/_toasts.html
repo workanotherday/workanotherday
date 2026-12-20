@@ -1,0 +1,22 @@
+{% load feedback icons %}
+{% comment %}
+The toasts at the foot of the page, centred: something done the page does not show, gone after
+4 seconds unless pointed at, and something refused or gone wrong, kept until closed. Those the
+page before this one left (wad/feedback.py), and those static/js/feedback.js draws from the
+templates below as htmx answers, so a toast the server sends and one the page makes look the
+same. A page with no place for notices has them drawn here as toasts.
+{% endcomment %}
+<div id="toasts" class="toasts">
+    {% toasts as found %}
+    {% for message in found %}
+    {% if message|is_error %}
+    <div class="toast toast-error" role="alert">{% icon "circle-alert" %}<span>{{ message }}</span><button type="button" class="icon-button" aria-label="Close" data-dismisses>{% icon "x" %}</button></div>
+    {% else %}
+    <div class="toast toast-done" role="status" data-fades>{% icon "circle-check" %}<span>{{ message }}</span></div>
+    {% endif %}
+    {% endfor %}
+</div>
+<template id="toast-done"><div class="toast toast-done" role="status" data-fades>{% icon "circle-check" %}<span data-text></span></div></template>
+<template id="toast-error"><div class="toast toast-error" role="alert">{% icon "circle-alert" %}<span data-text></span><button type="button" class="icon-button" aria-label="Close" data-dismisses>{% icon "x" %}</button></div></template>
+<template id="field-error">{% include "wad/_field_error.html" with field="" message="" %}</template>
+<template id="spinner">{% icon "loader-circle" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" stroke_width=3 %}</template>

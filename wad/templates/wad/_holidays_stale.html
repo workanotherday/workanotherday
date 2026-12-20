@@ -1,0 +1,10 @@
+{% comment %}
+Beside a due date worked out without Poland's holidays, the API having been out of reach with
+nothing cached: the date is right unless it lands on a public holiday, which it would have been
+moved off.
+{% endcomment %}
+{% if holidays_stale %}
+<div class="notice mt-5">
+    A due date that falls on a holiday may be shown too early.
+</div>
+{% endif %}

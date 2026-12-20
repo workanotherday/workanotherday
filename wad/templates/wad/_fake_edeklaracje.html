@@ -1,0 +1,68 @@
+{% load tz %}
+{% comment %}
+The fake e-Deklaracje's card on /fake/ (wad/fakes/edeklaracje.py): the answer it gives the next
+return, and every return sent to it, the latest first, each it could read with the XML it kept.
+A return kept processing is accepted or refused from a row under it.
+{% endcomment %}
+<section class="card" id="edeklaracje">
+    <div class="card-head"><h2>e-Deklaracje</h2></div>
+    <form method="post" action="{% url 'fake_edeklaracje_next' %}" class="p-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+                <div class="field-head"><label for="edeklaracje-outcome">Next answer</label></div>
+                <select data-dropdown id="edeklaracje-outcome" name="outcome" class="field w-full">
+                    {% for outcome in edeklaracje_outcomes %}
+                    <option value="{{ outcome.value }}" {% if outcome == edeklaracje_next %}selected{% endif %}>{{ outcome.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div><button type="submit" class="btn btn-secondary">Save</button></div>
+    </form>
+
+    {% if edeklaracje_returns %}
+    <div class="border-t border-line overflow-x-auto">
+        <table class="w-full border-collapse text-sm">
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 px-5">Received</th>
+                    <th class="label text-left py-3 px-5">Return</th>
+                    <th class="label text-left py-3 px-5">NIP</th>
+                    <th class="label text-left py-3 px-5">Status</th>
+                    <th class="label text-left py-3 px-5">Reference</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for each in edeklaracje_returns %}
+                <tr class="{% if not forloop.last and not each.processing %}border-b border-line{% endif %}">
+                    <td class="py-2.5 px-5 text-muted whitespace-nowrap">{{ each.received_at|timezone:"Europe/Warsaw"|date:"j M Y H:i:s" }}</td>
+                    <td class="py-2.5 px-5 whitespace-nowrap">{% if each.opened %}<a href="{% url 'fake_edeklaracje_xml' reference=each.reference %}" class="link">{{ each.name }}</a>{% else %}{{ each.name }}{% endif %}</td>
+                    <td class="py-2.5 px-5 text-muted figures">{{ each.nip }}</td>
+                    <td class="py-2.5 px-5">
+                        {% if each.status == "accepted" %}<span class="chip chip-paid">Accepted</span>
+                        {% elif each.status == "processing" %}<span class="chip chip-sending">Processing</span>
+                        {% else %}<span class="chip chip-rejected">Refused</span>
+                        <div class="mt-1 text-xs text-muted">{{ each.code }} {{ each.description|truncatechars:200 }}</div>{% endif %}
+                    </td>
+                    <td class="py-2.5 px-5 text-muted figures whitespace-nowrap">{{ each.reference }}</td>
+                </tr>
+                {% if each.processing %}
+                <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
+                    <td colspan="5" class="px-5 pb-3">
+                        <form method="post" action="{% url 'fake_edeklaracje_settle' reference=each.reference %}" class="flex flex-wrap items-center gap-2" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" name="outcome" value="accept" class="btn btn-secondary">Accept</button>
+                            <button type="submit" name="outcome" value="refuse" class="btn btn-danger">Refuse the authorising data</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="px-5 pb-5 text-sm text-muted">No returns received yet.</div>
+    {% endif %}
+</section>

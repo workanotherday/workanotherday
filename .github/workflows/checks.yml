@@ -1,0 +1,112 @@
+name: Checks
+
+# Called by ci.yml for a pull request and for main, and by dependencies.yml for a dependency update.
+on:
+  workflow_call:
+    inputs:
+      update:
+        description: The commit of a dependency update, checked merged into base. Without it, the run's own commit is checked.
+        type: string
+      base:
+        description: The commit of main to merge the update into, the same one in every job.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint and deploy checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: $/.github/actions/checkout
+        with:
+          base: ${{ inputs.base }}
+          update: ${{ inputs.update }}
+
+      - name: Set up the project
+        uses: $/.github/actions/setup
+
+      - name: Lint the code and the workflows
+        run: make lint
+
+      # With the settings a deployment has, the keys throwaway ones. Nothing connects to the mail server.
+      - name: Run Django's deploy checks
+        run: uv run manage.py check --deploy --fail-level WARNING
+        env:
+          WAD_SECRET_KEY: ci-only-key-4Xn7QpZm2LwVtR9sHgKdBjF6yCeA3uNiPoTr8ZxWqMvSbE5D
+          WAD_TWO_FACTOR_KEY: Y2ktb25seS10d28tZmFjdG9yLWtleS1ub3QtYS1rZXk=
+          WAD_KSEF_ENVIRONMENT: TEST
+          WAD_JPK_GATEWAY_ENVIRONMENT: TEST
+          WAD_EDEKLARACJE_ENVIRONMENT: TEST
+          WAD_ALLOWED_HOSTS: app.example.com
+          WAD_HSTS_SUBDOMAINS: "1"
+          WAD_EMAIL_HOST: smtp.example.com
+          WAD_EMAIL_USER: ci@example.com
+          WAD_EMAIL_PASSWORD: ci-only-password
+          WAD_DEFAULT_FROM_EMAIL: ci@example.com
+
+  tests:
+    name: Tests (${{ matrix.part }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Check out the code
+        uses: $/.github/actions/checkout
+        with:
+          base: ${{ inputs.base }}
+          update: ${{ inputs.update }}
+
+      - name: Set up the tests
+        uses: $/.github/actions/setup-tests
+
+      # As `make test` runs them, in parts. least_duration deals them out in turn, by name, as no durations are recorded.
+      - name: Run the tests
+        run: >-
+          uv run pytest -n auto -m "not live and not browser"
+          --splits "$PARTS" --group "$PART" --splitting-algorithm least_duration
+          wad/tests
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: $/.github/actions/checkout
+        with:
+          base: ${{ inputs.base }}
+          update: ${{ inputs.update }}
+
+      - name: Set up the tests
+        uses: $/.github/actions/setup-tests
+
+      # Not cached: restoring it takes longer than downloading it.
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+
+      - name: Run the browser tests
+        run: make test-browser
+
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: $/.github/actions/checkout
+        with:
+          base: ${{ inputs.base }}
+          update: ${{ inputs.update }}
+
+      - name: Build the image
+        run: docker build .

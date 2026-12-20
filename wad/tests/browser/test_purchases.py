@@ -1,0 +1,320 @@
+"""What the VAT choice of the seller form and the purchase form's Deduct VAT send, and the purchase's
+form filled in from its invoice's PDF (static/js/purchase-pdf.js), in a browser."""
+
+from __future__ import annotations
+
+import datetime
+from typing import TYPE_CHECKING
+
+import pytest
+from django.urls import reverse
+from playwright.sync_api import expect
+
+from wad import purchase_reading
+from wad.models import Purchase, Seller
+from wad.tests.browser.conftest import choose, dropdown
+from wad.tests.clock import today_is
+from wad.tests.invoice_pdfs import cii, pdf, vat
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from django.contrib.auth.models import User
+    from playwright.sync_api import Page
+
+    from wad.tests.browser.conftest import HeldRequests, PageErrors
+
+pytestmark = pytest.mark.browser
+
+
+def test_a_seller_becomes_an_active_vat_payer_and_adds_a_purchase(logged_in: Page, user: User) -> None:
+    """Choosing Active VAT payer shows its date, which is sent; Not registered hides it again. The
+    purchase's form then sends the country chosen and the answer pressed."""
+    page = logged_in
+    seller = Seller.objects.create(
+        user=user,
+        name="Sarniecki Software",
+        address="ul. X 1, 00-001 Warszawa",
+        country="PL",
+        nip="5206611611",
+        email="me@example.com",
+        business_started_on=datetime.date(2026, 1, 1),
+        taxes_enabled=True,
+    )
+
+    page.goto(reverse("seller_edit", kwargs={"pk": seller.pk}))
+    since = page.get_by_label("From *")
+    expect(since).to_be_hidden()
+    page.get_by_role("button", name="Active VAT payer").click()
+    expect(since).to_be_visible()
+    page.get_by_role("button", name="Not registered").click()
+    expect(since).to_be_hidden()
+    page.get_by_role("button", name="Active VAT payer").click()
+    since.fill("2026-03-01")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Seller saved.")).to_be_visible()
+
+    seller.refresh_from_db()
+    assert seller.vat_registered_from == datetime.date(2026, 3, 1)
+
+    with today_is(datetime.date(2026, 4, 2)):
+        page.goto(reverse("purchase_create", kwargs={"pk": seller.pk}))
+        page.get_by_label("Name *").fill("Cloud Inc.")
+        choose(page, "supplier_country", "Canada")
+        page.get_by_label("Number *", exact=True).fill("INV-1")
+        page.get_by_label("Total *").fill("100")
+        choose(page, "currency", "PLN")
+        page.get_by_label("Invoice date *").fill("2026-04-01")
+        page.get_by_label("Service period ends *").fill("2026-03-31")
+        page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="No").click()
+        page.get_by_role("button", name="Add purchase").click()
+        expect(page.get_by_role("link", name="INV-1")).to_be_visible()
+
+    purchase = Purchase.objects.get()
+    assert (purchase.supplier_country, purchase.currency, purchase.deduct) == ("CA", "PLN", False)
+
+
+@pytest.fixture
+def add_purchase(logged_in: Page, user: User) -> Iterator[Page]:
+    """Add purchase, opened on 16 December 2026 by an active VAT payer whose last purchase from Hosting
+    GmbH had its VAT deducted."""
+    seller = Seller.objects.create(
+        user=user,
+        name="Sarniecki Software",
+        address="ul. X 1, 00-001 Warszawa",
+        country="PL",
+        nip="5206611611",
+        business_started_on=datetime.date(2026, 1, 1),
+        taxes_enabled=True,
+        vat_registered_from=datetime.date(2026, 10, 1),
+    )
+    Purchase.objects.create(
+        seller=seller,
+        supplier_name="Hosting GmbH",
+        supplier_country="DE",
+        supplier_vat_number="811111111",
+        invoice_number="R-100",
+        invoice_date=datetime.date(2026, 11, 1),
+        service_end=datetime.date(2026, 10, 31),
+        amount="100",
+        currency="PLN",
+        amount_pln="100",
+        deduct=True,
+    )
+
+    with today_is(datetime.date(2026, 12, 16)):
+        logged_in.goto(reverse("purchase_create", kwargs={"pk": seller.pk}))
+        yield logged_in
+
+
+def _choose_pdf(page: Page, content: bytes) -> None:
+    page.get_by_label("PDF", exact=True).set_input_files(
+        {"name": "invoice.pdf", "mimeType": "application/pdf", "buffer": content}
+    )
+
+
+def test_a_pdf_fills_in_the_form_and_is_saved_with_it(add_purchase: Page) -> None:
+    """What the invoice says goes into the fields, the lists and Deduct VAT drawn with it, and the file
+    stays chosen, so Add purchase sends both."""
+    page = add_purchase
+    notice = page.locator("#pdf-notice")
+    expect(notice).to_be_hidden()
+
+    _choose_pdf(page, pdf(cii(currency="PLN")))
+
+    expect(notice).to_have_text("Filled in from the PDF. Check the details.")
+    expect(page.get_by_label("Name *")).to_have_value("Hosting GmbH")
+    expect(dropdown(page, "supplier_country")).to_contain_text("Germany")
+    expect(dropdown(page, "currency")).to_contain_text("PLN")
+    expect(page.get_by_label("Service period ends *")).to_have_value("2026-11-30")
+    expect(page.get_by_label("Paid on")).to_have_value("")
+    deduct = page.get_by_role("group", name="Deduct VAT")
+    expect(deduct.get_by_role("button", name="Yes")).to_have_attribute("aria-current", "true")
+
+    page.get_by_role("button", name="Add purchase").click()
+    expect(page.get_by_role("link", name="R-200")).to_be_visible()
+
+    purchase = Purchase.objects.get(invoice_number="R-200")
+    assert (str(purchase.amount), purchase.currency, purchase.deduct) == ("100.10", "PLN", True)
+    assert purchase.file.name == "invoice.pdf"
+
+
+def test_what_was_typed_stays(add_purchase: Page) -> None:
+    """A total typed keeps the currency beside it. The rest is filled in around what was typed."""
+    page = add_purchase
+    page.get_by_label("Number *", exact=True).fill("MINE-1")
+    page.get_by_label("Total *").fill("55")
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="No").click()
+
+    _choose_pdf(page, pdf(cii(currency="USD")))
+
+    expect(page.get_by_label("Name *")).to_have_value("Hosting GmbH")
+    expect(page.get_by_label("Number *", exact=True)).to_have_value("MINE-1")
+    expect(page.get_by_label("Total *")).to_have_value("55")
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+    expect(page.locator("#deduct-value")).to_have_value("no")
+
+
+def test_another_pdf_replaces_what_the_last_one_filled_in(add_purchase: Page) -> None:
+    """But not what was changed since. One that can't be read empties it, so no purchase is saved with
+    one invoice's details and another's PDF."""
+    page = add_purchase
+    number = page.get_by_label("Number *", exact=True)
+    total = page.get_by_label("Total *")
+    _choose_pdf(page, pdf(cii()))
+    expect(total).to_have_value("100.10")
+    page.get_by_label("Description").fill("Web server")
+
+    _choose_pdf(page, pdf(cii(number="R-201", total="200", currency="USD", supplier="Cloud Inc.", country="US")))
+
+    expect(number).to_have_value("R-201")
+    expect(total).to_have_value("200.00")
+    expect(dropdown(page, "currency")).to_contain_text("USD")
+    expect(page.get_by_label("Description")).to_have_value("Web server")
+
+    _choose_pdf(page, pdf())
+
+    expect(page.locator("#pdf-notice")).to_have_text(purchase_reading.UNREADABLE)
+    expect(number).to_have_value("")
+    expect(total).to_have_value("")
+    expect(page.get_by_label("Description")).to_have_value("Web server")
+    expect(page.locator("#deduct-value")).to_have_value("")
+    expect(page.get_by_role("group", name="Deduct VAT").locator("[aria-current]")).to_have_count(0)
+
+
+def test_another_pdf_after_a_refused_save_replaces_what_the_last_one_filled_in(add_purchase: Page) -> None:
+    """The form drawn again still knows what the PDF filled in and what was typed. One that can't be
+    read then leaves nothing of the first invoice's."""
+    page = add_purchase
+    number = page.get_by_label("Number *", exact=True)
+    _choose_pdf(page, pdf(cii(currency="USD")))
+    expect(number).to_have_value("R-200")
+    page.get_by_label("Description").fill("Web server")
+    page.get_by_label("Invoice date *").fill("")
+    page.get_by_role("button", name="Add purchase").click()
+    expect(page.locator("#file-field .field-error")).to_have_text("Choose the PDF again.")
+    expect(number).to_have_value("R-200")
+
+    _choose_pdf(page, pdf(cii(number="R-201", total="200", currency="PLN", ends="", lines=())))
+
+    expect(number).to_have_value("R-201")
+    expect(page.get_by_label("Total *")).to_have_value("200.00")
+    expect(dropdown(page, "currency")).to_contain_text("PLN")
+    expect(page.get_by_label("Service period ends *")).to_have_value("")
+    expect(page.get_by_label("Description")).to_have_value("Web server")
+
+    page.get_by_label("Invoice date *").fill("")
+    page.get_by_role("button", name="Add purchase").click()
+    expect(page.locator("#file-field .field-error")).to_have_text("Choose the PDF again.")
+    _choose_pdf(page, pdf())
+
+    expect(page.locator("#pdf-notice")).to_have_text(purchase_reading.UNREADABLE)
+    expect(number).to_have_value("")
+    expect(page.get_by_label("Name *")).to_have_value("")
+    expect(page.get_by_label("Total *")).to_have_value("")
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+
+
+def test_a_pdfs_currency_goes_with_its_total(add_purchase: Page) -> None:
+    """A PDF whose total is left to the user still gives its currency, which goes back as another PDF is
+    chosen, unless a total was typed beside it."""
+    page = add_purchase
+    total = page.get_by_label("Total *")
+    with_polish_vat = pdf(cii(taxes=vat("23", "23.02"), tax_total="23.02", total="123.12", currency="USD"))
+    _choose_pdf(page, with_polish_vat)
+    expect(dropdown(page, "currency")).to_contain_text("USD")
+    expect(total).to_have_value("")
+
+    _choose_pdf(page, pdf())
+    expect(page.locator("#pdf-notice")).to_have_text(purchase_reading.UNREADABLE)
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+
+    _choose_pdf(page, with_polish_vat)
+    expect(dropdown(page, "currency")).to_contain_text("USD")
+    total.fill("100.10")
+    _choose_pdf(page, pdf(cii(number="R-201", currency="PLN")))
+
+    expect(page.get_by_label("Number *", exact=True)).to_have_value("R-201")
+    expect(total).to_have_value("100.10")
+    expect(dropdown(page, "currency")).to_contain_text("USD")
+
+
+def test_a_currency_chosen_stays(add_purchase: Page) -> None:
+    """A total in another currency is then left out, and one in the same is filled in. EUR, chosen again
+    after a PDF's, is as much a choice as any."""
+    page = add_purchase
+    number = page.get_by_label("Number *", exact=True)
+    total = page.get_by_label("Total *")
+    choose(page, "currency", "PLN")
+
+    _choose_pdf(page, pdf(cii(currency="USD")))
+    expect(number).to_have_value("R-200")
+    expect(total).to_have_value("")
+    expect(dropdown(page, "currency")).to_contain_text("PLN")
+
+    _choose_pdf(page, pdf(cii(number="R-201", currency="PLN")))
+    expect(number).to_have_value("R-201")
+    expect(total).to_have_value("100.10")
+
+    choose(page, "currency", "EUR")
+    _choose_pdf(page, pdf(cii(number="R-202", currency="USD")))
+    expect(number).to_have_value("R-202")
+    expect(total).to_have_value("")
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+
+
+def test_what_to_know_of_the_invoice_is_listed(add_purchase: Page) -> None:
+    """A line each, under the one saying the form was filled in."""
+    page = add_purchase
+
+    _choose_pdf(page, pdf(cii(taxes=vat("23", "23.02"), total="123.12", buyer_vat_number="")))
+
+    expect(page.locator("#pdf-notice p")).to_have_text(
+        [
+            "Filled in from the PDF. Check the details.",
+            purchase_reading.ASK_FOR[True, False],
+            purchase_reading.WITHOUT_POLISH_VAT,
+        ]
+    )
+    expect(page.get_by_label("Total *")).to_have_value("")
+
+
+def test_a_pdf_the_server_refuses_or_never_gets(add_purchase: Page, page_errors: PageErrors) -> None:
+    """A file that is no PDF is said under the field, and a lost connection in the notice. Another file
+    chosen takes either away."""
+    page = add_purchase
+    field = page.locator("#file-field")
+    notice = page.locator("#pdf-notice")
+
+    _choose_pdf(page, b"PK an archive")
+    expect(field.locator(".field-error")).to_have_text("Choose a PDF file.")
+    expect(notice).to_be_hidden()
+
+    page.route("**/purchases/read/", lambda route: route.abort())
+    page_errors.expect_failure("/purchases/read/")
+    _choose_pdf(page, pdf(cii()))
+    expect(notice).to_have_text("Not read. Choose the PDF again, or enter the details below.")
+    expect(field.locator(".field-error")).to_have_count(0)
+
+    page.unroute("**/purchases/read/")
+    _choose_pdf(page, pdf(cii()))
+    expect(notice).to_have_text("Filled in from the PDF. Check the details.")
+
+
+def test_an_answer_for_a_pdf_no_longer_chosen_is_dropped(
+    add_purchase: Page, hold: Callable[[str], HeldRequests]
+) -> None:
+    """The first file's answer comes after the second's."""
+    page = add_purchase
+    held = hold("/purchases/read/")
+    number = page.get_by_label("Number *", exact=True)
+
+    _choose_pdf(page, pdf(cii(number="FIRST")))
+    first = held.next()
+    _choose_pdf(page, pdf(cii(number="SECOND")))
+    held.release()
+    expect(number).to_have_value("SECOND")
+
+    with page.expect_response("**/purchases/read/"):
+        first.continue_()
+    expect(number).to_have_value("SECOND")

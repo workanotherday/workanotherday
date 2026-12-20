@@ -1,0 +1,15 @@
+{% comment %}
+A credential just created, an API token or the calendar URL, shown this once in the dialog the
+page opens on: only its hash is kept, so there is nothing to show it from afterwards. `label`
+names it, `value` is what is copied and `about` names the copy button for a screen reader.
+{% endcomment %}
+<div class="flex flex-col gap-4">
+    <div>
+        <div class="text-sm font-medium text-muted">{{ label }}</div>
+        <div class="mt-1">{% include "wad/_copy_value.html" with value=value about=about long=True %}</div>
+    </div>
+    <p class="notice">Copy it now. It will not be shown again.</p>
+</div>
+<div class="mt-5 flex justify-end">
+    <button type="button" class="btn btn-primary" data-closes-dialog>Done</button>
+</div>

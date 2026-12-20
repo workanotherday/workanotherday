@@ -1,0 +1,8 @@
+{% comment %}
+The bell's count of notifications not seen yet (`unread`, their keys), on the bell's corner
+(_bell.html), "9+" above 9, and empty with none. The bell's button is described by it, so a screen
+reader says "2 new" after the button's name. Drawn empty with the header, filled out of band by
+the bell's list as it loads (`oob`), and again once the bell is opened, then counting only
+what came since the list was drawn.
+{% endcomment %}
+<span id="{{ bell }}-badge" class="notifications-badge"{% if oob %} hx-swap-oob="true"{% endif %}>{% if unread %}<span aria-hidden="true">{% if unread|length > 9 %}9+{% else %}{{ unread|length }}{% endif %}</span><span class="sr-only">{{ unread|length }} new</span>{% endif %}</span>

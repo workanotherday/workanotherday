@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>{% block title %}Work Another Day{% endblock %}</title>
+    {% block meta %}{% endblock %}
+    {% load static %}
+    <link rel="icon" type="image/png" sizes="256x256" href="{% static 'favicon.png' %}">
+    <link rel="icon" type="image/svg+xml" href="{% static 'img/logo.svg' %}">
+    {% comment %}
+    The two weights every page's header draws, fetched alongside the stylesheets instead of after
+    them, so they are ready by the first paint. The other weights would go unused on some pages.
+    {% endcomment %}
+    <link rel="preload" href="{% static 'fonts/IBMPlexSans-Regular.woff2' %}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{% static 'fonts/IBMPlexSans-SemiBold.woff2' %}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
+    {% block stylesheet %}<link rel="stylesheet" href="{% static 'css/output.css' %}">{% endblock %}
+    {# htmx 2.0.11, its license in HTMX-LICENSE.txt beside it. #}
+    <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
+    {% comment %}
+    After htmx and before anything that reacts to a click, which is the order these are
+    written in: both are deferred, so they run in the order the document names them.
+    {% endcomment %}
+    <script src="{% static 'js/ui.js' %}" defer></script>
+    <script src="{% static 'js/shell.js' %}" defer></script>
+    <script src="{% static 'js/hint.js' %}" defer></script>
+    <script src="{% static 'js/terms.js' %}" defer></script>
+    <script src="{% static 'js/dropdown.js' %}" defer></script>
+    {% comment %}
+    Last, so the fields it moves to in error are drawn already, and after ui.js, whose question
+    before a form is sent may stop it.
+    {% endcomment %}
+    <script src="{% static 'js/feedback.js' %}" defer></script>
+    {% block scripts %}{% endblock %}
+    {% block htmx_token %}
+    <script {% csp_nonce_attr %}>
+    document.addEventListener('htmx:configRequest', function(event) {
+        event.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';
+    });
+    </script>
+    {% endblock %}
+</head>
+<body class="min-h-dvh flex flex-col bg-bg text-ink print:bg-white">
+{% load addons demo icons terms %}
+{% comment %}
+Every page has the same header and footer, as tall as each other, and the sidebar's foot as tall
+as the footer, so their rules meet at the bottom of the window. The header: the logo leading home,
+which for a visitor is the site the instance belongs to, if an add-on names one, then for a visitor the
+add-ons' links, then the guide, and a way to log in for a visitor (which the pages about logging in leave
+out) or the bell and the account menu once logged in. The footer: the logo in grey leading to that site,
+for a visitor the add-ons' links again and, beside the logo, what they say, the guide, the glossary and
+the add-ons' links for everyone (wad/templatetags/addons.py).
+A page an add-on builds for another site is given `app_origin`, the application's address, which its links
+into the application begin with.
+On the demo, a Demo chip beside the logo says so on every page, and the dashboard fills the
+demo_band block with a band under the header's bar saying it is for testing only, and never to enter
+any real data.
+The page grows to fill the window, so the footer sits at its bottom however short the page is.
+
+Once logged in, the page sits in the shell: the sidebar under the header, the page and the footer
+beside it, all as wide as the window. On a phone the sidebar is a drawer over everything, opened from
+the header, with a backdrop that closes it; what it covers is out of reach while it is open
+(static/js/shell.js). A visitor, and the guide for everyone, get no sidebar, and the header and
+footer as wide as a page's content.
+
+The page in the shell has the glossary's terms marked, each opening its entry
+(wad/templatetags/terms.py), but US, which in the names people type is the country.
+{% endcomment %}
+<header class="print:hidden sticky top-0 z-30 h-(--header-height) shrink-0 flex flex-col bg-bg border-b border-black/5" data-under-drawer>
+    <div class="{% if nav_sections %}px-4 md:px-6{% else %}page{% endif %} flex-1 min-h-0 flex items-center gap-2 sm:gap-3">
+        {% if nav_sections %}<div class="md:hidden -ml-1.5"><button type="button" class="icon-button" data-opens-drawer aria-label="Open menu" aria-controls="sidebar">{% icon "menu" %}</button></div>{% endif %}
+        {% logo %}
+        <div class="ml-auto flex min-w-0 items-center sm:gap-3">
+            {% if not user.is_authenticated %}{% block visitor_links %}{% visitor_links as links %}{% for label, address in links %}<a href="{{ address }}" class="header-control px-2.5">{{ label }}</a>{% endfor %}{% endblock %}{% endif %}
+            <a href="{{ app_origin }}{% url 'guide' %}" class="header-control px-2.5"{% block guide_current %}{% endblock %}>Guide</a>
+            {% if user.is_authenticated %}{% include "wad/_bell.html" %}{% include "wad/_account_menu.html" %}{% else %}{% block public_login %}<a href="{{ app_origin }}{% url 'account_login' %}" class="btn btn-secondary">Log in</a>{% endblock %}{% endif %}
+        </div>
+    </div>
+    {% block demo_band %}{% endblock %}
+</header>
+{% if nav_sections %}
+<div class="flex-1 flex">
+    {% include "wad/_sidebar.html" %}
+    <div class="flex-1 min-w-0 flex flex-col" data-under-drawer>
+{% endif %}
+        <main class="flex-1 min-w-0 pb-16 print:pb-0">
+        {% terms skip="US" when=nav_sections %}{% block body %}{% endblock %}{% endterms %}
+        </main>
+        <footer class="print:hidden min-h-14 flex border-t border-black/5">
+            <div class="page py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm text-subtle">
+                <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <a href="{% home_url %}" class="flex items-center gap-1.5 font-semibold tracking-tight">{% include "wad/_mark.html" with class="h-5 w-5" %}Work Another Day</a>
+                    {% if not user.is_authenticated %}{% footer_notes as notes %}{% for note in notes %}<span>{{ note }}</span>{% endfor %}{% endif %}
+                </span>
+                <span class="flex flex-wrap gap-x-5 gap-y-1">
+                    {% if not user.is_authenticated %}{% visitor_links as links %}{% for label, address in links %}<a href="{{ address }}" class="link">{{ label }}</a>{% endfor %}{% endif %}
+                    <a href="{{ app_origin }}{% url 'guide' %}" class="link">Guide</a>
+                    <a href="{{ app_origin }}{% url 'glossary' %}" class="link">Glossary</a>
+                    {% footer_links as links %}{% for label, address in links %}<a href="{{ address }}" class="link">{{ label }}</a>
+                    {% endfor %}
+                </span>
+            </div>
+        </footer>
+{% if nav_sections %}
+    </div>
+</div>
+<div id="drawer-backdrop" hidden class="fixed inset-0 z-30 bg-black/30 md:hidden" data-closes-drawer></div>
+{% endif %}
+{% include "wad/_toasts.html" %}
+</body>
+</html>

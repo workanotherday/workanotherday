@@ -1,0 +1,250 @@
+{% extends "wad/base.html" %}
+{% load static feedback hint wad_filters %}
+{% block title %}{{ title }} - Work Another Day{% endblock %}
+{% block scripts %}{% if is_seller %}<script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/seller-lookup.js' %}" defer></script><script src="{% static 'js/taxpayer.js' %}" defer></script>{% endif %}{% endblock %}
+
+{% comment %}
+A seller or a buyer: one form makes one and changes one. What any party has comes first, then what
+invoicing it needs. A seller's NIP, VAT, KSeF token and Taxes are Poland's, shown only for a seller
+established there. What is not built yet (the VAT exemption, the other tax forms) is a choice tagged Soon.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight" data-unmarked>{{ title }}</h1>
+
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form method="post" id="party-form" class="mt-6 flex flex-col gap-8" novalidate>
+        {% csrf_token %}
+        <section><div class="card"><div class="card-head"><h2>{% if is_seller %}Seller{% else %}Buyer{% endif %}</h2></div><div class="p-5 flex flex-col gap-5">
+            <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                {% include "wad/_party_fields.html#name" %}
+                {% include "wad/_party_fields.html#country" %}
+            </div>
+        </div></div></section>
+
+        {% if is_seller %}
+        {% comment %}
+        What issuing an invoice needs, asked only while the seller invoices: a seller entered so a
+        contract kept for its days off has one is a name and a country. Turned off, what is under
+        it is hidden rather than cleared.
+        {% endcomment %}
+        <section><div class="card"><div class="card-head"><h2>Invoicing</h2></div><div class="p-5 flex flex-col gap-5">
+            {% include "wad/_party_fields.html#invoicing" %}
+            <div data-invoicing><div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                {% include "wad/_party_fields.html#address" %}
+                {% include "wad/_party_fields.html#email" %}
+                {% include "wad/_party_fields.html#nip" %}
+                {% include "wad/_party_fields.html#tax-ids" %}
+                {% comment %}
+                Whether the seller is an active VAT payer (czynny), and since when. Exempt is named so what
+                applies reads plainly, and cannot be chosen.
+                {% endcomment %}
+                {% if party.vat_registered_from %}{% kept "vat_registered" "1" as vat_registered %}{% else %}{% kept "vat_registered" "" as vat_registered %}{% endif %}
+                <div data-polish>
+                    <div class="field-head"><span id="vat-label">VAT</span></div>
+                    <input type="hidden" id="vat_registered" name="vat_registered" value="{{ vat_registered }}">
+                    <div class="segmented" role="group" aria-labelledby="vat-label" data-sets="vat_registered"><button type="button" data-value="" aria-current="{% if vat_registered %}false{% else %}true{% endif %}">Not registered</button><button type="button" aria-disabled="true">Exempt<span class="soon">Soon</span></button><button type="button" data-value="1" aria-current="{% if vat_registered %}true{% else %}false{% endif %}">Active VAT payer</button></div>
+                    {% field_error "vat_registered" %}
+                    <div data-vat-payer class="mt-5"{% if not vat_registered %} hidden{% endif %}>
+                        <div class="field-head"><label for="vat_registered_from">From <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-vat_registered_from" about="About VAT registration" %}The day your registration took effect.{% endhint %}</div>
+                        <input type="date" id="vat_registered_from" name="vat_registered_from" required
+                               value="{% kept "vat_registered_from" party.vat_registered_from|date:'Y-m-d' %}"
+                               class="field w-full" {% invalid "vat_registered_from" %}>
+                        {% field_error "vat_registered_from" %}
+                    </div>
+                </div>
+                {% include "wad/_party_fields.html#ksef-token" %}
+            </div></div>
+        </div></div></section>
+
+        {% comment %}
+        A Polish taxpayer's ryczałt, składki, revenue register and JPK_EWP, kept here only while
+        taxes are enabled, and asked for only then. Taxes need the NIP asked for with invoicing, so
+        under a seller that does not invoice the box is off and greyed, and the server stores it off
+        whatever is submitted.
+        {% endcomment %}
+        <section data-polish><div class="card"><div class="card-head"><h2>Taxes</h2></div><div class="p-5 flex flex-col gap-5">
+            <div>
+                <div class="flex items-center gap-1.5">
+                    <label class="choice"><input type="checkbox" class="check" id="taxes_enabled" name="taxes_enabled" value="1"
+                           {% if form_data %}{% if form_data.taxes_enabled %}checked{% endif %}{% elif party.taxes_enabled %}checked{% endif %}>Enable taxes</label>
+                    {% hint "hint-taxes_enabled" about="About taxes" %}Ryczałt, składki, the ewidencja przychodów, PIT-28 and JPK_EWP.{% endhint %}
+                </div>
+                <span class="reason">Requires invoicing.</span>
+            </div>
+            <div data-taxes class="flex flex-col gap-5">
+                {% include "wad/_party_fields.html#tax-form" %}
+
+                {% comment %}
+                The taxpayer as a person, which no invoice asks for: JPK_EWP identifies a sole trader
+                by name and date of birth rather than by the trading name on the document, and a DRA
+                names the payer as ZUS registered them. Not required to save, because a seller
+                exists long before it files anything; the register says what is still missing. The
+                start date is required: contributions are owed from the month it started, whether
+                or not anything was billed in them. So is the first month in Work Another Day,
+                before which nothing is listed as owing anything: this month for a seller turning
+                taxes on, or the month the business starts where that is later, which
+                static/js/taxpayer.js keeps it at as the start date moves.
+                {% endcomment %}
+                <div class="border-t border-line pt-5 flex flex-col gap-5">
+                    <h3 class="label">Taxpayer</h3>
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#first-name" %}
+                        {% include "wad/_party_fields.html#last-name" %}
+                        {% include "wad/_party_fields.html#date-of-birth" %}
+                        {% include "wad/_party_fields.html#business-started-on" %}
+                        {% include "wad/_party_fields.html#first-month" %}
+                        {% include "wad/_party_fields.html#tax-office" %}
+                        <div>
+                            <div class="field-head"><label for="vat_ue_registered_from">Registered for VAT-UE from</label>{% hint "hint-vat_ue_registered_from" about="About VAT-UE registration" %}<a href="https://www.biznes.gov.pl/pl/portal/ou305" target="_blank" rel="noopener" class="link">Register</a> before your first service to an EU business.{% endhint %}</div>
+                            <input type="date" id="vat_ue_registered_from" name="vat_ue_registered_from"
+                                   value="{% kept "vat_ue_registered_from" party.vat_ue_registered_from|date:'Y-m-d' %}"
+                                   class="field w-full" {% invalid "vat_ue_registered_from" %}>
+                            {% field_error "vat_ue_registered_from" %}
+                        </div>
+                        {% include "wad/_party_fields.html#regon" %}
+                        {% include "wad/_party_fields.html#pesel" %}
+                        {% include "wad/_party_fields.html#short-name" %}
+                    </div>
+                </div>
+
+                {% comment %}
+                Where the taxpayer lives now, which PIT-28 states and no invoice does: the seller's
+                address is the one printed on invoices, and may be another. In the return's own
+                parts, a Polish address only. Not required to save, as the taxpayer's details are not; the
+                PIT-28 tab says what is still missing.
+                {% endcomment %}
+                <div class="border-t border-line pt-5 flex flex-col gap-5">
+                    <div class="flex items-center gap-1.5">
+                        <h3 class="label">Home address</h3>
+                        {% hint "hint-residence" about="About the home address" %}Where you live now, for PIT-28.{% endhint %}
+                    </div>
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#home-address" %}
+                    </div>
+                </div>
+
+                {% comment %}
+                Where the two obligations are paid, and what this taxpayer is insured under, which is
+                what every month's składki are worked out from. The mikrorachunek podatkowy is
+                generated from the NIP rather than stored, so a correction to the NIP carries it
+                along; the ZUS account cannot be worked out and has to be entered. The reliefs are
+                elections, so which months they cover follows from the day the business started. A
+                refused save sent the elections only with taxes on; otherwise they are shown as
+                stored. Reliefs the setup wizard left for later are asked for, since saving answers
+                them whichever are ticked.
+                {% endcomment %}
+                <div class="border-t border-line pt-5 flex flex-col gap-5">
+                    <h3 class="label">Składki</h3>
+                    <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                        {% include "wad/_party_fields.html#zus-account" %}
+                        <div>
+                            <div class="field-head"><span>Mikrorachunek podatkowy</span></div>
+                            {% comment %}
+                            The account of the NIP the form shows. A NIP typed since is not the
+                            one it was generated from, so the account waits for the save.
+                            {% endcomment %}
+                            <div id="mikrorachunek" data-nip="{{ mikrorachunek_nip }}">
+                                {% if mikrorachunek %}
+                                {% include "wad/_copy_value.html" with value=mikrorachunek shown=mikrorachunek|account about="Copy the mikrorachunek" %}
+                                {% else %}
+                                <div class="static-value text-subtle">Needs a NIP</div>
+                                {% endif %}
+                            </div>
+                            <div id="mikrorachunek-later" class="static-value text-subtle" hidden>Shown once saved</div>
+                        </div>
+                        <div class="flex flex-col gap-3">
+                            {% include "wad/_party_fields.html#ulga-na-start" %}
+                            {% include "wad/_party_fields.html#preferential-contributions" %}
+                            <div class="flex items-center gap-1.5">
+                                <label class="choice"><input type="checkbox" id="chorobowe" name="chorobowe" class="check"
+                                       {% if form_data.taxes_enabled %}{% if form_data.chorobowe %}checked{% endif %}{% elif party.chorobowe %}checked{% endif %}>Chorobowe</label>
+                                {% hint "hint-chorobowe" about="About chorobowe" %}Voluntary sickness insurance, 2.45% of the podstawa.{% endhint %}
+                            </div>
+                        </div>
+                    </div>
+                    {% include "wad/_reliefs.html" %}
+                    {% if party and not party.reliefs_chosen %}
+                    <p class="notice">Tick your reliefs, if any, and save.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div></div></section>
+        {% else %}
+        <section><div class="card"><div class="card-head"><h2>Invoicing</h2></div><div class="p-5 flex flex-col gap-5">
+            <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                {% include "wad/_party_fields.html#address" %}
+                {% include "wad/_party_fields.html#email" %}
+                {% include "wad/_party_fields.html#tax-id" %}
+                {% include "wad/_party_fields.html#tax-ids" %}
+            </div>
+        </div></div></section>
+        {% endif %}
+
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" class="btn btn-primary">Save</button>
+            <a href="{{ list_url }}" class="btn btn-secondary">Cancel</a>
+            {% if party %}
+            <span class="ml-auto flex flex-col items-end">
+                <button type="button" class="btn btn-danger" data-opens="delete-dialog"{% if in_use %} disabled{% endif %}>Delete {% if is_seller %}seller{% else %}buyer{% endif %}</button>
+                <span class="reason">{{ in_use }}</span>
+            </span>
+            {% endif %}
+        </div>
+    </form>
+</div>
+
+{% if party and not in_use %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete "|add:party.name|add:"?" title_holds_name=True content_template="wad/_delete_party.html" %}
+{% endif %}
+
+{% if is_seller %}
+<script {% csp_nonce_attr %}>
+(() => {
+    const form = document.getElementById('party-form');
+    const country = document.getElementById('country');
+    const invoicing = document.getElementById('invoicing_enabled');
+    const taxes = document.getElementById('taxes_enabled');
+    const vat = document.getElementById('vat_registered');
+
+    // A NIP, VAT, a KSeF token and taxes are Polish, so for a seller established elsewhere they
+    // are absent rather than shown as something that does not apply. What issuing needs shows
+    // while the seller invoices, the date of its VAT registration while it has one, and the
+    // taxpayer's details while its taxes are kept here. Taxes
+    // need invoicing, so the box is off and greyed while invoicing is, its reason under it.
+    //
+    // A hidden block's fields are disabled too. A constraint on a field out of sight stops the
+    // form submitting, and the browser cannot show which one is at fault because it cannot focus
+    // it; disabled, a field is neither checked nor sent, and the server keeps what it holds for a
+    // field it was not sent.
+    function sync() {
+        if (!invoicing.checked) taxes.checked = false;
+        for (const block of form.querySelectorAll('[data-invoicing]')) block.hidden = !invoicing.checked;
+        for (const block of form.querySelectorAll('[data-polish]')) block.hidden = country.value !== 'PL';
+        for (const block of form.querySelectorAll('[data-taxes]')) block.hidden = !taxes.checked;
+        for (const block of form.querySelectorAll('[data-vat-payer]')) block.hidden = !vat.value;
+        for (const field of form.querySelectorAll('input, select, textarea')) {
+            field.disabled = field.closest('[hidden]') !== null;
+        }
+        taxes.disabled ||= !invoicing.checked;
+    }
+
+    for (const control of [country, invoicing, taxes, vat]) control.addEventListener('change', sync);
+    sync();
+
+    // The mikrorachunek is the account of the NIP it was drawn for, so another NIP typed hides it
+    // until the save works out the new one.
+    const nip = document.getElementById('nip');
+    const mikrorachunek = document.getElementById('mikrorachunek');
+    nip.addEventListener('input', () => {
+        const drawn = nip.value.trim() === mikrorachunek.dataset.nip;
+        mikrorachunek.hidden = !drawn;
+        document.getElementById('mikrorachunek-later').hidden = drawn;
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

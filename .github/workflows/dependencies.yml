@@ -1,0 +1,93 @@
+name: Dependency updates
+
+# Tests Dependabot's pull requests and merges those that pass (.github/dependabot.yml). One that updates the actions
+# changes none of these files and waits for a person, as the token here may not merge a change to a workflow.
+on:
+  pull_request:
+    branches: [main]
+    paths: [pyproject.toml, uv.lock, "**/Dockerfile"]
+
+permissions: {}
+
+# One of Dependabot's pull requests at a time, so each is tested with those before it merged. Anyone else's has a
+# group of its own, where nothing runs.
+concurrency:
+  group: dependencies-${{ github.actor == 'dependabot[bot]' && 'dependabot' || github.run_id }}
+  queue: max
+
+jobs:
+  # Main can move while the checks run, so their jobs all merge the update into the commit found here. The actor is
+  # whoever pushed: a pull request somebody else has pushed to is left to them, and the jobs below are skipped with this
+  # one.
+  base:
+    name: Find main's commit
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]' # zizmor: ignore[bot-conditions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.main.outputs.sha }}
+    steps:
+      - name: Find main's commit
+        id: main
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Runs the new versions' code, so it gets no secret and may only read.
+  checks:
+    name: Checks
+    needs: base
+    permissions:
+      contents: read
+    uses: $/.github/workflows/checks.yml
+    with:
+      base: ${{ needs.base.outputs.sha }}
+      update: ${{ github.event.pull_request.head.sha }}
+
+  # May write to the repository, so it runs nothing from the pull request. GitHub refuses the merge if the pull request
+  # has changed since the commit that was tested.
+  merge:
+    name: Merge
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Merge the pull request
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" -f merge_method=squash -f sha="$TESTED"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          TESTED: ${{ github.event.pull_request.head.sha }}
+
+  # GitHub emails a failed run to whoever started it, here Dependabot. So this assigns the pull request, which emails
+  # the person assigned, once. It is whoever merged the last pull request that somebody merged, among the latest 100.
+  report:
+    name: Report a failure
+    needs: [base, checks, merge]
+    if: always() && needs.base.result != 'skipped' && needs.merge.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # Not one that conflicts with main or has changed since, which is tested again. GitHub looks for a conflict when
+      # asked about the pull request, and answers null until it has.
+      - name: Assign the pull request
+        run: |
+          pull() { gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq "$1"; }
+          while [ "$(pull '.state == "open" and .mergeable == null')" = true ]; do sleep 5; done
+          if [ "$(pull '.state == "open" and .mergeable and .head.sha == env.TESTED')" = true ]; then
+            person=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged --base main --limit 100 --json mergedAt,mergedBy \
+              --jq 'map(select(.mergedBy.is_bot == false)) | max_by(.mergedAt).mergedBy.login // error("Nobody to assign.")')
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/assignees" -f "assignees[]=$person"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          TESTED: ${{ github.event.pull_request.head.sha }}

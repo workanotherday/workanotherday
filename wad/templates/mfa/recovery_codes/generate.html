@@ -1,0 +1,22 @@
+{% extends "mfa/recovery_codes/base.html" %}
+{% comment %}
+allauth's page for replacing the recovery codes with a new set. The codes page asks in a dialog
+and posts here; this page is what that post comes back to once a code or a security key, asked for
+again, is given.
+{% endcomment %}
+{% block head_title %}Generate new codes{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Generate new codes?</h1>
+    {% if unused_code_count %}<p class="mt-1 max-w-[60ch] text-sm text-muted">Your current codes will stop working.</p>{% endif %}
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "account/_errors.html" with class="mt-6 max-w-md" %}
+    <form method="post" action="{% url 'mfa_generate_recovery_codes' %}" class="mt-6 flex flex-wrap gap-3" novalidate>
+        {% csrf_token %}
+        {% if unused_code_count %}
+        <button type="submit" class="btn btn-danger">Generate</button>
+        {% else %}
+        <button type="submit" class="btn btn-primary">Generate</button>
+        {% endif %}
+        <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+    </form>
+{% endblock content %}

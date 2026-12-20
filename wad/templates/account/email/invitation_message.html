@@ -1,0 +1,4 @@
+{% extends "account/email/base_message.html" %}{% block content %}<p style="margin:0 0 16px 0;">You are invited to Work Another Day, for your JDG's invoices and taxes in English.</p>
+<p style="margin:0 0 16px 0;">Create your account within {{ days }} days:</p>
+{% include "account/email/_button.html" with url=link label="Create account" %}
+<p style="margin:0 0 16px 0;">You'll log in with this email address.</p>{% endblock content %}

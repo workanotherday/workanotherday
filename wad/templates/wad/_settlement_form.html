@@ -1,0 +1,33 @@
+{% load feedback money %}
+{% comment %}
+Recording the year's rozliczenie składki zdrowotnej as paid, in its dialog on the year's
+Overview: the day it was paid, at the figure worked out for it. A year settled elsewhere, the one
+before the first month's year, takes the amount paid as well.
+{% endcomment %}
+{% if not settles_elsewhere %}
+<p class="-mt-2 text-sm text-muted"><span class="money">{{ schedule.health_provision|money }}</span> for {{ year }}.</p>
+{% endif %}
+<form method="post" action="{% url 'settlement_record' pk=seller.pk year=year %}" class="mt-4 flex flex-col gap-4" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="settled_on" class="form-label">Paid on <span class="text-red-600" aria-hidden="true">*</span></label>
+        <input type="date" id="settled_on" name="settled_on" min="{{ year|add:1 }}-01-01" max="{{ today|date:'Y-m-d' }}"
+               value="{% typed "settled_on" today|date:'Y-m-d' %}" class="field w-full" {% invalid "settled_on" %}>
+        {% field_error "settled_on" %}
+    </div>
+    {% if settles_elsewhere %}
+    <div>
+        <label for="settled_amount" class="form-label">Amount <span class="text-red-600" aria-hidden="true">*</span></label>
+        <div class="flex">
+            <input type="text" id="settled_amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                   value="{% typed "settled_amount" %}" class="field field-joined min-w-0 flex-1 figures" {% invalid "settled_amount" %}>
+            <span class="field-addon">PLN</span>
+        </div>
+        {% field_error "settled_amount" %}
+    </div>
+    {% endif %}
+    <div class="mt-1 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+</form>

@@ -1,0 +1,4 @@
+{% extends "wad/unshown_page.html" %}
+{% block title %}Something went wrong - Work Another Day{% endblock %}
+{% block heading %}Something went wrong{% endblock %}
+{% block text %}{% load sites %}{% support_email as support %}<p class="mt-1 text-sm text-muted">Try again in a moment.{% if support %} If it keeps happening, write to {{ support }}.{% endif %}</p>{% endblock %}

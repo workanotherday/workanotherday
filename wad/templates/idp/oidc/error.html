@@ -1,0 +1,11 @@
+{% extends "allauth/layouts/entrance.html" %}
+{% comment %}
+What an AI assistant that cannot connect by logging in is answered with, where the user cannot be sent
+back to it: one that is not known here (wad.oauth.ASSISTANTS) or whose description could not be read,
+or one asking for something other than /mcp.
+{% endcomment %}
+{% block head_title %}Not connected{% endblock head_title %}
+{% block content %}
+    <h1 class="text-2xl font-bold tracking-tight">Not connected</h1>
+    <p class="mt-3 text-sm text-muted">Try again from your assistant. If it still can't connect, use an <a href="{% url 'guide_chapter' 'assistants' %}#connecting" class="text-ink link">API token</a>.</p>
+{% endblock content %}

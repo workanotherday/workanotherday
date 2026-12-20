@@ -1,0 +1,6 @@
+{% load allauth %}
+{% comment %}
+allauth writes some of its links into its sentences, without a class: underlined here, or they
+would read as prose.
+{% endcomment %}
+<p class="mt-2 text-sm text-muted [&_a]:text-ink [&_a]:underline">{% slot %}{% endslot %}</p>

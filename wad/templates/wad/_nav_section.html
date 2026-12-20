@@ -1,0 +1,49 @@
+{% load icons %}
+{% comment %}
+One section of the sidebar. Where the page you are on is one listed under it, the section is
+marked as holding it (nav-holds-current), which draws it petrol only while its list is folded and
+the page hidden in it, and bold while the list shows the page itself.
+
+The pages under a section (the running contracts, the tax pages) are folded away until asked for,
+so a long list does not push the sections below it down the sidebar. Open or folded, it stays as
+it was last left (PAGES_OPEN_COOKIE in wad/context_processors.py). A section with no page of its
+own (Admin, whose link is Accounts) shows its list whenever you are on one of its pages, with no
+button to fold it.
+
+A section that cannot be opened (Admin, for staff without two-factor authentication) is greyed
+text rather than a link, with why under its label, announced as a link that is unavailable.
+{% endcomment %}
+{% if section.reason %}
+<div class="nav-item" role="link" aria-disabled="true">
+    <span class="flex items-center gap-3">{% icon section.icon class="h-[18px] w-[18px] shrink-0" %}<span>{{ section.label }}</span></span>
+    <span class="reason">{{ section.reason }}</span>
+</div>
+{% else %}
+{% with list_id=section.key|add:"-list" %}
+{% if section.pages %}<div class="flex items-center gap-1">{% endif %}
+<a href="{{ section.url }}"
+   class="nav-item flex items-center gap-3 {% if section.pages %}flex-1 {% endif %}{% if section.holds_current %}nav-holds-current{% elif section.current %}nav-current{% else %}text-muted hover:bg-hover{% endif %}"
+   {% if section.current %}aria-current="page"{% endif %}>
+    {% icon section.icon class="h-[18px] w-[18px] shrink-0" %}<span>{{ section.label }}</span>
+</a>
+{% if section.pages %}
+    {% if section.foldable %}
+    <button type="button" class="icon-button nav-toggle"
+            data-toggles="{{ list_id }}" data-remembers="{{ section.key }}"
+            aria-expanded="{% if section.pages_open %}true{% else %}false{% endif %}" aria-controls="{{ list_id }}" aria-label="Show {{ section.pages_name }}">
+        {% if section.pages_open %}{% icon "chevron-right" class="h-4 w-4 transition-transform rotate-90" %}{% else %}{% icon "chevron-right" class="h-4 w-4 transition-transform" %}{% endif %}
+    </button>
+    {% endif %}
+</div>
+<div id="{{ list_id }}"{% if not section.pages_open %} hidden{% endif %} class="ml-[21px] border-l border-black/10 pl-3 flex flex-col gap-0.5 my-1">
+    {% for page in section.pages %}
+    <a href="{{ page.url }}"
+       class="nav-item py-1.5 flex items-baseline justify-between gap-2 {% if page.current %}nav-current{% else %}text-muted hover:bg-hover{% endif %}"
+       {% if page.current %}aria-current="page"{% endif %}>
+        <span class="truncate">{{ page.label }}</span>{% if page.note %}<span class="nav-note text-[11px] shrink-0">{{ page.note }}</span>{% endif %}
+    </a>
+    {% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+{% endif %}

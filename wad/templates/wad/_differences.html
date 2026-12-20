@@ -1,0 +1,37 @@
+{% load icons money %}
+{% comment %}
+A wizard's differences, closing its step's card: what a file read declared
+(`theirs`, its column named by `theirs_label`) beside what Work Another Day holds, a row per figure
+(`differences`: month, what, theirs, ours, details), a dash where Work Another Day has no figure,
+and a chip saying OK or Gap. A row that differs has its Gap chip as a button, a question mark in it
+saying it opens, showing why in a panel (static/js/hint.js), placed over the page as the table clips
+what runs past it (`data-clips`). The columns stand 24px apart, 16px from the card's edges, so the
+table fits the wizard's card. On a phone the table scrolls sideways inside the card.
+{% endcomment %}
+<div class="overflow-hidden border-t border-edge">
+    <div class="overflow-x-auto" data-clips>
+        <table class="w-full border-collapse text-sm">
+            <caption class="sr-only">Differences</caption>
+            <thead>
+                <tr class="border-b border-line">
+                    <th class="label text-left py-3 pl-4 pr-3">Month</th>
+                    <th class="label text-left py-3 px-3">What</th>
+                    <th class="label text-right py-3 px-3">{{ theirs_label }}</th>
+                    <th class="label text-right py-3 px-3">Work Another Day</th>
+                    <th class="label text-left py-3 pl-3 pr-4">Check</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in differences %}
+                <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
+                    <td class="py-3 pl-4 pr-3 whitespace-nowrap">{{ row.month|date:"F Y" }}</td>
+                    <td class="py-3 px-3 text-muted whitespace-nowrap">{{ row.what }}</td>
+                    <td class="py-3 px-3 text-right"><span class="money amount"><span>PLN</span><span class="money">{{ row.theirs|money }}</span></span></td>
+                    <td class="py-3 px-3 text-right">{% if row.ours is not None %}<span class="money amount"><span>PLN</span><span class="money">{{ row.ours|money }}</span></span>{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                    <td class="py-3 pl-3 pr-4">{% if row.details %}<span class="hint"><button type="button" class="chip chip-due chip-button hint-button" aria-expanded="false" aria-controls="difference-{{ forloop.counter }}">Gap{% icon "circle-help" class="chip-icon" %}</button><span id="difference-{{ forloop.counter }}" hidden class="hint-panel">{{ row.details }}</span></span>{% else %}<span class="chip chip-paid">OK</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>

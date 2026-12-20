@@ -1,0 +1,92 @@
+{% comment %}
+The dialogs a contract form's Add seller and Add buyer open: a party made here is added to its
+dropdown and chosen, so nothing typed into the contract is lost to making one. Included once,
+outside the contract's form, a form not being allowed inside another:
+
+    {% include "wad/_contract_party_dialogs.html" %}
+
+with `countries` in the context. The page's dropdowns are selects with the ids `seller` and `buyer`,
+each with `data-adds` naming its dialog and ending in an option with `data-add` (Add seller, Add
+buyer), as `_contract_seller_field.html` and `_contract_buyer_field.html` draw them. The dialog
+posts to `seller_quick_add` or `buyer_quick_add`, which answers with the option to add, drawn by
+the same partial as the rest; it goes in before the Add option, is chosen, and the select is sent
+a `change`. Choosing Add opens the dialog and keeps the choice as it was (static/js/ui.js).
+{% endcomment %}
+{% include "wad/_dialog.html" with dialog_id="new-seller-dialog" dialog_title="New seller" dialog_note="The rest can be filled in later." dialog_class="dialog-wide" content_template="wad/_quick_add_seller.html" %}
+{% include "wad/_dialog.html" with dialog_id="new-buyer-dialog" dialog_title="New buyer" dialog_note="The rest can be filled in later." dialog_class="dialog-wide" content_template="wad/_quick_add_buyer.html" %}
+
+<script {% csp_nonce_attr %}>
+(() => {
+    // In the seller's dialog, what issuing needs while it invoices, and the NIP while it is in
+    // Poland. A field out of sight is disabled, so it neither stops the form nor is sent.
+    const sellerForm = document.querySelector('form[data-for="seller"]');
+    function followSeller() {
+        const invoicing = sellerForm.elements.invoicing_enabled.checked;
+        const polish = sellerForm.elements.country.value === 'PL';
+        for (const block of sellerForm.querySelectorAll('[data-invoicing]')) block.hidden = !invoicing;
+        for (const block of sellerForm.querySelectorAll('[data-polish]')) block.hidden = !polish;
+        for (const field of sellerForm.querySelectorAll('[data-invoicing] :is(input, textarea)')) {
+            field.disabled = field.closest('[hidden]') !== null;
+        }
+    }
+    sellerForm.addEventListener('change', followSeller);
+    followSeller();
+
+    for (const form of document.querySelectorAll('form[data-quick-add]')) {
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+
+            // Pressed again, or Enter in a field, while the first is answered: one party, not two.
+            const button = form.querySelector('[type="submit"]');
+            if (!feedback.busy(button)) return;
+
+            // What went wrong with no field to show it under: a lost session's login page, a
+            // refused CSRF token, a server error, no network. Said in the dialog rather than left
+            // as one that does nothing; a toast would be under it.
+            const failed = form.querySelector('[data-errors]');
+            failed.hidden = true;
+
+            let response;
+            let answer;
+            try {
+                response = await fetch(form.dataset.quickAdd, {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value },
+                    body: new FormData(form),
+                });
+                answer = await response.json();
+            } catch {
+                failed.hidden = false;
+                return;
+            } finally {
+                feedback.idle(button);
+            }
+
+            // Each field in error by the name the form sends it under, which is its id in the
+            // dialog after a prefix, the seller's and buyer's own forms using the same names.
+            if (answer.errors) {
+                const prefix = `new-${form.dataset.for}-`;
+                feedback.showFieldErrors(
+                    form,
+                    Object.fromEntries(Object.entries(answer.errors).map(([name, text]) => [prefix + name, text])),
+                );
+                return;
+            }
+            if (!response.ok) {
+                failed.hidden = false;
+                return;
+            }
+
+            const select = document.getElementById(form.dataset.for);
+            select.querySelector('[data-add]').insertAdjacentHTML('beforebegin', answer.option);
+            select.value = select.querySelector('[data-add]').previousElementSibling.value;
+            select.dispatchEvent(new Event('change'));
+
+            form.reset();
+            feedback.clearFieldErrors(form);
+            if (form === sellerForm) followSeller();
+            form.closest('dialog').close();
+        });
+    }
+})();
+</script>

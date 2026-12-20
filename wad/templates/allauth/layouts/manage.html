@@ -1,0 +1,10 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+A page Settings opens about logging in - the password, the authenticator app, the recovery codes -
+as a page of the application.
+{% endcomment %}
+{% block layout %}
+<div class="page py-6 md:py-8">
+    {% block content %}{% endblock content %}
+</div>
+{% endblock layout %}

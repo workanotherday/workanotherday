@@ -1,0 +1,14 @@
+{% extends "account/base_manage.html" %}
+{% comment %}
+allauth's page for logging out, opened only by its address: the account menu logs out at once.
+{% endcomment %}
+{% block head_title %}Log out{% endblock head_title %}
+{% block content %}
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Log out?</h1>
+    <form method="post" action="{% url 'account_logout' %}" class="mt-6 flex flex-wrap gap-3" novalidate>
+        {% csrf_token %}
+        {{ redirect_field }}
+        <button type="submit" class="btn btn-primary">Log out</button>
+        <a href="{% url 'index' %}" class="btn btn-secondary">Cancel</a>
+    </form>
+{% endblock content %}

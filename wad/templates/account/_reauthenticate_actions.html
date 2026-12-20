@@ -1,0 +1,17 @@
+{% comment %}
+The buttons under a page asking again who is there (account/reauthenticate.html,
+mfa/reauthenticate.html, mfa/webauthn/reauthenticate.html), and the other way to answer it. With
+`key`, the first is Use security key, which allauth's script answers by asking for the key
+(mfa/webauthn/_key_script.html) rather than by sending the form.
+{% endcomment %}
+<div class="mt-6 flex flex-wrap items-center gap-3">
+    {% if key %}
+    <button type="button" id="use-security-key" class="btn btn-primary">Use security key</button>
+    {% else %}
+    <button type="submit" class="btn btn-primary">Continue</button>
+    {% endif %}
+    <a href="{% url 'settings' %}" class="btn btn-secondary">Cancel</a>
+</div>
+{% for alt in reauthentication_alternatives %}
+<a href="{{ alt.url }}" class="mt-5 inline-block text-sm text-muted link">{{ alt.description }}</a>
+{% endfor %}

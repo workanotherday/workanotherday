@@ -1,0 +1,820 @@
+@import "tailwindcss" source("../wad");
+@source "../static/js/";
+
+/* The look, Slate: IBM Plex on white, the cards drawn in a slate outline with a hard edge beneath
+   and to the right. Petrol for what can be pressed (the main button, the page you are on, the
+   focus ring); the progress bars and the avatar in slate, so the one colour on a card is its
+   action. Named by role, so a template says what a colour is for rather than which grey it is.
+   The typefaces are served from static/fonts/ (static/css/fonts.css). */
+@theme static {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-figures: "IBM Plex Mono", ui-monospace, monospace;
+  --color-bg: #fff;
+  --color-ink: #0f172a;
+  --color-muted: #475569;
+  /* The lightest grey for text: 4.8:1 on white. */
+  --color-subtle: #64748b;
+  /* Icons and an outline under the pointer, never text: 3:1 on white, as a glyph needs. */
+  --color-faint: #8592a4;
+  --color-line: #eceff3;
+  --color-edge: #d5dae1;
+  /* A field's outline, dark enough (3:1 on white) to show where an empty one is. */
+  --color-field-edge: #8592a4;
+  --color-hover: #f1f3f6;
+  --color-surface: #fff;
+  --color-primary: #155e75;
+  --color-on-primary: #fff;
+  --color-accent: #155e75;
+  /* The info box's ground: petrol at 10% on white. */
+  --color-info: #e8eff1;
+  --color-progress: #64748b;
+  --color-avatar: #334155;
+  --color-card-edge: #a3afbf;
+  --shadow-card: 4px 4px 0 #cfd6e0;
+  /* Corners, by what they round: a card, menu or popup; a control; a small one inside it. */
+  --radius-surface: 6px;
+  --radius-control: 4px;
+  --radius-small: 3px;
+}
+
+a, button, summary { cursor: pointer; }
+/* Undo that for anything switched off, wherever it is, so no button lies about being ready. */
+button:disabled { cursor: not-allowed; }
+
+/* What a control is, as against where it sits. A page offers three kinds of them - the one
+   action it was opened to perform, the others it also allows, and the one that destroys
+   something - and the kind is all a button states here. Margins, widths and alignment stay
+   with the page, that being the part which genuinely differs from one to the next.
+
+   A link that acts as one of these carries the same pair of classes: what the reader is looking
+   at is a button, and whether the server needs a form to answer it is not their concern.
+
+   `test_controls.py` fails the build on a control styled from loose utilities instead, so that
+   each kind keeps one spelling. */
+.btn {
+  @apply inline-flex h-9 items-center justify-center rounded-control border px-3.5 py-0 text-sm font-semibold transition;
+}
+
+/* The action the page was opened to perform. One to a row of them. */
+.btn-primary {
+  @apply border-transparent bg-primary text-on-primary;
+}
+
+/* What else the row offers. Outlined rather than filled: the fill is what marks the primary
+   out, and it is the only difference the reader has to see. */
+.btn-secondary {
+  @apply border-card-edge text-muted;
+}
+
+/* What deletes, clears or resets. The colour is the whole of the difference. */
+.btn-danger {
+  @apply border-red-600 text-red-600;
+}
+
+/* Hover states hang off `:not(:disabled)`, so a button with nothing to do does not light up
+   under the pointer. Written as selectors rather than `hover:` utilities because these rules
+   are unlayered and would otherwise beat the `disabled:` ones they are qualified by. */
+.btn-primary:hover:not(:disabled) {
+  @apply opacity-90;
+}
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--color-faint);
+  background-color: var(--color-hover);
+}
+.btn-danger:hover:not(:disabled) {
+  @apply bg-red-50;
+}
+
+/* A small button, on a table row: reaching into the cell's padding above and below, so the row
+   stays as tall as one without it. */
+.btn.btn-row { @apply -my-1 inline-flex h-7 items-center rounded-small px-2.5 py-0 align-top text-xs; }
+
+/* Somewhere to go, or something to do, written as part of the text carrying it rather than as
+   a box beside it. A link and a button that posts a form both take this: what the reader is
+   looking at is a word they can press, and which of the two the server needs is not their
+   business. The colour is the caller's - red where it destroys something, the surrounding
+   text's where it does not.
+
+   Underlined until hovered, rather than the other way about, because a control the reader has
+   to sweep the pointer over to discover is a control they do not know is there. */
+.link {
+  @apply underline underline-offset-2;
+}
+.link:hover {
+  @apply no-underline;
+}
+
+/* An entry in the sidebar, whether it navigates, opens a dialog or posts a form. Geometry only:
+   the colours say which entry is the page you are on, and they differ per entry. */
+.nav-item {
+  @apply shrink-0 rounded-control px-3 py-2 text-left text-sm transition;
+}
+/* What the header offers at its right, the guide and the account menu: one height and one hover,
+   so the two read as a pair, and a button's height, so Log in beside them lines up. The side
+   padding is the caller's, the avatar sitting closer to its edge than a glyph does. */
+.header-control {
+  @apply flex h-9 items-center gap-2 rounded-control text-sm text-muted;
+}
+.header-control:hover { @apply bg-hover text-ink; }
+.header-control[aria-current="page"] { @apply font-semibold text-ink; }
+/* The band under the header on the demo's dashboard, part of the header so it stays in view.
+   Amber and at a notice's size, as .notice is, though it is there on every visit: it warns that
+   the demo is for testing only and never to enter any real data, which a reader must not miss.
+   One line even on a phone, since the header's height counts it at 32px. */
+.demo-band {
+  @apply flex h-8 items-center justify-center border-t border-amber-200 bg-amber-50 px-4 text-[13px] text-amber-900;
+}
+/* The demo's mark beside the logo on every page of the demo: a chip, as a state is shown, in the
+   amber that says to mind it, but as tall as the logo's mark, so it reads as part of the logo
+   rather than a state on the page. */
+.demo-mark { @apply inline-flex h-6 shrink-0 items-center rounded-small bg-amber-100 px-2.5 text-sm font-semibold text-amber-800; }
+/* A list of things to do or places to go that pops up from a control, such as the account menu.
+   Where it hangs is the caller's. */
+.menu { @apply rounded-surface border border-card-edge bg-surface p-1 shadow-lg; }
+.menu-item { @apply block w-full rounded-small px-3 py-2 text-left text-sm text-muted hover:bg-hover; }
+/* The bell's list (_bell.html): 320 pixels wide under the bell, right-aligned. On a phone the bell
+   is not at the window's edge, so the list hangs from the header instead, as wide as the window
+   less its gutters. Never taller than 70% of the window, scrolling inside. */
+.notifications-menu {
+  @apply absolute inset-x-4 top-full z-30 max-h-[70dvh] overflow-y-auto sm:inset-x-auto sm:right-0 sm:top-10 sm:w-80;
+}
+/* A line in it: the title and its date at the left, and a chip, where there is one, at the right. */
+.menu-item.notification { @apply flex items-start justify-between gap-3; }
+/* How many of its lines are new, on the bell's top right corner, in the amber of a tax due: not
+   everything in it is late. Ringed in the ground behind it to stand off the glyph: the header's
+   white, or the bell's grey while pointed at. Gone with nothing new. */
+.notifications-badge {
+  @apply absolute top-0.5 right-0.5 h-4 min-w-4 rounded-full bg-amber-100 px-1 text-center text-[10px] leading-4 font-semibold text-amber-800 ring-2 ring-bg transition-shadow empty:hidden;
+}
+.header-icon:hover .notifications-badge { @apply ring-hover; }
+
+/* The sidebar's page you are on, filled petrol. A section holding it in its list is petrol only
+   while the list is folded, the page hidden in it; while the list shows the page, the section is
+   bold and the page is the one filled. */
+.nav-current, div:has(> [data-toggles][aria-expanded="false"]) > .nav-holds-current { @apply bg-primary font-semibold text-on-primary; }
+.nav-holds-current { @apply font-semibold text-ink hover:bg-hover; }
+.nav-item .nav-note { color: var(--color-subtle); }
+.nav-current .nav-note { color: inherit; opacity: 0.8; }
+/* A section that cannot be opened: text in subtle, nothing under the pointer, and why in its
+   .reason, set in under the label past the icon (18px) and the gap after it (12px). */
+.nav-item[aria-disabled="true"] { @apply cursor-not-allowed text-subtle; }
+.nav-item[aria-disabled="true"] > .reason { @apply mt-0.5 pl-[30px]; }
+
+/* A box a form takes an answer from.
+
+   The width is the caller's - a form column is `w-full` and a figure beside a table is not - as
+   is what the answer is written in, `.money` or `.figures` where the content asks for it. */
+.field {
+  @apply rounded-control border border-field-edge px-4 py-2.5 text-sm;
+}
+.field:focus {
+  @apply border-accent ring-2 ring-accent/30 outline-none;
+}
+
+/* A field that holds one line and a button are the same height, so a row carrying both is a row
+   rather than two rows a couple of pixels apart. Said outright because padding can't get a select
+   there: a browser drawing its arrow forces `line-height: normal` inside it, which no author rule
+   overrides. A `textarea` is left out, its height being the number of rows it was asked for. */
+input.field,
+select.field {
+  @apply h-9 py-0;
+}
+
+/* Disabled (not now; something else has to happen first), one look for every control that has a
+   box: filled grey, outlined in edge, its text in subtle, whatever its kind. Legible, so it reads
+   as there and not pressable, not as missing; why it is disabled is said in a line under it
+   (.reason). Stated once here rather than on each control that can be switched off, so one that
+   gains a `disabled` tomorrow already looks the part. */
+.btn:disabled, .field:disabled { border-color: var(--color-edge); background-color: var(--color-hover); color: var(--color-subtle); }
+.field:disabled + .field-addon { border-color: var(--color-edge); color: var(--color-subtle); }
+/* A control that is a glyph alone has no box to fill: the glyph goes a step lighter instead. */
+.icon-button:disabled { @apply text-card-edge hover:bg-transparent hover:text-card-edge; }
+/* A note under a field or a choice, in small grey text: what an answer means, or what to do with
+   the field (.field-note). The same line says why a control is disabled (.reason), for every
+   reader: a tip on hover never reaches a phone or a keyboard. A reason shows only while a control
+   in what holds it is disabled, or a link beside it or what holds it is (aria-disabled), as a
+   sidebar entry that cannot be opened is. */
+.field-note { @apply mt-1.5 block text-xs text-subtle; }
+.reason { @apply mt-1.5 block text-xs text-subtle; }
+:has(> .reason):not(:has(:disabled, > [role="link"][aria-disabled="true"]), [aria-disabled="true"]) > .reason { display: none; }
+/* The cross on a notice or a toast, in the text's own colour, so pointing at it shades the ground
+   behind it instead. Its margins take it back to the height of a line, so a notice with a cross is
+   no taller than one without, and the padding on the right is what is left above it, so the cross
+   sits as far from the right edge as from the top. */
+:is(.notice, .toast) > .icon-button, :is(.notice, .toast) > .icon-button:hover { margin-block: calc((1lh - 1.75rem) / 2); color: inherit; }
+:is(.notice, .toast) > .icon-button:hover { background-color: rgb(15 23 42 / 0.06); }
+.notice:has(> .icon-button) { @apply pr-1; }
+:is(.card, .dialog) .notice:has(> .icon-button) { @apply pr-px; }
+.toast:has(> .icon-button) { @apply pr-1.5; }
+
+/* Whatever holds an amount. The groups of an amount are parted by a thin space, which a line may
+   break at, and `119 596.79` split across two lines is two numbers - so the element that holds
+   one does not wrap. `test_money.py` fails the build on a template that prints an amount outside
+   an element carrying this, because a missing class is a split nobody sees until it happens. */
+.money { white-space: nowrap; }
+/* Amounts and invoice numbers in the mono face, their digits lining up down a column. */
+.money, .figures { font-family: var(--font-figures); font-variant-numeric: tabular-nums; }
+/* An amount in a column of them: the currency at the left of a box wide enough for
+   -9 999 999.99, the figure at its right, so codes and figures each line up down the column. */
+.amount { @apply inline-flex w-[16ch] justify-between gap-[1ch]; }
+/* A column's name for a screen reader alone is placed absolutely, against its nearest positioned
+   box. The cell is that box, so the name stays inside a table that scrolls sideways on a phone
+   instead of widening the page. */
+th:has(> .sr-only) { position: relative; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* Something true about what is on the page that the reader has to know: that a register is only
+   as complete as what was invoiced here, that a taxpayer is short a field, that a figure could
+   not be established. One style for all of them, defined once, so a notice reads as a notice
+   wherever it appears rather than as whatever the page it landed on made of it.
+
+   Margins are the caller's, because where a notice sits on a page is the page's business. */
+.notice {
+  @apply rounded-control border border-amber-200 bg-amber-50 px-4 py-2 text-[13px] leading-relaxed text-amber-900;
+}
+
+/* For something that actually went wrong, as against something to be aware of. Same shape, so
+   the two read as one family and the colour is the whole of the difference. */
+.notice-error {
+  @apply border-red-200 bg-red-50 text-red-900;
+}
+
+/* For a state of affairs with nothing to act on: everything agrees, nothing is outstanding.
+   Amber would ask for attention that a confirmation does not want. */
+.notice-neutral {
+  @apply border-edge bg-hover text-muted;
+}
+
+/* Something just done, such as a contract created, with what comes next: the pale green of Paid.
+   A state with nothing to act on (everything agrees, nothing outstanding) stays neutral, as it is
+   there on every visit. */
+.notice-success { @apply border-green-200 bg-green-50 text-green-900; }
+
+/* Notices drawn one under another, 8px apart wherever they stack. Left out where every notice
+   in it is hidden or there is none, so an empty stack takes no gap of the column around it. */
+.notices { @apply flex flex-col gap-2; }
+.notices:not(:has(> :not([hidden]))) { display: none; }
+
+/* Underlined by default: a link on a tinted ground is not obvious from its colour alone. */
+.notice a { text-decoration: underline; text-underline-offset: 2px; }
+.notice a:hover { text-decoration: none; }
+
+/* What a wizard's step asks of a newcomer: what to do, in bold on a line of its own, then how,
+   after an info icon. In the accent colour, the one exception to petrol meaning pressable, and
+   drawn so nothing in it reads as something to press: a pale ground of petrol, muted text with the
+   first line darker, a petrol icon, and no petrol text or outline. */
+.info-box {
+  @apply flex items-start gap-3 rounded-control bg-info px-4 py-3 text-sm leading-relaxed text-muted;
+}
+.info-box > svg { @apply size-4 shrink-0 text-primary; margin-top: calc((1lh - 1rem) / 2); }
+.info-box > div > p:first-child { @apply font-semibold text-avatar; }
+.info-box > div > p + p { @apply mt-1; }
+
+/* The column every page is laid out in, so one width serves the whole application rather than
+   seventeen copies of a number that can drift apart. The sidebar takes 240px beside it, so the
+   cap binds from about 1440px of viewport and a narrower window simply shrinks the column.
+   Vertical margins stay with the page, which is the one part that genuinely differs. */
+.page {
+  @apply mx-auto w-full max-w-[1200px] px-4;
+}
+
+/* A heading on a row of its own above a card, the row the same height whether or not it carries
+   an explainer mark: the mark is taller than the label it sits beside, and headings at two
+   different heights read as two kinds of card. The row is what carries `relative`, so the panel
+   hangs from it over the card below. A card's own heading goes inside it (.card-head). */
+.card-heading {
+  @apply relative mt-6 flex items-center justify-between gap-3 min-h-6;
+}
+/* The space belongs between one card and the next, so a heading that opens its container - the
+   first on a page, or a card in a grid cell - takes none. */
+.card-heading:first-child {
+  @apply mt-0;
+}
+/* A heading above a card that is off the print goes off it too: a label over nothing is no use
+   on paper. Marked here rather than with Tailwind's `print:hidden` on the element, because that
+   rule is layered and the `display: flex` above is not, so on this element the utility would
+   lose the cascade and the heading would print anyway. */
+@media print {
+  .card-heading.print-hidden {
+    display: none;
+  }
+}
+.card-heading h2 {
+  @apply text-[11px] uppercase tracking-wider text-subtle font-semibold;
+}
+
+/* Why a card is the way it is, for the reader who wants to know and out of the way of the one
+   who does not. A card states what it holds; the paragraph explaining the law behind it, or
+   what a figure has to match, is a second thing and belongs behind a mark.
+
+   The mark sits on the row of the card's heading, which is above the card rather than in it: a
+   card holding a table clips what is inside it, that being what rounds the table's corners, and
+   it would clip the panel with it. So the row the heading sits in carries `relative`, and the
+   panel hangs from that row over the card. */
+.explainer {
+  @apply static;
+}
+
+.explainer-button[aria-expanded="true"] {
+  @apply bg-hover text-muted;
+}
+
+/* A card of its own, above the page rather than in it, and wide enough for prose to read as
+   prose. Held open until something is done about it, because text being read is text that may
+   be about to be copied - see the explainer handling in static/js/ui.js. */
+.explainer-panel {
+  @apply absolute top-6 right-0 z-20 w-[min(24rem,calc(100vw-3rem))] rounded-surface border border-card-edge bg-surface px-4 py-3 text-xs leading-relaxed text-muted shadow-lg;
+}
+.explainer-panel p + p { @apply mt-2; }
+.explainer-panel a { text-decoration: underline; text-underline-offset: 2px; }
+.explainer-panel a:hover { text-decoration: none; }
+
+
+.htmx-request {
+  opacity: 0.4;
+  transition: opacity 200ms ease-in;
+}
+button.htmx-request, [hx-post].htmx-request {
+  pointer-events: none;
+}
+
+/* A white box drawn in a slate outline with a hard edge beneath and to the right: what holds a
+   page's parts. */
+.card {
+  @apply rounded-surface border bg-surface;
+  border-color: var(--color-card-edge);
+  box-shadow: var(--shadow-card);
+}
+/* A card's name, and its mark, at the top of the card over a rule in the fields' slate; what is
+   at its far end (a year's sums, say) on the same line. A card that has one is spaced from what
+   comes before it as a heading above it was, and clips nothing, so a mark's popup can hang out
+   of it: what it holds is clipped instead, to the card's lower corners. */
+.card-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-edge px-5 py-3; }
+.card-head h2 { @apply text-[15px] font-semibold text-ink; }
+.card:has(> .card-head) { @apply mt-6; }
+.card:has(> .card-head):first-child { @apply mt-0; }
+/* A card that is itself a cell of a grid is spaced by the grid's gap, so cards side by side start
+   level. */
+.grid > .card:has(> .card-head) { @apply mt-0; }
+.card > .card-head ~ .overflow-hidden { border-radius: 0 0 var(--radius-surface) var(--radius-surface); }
+/* A card that is a table: its title and the table's column labels are one header, the rule under
+   the labels in place of under the title. The table's scrolling wrapper follows the head; a table
+   inside the card's padded body, as on a wizard's step, leaves the head as it is, as does a folded
+   card, which shows no table. */
+.card:not(details:not([open])):has(> .card-head + :is(.overflow-x-auto, .overflow-hidden) thead) > .card-head { border-bottom: 0; padding-bottom: 0; }
+.card:has(> .card-head + :is(.overflow-x-auto, .overflow-hidden) thead) thead tr { border-bottom: 1px solid var(--color-edge); }
+/* A card that folds away under its own name, a chevron at the far end of its head that turns when
+   it opens, as the sidebar's does, so the name lines up with the column labels under it. Folded,
+   the name is all there is: no rule under it. */
+.fold-card > summary { @apply cursor-pointer list-none; }
+.fold-card > summary::-webkit-details-marker { display: none; }
+.fold-card:not([open]) > summary.card-head { @apply border-b-0 py-3; }
+.fold-card[open] .fold-chevron { @apply rotate-90; }
+
+/* A name over what it names, in small capitals: a table's columns, a figure on a card. */
+.label {
+  @apply text-[11px] font-semibold uppercase tracking-wider text-subtle;
+}
+
+/* Where an invoice stands, one chip per state. Their colours say good, waiting and wrong. */
+.chip {
+  @apply inline-flex items-center gap-1 whitespace-nowrap rounded-small px-2 py-0.5 text-xs font-semibold;
+}
+/* Outlined, its border taken out of its padding so it is as tall as the filled ones. */
+.chip-none { @apply border border-dashed border-edge py-px text-subtle; }
+.chip-draft { @apply bg-line text-muted; }
+/* Waiting on someone: KSeF to answer, you to pay a tax within days, or you to add what an
+   invoice needs. */
+.chip-sending, .chip-due, .chip-blocked { @apply bg-amber-100 text-amber-800; }
+.chip-rejected { @apply bg-red-100 text-red-800; }
+/* Issued waits on the buyer, with nothing for you to do: outlined, as quiet as a chip gets. Paid,
+   and anything else done, in a pale green, so the loud colours are left for what needs you. */
+.chip-issued { @apply border border-field-edge py-px text-muted; }
+.chip-paid { @apply bg-green-100 text-green-800; }
+.chip-overdue { @apply bg-red-100 text-red-800; }
+.chip-quiet { @apply bg-hover text-muted; }
+/* A chip that opens a panel saying more, such as why a figure is a Gap: a button, the hints'
+   question mark in it saying it opens, darker while pointed at or open. */
+.chip-button { @apply cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+.chip-button:is(:hover, [aria-expanded="true"]) { filter: brightness(0.95); }
+.chip-icon { @apply size-3; }
+
+/* A notice inside a card or a dialog sits closer to its text than one standing on the page. */
+:is(.card, .dialog) .notice { @apply px-3 py-1.5 leading-snug; }
+
+/* A page's tabs: the one you are on underlined in the colour of what can be pressed. The bar's
+   rule is an inset shadow, which the tabs' underlines paint over inside the bar, so a row that
+   scrolls sideways on a phone has nothing to scroll up and down. */
+.tabs { @apply flex gap-6 overflow-x-auto; box-shadow: inset 0 -1px 0 var(--color-edge); }
+.tab { @apply shrink-0 border-b-2 border-transparent py-2.5 text-[15px] font-medium text-muted transition hover:border-edge hover:text-ink; }
+.tab[aria-current="page"] { @apply border-primary font-semibold text-ink; }
+
+/* A choice of one among a few, such as the year a calendar shows. */
+.segmented { @apply inline-flex flex-wrap gap-0.5 rounded-control border border-edge p-0.5; }
+/* What a seller's ZUS reliefs come to, as a bar of periods (_reliefs.html): ulga na start in green,
+   preferencyjne składki in light petrol, pełne składki in grey, going on for good. The line is
+   today; a swatch of its colour beside each name. */
+.relief-bar { @apply h-3 rounded-[3px]; }
+.relief-swatch { @apply inline-block size-2.5 shrink-0 rounded-[2px]; }
+.relief-ulga { @apply bg-green-700; }
+.relief-preferential { background-color: color-mix(in srgb, var(--color-primary) 55%, white); }
+.relief-full { @apply bg-slate-300; }
+.relief-today { @apply absolute -top-1.5 -bottom-1.5 w-0.5 -translate-x-1/2 rounded-full bg-ink; }
+
+/* A question not answered yet, nothing chosen: its outline dashed until a choice is made. */
+.segmented:not(:has(> [aria-current="true"])) { @apply border-dashed; }
+/* An answer not chosen takes the grey ground under the pointer, so each reads as something to press. */
+.segmented > * { @apply rounded-small px-3 py-1 text-sm text-muted transition hover:bg-hover hover:text-ink; }
+.segmented > [aria-current="true"] { @apply bg-primary text-on-primary hover:bg-primary hover:text-on-primary; }
+/* Four answers too long to sit in a row, such as where an earlier register was kept: two by two,
+   each as wide and as tall as the longest, one under another on a phone. */
+.segmented.segmented-grid { @apply inline-grid grid-cols-1 sm:grid-cols-[1fr_1fr]; }
+.segmented-grid > * { @apply flex items-center; }
+/* A choice that is coming: greyed, no hover, and tagged Soon. */
+.segmented > [aria-disabled="true"] { @apply inline-flex cursor-not-allowed items-center gap-1.5 text-subtle hover:bg-transparent hover:text-subtle; }
+/* What is coming but not built yet, beside its name or inside its choice. */
+.soon { @apply rounded-small bg-line px-1 py-px text-[10px] leading-4 font-semibold uppercase tracking-wider text-subtle; }
+
+/* A checkbox drawn in the look, so a disabled one takes the same grey as a disabled button. Its
+   tick, like a done step's, is a file in static/img/: the Content-Security-Policy takes images
+   from this origin only, which refuses one written into the stylesheet as a data: URL. */
+.check {
+  appearance: none;
+  @apply h-4 w-4 shrink-0 cursor-pointer rounded-small border border-field-edge bg-surface bg-center bg-no-repeat;
+  background-size: 12px;
+}
+.check:checked {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+  background-image: url("../img/check.svg");
+}
+/* Disabled, its outline a step lighter than a field's: a box this small outlined in edge vanishes. */
+.check:disabled { @apply cursor-not-allowed; border-color: var(--color-card-edge); background-color: var(--color-hover); }
+.check:checked:disabled {
+  background-image: url("../img/check-disabled.svg");
+}
+.check:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+/* A checkbox with its name beside it; the name greys with it. */
+.choice { @apply flex items-center gap-3 text-sm text-ink; }
+.choice:has(:disabled) { @apply cursor-not-allowed text-subtle; }
+
+/* A file to upload: the browser's own input, which alone opens the system's picker, its button
+   drawn as .btn-secondary and the name of the file chosen beside it in muted text. */
+.file-input { @apply w-full text-sm text-muted; }
+.file-input::file-selector-button {
+  @apply mr-3 h-9 cursor-pointer rounded-control border border-card-edge bg-surface px-3.5 text-sm font-semibold text-muted transition;
+}
+.file-input::file-selector-button:hover { border-color: var(--color-faint); background-color: var(--color-hover); }
+.file-input:focus-visible { outline: none; }
+.file-input:focus-visible::file-selector-button { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+/* A file read on the page itself, such as a wizard step's: the input beside the secondary button
+   that sends it, on one line, the file's name giving way first on a phone. What was read, or why
+   it was refused, goes under the row. */
+.file-upload { @apply flex items-center gap-3; }
+.file-upload > .file-input { @apply w-auto min-w-0; }
+.file-upload > .btn { @apply shrink-0; }
+
+/* A value the application works out, such as a mikrorachunek, shown as text under its name
+   rather than as a greyed field, as tall as a field so rows line up. */
+.static-value { @apply flex h-9 items-center gap-2 text-sm text-ink; }
+
+/* What a button that is a glyph alone does, shown when it is pointed at or focused. */
+[data-tip]:is(:hover, :focus-visible)::after {
+  content: attr(data-tip);
+  @apply pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-control border border-card-edge bg-surface px-2 py-1 text-xs text-ink shadow-lg;
+}
+/* On a button at the end of a table's row, the tip ends at the button's right edge, keeping it
+   inside a table that scrolls sideways, which would otherwise scroll to show it. */
+[data-tip][data-tip-end]:is(:hover, :focus-visible)::after { @apply left-auto right-0 translate-x-0; }
+/* In the header, at the top of the window, the tip hangs below its button, and not while the menu
+   the button opens is open over where it would be. */
+[data-tip][data-tip-below]:is(:hover, :focus-visible)::after { @apply top-full bottom-auto mt-1.5 mb-0; }
+[data-tip][aria-expanded="true"]:is(:hover, :focus-visible)::after { content: none; }
+
+/* The calendar's days. What you chose is filled: a day booked off is solid red, half of one to the
+   diagonal. What is given is marked, not filled: a holiday is a dot under its number in its
+   country's colour, a holiday in both countries two dots. A weekend, like a day outside the
+   contract, is greyed and cannot be booked. Days gone by are faded toward their ground, keeping
+   their colour; today is ringed. */
+@theme static {
+  --color-off: #dc2626;
+  --color-home-mark: #1d4ed8;
+  --color-client-mark: #b45309;
+}
+
+.day {
+  --a: transparent;
+  --b: transparent;
+  --fg: var(--color-ink);
+  --past-fg: var(--color-subtle);
+  background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%), var(--day-hover, transparent);
+  color: var(--fg);
+  @apply relative grid h-9 w-9 place-items-center rounded-small text-[13px] select-none;
+}
+/* A day that cannot be booked (a weekend, or one the contract does not run through), and a month
+   the contract runs through none of: drawn as a disabled
+   control is, on a grey ground, in subtle, not pressable. The month is drawn as any other, so
+   the year reads whole, and says why at its top right. */
+.day.day-disabled { background: var(--color-hover); color: var(--color-subtle); }
+.month-outside { border-color: var(--color-edge); background-color: var(--color-hover); box-shadow: none; }
+.month-outside h3 { color: var(--color-subtle); }
+.day-work { @apply cursor-pointer; }
+.day-work:hover { --day-hover: var(--color-hover); filter: brightness(0.95); }
+.day-off { --a: var(--color-off); --b: var(--color-off); --fg: #fff; --past-fg: var(--color-off); @apply font-semibold; }
+.day-half { --a: var(--color-off); --b: var(--color-line); --past-fg: var(--color-muted); @apply font-semibold; }
+.day-past {
+  background: linear-gradient(135deg, color-mix(in oklab, var(--a) 30%, transparent) 50%, color-mix(in oklab, var(--b) 30%, transparent) 50%), var(--day-hover, transparent);
+  color: var(--past-fg);
+}
+.day-today { box-shadow: inset 0 0 0 1px var(--color-ink); }
+
+/* The marks: a dot under a holiday's number in its country's colour, two side by side for a
+   holiday in both countries; a dot in the day's own colour on a holiday that was booked off. */
+:is(.day-home, .day-client, .day-both)::before {
+  content: "";
+  @apply absolute bottom-[10%] left-1/2 h-[5px] w-[5px] -translate-x-1/2 rounded-full;
+}
+.day-home::before { background: var(--color-home-mark); }
+.day-client::before { background: var(--color-client-mark); }
+.day-both::before {
+  margin-left: -3.5px;
+  background: var(--color-home-mark);
+  box-shadow: 7px 0 0 var(--color-client-mark);
+}
+.day-past::before { @apply opacity-40; }
+.day-marked::after {
+  content: "";
+  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full;
+  background: currentColor;
+}
+
+/* A day drawn small, as the key above the calendar shows it. */
+.day.day-key { @apply h-7 w-7 cursor-default text-[11px]; filter: none; }
+
+/* The chevron of what folds away, turning when it opens. Pointing anywhere on what it folds greys
+   a square behind it, as the sidebar's fold buttons do, so a head whose title and column labels
+   read as one is not cut in two by a band over the title alone. The square is padding taken back
+   by margins, so the row is no taller; a line of text keeps its sides, so the square starts at the
+   line's edge and stands clear of the words. */
+.fold-chevron { @apply h-4 w-4 shrink-0 text-faint transition-transform; }
+:is(.fold-card, .fold-line) > summary .fold-chevron { box-sizing: content-box; padding: 6px; margin: -6px; border-radius: var(--radius-small); }
+.fold-line > summary .fold-chevron { margin-inline: 0; }
+:is(.fold-card, .fold-line) > summary:hover .fold-chevron { background-color: var(--color-hover); color: var(--color-muted); }
+
+/* A line of text that folds away what it names, outside any card. */
+.fold-line > summary { @apply inline-flex cursor-pointer list-none items-center gap-1.5 text-sm text-muted; }
+.fold-line > summary::-webkit-details-marker { display: none; }
+.fold-line[open] .fold-chevron { @apply rotate-90; }
+@media (prefers-reduced-motion: reduce) {
+  .fold-chevron { transition: none; }
+}
+
+/* A form field's name above it, and what follows from it below. */
+.form-label { @apply mb-1 block text-sm font-medium text-muted; }
+/* What a field's value works out to, joined to the field's end: read from it, never typed. */
+.field.field-joined { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.field-addon { @apply flex h-9 items-center whitespace-nowrap rounded-r-control border border-l-0 border-field-edge bg-hover px-3 text-sm text-muted; }
+/* A field drawn by the box around it rather than on its own: a day's hours, typed into the day,
+   whose box outlines itself while the field in it has the focus. */
+.field.field-bare { @apply h-auto rounded-none border-0 bg-transparent p-0 text-lg; }
+.field.field-bare:focus { @apply ring-0; }
+
+/* A field's name with what it carries beside it: a mark that opens what the field means, and a
+   fact read from elsewhere, such as a party's country, at the far end. */
+.field-head { @apply mb-1 flex items-center gap-1.5 text-sm font-medium text-muted; }
+.hint { @apply relative inline-flex; }
+.icon-button.hint-button[aria-expanded="true"], .icon-button.hint-button[aria-expanded="true"]:hover { @apply text-primary; }
+.hint-panel { @apply absolute left-0 top-7 z-30 w-[min(20rem,calc(100vw-3rem))] rounded-surface border border-card-edge bg-surface px-3 py-2 text-xs font-normal leading-relaxed text-muted shadow-lg; }
+/* A hint's way on to the guide's section on it, on a line of its own under the sentence. */
+.hint-more { @apply mt-1.5 flex w-fit items-center gap-1 text-ink underline underline-offset-2 hover:no-underline; }
+
+/* A document in sections, such as the export format page: each section's heading in a column of its own beside its text, a
+   rule between sections, so a reader finds a section down the left edge. The text is paragraphs,
+   and bullets where it is a list. On a phone the heading sits above its text. The columns are the
+   guide's, and so is the text's size: the headings as wide as its chapters, the text the rest of
+   the page. */
+.legal { @apply mt-6; }
+.legal section { @apply grid gap-x-10 gap-y-2 border-t border-edge py-6 md:grid-cols-[14rem_1fr]; }
+.legal h2 { @apply text-[15px] font-semibold leading-normal text-ink; }
+.legal section > div { @apply space-y-2.5 text-sm leading-relaxed text-muted; }
+.legal ul { @apply list-disc space-y-1.5 pl-5; }
+.legal strong { @apply font-semibold text-ink; }
+
+/* The guide's text: the rest of the page column beside the chapters, its prose justified and
+   hyphenated so its spacing stays even, its sections set apart by their headings, and every
+   heading a place a hint can link to, landing clear of the guide's bar. */
+.guide { @apply text-sm leading-relaxed text-muted; }
+.guide :is(p, li) { @apply text-justify hyphens-auto; }
+.guide h1 { @apply text-[28px] font-bold leading-tight tracking-tight text-ink; }
+/* A section's heading: larger than anything inside a section, a glossary's terms included. */
+.guide h2 { @apply mt-12 text-[21px] font-bold leading-tight tracking-tight text-ink; }
+.guide h3 { @apply mt-6 text-[15px] font-semibold text-ink; }
+.guide h4 { @apply mt-4 text-sm font-semibold text-ink; }
+.guide :is(h2, h3, h4) { scroll-margin-top: calc(var(--header-bottom) + 1.5rem); }
+/* A heading's link to its own section, shown while the pointer is on the heading or the link has
+   the keyboard's focus. */
+.guide .heading-link { @apply ml-1.5 inline-grid align-middle text-faint opacity-0 transition hover:text-muted focus-visible:opacity-100; }
+.guide .heading-link svg { @apply size-4; }
+.guide :is(h2, h3, h4):hover .heading-link { @apply opacity-100; }
+/* As wide as its content, up to the text's width, so a short table's columns stay together. */
+.guide table { @apply mt-3 max-w-full text-left text-sm; }
+.guide :is(th, td) { @apply border-b border-line py-1.5 pr-6 align-top; }
+.guide :is(th, td):last-child { @apply pr-0; }
+.guide th { @apply font-semibold text-ink; }
+/* A transfer's title has no space to break at, and is wider than a phone. */
+.guide td code { @apply wrap-anywhere; }
+/* The AI assistants' tools, a table to each group, their columns in line from one to the next. On
+   a phone the names and the access break over lines. */
+.guide .tools table { @apply w-full table-fixed; }
+.guide .tools th:first-child { @apply w-2/5 sm:w-52; }
+.guide .tools th:last-child { @apply w-14 sm:w-32; }
+.guide ol { @apply mt-3 list-decimal pl-5; }
+.guide code { @apply font-figures text-[13px] text-ink; }
+.guide pre { @apply mt-3 overflow-x-auto rounded-control bg-hover p-3 font-figures text-[13px] text-ink; }
+/* A picture of the application, framed apart from the text around it, and narrowed to the text's
+   width where it is wider. */
+.guide .screenshot { @apply mt-4; }
+.guide .screenshot img { @apply h-auto max-w-full rounded-surface border border-line; }
+.guide dl.glossary { @apply mt-3 grid gap-x-8 gap-y-3 sm:grid-cols-[14rem_1fr]; }
+.guide dl.glossary dt { @apply font-semibold text-ink; scroll-margin-top: calc(var(--header-bottom) + 1.5rem); }
+.guide dl.glossary dt span { @apply block text-[13px] font-normal text-subtle; }
+.guide dl.glossary dd { @apply text-justify hyphens-auto; }
+/* A glossary term in the guide's text, at its first use in a section, and in the pages': a
+   dotted underline, fainter than a link's, and on hover or a press a popover of its English name
+   and its entry. The button holds the punctuation written against the term too, so it stays on
+   the term's line; the term alone is underlined. */
+.term { @apply relative; }
+/* In capitals where the label it is in is, which a browser resets on a button. */
+.term-button { @apply cursor-help; text-transform: inherit; }
+.term-written { @apply underline decoration-dotted decoration-faint decoration-1 underline-offset-[3px]; }
+.term-button:hover .term-written, .term-button[aria-expanded="true"] .term-written { @apply decoration-muted; }
+.term-panel { @apply absolute left-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-3rem))] rounded-surface border border-card-edge bg-surface px-3 py-2 text-left text-xs font-normal leading-relaxed text-muted shadow-lg; hyphens: manual; }
+.term-panel strong { @apply block text-[13px] font-semibold text-ink; }
+.term-panel .term-polish { @apply block text-subtle; }
+.term-panel .term-meaning { @apply mt-1 block; }
+.guide p { @apply mt-3; }
+.guide ul { @apply mt-3 list-disc pl-5; }
+.guide li { @apply mt-1; }
+.guide strong { @apply font-semibold text-ink; }
+.guide a { @apply text-ink underline underline-offset-2 hover:no-underline; }
+/* The guide's chapters beside it, the one being read open to its sections. What is being read is
+   filled petrol, as the app's sidebar marks its page: the section scrolled to, or the chapter
+   above its first section, which is otherwise bold, as a section holding the page is. */
+.guide-toc a { @apply block rounded-small px-3 py-1.5 text-sm text-muted hover:bg-hover hover:text-ink; }
+.guide-toc .guide-toc-sections a { @apply py-1 text-[13px]; }
+.guide-toc a[aria-current] { @apply bg-primary font-semibold text-on-primary; }
+.guide-toc:has([aria-current="location"]) a[aria-current="page"] { @apply bg-transparent text-ink hover:bg-hover; }
+
+/* A button that is an icon alone, such as one copying the value beside it, closing a dialog or
+   opening a hint: every one the same size. Its negative margins take back what it is taller than
+   a line of text, so a row holding one is no taller than one without. */
+.icon-button { @apply -my-1 grid h-7 w-7 shrink-0 place-items-center rounded-small text-faint transition hover:bg-hover hover:text-muted; }
+/* The chevron beside a sidebar entry that folds its list away: as tall as the entry and rounded
+   as it is, so the two read as a pair under the pointer. */
+.icon-button.nav-toggle { @apply my-0 h-9 w-9 rounded-control; }
+/* The bell in the header: as tall as the header's other controls and in their colours, so it
+   reads as one of them. */
+.icon-button.header-icon { @apply relative my-0 h-9 w-9 rounded-control text-muted hover:text-ink; }
+/* One that removes something, in the red of a button that does. */
+.icon-button-danger { @apply text-red-600 hover:bg-red-50 hover:text-red-600; }
+/* The eye inside a password field that shows what was typed: centred in the field's height. */
+.icon-button.field-reveal { @apply absolute inset-y-0 right-1.5 my-auto; }
+/* Its eye while the password is hidden, crossed out while it is shown (static/js/ui.js). */
+[data-shows-password] [data-while-shown], [data-shows-password][aria-pressed="true"] [data-while-hidden] { display: none; }
+[data-shows-password][aria-pressed="true"] [data-while-shown] { display: block; }
+
+/* A field the server refused: outlined in red, with what to enter in a line under it, after an
+   icon so the colour is not all that says so. Kept until the form is saved again. */
+.field[aria-invalid="true"], .field[aria-invalid="true"] + .field-addon, .segmented[aria-invalid="true"] { border-color: var(--color-red-600); }
+.field[aria-invalid="true"]:focus { border-color: var(--color-red-600); --tw-ring-color: color-mix(in oklab, var(--color-red-600) 30%, transparent); }
+.field-error { @apply mt-1.5 flex items-start gap-1.5 text-xs font-medium text-red-700; }
+.field-error svg { @apply mt-px size-3.5 shrink-0; }
+/* What the page says about a form it would not save, at its head: a red notice, drawn as every
+   other notice is, each field's message in it a link to the field. */
+.error-summary a { @apply underline underline-offset-2 hover:no-underline; }
+/* Focused as the page comes back, so a screen reader reads it first; nothing to press, so no ring. */
+.error-summary:focus { outline: none; }
+/* A button pressed and waiting on the server: its colour and size kept, its name dimmed with a
+   spinner over it, and not pressable again, so a form is not sent twice. The name sits in a span
+   while it waits (static/js/feedback.js), laid out as the button lays out its children. */
+.btn[aria-busy="true"] { @apply pointer-events-none relative; }
+.btn[aria-busy="true"] > .busy-name { @apply inline-flex items-center opacity-40; gap: inherit; }
+.btn[aria-busy="true"] > svg.animate-spin { @apply absolute inset-0 m-auto; }
+
+/* What was just done, at the foot of the page for a few seconds; what went wrong stays until
+   closed. */
+.toast { @apply fixed bottom-6 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-control px-4 py-2.5 text-sm shadow-lg; }
+.toast-done { @apply border border-green-200 bg-green-50 text-green-900; }
+.toast-done > svg { @apply size-4 shrink-0 text-green-600; }
+.toast-error { @apply border border-red-200 bg-red-50 text-red-900; }
+.toast-error > svg { @apply size-4 shrink-0 text-red-600; }
+/* The page's toasts, one above another where there are several, the latest at the foot. */
+.toasts { @apply fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2; }
+.toasts > .toast { @apply static translate-x-0; }
+/* Off the print, as the heading above: the `display: flex` here is unlayered, so the element's
+   `print:hidden` would lose to it and a toast showing as the page is printed would print. */
+@media print {
+  .toasts {
+    display: none;
+  }
+}
+
+/* A question put over the page, which waits for an answer. */
+.dialog { @apply m-auto w-[min(32rem,calc(100vw-2rem))] rounded-surface border border-card-edge bg-surface p-6 text-ink shadow-xl; }
+.dialog.dialog-wide { width: min(36rem, calc(100vw - 2rem)); }
+/* A dialog holding a table side by side with another, such as two countries' holidays. */
+.dialog.dialog-large { width: min(60rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); }
+.dialog::backdrop { background: rgb(15 23 42 / 0.4); }
+
+/* A choice of one among a list (static/js/dropdown.js): the button says what is chosen, the list
+   below it ticks it. A form field's button is drawn as a field, with the chevron at its far end. */
+.dropdown-field { @apply flex h-9 items-center justify-between gap-3 text-left; }
+/* A long list, such as every country, scrolls inside its own height rather than running off the
+   screen. */
+.dropdown-list { @apply absolute left-0 top-full z-30 mt-2 max-h-[min(20rem,50vh)] w-max min-w-full max-w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-surface border border-card-edge bg-surface p-1 shadow-lg; }
+/* Options inset from the list's edge, each its own rounded row, so what is pointed at sits inside the list's corners. */
+.dropdown-option { @apply flex w-full items-center gap-3 rounded-small px-3 py-2 text-left text-sm text-ink hover:bg-hover; }
+/* An action under a list's options, such as adding what is not in it yet: a row drawn as the
+   options are, set apart by a rule and marked by its icon. */
+.dropdown-action { @apply relative mt-2 flex w-full items-center gap-3 rounded-small px-3 py-2 text-left text-sm text-ink hover:bg-hover before:absolute before:inset-x-0 before:-top-1 before:border-t before:border-line; }
+/* The search of a long list (data-searchable): the dropdown's own field turned into one while the
+   list is open, over the button, which it covers. */
+.dropdown-search { @apply absolute inset-x-0 top-0 z-10 w-full bg-surface; }
+.dropdown-check { @apply ml-auto h-4 w-4 shrink-0 text-primary; }
+.dropdown-option[aria-selected="false"] .dropdown-check { @apply invisible; }
+
+/* What a marked day is, shown beside it when pointed at or focused. */
+.day-tip { @apply pointer-events-none fixed z-50 max-w-72 rounded-surface border border-card-edge bg-surface px-3 py-2 text-xs shadow-lg; }
+
+/* The steps something goes through, on a line down their left (an invoice's KSeF, email and
+   payment; a month's DRA, składki and tax). A step's mark says where it stands: a pale ring for
+   one to come, an ink dot for the one in hand (.step-current), a green tick once done
+   (.step-done). Steps taken in any order, as Joining mid-year's, mark each step's own state
+   instead: an empty circle while not done (.step-open), a green tick once done, and a dashed
+   circle, greyed, where the step is not needed (.step-skipped). */
+.steps { @apply flex list-none flex-col; }
+.step { @apply relative grid grid-cols-[20px_1fr] gap-x-3 pb-6; }
+.step:last-child { @apply pb-0; }
+.step:not(:last-child)::before { content: ""; @apply absolute top-7 bottom-1 left-[9.5px] w-px bg-edge; }
+.step-mark { @apply mt-1 grid h-5 w-5 place-items-center rounded-full border-2 border-edge; }
+.step-current .step-mark { @apply border-ink; }
+.step-current .step-mark::after { content: ""; @apply h-2 w-2 rounded-full bg-ink; }
+.step-done .step-mark {
+  @apply border-0 bg-green-700 bg-center bg-no-repeat;
+  background-size: 12px;
+  background-image: url("../img/step-done.svg");
+}
+.step-open .step-mark { border-color: var(--color-faint); }
+.step-skipped .step-mark { @apply border-dashed; }
+
+/* A copy button's tick, shown for a moment once its value is copied (static/js/ui.js). */
+[data-copies] [data-copied] { display: none; }
+[data-copies].copied [data-copied] { display: block; }
+[data-copies].copied [data-copy-icon] { display: none; }
+
+/* The shell's edges clear a phone's system bars. */
+body > header { top: env(safe-area-inset-top, 0px); }
+/* The header's height: its bar, and on the demo the band under it as well. What sticks under the
+   header (the sidebar, the guide's contents) starts there. Where it ends, below a phone's system
+   bar, is what a link scrolls its target clear of. */
+:root {
+  --header-height: 3.5rem;
+  --header-bottom: calc(env(safe-area-inset-top, 0px) + var(--header-height));
+}
+:root:has(body > header .demo-band) { --header-height: 5.5rem; }
+@media (prefers-reduced-motion: reduce) {
+  .shell-sidebar { transition: none; }
+}
+/* A card that is a link darkens its edge under the pointer. */
+a.card:hover, button.card:hover { border-color: var(--color-faint); }
+
+/* What pops up over the page (a dropdown's list, the account menu, hints and tips) is outlined in
+   a hairline: one device pixel on a Retina screen, 1px where a screen has nothing finer (and in
+   Chrome, which rounds it up). */
+.dropdown-list, .menu, .hint-panel, .explainer-panel, .term-panel, .day-tip, [data-tip]:is(:hover, :focus-visible)::after { border-width: 0.5px; }
+
+/* What pops up over the page is set in the body's type, not in its opener's: one opened from the
+   headline, a label in capitals, figures in the mono face or a cell that never wraps reads as any
+   other. Of no weight (:where) and in the components layer, so each popup's own rule above sets
+   its size, weight, colour and wrapping over it, as a tip keeps to one line, and so does any
+   utility on a popup's element. */
+@layer components {
+:where(.dropdown-list, .menu, .hint-panel, .explainer-panel, .term-panel, .day-tip),
+:where([data-tip]:is(:hover, :focus-visible))::after {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-style: normal;
+  font-weight: 400;
+  font-variant: normal;
+  line-height: 1.5;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  text-indent: 0;
+  text-align: left;
+  text-shadow: none;
+  text-wrap: wrap;
+  white-space: normal;
+  color: var(--color-ink);
+}
+}

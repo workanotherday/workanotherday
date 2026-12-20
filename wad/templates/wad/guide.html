@@ -1,0 +1,31 @@
+{% extends "wad/base.html" %}
+{% load static sites %}
+{% block title %}{{ chapter.title }} - Guide - Work Another Day{% endblock %}
+{% block meta %}{% app_url as origin %}{% include "wad/_site_meta.html" with path=chapter.url description=chapter.description origin=origin %}{% endblock %}
+{% block scripts %}<script src="{% static 'js/guide.js' %}" defer></script>{% endblock %}
+
+{% block guide_current %} aria-current="page"{% endblock %}
+
+{% block body %}
+{% comment %}
+The user guide (wad/guide), the same for anyone, logged in or not, and drawn without the sidebar
+(guide_view): as wide as a page's content, the chapters down the side, the glossary under them,
+and the chapter being read.
+The chapter being read is open to its sections, and the section being read is marked as the reader
+scrolls (static/js/guide.js).
+{% endcomment %}
+<div class="page py-8 md:grid md:grid-cols-[14rem_minmax(0,1fr)] md:gap-10">
+    <nav class="guide-toc mb-8 md:mb-0 md:sticky md:top-[calc(var(--header-height)+1.5rem)] md:self-start" aria-label="Guide">
+        {% for each in chapters %}
+        <a href="{{ each.url }}"{% if each.current %} aria-current="page"{% endif %}>{{ each.title }}</a>
+        {% if each.current and sections %}
+        <div class="guide-toc-sections ml-3 border-l border-line pl-2 hidden md:block">
+            {% for section in sections %}<a href="#{{ section.anchor }}">{{ section.title }}</a>{% endfor %}
+        </div>
+        {% endif %}
+        {% endfor %}
+        <div class="mt-3 border-t border-line pt-3"><a href="{% url 'glossary' %}">Glossary</a></div>
+    </nav>
+    <article class="guide">{{ html }}</article>
+</div>
+{% endblock %}

@@ -1,0 +1,27 @@
+name: Live
+
+# The tests marked live, which reach NBP, the holiday API, the KSeF sandbox, the Ministry's JPK gateway and VIES's test
+# service. Daily and apart from CI, so that they catch a service that changed, and its outage fails no pull request. They
+# need no secrets: the KSeF tests make up a taxpayer in the sandbox.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Live tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: $/.github/actions/checkout
+
+      - name: Set up the tests
+        uses: $/.github/actions/setup-tests
+
+      - name: Run the live tests
+        run: make test-live

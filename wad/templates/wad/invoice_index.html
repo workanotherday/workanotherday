@@ -1,0 +1,36 @@
+{% extends "wad/base.html" %}
+{% block title %}Invoices - Work Another Day{% endblock %}
+
+{% comment %}
+Every invoice of every contract (wad/views.py, invoices): a contract's Invoices tab with a
+Contract column, narrowed by contract, state and year, each choice a link to the list so
+narrowed. No New invoice here: the dashboard and a contract's tab make one, for the contract
+they are about.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Invoices</h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+
+    {% if any_rows %}
+    <div class="mt-6 flex flex-wrap items-center gap-2.5">
+        {% for filter in filters %}
+        <select data-dropdown data-navigates class="btn btn-secondary" aria-label="{{ filter.label }}">
+            {% for option in filter.options %}
+            <option value="{{ option.url }}"{% if option.chosen %} selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
+        </select>
+        {% endfor %}
+    </div>
+
+    <div class="mt-4 flex flex-col gap-8">
+        {% include "wad/_invoice_years.html" with show_contract=True %}
+        {% if not years %}
+        <div class="card px-5 py-8 text-center text-sm text-muted">No invoices match.</div>
+        {% endif %}
+    </div>
+    {% else %}
+    <section class="mt-6 card p-6 text-sm text-muted">No invoices yet. You can invoice a month once it is over.</section>
+    {% endif %}
+</div>
+{% endblock %}

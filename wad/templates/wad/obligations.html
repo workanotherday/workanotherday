@@ -1,0 +1,495 @@
+{% extends "wad/base.html" %}
+{% load feedback hint icons money tz wad_filters %}
+{% block title %}Taxes {{ year }} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+The Overview of a seller's tax year: what the year is waiting on, the months, the składka
+zdrowotna and wakacje składkowe, the year's PIT-28 sum with the ZUS payments it deducts, and what
+falls after the year, each with what to do next. What a figure means and how it is worked out is
+in the guide, behind each card's mark.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% include "wad/_holidays_stale.html" %}
+
+    {% comment %}
+    About a year other than the one on the page: the contribution being paid month by month
+    right now is the current year's, and its bases are announced in January, when whoever
+    reads this page is reading the year before it for the return.
+    {% endcomment %}
+    {% if unpublished_year %}
+    <div class="notice mt-6">{% include "wad/_missing_bases.html" with bases_year=unpublished_year %}</div>
+    {% endif %}
+
+    {% if not schedule.months %}
+    <div class="mt-6 card px-5 py-8 text-sm text-muted">
+        {% include "wad/_year_not_listed.html" %}
+    </div>
+
+    {% comment %}
+    The year before the first month's year was handled elsewhere, but its December's składki and
+    its rozliczenie składki zdrowotnej are paid in the year after, which deducts them: each is
+    entered here at what was paid. December's waits for the reliefs to be chosen, its payment
+    being divided by what they give its składki społeczne. December paid in December itself,
+    recorded while it was a month kept here, is that year's own, and is said to be so.
+    {% endcomment %}
+    {% if year_before %}
+    <section class="mt-8">
+        <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Paid in {{ year|add:1 }}</h2>
+            {% hint "hint-paid-after" about="About these payments" guide=guide_taxes|add:"#earlier-payments" %}They come off your przychód in {{ year|add:1 }}.{% endhint %}</div></div>
+            <div class="divide-y divide-line">
+                <div class="px-5 py-4">
+                    <span class="text-sm font-semibold">Składki for December</span>
+                    <div class="mt-1 text-sm text-muted">{% if december_paid %}Paid <span class="money">{{ december_paid.total|money }}</span> {% paid_when december_paid.paid_on december_paid.month_only "j M Y" %}.{% elif december_paid_before %}Paid in December {{ year }}.{% else %}Not recorded.{% endif %}</div>
+                    {% if december_paid %}
+                    <form method="post" action="{% url 'december_remove' pk=seller.pk year=year %}" class="mt-3" novalidate>
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
+                    </form>
+                    {% elif december_paid_before %}
+                    {# Paid in December itself: nothing to record or take off here. #}
+                    {% elif not seller.reliefs_chosen %}
+                    <p class="mt-1 text-sm text-muted">Choose your ZUS reliefs on <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">the seller's page</a>.</p>
+                    {% else %}
+                    <button type="button" class="mt-3 btn btn-secondary" data-opens="december-dialog">Record payment</button>
+                    {% endif %}
+                </div>
+                {% if settles_elsewhere %}
+                <div class="px-5 py-4">
+                    <span class="text-sm font-semibold">Rozliczenie składki zdrowotnej</span>
+                    <div class="mt-1 text-sm text-muted">{% if settlement_paid %}Paid <span class="money">{{ settlement_paid.health|money }}</span> {% paid_when settlement_paid.paid_on settlement_paid.month_only "j M Y" %}.{% else %}Not recorded.{% endif %}</div>
+                    {% if settlement_paid %}
+                    <form method="post" action="{% url 'settlement_remove' pk=seller.pk year=year %}" class="mt-3" novalidate>
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
+                    </form>
+                    {% else %}
+                    <button type="button" class="mt-3 btn btn-secondary" data-opens="settlement-dialog">Record payment</button>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+    {% endif %}
+    {% else %}
+
+    {% if schedule.mixed_rates %}
+    <p class="notice mt-6">More than one ryczałt rate in {{ year }}, so no ryczałt is worked out.</p>
+    {% endif %}
+
+    {% comment %}
+    Reliefs the setup wizard left for later, without which no month states its składki społeczne.
+    {% endcomment %}
+    {% if not seller.reliefs_chosen %}
+    <p class="notice mt-6">Choose your ZUS reliefs on <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">the seller's page</a>.</p>
+    {% endif %}
+
+    {% comment %}
+    On the first month's year, while the joining mid-year wizard has required steps not done: the way
+    to it, over the months handled elsewhere.
+    {% endcomment %}
+    {% if joining_due %}
+    <p class="notice mt-6"><a href="{% url 'joining' seller.pk %}" class="link">Bring over your earlier records</a>.</p>
+    {% endif %}
+
+    {% include "wad/_next_due.html" %}
+
+    {% comment %}
+    Import DRAs, at the far end of the card's head, fills the months handled elsewhere from a KEDU
+    file exported from ePłatnik, in one go rather than a month at a time on each month's page.
+    {% endcomment %}
+    <section class="mt-8">
+        <div class="card"><div class="card-head{% if imports_dras %} flex items-center justify-between gap-3{% endif %}"><div class="flex items-center gap-1.5"><h2>Month by month</h2>
+            {% hint "hint-months" about="About month by month" guide=guide_taxes|add:"#month-by-month" %}Ryczałt and składki are due on the 20th of the following month.{% endhint %}</div>
+            {% if imports_dras %}<button type="button" class="btn btn-secondary" data-opens="dras-dialog">Import DRAs</button>{% endif %}</div>
+            <div class="overflow-x-auto">
+            <table class="w-full min-w-[56rem] border-collapse text-sm whitespace-nowrap">
+                <thead>
+                    <tr class="border-b border-line">
+                        <th class="label text-left py-3 px-5">Month</th>
+                        <th class="label text-right py-3 px-5">Przychód</th>
+                        <th class="label text-right py-3 px-5">Odliczenia</th>
+                        <th class="label text-right py-3 px-5">Podstawa</th>
+                        {% if not schedule.mixed_rates %}<th class="label text-right py-3 px-5">Ryczałt</th>{% endif %}
+                        <th class="label text-right py-3 px-5">Społ. + FP + FS</th>
+                        <th class="label text-right py-3 px-5">Zdrowotne</th>
+                        <th class="label text-left py-3 px-5">Status</th>
+                    </tr>
+                </thead>
+                {% comment %}
+                The month's name is a link to its page, where the transfers are stated and the
+                payments recorded, and a click anywhere in the row follows it. The podstawa is the
+                one the month declares, which art. 63 § 1 rounds to whole złote.
+                {% endcomment %}
+                <tbody>
+                    {% for month in schedule.months %}
+                    <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover cursor-pointer" data-opens-url="{% url 'month' pk=seller.pk year=month.year month=month.month %}">
+                        <td class="py-3 px-5"><a href="{% url 'month' pk=seller.pk year=month.year month=month.month %}" class="link font-medium">{{ month.date|date:"F" }}</a></td>
+                        <td class="py-3 px-5 money text-right">{{ month.revenue|money }}</td>
+                        <td class="py-3 px-5 money text-right text-subtle">{{ month.deducted|money }}</td>
+                        <td class="py-3 px-5 money text-right">{{ month.base|money }}</td>
+                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 money text-right">{% if month.social %}{{ month.social.total|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        <td class="py-3 px-5 money text-right">{% if month.health %}{{ month.health|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        <td class="py-3 px-5">{% include "wad/_month_status.html" %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="border-t border-line bg-hover/60 font-semibold">
+                        <td class="py-3 px-5">{{ year }}</td>
+                        <td class="py-3 px-5 text-right money">{{ schedule.revenue|money }}</td>
+                        <td></td><td></td>
+                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 text-right money">{{ schedule.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 text-right money">{% if schedule.social_monthly is not None %}{{ schedule.social_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        <td class="py-3 px-5 text-right money">{% if schedule.health_monthly is not None %}{{ schedule.health_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            </table>
+            </div>
+        </div>
+    </section>
+
+    <div class="mt-8 grid gap-x-6 gap-y-8 lg:grid-cols-2 items-start">
+        {% comment %}
+        The band follows revenue accumulated from the start of the year, and the annual settlement
+        recomputes the whole year at the band the total lands in - so a crossing mid-year is a lump
+        sum next May, written as the subtraction it is.
+        {% endcomment %}
+        <section>
+            <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Składka zdrowotna</h2>
+                {% hint "hint-health" about="About the składka zdrowotna" guide=guide_taxes|add:"#health" %}The band follows the year's przychód so far. In May, the whole year is settled at its final band.{% endhint %}</div></div>
+                <div class="px-5 py-4">
+                    {% if not schedule.brackets %}
+                    <p class="notice">{% include "wad/_missing_bases.html" with bases_year=year %}</p>
+                    {% else %}
+                    <table class="w-full border-collapse text-sm">
+                        <tr class="border-b border-line">
+                            <td class="py-2 w-full text-muted">Przychód for the band<div class="text-xs text-subtle mt-0.5">przychód less składki społeczne paid</div></td>
+                            <td class="py-2 text-right money align-top whitespace-nowrap">{{ schedule.bracket_revenue|money }}</td>
+                        </tr>
+                        <tr class="border-b border-line">
+                            <td class="py-2 text-muted">Band</td>
+                            <td class="py-2 text-right whitespace-nowrap">{{ schedule.bracket.share }}% of the average wage</td>
+                        </tr>
+                        {% if schedule.next_bracket %}
+                        <tr class="border-b border-line">
+                            <td class="py-2 text-muted">Next band, {{ schedule.next_bracket.share }}%<div class="text-xs text-subtle mt-0.5">above <span class="money">{{ schedule.next_bracket.threshold|money }}</span> przychód, <span class="money">{{ schedule.next_bracket.amount|money }}</span> a month</div></td>
+                            <td class="py-2 text-right money align-top whitespace-nowrap">{% if schedule.to_next_threshold > 0 %}{{ schedule.to_next_threshold|money }} to go{% else %}at the threshold{% endif %}</td>
+                        </tr>
+                        {% endif %}
+                        <tr>
+                            <td class="py-2 text-muted">Monthly</td>
+                            <td class="py-2 text-right money font-semibold whitespace-nowrap">{{ schedule.bracket.amount|money }}</td>
+                        </tr>
+                    </table>
+                    <table class="mt-3 w-full border-collapse text-sm">
+                        <tr>
+                            <td class="py-2 w-full text-muted">The year at {{ schedule.settled_bracket.share }}%<div class="text-xs text-subtle mt-0.5">{{ schedule.months|length }} month{{ schedule.months|length|pluralize }}: 9% of <span class="money">{{ schedule.health_year_base|money }}</span></div></td>
+                            <td class="py-2 pr-5"></td>
+                            <td class="py-2 text-right money align-top whitespace-nowrap">{{ schedule.health_settled|money }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 text-muted">Charged month by month</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&minus;</td>
+                            <td class="py-2 text-right money whitespace-nowrap">{% if schedule.health_monthly is not None %}{{ schedule.health_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        </tr>
+                        <tr class="border-t border-edge">
+                            <td class="py-2 font-semibold">Settlement, due {{ settlement_deadline.on|date:"j F Y" }}</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                            <td class="py-2 text-right money font-semibold whitespace-nowrap">{% if schedule.health_provision is not None %}{{ schedule.health_provision|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
+                        </tr>
+                    </table>
+                    {% if schedule.health_reason %}
+                    <p class="notice mt-3">{{ schedule.health_reason }}</p>
+                    {% endif %}
+                    {% endif %}
+                </div>
+            </div>
+        </section>
+
+        {% comment %}
+        The application for wakacje składkowe falls inside the year and is about the
+        contributions, so it stands beside the health card, as does a change of regime, whose
+        re-registration ZUS does not make by itself.
+        {% endcomment %}
+        <div class="flex flex-col gap-8">
+            {% if schedule.holiday_application or holiday_taken %}
+            <section>
+                <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Wakacje składkowe</h2>
+                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before.{% endhint %}</div></div>
+                    <div class="px-5 py-4">
+                        {% if holiday_taken %}
+                        <p class="text-sm text-muted">Taken in <a href="{% url 'month' pk=seller.pk year=year month=holiday_taken.month.month %}" class="link">{{ holiday_taken.month|date:"F" }}</a>.</p>
+                        {% endif %}
+                        {% if schedule.holiday_application %}
+                        {% with application=schedule.holiday_application %}
+                        <div class="{% if holiday_taken %}mt-3 {% endif %}flex items-baseline justify-between gap-3">
+                            <span class="text-sm font-semibold">{{ holiday_month|date:"F Y" }}</span>
+                            <span class="text-sm text-subtle whitespace-nowrap">apply by {{ application.on|date:"j M" }}</span>
+                        </div>
+                        <div class="mt-1 text-sm text-muted">{% if application.amount %}Saves <span class="money">{{ application.amount|money|cut:"-" }}</span>. {% endif %}Record it on {% if holiday_month.year == year %}<a href="{% url 'month' pk=seller.pk year=year month=holiday_month.month %}" class="link">{{ holiday_month|date:"F" }}</a>{% else %}{{ holiday_month|date:"F Y" }}{% endif %} once ZUS grants it.</div>
+                        {% endwith %}
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+
+            {% if schedule.registrations %}
+            <section>
+                <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>ZUS registration</h2>
+                    {% hint "hint-regime" about="About ZUS registration" guide=guide_taxes|add:"#contributions" %}ZUS does not switch your insurance by itself. File both forms within 7 days.{% endhint %}</div></div>
+                    <div class="divide-y divide-line">
+                        {% comment %}
+                        Recorded as filed from the day the change takes effect, as a month's DRA is on
+                        its page. A year holds one change at most, preferencyjne składki running for
+                        24 months, so the field's id is the page's own.
+                        {% endcomment %}
+                        {% for deadline in schedule.registrations %}
+                        <div class="px-5 py-4">
+                            <div class="flex items-baseline justify-between gap-3">
+                                <span class="text-sm font-semibold">{{ deadline.what }}</span>
+                                <span class="text-sm text-subtle whitespace-nowrap">by {{ deadline.on|date:"j M Y" }}</span>
+                            </div>
+                            {% if deadline.is_settled %}
+                            <div class="mt-1 text-sm text-muted">Filed {{ deadline.settled_on|date:"j M Y" }}.</div>
+                            <form method="post" action="{% url 'registration_remove' pk=seller.pk year=year %}" class="mt-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
+                                <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
+                                <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <button type="submit" class="btn btn-secondary">Mark as not filed</button>
+                            </form>
+                            {% elif today >= deadline.opens_on %}
+                            <div class="mt-1 text-sm text-muted">Not filed.</div>
+                            <form method="post" action="{% url 'registration_record' pk=seller.pk year=year %}" class="mt-3 flex flex-wrap items-end gap-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
+                                <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
+                                <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <div>
+                                    <label for="registration_filed_on" class="form-label">Filed on</label>
+                                    <input type="date" id="registration_filed_on" name="filed_on" class="field"
+                                           min="{{ deadline.opens_on|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
+                                           value="{% typed "registration_filed_on" today|date:'Y-m-d' %}" {% invalid "registration_filed_on" %}>
+                                    {% field_error "registration_filed_on" %}
+                                </div>
+                                <button type="submit" class="btn btn-secondary">Record filing</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="mt-8 grid gap-x-6 gap-y-8 lg:grid-cols-2 items-start">
+        <section class="flex flex-col gap-8">
+            {% comment %}
+            The year as the return takes it, from the przychód down to what is left to send: the
+            whole computation in one card, an operator to a line standing against the figures,
+            where it acts. Operators are hidden from a screen reader, the labels saying what each
+            line is.
+            {% endcomment %}
+            <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>PIT-28 for {{ year }}</h2>
+                {% hint "hint-pit" about="About PIT-28" guide=guide_taxes|add:"#pit-28" %}Worked out over the whole year, so the figures can differ from the monthly ones.{% endhint %}</div></div>
+                <div class="px-5 py-4">
+                    <table class="w-full border-collapse text-sm">
+                        <tr>
+                            <td class="py-2 w-full text-muted">Przychód</td>
+                            <td class="py-2 pr-5"></td>
+                            <td class="py-2 text-right money whitespace-nowrap">{{ schedule.register.revenue|money }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 text-muted">Składki społeczne paid</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&minus;</td>
+                            <td class="py-2 text-right money whitespace-nowrap">{{ schedule.register.social_paid|money }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 text-muted">Half the składka zdrowotna paid<div class="text-xs text-subtle mt-0.5"><span class="money">{{ schedule.register.health_paid|money }}</span> &divide; 2</div></td>
+                            <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
+                            <td class="py-2 text-right money align-top whitespace-nowrap">{{ schedule.register.health_deduction|money }}</td>
+                        </tr>
+                        <tr class="border-t border-edge">
+                            <td class="py-2 font-semibold">Podstawa<div class="text-xs font-normal text-subtle mt-0.5"><span class="money">{{ schedule.register.taxable|money }}</span>, rounded to whole złote</div></td>
+                            <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">=</td>
+                            <td class="py-2 text-right money font-semibold align-top whitespace-nowrap">{{ schedule.register.base|money }}</td>
+                        </tr>
+                        {% if schedule.annual_tax is not None %}
+                        {% if schedule.rate is not None %}
+                        <tr>
+                            <td class="py-2 text-muted">Ryczałt rate</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&times;</td>
+                            <td class="py-2 text-right whitespace-nowrap">{{ schedule.rate|floatformat:"-2" }}%</td>
+                        </tr>
+                        {% endif %}
+                        <tr class="border-t border-edge">
+                            <td class="py-2 font-semibold">Ryczałt</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                            <td class="py-2 text-right money font-semibold whitespace-nowrap">{{ schedule.annual_tax|money }}</td>
+                        </tr>
+                        <tr>
+                            <td class="py-2 text-muted">Paid monthly</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&minus;</td>
+                            <td class="py-2 text-right money whitespace-nowrap">{{ schedule.paid|money }}</td>
+                        </tr>
+                        <tr class="border-t border-edge">
+                            <td class="py-2 font-semibold">{% if schedule.balance < 0 %}Overpaid{% else %}Left to pay{% endif %}</td>
+                            <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
+                            <td class="py-2 text-right money font-semibold whitespace-nowrap">{% if schedule.balance < 0 %}{{ schedule.balance|money|cut:"-" }}{% else %}{{ schedule.balance|money }}{% endif %}</td>
+                        </tr>
+                        {% endif %}
+                    </table>
+                </div>
+            </div>
+
+            {% comment %}
+            The transfers the two deduction lines above are made of, which answers a year that
+            deducts a surprising amount: every contribution paid during the year, newest first.
+            {% endcomment %}
+            <div><details class="card fold-card overflow-hidden">
+                <summary class="card-head"><h2>ZUS payments</h2>{% icon "chevron-right" class="fold-chevron" %}</summary>
+                {% if schedule.contributions_paid %}
+                <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm whitespace-nowrap">
+                    <thead>
+                        <tr class="border-b border-line">
+                            <th class="label text-left py-3 px-5">Paid</th>
+                            <th class="label text-left py-3 px-5">For</th>
+                            <th class="label text-right py-3 px-5">Społeczne</th>
+                            <th class="label text-right py-3 px-5">FP + FS</th>
+                            <th class="label text-right py-3 px-5">Zdrowotne</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for payment in schedule.contributions_paid %}
+                        <tr class="border-b border-line">
+                            <td class="py-2.5 px-5">{% paid_day payment.paid_on payment.month_only "j M" %}</td>
+                            <td class="py-2.5 px-5 text-muted">{% if payment.covers %}{% if payment.covers.year == year %}{{ payment.covers|date:"F" }}{% else %}{{ payment.covers|date:"F Y" }}{% endif %}{% elif payment.settles_year %}Rozliczenie {{ payment.settles_year }}{% endif %}</td>
+                            <td class="py-2.5 px-5 text-right money">{{ payment.social|money }}</td>
+                            <td class="py-2.5 px-5 text-right money">{{ payment.funds|money }}</td>
+                            <td class="py-2.5 px-5 text-right money">{{ payment.health|money }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="bg-hover/60 font-semibold"><td class="py-2.5 px-5" colspan="2">{{ year }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.register.social_paid|money }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.funds_paid|money }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.register.health_paid|money }}</td></tr>
+                    </tfoot>
+                </table>
+                </div>
+                {% else %}
+                <p class="px-5 py-4 text-sm text-muted">None in {{ year }}.</p>
+                {% endif %}
+                {% if earlier_year %}
+                <p class="px-5 py-4 border-t border-line text-sm text-muted">ZUS payments for {{ earlier_year }} made in {{ year }} are recorded on <a href="{% url 'obligations' pk=seller.pk year=earlier_year %}" class="link">{{ earlier_year }}'s Overview</a>.</p>
+                {% endif %}
+            </details></div>
+        </section>
+
+        {% comment %}
+        The three things the spring after the year asks for, each with where it stands and what to
+        do: the return and the file on their tabs, and the settlement recorded here, in a dialog.
+        The file is listed from the 2027 year, and for an earlier year only once one was produced
+        on its tab.
+        {% endcomment %}
+        <section>
+            <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>After the year</h2>
+                {% hint "hint-after" about="About after the year" guide=guide_taxes|add:"#after-the-year" %}Send PIT-28 and JPK_EWP from their tabs.{% endhint %}</div></div>
+                <div class="divide-y divide-line">
+                    <div class="px-5 py-4">
+                        <div class="flex items-baseline justify-between gap-3">
+                            <span class="text-sm font-semibold">PIT-28</span>
+                            <span class="text-sm text-subtle whitespace-nowrap">by {{ return_deadline.on|date:"j M Y" }}</span>
+                        </div>
+                        <div class="mt-1 text-sm text-muted">{% if tax_return.is_filed %}Filed {{ tax_return.filed_on|date:"j M Y" }}.{% elif tax_return %}{% if return_deadline.is_settled %}Filed {{ return_deadline.settled_on|date:"j M Y" }}. Correction produced{% else %}Produced{% endif %} {{ tax_return.produced_at|timezone:"Europe/Warsaw"|date:"j M Y" }}, {% if tax_return.is_in_flight %}awaiting UPO{% elif tax_return.state == "rejected" %}rejected{% else %}not filed{% endif %}.{% else %}{% if today < return_opens %}From {{ return_opens|date:"j M" }}. {% endif %}{% if return_deadline.amount is not None %}{% if return_deadline.amount < 0 %}<span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> overpaid.{% else %}<span class="money">{{ return_deadline.amount|money }}</span> to pay.{% endif %}{% endif %}{% endif %}{% if return_payment.is_settled %} Paid {% paid_when return_payment.settled_on return_payment.month_only "j M Y" %}.{% elif return_payment and return_payment.amount is not None %} <span class="money">{{ return_payment.amount|money }}</span> {% if return_paid %}left to pay{% else %}to pay{% endif %}.{% elif return_deadline.is_settled and return_deadline.amount < 0 %} <span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> overpaid.{% endif %}</div>
+                        {% if return_payment and not return_payment.is_settled or return_corrected %}
+                        <form method="post" action="{% url 'return_payment_record' pk=seller.pk year=year %}" class="mt-3 flex flex-wrap items-end gap-3" novalidate>
+                            {% csrf_token %}
+                            <div>
+                                <label for="return_paid_on" class="form-label">Paid on</label>
+                                <input type="date" id="return_paid_on" name="paid_on" class="field"
+                                       min="{{ year|add:1 }}-01-01" max="{{ today|date:'Y-m-d' }}"
+                                       value="{% typed 'return_paid_on' today|date:'Y-m-d' %}" {% invalid 'return_paid_on' %}>
+                                {% field_error 'return_paid_on' %}
+                            </div>
+                            {% if return_payment.asks_amount %}
+                            <div>
+                                <label for="return_amount" class="form-label">Amount</label>
+                                <div class="flex">
+                                    <input type="text" id="return_amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                                           value="{% if return_payment.amount and not return_payment.is_settled %}{% typed 'return_amount' return_payment.amount|floatformat:2 %}{% else %}{% typed 'return_amount' %}{% endif %}" class="field field-joined w-32 figures" {% invalid 'return_amount' %}>
+                                    <span class="field-addon">PLN</span>
+                                </div>
+                                {% field_error 'return_amount' %}
+                            </div>
+                            {% endif %}
+                            <button type="submit" class="btn btn-secondary">Record payment</button>
+                        </form>
+                        {% endif %}
+                        {% if return_paid %}
+                        <form method="post" action="{% url 'return_payment_remove' pk=seller.pk year=year %}" class="mt-3" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
+                        </form>
+                        {% endif %}
+                        {% if not tax_return.is_filed %}
+                        <a href="{% url 'tax_return_list' pk=seller.pk year=year %}" class="mt-3 btn btn-secondary">{% if tax_return.is_in_flight %}View status{% elif tax_return %}File it{% else %}Produce the file{% endif %}</a>
+                        {% endif %}
+                    </div>
+                    {% if filing_deadline or filing %}
+                    <div class="px-5 py-4">
+                        <div class="flex items-baseline justify-between gap-3">
+                            <span class="text-sm font-semibold">JPK_EWP</span>
+                            {% if filing_deadline %}<span class="text-sm text-subtle whitespace-nowrap">by {{ filing_deadline.on|date:"j M Y" }}</span>{% endif %}
+                        </div>
+                        <div class="mt-1 text-sm text-muted">{% if filing.is_filed %}Filed {{ filing.filed_on|date:"j M Y" }}.{% elif filing %}{% if filing_filed_on %}Filed {{ filing_filed_on|date:"j M Y" }}. Correction produced{% else %}Produced{% endif %} {{ filing.produced_at|timezone:"Europe/Warsaw"|date:"j M Y" }}, {% if filing.is_in_flight %}awaiting UPO{% elif filing.state == "rejected" %}rejected{% else %}not filed{% endif %}.{% else %}Not produced yet.{% endif %}</div>
+                        {% if not filing.is_filed %}
+                        <a href="{% url 'filing_list' pk=seller.pk year=year %}" class="mt-3 btn btn-secondary">{% if filing.is_in_flight %}View status{% elif filing %}File it{% else %}Produce the file{% endif %}</a>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                    <div class="px-5 py-4">
+                        <div class="flex items-baseline justify-between gap-3">
+                            <span class="text-sm font-semibold">Rozliczenie składki zdrowotnej</span>
+                            <span class="text-sm text-subtle whitespace-nowrap">by {{ settlement_deadline.on|date:"j M Y" }}</span>
+                        </div>
+                        {% if settlement_deadline.is_settled %}
+                        <div class="mt-1 text-sm text-muted">Paid {% paid_when settlement_deadline.settled_on settlement_deadline.month_only "j M Y" %}.</div>
+                        <form method="post" action="{% url 'settlement_remove' pk=seller.pk year=year %}" class="mt-3" novalidate>
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
+                        </form>
+                        {% else %}
+                        <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> to pay.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> to claim back by 1 June.{% endif %}</div>
+                        {% if settlement_deadline.amount > 0 %}
+                        <span class="mt-3 flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="settlement-dialog"{% if not schedule.settlement_payable %} disabled{% endif %}>Record payment</button><span class="reason">From 1 January {{ year|add:1 }}.</span></span>
+                        {% endif %}
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+    {% endif %}
+</div>
+
+{% if schedule.settlement_payable and not settlement_deadline.is_settled or settles_elsewhere and not settlement_paid %}
+{% include "wad/_dialog.html" with dialog_id="settlement-dialog" dialog_title="Record settlement payment" content_template="wad/_settlement_form.html" %}
+{% endif %}
+{% if imports_dras %}
+{% include "wad/_dialog.html" with dialog_id="dras-dialog" dialog_title="Import DRAs" dialog_note="Records the składka zdrowotna from the DRAs for months before your first month." content_template="wad/_import_dras.html" %}
+{% endif %}
+{% if year_before and not december_paid and not december_paid_before %}
+{% include "wad/_dialog.html" with dialog_id="december-dialog" dialog_title="Record December's składki" content_template="wad/_december_form.html" %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,25 @@
+{% comment %}
+What the register's Import from KSeF dialog holds (wad/ewidencja.html): the ryczałt rate the
+invoices are entered at, which no invoice states, offered at the year's contracts' one rate and
+chosen by the seller where they have several, and the button importing them. What it added or why
+it was refused is said at the top of the register.
+{% endcomment %}
+<form method="post" action="{% url 'register_entries_import' pk=seller.pk %}" class="flex flex-col gap-5" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="import-rate" class="form-label">Rate</label>
+        <div class="w-28">
+            <select data-dropdown id="import-rate" name="rate" required class="field w-full figures" aria-describedby="import-rate-note">
+                {% if not import_rate %}<option value="" selected>Choose a rate</option>{% endif %}
+                {% for value, label in rates %}
+                <option value="{{ value }}"{% if value == import_rate %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <p class="field-note" id="import-rate-note">Applies to every invoice. You can change it later in each entry.</p>
+    </div>
+    <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Import</button>
+    </div>
+</form>

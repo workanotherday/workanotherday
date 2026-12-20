@@ -1,0 +1,21 @@
+{% comment %}
+The form in /design/'s dialog specimen (wad/design.html): a field or two, then Cancel and the
+action at the foot, right-aligned.
+{% endcomment %}
+<form method="post" action="{% url 'design' %}?outcome=payment" novalidate>
+{% csrf_token %}
+<div class="flex flex-col gap-4">
+    <div>
+        <div class="field-head"><label for="specimen-dialog-paid-on">Paid on</label></div>
+        <input id="specimen-dialog-paid-on" type="date" class="field w-full" value="2026-11-20">
+    </div>
+    <div>
+        <div class="field-head"><label for="specimen-dialog-amount">Amount</label></div>
+        <div class="flex"><input id="specimen-dialog-amount" type="text" class="field field-joined money w-full" value="8 800.00"><span class="field-addon">EUR</span></div>
+    </div>
+</div>
+<div class="mt-5 flex flex-wrap justify-end gap-3">
+    <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+    <button type="submit" class="btn btn-primary">Record payment</button>
+</div>
+</form>

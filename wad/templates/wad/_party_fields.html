@@ -1,0 +1,385 @@
+{% load feedback hint wad_filters %}
+{% comment %}
+The fields a seller's or a buyer's own form shares with the setup wizard (wad/setup.html), each a
+partial, so the two forms ask for a party the same way and cannot drift apart:
+    {% include "wad/_party_fields.html#name" %}
+Each field is named as the party's own form names it, after `prefix` where one form asks for two
+parties (the wizard's client is `buyer-`). `party` is the one stored, where there is one, and
+`is_seller` says which kind it is. Laid out by the caller: each is one cell of its grid.
+{% endcomment %}
+
+{% partialdef name %}{% with field=prefix|add:"name" %}
+<div>
+    <div class="field-head"><label for="{{ field }}">Name <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <input type="text" id="{{ field }}" name="{{ field }}" required value="{% kept field party.name %}"
+           class="field w-full" {% invalid field %}>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% comment %}
+A seller is in Poland unless it says otherwise; a buyer chooses. Where the form gives
+`country_currencies`, each option names its country's currency, for a new contract's currency
+to follow the buyer's country.
+{% endcomment %}
+{% partialdef country %}{% with field=prefix|add:"country" %}
+<div>
+    <div class="field-head"><label for="{{ field }}">Country <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    {% kept field selected_country as chosen %}
+    <select data-dropdown id="{{ field }}" name="{{ field }}" required class="field w-full" {% invalid field %}>
+        {% if not is_seller %}<option value="">Choose a country</option>{% endif %}
+        {% for code, label in countries %}
+        <option value="{{ code }}"{% if country_currencies %} data-currency="{{ country_currencies|lookup:code }}"{% endif %} {% if code == chosen %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% partialdef address %}{% with field=prefix|add:"address" %}
+<div>
+    <div class="field-head"><label for="{{ field }}">Address{% if is_seller %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</label></div>
+    <textarea id="{{ field }}" name="{{ field }}" rows="2"{% if is_seller %} required{% endif %}
+              placeholder="Street and number&#10;Postcode and city"
+              class="field w-full" {% invalid field %}>{% kept field party.address %}</textarea>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% comment %}
+A seller's address is where replies to its invoices come, a buyer's where its invoices go.
+{% endcomment %}
+{% partialdef email %}{% with field=prefix|add:"email" %}
+<div>
+    <div class="field-head">{% if is_seller %}<label for="{{ field }}">Email</label>{% hint "hint-"|add:field about="About the email address" %}Replies to invoices come to this address.{% endhint %}{% else %}<label for="{{ field }}">Email for invoices</label>{% endif %}</div>
+    <input type="email" id="{{ field }}" name="{{ field }}" value="{% kept field party.email %}"
+           class="field w-full" {% invalid field %}>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% partialdef tax-ids %}{% with field=prefix|add:"tax_ids" %}
+<div>
+    <div class="field-head"><label for="{{ field }}">Other tax numbers</label>{% hint "hint-"|add:field about="About other tax numbers" %}One per line.{% endhint %}</div>
+    <textarea id="{{ field }}" name="{{ field }}" rows="2"
+              placeholder="VAT ID: 000000000&#10;Registry no: 00000000"
+              class="field w-full" {% invalid field %}>{% kept field party.tax_ids %}</textarea>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% comment %}
+A buyer's tax number, and what VIES said of it when the buyer was last saved.
+{% endcomment %}
+{% partialdef tax-id %}{% with field=prefix|add:"tax_id" %}
+<div>
+    <div class="field-head"><label for="{{ field }}">Tax number</label>{% hint "hint-"|add:field about="About the tax number" %}In the EU, the VAT number without the country prefix. Checked in VIES.{% endhint %}</div>
+    <input type="text" id="{{ field }}" name="{{ field }}" value="{% kept field party.tax_id %}"
+           class="field w-full figures" {% invalid field %}>
+    {% field_error field %}
+    {% if party.vies_result %}
+    <p class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">VIES {% include "wad/_vies_result.html" with buyer=party %}{% if party.vies_result == "not_valid" %} Check the number with the buyer.{% elif party.vies_result == "not_answered" %} Save again later to retry.{% endif %}</p>
+    {% endif %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% comment %}
+The seller's switch for issuing invoices here, on for a new one.
+{% endcomment %}
+{% partialdef invoicing %}
+<div class="flex items-center gap-1.5">
+    <label class="choice"><input type="checkbox" class="check" id="invoicing_enabled" name="invoicing_enabled" value="1"
+           {% if form_data %}{% if form_data.invoicing_enabled %}checked{% endif %}{% elif not party or party.invoicing_enabled %}checked{% endif %}>Enable invoicing</label>
+</div>
+{% endpartialdef %}
+
+{% comment %}
+A Polish seller's NIP. Find my business puts what CEIDG holds under the NIP into the fields
+left empty, and saves nothing (static/js/seller-lookup.js). The notice under it says what the
+register says of a business that is not trading, and where the form gives it `found`, that the
+business was found.
+{% endcomment %}
+{% comment %}
+The NIP and Find my business. With `row`, it takes the last three columns of a grid laid out as
+a field, a gutter, the NIP's field, the gap before the button and the button
+(md:grid-cols-[1fr_1.5rem_1fr_0.5rem_9rem]), so the field beside it is as wide as the NIP's own.
+{% endcomment %}
+{% partialdef nip %}
+<div data-polish id="nip-field"{% if row %} class="md:col-span-3 md:col-start-3 md:grid md:grid-cols-subgrid"{% endif %}>
+    <div class="field-head{% if row %} md:col-span-3{% endif %}"><label for="nip">NIP <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <div class="flex items-start gap-2{% if row %} md:contents{% endif %}">
+        <div class="min-w-0 flex-1">
+            <input type="text" id="nip" name="nip" inputmode="numeric" required
+                   value="{% kept "nip" party.nip %}"
+                   class="field w-full figures" {% invalid "nip" %}>
+            {% field_error "nip" %}
+        </div>
+        {% if ceidg_lookup %}<button type="button" id="ceidg-fill" class="btn btn-secondary shrink-0 self-start{% if row %} md:col-start-3 md:w-full md:whitespace-nowrap{% endif %}" data-url="{% url "seller_lookup" %}">Find my business</button>{% endif %}
+    </div>
+    {% if ceidg_lookup %}
+    <p id="ceidg-notice" class="notice mt-3{% if row %} md:col-span-3{% endif %}" role="status"{% if found %} data-found="{{ found }}"{% endif %} hidden></p>
+    {% comment %}
+    Which fields the lookup filled, and with what, so a form the server refused can be looked up
+    again over them. Saved nowhere.
+    {% endcomment %}
+    <input type="hidden" id="ceidg-filled" name="ceidg_filled" value="{% kept "ceidg_filled" %}">
+    {% comment %}
+    The business's PKD codes and their version, the register's alone: each lookup sets them, and
+    another NIP typed empties them.
+    {% endcomment %}
+    <input type="hidden" id="pkd_codes" name="pkd_codes" value="{% kept "pkd_codes" party.pkd_codes|join:" " %}" data-register>
+    <input type="hidden" id="pkd_version" name="pkd_version" value="{% kept "pkd_version" party.pkd_version %}" data-register>
+    {% endif %}
+</div>
+{% endpartialdef %}
+
+{% partialdef ksef-token %}
+<div data-polish>
+    <div class="field-head"><label for="ksef_token">KSeF token</label>{% hint "hint-ksef_token" about="About the KSeF token" %}{% if demo %}Any token works on the demo. A token from <a href="{{ ksef_app_url }}" target="_blank" rel="noopener" class="link">KSeF test</a> sends invoices there.{% else %}Generate at <a href="{{ ksef_app_url }}" target="_blank" rel="noopener" class="link">KSeF</a>, with Wystawianie faktur and Przeglądanie faktur.{% endif %}{% endhint %}</div>
+    <input type="password" id="ksef_token" name="ksef_token" autocomplete="off" spellcheck="false"
+           {% if party.ksef_token_sealed %}placeholder="Saved. Leave empty to keep it."{% endif %}
+           {% if keeps_token %}value="{% kept "ksef_token" %}"{% endif %}
+           class="field w-full" {% invalid "ksef_token" %}{% if errors and form_data.ksef_token and not keeps_token and not errors.ksef_token %} aria-describedby="ksef_token-again"{% endif %}>
+    {% comment %}
+    A secret typed in is not sent back with the rest of a form the server refused, and the field
+    says to enter it again. The setup wizard (keeps_token) sends it back as every other answer: its
+    refusal opens another step, out of sight of this note, and Check counts the token from the field.
+    {% endcomment %}
+    {% field_error "ksef_token" %}
+    {% if errors and form_data.ksef_token and not keeps_token and not errors.ksef_token %}<p class="field-note" id="ksef_token-again">Enter the token again.</p>{% endif %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+The taxpayer's fields, which the seller form asks for under Enable taxes and the wizard over its
+Business, Taxes, About you and ZUS steps. None of them is required to save but the start date and
+the first month: a seller exists long before it files anything, and what a document still misses
+is said where it is produced.
+{% endcomment %}
+{% partialdef first-name %}
+<div>
+    <div class="field-head"><label for="first_name">First name</label>{% hint "hint-first_name" about="About the first name" %}Your first given name only.{% endhint %}</div>
+    <input type="text" id="first_name" name="first_name" maxlength="30"
+           value="{% kept "first_name" party.first_name %}" class="field w-full" {% invalid "first_name" %}>
+    {% field_error "first_name" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef last-name %}
+<div>
+    <div class="field-head"><label for="last_name">Last name</label></div>
+    <input type="text" id="last_name" name="last_name" maxlength="81"
+           value="{% kept "last_name" party.last_name %}" class="field w-full" {% invalid "last_name" %}>
+    {% field_error "last_name" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef date-of-birth %}
+<div>
+    <div class="field-head"><label for="date_of_birth">Date of birth</label></div>
+    <input type="date" id="date_of_birth" name="date_of_birth"
+           value="{% kept "date_of_birth" party.date_of_birth|date:'Y-m-d' %}"
+           class="field w-full" {% invalid "date_of_birth" %}>
+    {% field_error "date_of_birth" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+Required: contributions are owed from the month the business started, whether or not anything was
+billed in them, and the reliefs count from it.
+{% endcomment %}
+{% partialdef business-started-on %}
+<div>
+    <div class="field-head"><label for="business_started_on">Business start date <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <input type="date" id="business_started_on" name="business_started_on" required
+           value="{% kept "business_started_on" party.business_started_on|date:'Y-m-d' %}"
+           class="field w-full" {% invalid "business_started_on" %}>
+    {% field_error "business_started_on" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+Required too: nothing before it is listed as owing anything. `first_month` is the month shown
+where none was sent (`views._first_month_shown`); static/js/taxpayer.js keeps it from falling
+before the month the business started as the start date moves.
+{% endcomment %}
+{% partialdef first-month %}
+<div>
+    {% url 'guide_chapter' 'taxes' as guide_taxes %}
+    <div class="field-head"><label for="first_month_month">First month in Work Another Day <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-first_month" about="About the first month" guide=guide_taxes|add:"#joining" %}Earlier months are not listed as due.{% endhint %}</div>
+    {% kept "first_month_month" first_month.month as first_month_month %}
+    <div class="flex gap-2">
+        <div class="flex-1">
+            <select data-dropdown id="first_month_month" name="first_month_month" required class="field w-full" {% invalid "first_month_month" %}>
+                {% for number, name in month_names %}
+                <option value="{{ number }}" {% if number|stringformat:"s" == first_month_month|stringformat:"s" %}selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <input type="text" id="first_month_year" name="first_month_year" inputmode="numeric" maxlength="4" aria-label="Year"
+               value="{% kept "first_month_year" first_month.year %}"
+               class="field w-24 figures" {% invalid "first_month_month" %}>
+    </div>
+    {% comment %}
+    One message for the month and the year, under the month's id, which the error summary's link
+    moves to.
+    {% endcomment %}
+    {% field_error "first_month_month" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+The office for where the taxpayer lives, offered from the home address's województwo once it names
+one (static/js/taxpayer.js).
+{% endcomment %}
+{% partialdef tax-office %}
+<div>
+    <div class="field-head"><label for="kod_urzedu">Tax office</label>{% hint "hint-kod_urzedu" about="About the tax office" %}The office for your home address.{% endhint %}</div>
+    {% kept "kod_urzedu" party.kod_urzedu as kod_urzedu %}
+    <select data-dropdown data-searchable id="kod_urzedu" name="kod_urzedu" class="field w-full" {% invalid "kod_urzedu" %}>
+        <option value=""></option>
+        {% for office in tax_offices %}
+        <option value="{{ office.code }}" data-note="{{ office.voivodeship }}" {% if office.code == kod_urzedu %}selected{% endif %}>{{ office.name }}</option>
+        {% endfor %}
+    </select>
+    {% field_error "kod_urzedu" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef regon %}
+<div>
+    <div class="field-head"><label for="regon">REGON</label></div>
+    <input type="text" id="regon" name="regon" inputmode="numeric" maxlength="14"
+           value="{% kept "regon" party.regon %}"
+           class="field w-full figures" {% invalid "regon" %}>
+    {% field_error "regon" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef pesel %}
+<div>
+    <div class="field-head"><label for="pesel">PESEL</label></div>
+    <input type="text" id="pesel" name="pesel" inputmode="numeric" maxlength="11"
+           value="{% kept "pesel" party.pesel %}"
+           class="field w-full figures" {% invalid "pesel" %}>
+    {% field_error "pesel" %}
+</div>
+{% endpartialdef %}
+
+{% partialdef short-name %}
+<div>
+    <div class="field-head"><label for="short_name">Nazwa skrócona</label>{% hint "hint-short_name" about="About the nazwa skrócona" %}Copy it from eZUS, <a href="https://www.zus.pl/ezus/logowanie" target="_blank" rel="noopener" class="link">Dane płatnika</a>, along with the names and date of birth.{% endhint %}</div>
+    <input type="text" id="short_name" name="short_name" maxlength="31"
+           value="{% kept "short_name" party.short_name %}"
+           class="field w-full" {% invalid "short_name" %}>
+    {% field_error "short_name" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+Where the taxpayer lives now, which PIT-28 states and no invoice does, in the return's own parts: a
+cell for each, laid out by the caller's grid. The powiat, gmina, town and street are chosen from
+GUS's TERYT register, each under the parts above it (#register-part); static/js/taxpayer.js clears
+the parts under one that changes.
+{% endcomment %}
+{% partialdef home-address %}
+<div>
+    <div class="field-head"><label for="residence_voivodeship">Województwo</label></div>
+    {% kept "residence_voivodeship" party.residence_voivodeship as residence_voivodeship %}
+    <select data-dropdown id="residence_voivodeship" name="residence_voivodeship" class="field w-full" {% invalid "residence_voivodeship" %}>
+        <option value=""></option>
+        {% for voivodeship in voivodeships %}
+        <option value="{{ voivodeship }}" {% if voivodeship == residence_voivodeship %}selected{% endif %}>{{ voivodeship }}</option>
+        {% endfor %}
+    </select>
+    {% field_error "residence_voivodeship" %}
+</div>
+{% with field="residence_county" label="Powiat" stored=party.residence_county narrowed_by="residence_voivodeship" %}{% include "wad/_party_fields.html#register-part" %}{% endwith %}
+{% with field="residence_commune" label="Gmina" stored=party.residence_commune narrowed_by="residence_voivodeship residence_county" %}{% include "wad/_party_fields.html#register-part" %}{% endwith %}
+{% with field="residence_town" label="Town" stored=party.residence_town narrowed_by="residence_voivodeship residence_county residence_commune" typed=True %}{% include "wad/_party_fields.html#register-part" %}{% endwith %}
+{% with field="residence_street" label="Street" stored=party.residence_street narrowed_by="residence_voivodeship residence_county residence_commune residence_town" typed=True %}{% include "wad/_party_fields.html#register-part" %}{% endwith %}
+<div>
+    <div class="field-head"><label for="residence_building">House number</label></div>
+    <input type="text" id="residence_building" name="residence_building" maxlength="9"
+           value="{% kept "residence_building" party.residence_building %}" class="field w-full" {% invalid "residence_building" %}>
+    {% field_error "residence_building" %}
+</div>
+<div>
+    <div class="field-head"><label for="residence_unit">Flat number</label></div>
+    <input type="text" id="residence_unit" name="residence_unit" maxlength="10"
+           value="{% kept "residence_unit" party.residence_unit %}" class="field w-full" {% invalid "residence_unit" %}>
+    {% field_error "residence_unit" %}
+</div>
+<div>
+    <div class="field-head"><label for="residence_postcode">Postcode</label></div>
+    <input type="text" id="residence_postcode" name="residence_postcode" maxlength="6" inputmode="numeric"
+           value="{% kept "residence_postcode" party.residence_postcode %}" class="field w-full figures" {% invalid "residence_postcode" %}>
+    {% field_error "residence_postcode" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+A part of the home address the register offers under the parts above it (`narrowed_by`), asked of
+the server as its search is typed (`address_options`, data-options in static/js/dropdown.js). Until
+then it holds only what is stored, so a name typed before the lists, or not in them, is kept. A
+town or street can be typed as it is (`typed`), many villages having no streets in the register.
+{% endcomment %}
+{% partialdef register-part %}
+<div>
+    <div class="field-head"><label for="{{ field }}">{{ label }}</label></div>
+    {% kept field stored as chosen %}
+    <select data-dropdown data-searchable data-options="{% url "address_options" field %}" data-options-with="{{ narrowed_by }}"{% if typed %} data-typed{% endif %}
+            id="{{ field }}" name="{{ field }}" class="field w-full" {% invalid field %}>
+        <option value=""></option>
+        {% if chosen %}<option value="{{ chosen }}" selected>{{ chosen }}</option>{% endif %}
+    </select>
+    {% field_error field %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+The taxpayer's own ZUS account, which cannot be worked out from the NIP as the mikrorachunek is.
+Regrouped as it is left (static/js/taxpayer.js).
+{% endcomment %}
+{% partialdef zus-account %}
+<div>
+    <div class="field-head"><label for="zus_account">ZUS account</label>{% hint "hint-zus_account" about="About the ZUS account" %}From eZUS, <a href="https://www.zus.pl/ezus/obszar-platnika/skladki-i-salda" target="_blank" rel="noopener" class="link">Składki i salda</a>.{% endhint %}</div>
+    <input type="text" id="zus_account" name="zus_account" inputmode="numeric" spellcheck="false"
+           value="{% kept "zus_account" party.zus_account as zus_account %}{{ zus_account|account }}"
+           class="field w-full figures" {% invalid "zus_account" %}>
+    {% field_error "zus_account" %}
+</div>
+{% endpartialdef %}
+
+{% comment %}
+The two reliefs, elections whose months follow from the day the business started. A refused save
+sent them only with taxes on; otherwise they are shown as stored.
+{% endcomment %}
+{% partialdef ulga-na-start %}
+<div class="flex items-center gap-1.5">
+    <label class="choice"><input type="checkbox" id="ulga_na_start" name="ulga_na_start" class="check"
+           {% if form_data.taxes_enabled %}{% if form_data.ulga_na_start %}checked{% endif %}{% elif party.ulga_na_start %}checked{% endif %}>Ulga na start</label>
+    {% hint "hint-ulga_na_start" about="About ulga na start" %}Six months without składki społeczne. Składka zdrowotna is still due.{% endhint %}
+</div>
+{% endpartialdef %}
+
+{% partialdef preferential-contributions %}
+<div class="flex items-center gap-1.5">
+    <label class="choice"><input type="checkbox" id="preferential_contributions" name="preferential_contributions" class="check"
+           {% if form_data.taxes_enabled %}{% if form_data.preferential_contributions %}checked{% endif %}{% elif party.preferential_contributions %}checked{% endif %}>Preferencyjne składki</label>
+    {% hint "hint-preferential_contributions" about="About preferencyjne składki" %}24 months of składki on 30% of the minimum wage, after ulga na start.{% endhint %}
+</div>
+{% endpartialdef %}
+
+
+{% comment %}
+Ryczałt is the only form built. The others are named so what applies reads plainly, and cannot be
+chosen.
+{% endcomment %}
+{% partialdef tax-form %}
+<div>
+    <div class="field-head"><span id="tax-form-label">Tax form</span></div>
+    <input type="hidden" name="tax_form" value="ryczalt">
+    <div class="segmented" role="group" aria-labelledby="tax-form-label"><button type="button" aria-current="true">Ryczałt</button><button type="button" aria-disabled="true">Liniowy<span class="soon">Soon</span></button><button type="button" aria-disabled="true">Skala<span class="soon">Soon</span></button></div>
+</div>
+{% endpartialdef %}

@@ -1,0 +1,22 @@
+{% comment %}
+The fake CEIDG's card on /fake/ (wad/fakes/ceidg.py): what it answers Find my business, and the
+answer it gives the next lookup. It keeps nothing of the NIPs looked up, so there is nothing to list.
+{% endcomment %}
+<section class="card" id="ceidg">
+    <div class="card-head"><h2>CEIDG</h2></div>
+    <form method="post" action="{% url 'fake_ceidg_next' %}" class="p-5 flex flex-col gap-4" novalidate>
+        {% csrf_token %}
+        <p class="text-sm text-muted">Answers Find my business with a made-up sole trader for any valid NIP.</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+                <div class="field-head"><label for="ceidg-outcome">Next answer</label></div>
+                <select data-dropdown id="ceidg-outcome" name="outcome" class="field w-full">
+                    {% for outcome in ceidg_outcomes %}
+                    <option value="{{ outcome.value }}" {% if outcome == ceidg_next %}selected{% endif %}>{{ outcome.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div><button type="submit" class="btn btn-secondary">Save</button></div>
+    </form>
+</section>

@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}{% comment %}
+A change to how the account logs in, or too many wrong codes, and what to do if it was not the
+account holder. `when` and `password_reset_url` come from
+wad.accounts.AccountAdapter.send_notification_mail; no address or browser is named.
+{% endcomment %}{% block content %}{% block notification_message %}{% endblock notification_message %}
+
+If this was not you, {% block not_you %}reset {% block reset_what %}your password{% endblock reset_what %} now{% endblock not_you %}:
+{{ password_reset_url }}{% endblock content %}

@@ -1,0 +1,22 @@
+{% load demo icons %}
+{% comment %}
+The sections of the application, down the left of every page under the header once logged in,
+and a drawer on a phone, opened from the header (static/js/shell.js). Sticky from md: up, so the
+sections stay put while the page scrolls, and scrolling inside if they ever outgrow the window.
+
+The sections come from wad/context_processors.py: the main ones, at the bottom of their list
+Design in development, and at the foot those reached less often. The page you are on is filled petrol.
+{% endcomment %}
+<aside id="sidebar" class="shell-sidebar print:hidden fixed inset-y-0 left-0 z-40 w-64 -translate-x-full bg-surface border-r border-black/5 flex flex-col transition-transform duration-200 md:sticky md:top-(--header-height) md:h-[calc(100dvh-var(--header-height))] md:w-60 md:translate-x-0">
+    <div class="md:hidden h-14 px-5 flex items-center justify-between border-b border-black/5">
+        {% logo in_drawer=True %}
+        <button type="button" class="icon-button -mr-1.5" data-closes-drawer aria-label="Close menu">{% icon "x" %}</button>
+    </div>
+    <nav class="flex-1 overflow-y-auto px-3 py-4 flex flex-col gap-0.5" aria-label="Sections">
+        {% for section in nav_sections %}{% include "wad/_nav_section.html" %}{% endfor %}
+        {% if nav_bottom %}<div class="mt-auto pt-4 flex flex-col gap-0.5">{% for section in nav_bottom %}{% include "wad/_nav_section.html" %}{% endfor %}</div>{% endif %}
+    </nav>
+    <div class="min-h-14 px-3 py-1.5 border-t border-black/5 flex flex-col justify-center gap-0.5">
+        {% for section in nav_foot %}{% include "wad/_nav_section.html" %}{% endfor %}
+    </div>
+</aside>

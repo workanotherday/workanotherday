@@ -1,0 +1,9 @@
+{% load allauth %}
+<details class="mt-4" {% if attrs.open %}open{% endif %}>
+    <summary class="link text-sm">
+        {% slot summary %}
+        {% endslot %}
+    </summary>
+    {% slot body %}
+    {% endslot %}
+</details>

@@ -1,0 +1,39 @@
+{% load feedback %}
+{% comment %}
+Recording December's składki of the year before the first month's year, in its dialog on that
+year's Overview: the day they were paid, in the year after, the amount, and the składka zdrowotna
+December's DRA declared, which divides the payment as ZUS does (views.december_record). Under
+wakacje składkowe December owed the health contribution alone, and the whole payment is that.
+{% endcomment %}
+<form method="post" action="{% url 'december_record' pk=seller.pk year=year %}" class="flex flex-col gap-4" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="december_paid_on" class="form-label">Paid on <span class="text-red-600" aria-hidden="true">*</span></label>
+        <input type="date" id="december_paid_on" name="paid_on" min="{{ year|add:1 }}-01-01" max="{{ today|date:'Y-m-d' }}"
+               value="{% typed "december_paid_on" %}" class="field w-full" {% invalid "december_paid_on" %}>
+        {% field_error "december_paid_on" %}
+    </div>
+    <div>
+        <label for="december_amount" class="form-label">Amount <span class="text-red-600" aria-hidden="true">*</span></label>
+        <div class="flex">
+            <input type="text" id="december_amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                   value="{% typed "december_amount" %}" class="field field-joined min-w-0 flex-1 figures" {% invalid "december_amount" %}>
+            <span class="field-addon">PLN</span>
+        </div>
+        {% field_error "december_amount" %}
+    </div>
+    <label class="choice">{% typed "december_holiday" as holiday_typed %}<input type="checkbox" class="check" id="december_holiday" name="holiday" value="1"{% if holiday_typed %} checked{% endif %}>Wakacje składkowe in December</label>
+    <div>
+        <label for="december_health" class="form-label">Składka zdrowotna on December's DRA</label>
+        <div class="flex">
+            <input type="text" id="december_health" name="health" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                   value="{% typed "december_health" %}" class="field field-joined min-w-0 flex-1 figures" {% invalid "december_health" %}>
+            <span class="field-addon">PLN</span>
+        </div>
+        {% field_error "december_health" %}
+    </div>
+    <div class="mt-1 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+</form>

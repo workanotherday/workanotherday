@@ -1,0 +1,35 @@
+{% comment %}
+The head of every tab of a tax year: the title, the seller and the year it is read at, and the
+tabs (views._tax_year_header). Choosing another seller or year keeps the tab, and another tab
+keeps the seller and the year. The seller is a choice only where more than one has taxes kept
+here.
+{% endcomment %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+        <h1 class="text-[28px] font-bold tracking-tight leading-tight">Taxes</h1>
+        <p class="mt-1 text-sm text-subtle">{% if seller.nip %}NIP <span class="figures">{{ seller.nip }}</span> &middot; {% endif %}{{ seller.get_tax_form_display|lower }}</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-3 print:hidden">
+        {% if seller_links %}
+        <div class="min-w-[15rem]">
+            <select data-dropdown data-navigates aria-label="Seller" class="field w-full">
+                {% for link in seller_links %}
+                <option value="{{ link.url }}" {% if link.active %}selected{% endif %}>{{ link.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div class="min-w-[6.5rem]">
+            <select data-dropdown data-navigates aria-label="Year" class="field w-full">
+                {% for link in year_links %}
+                <option value="{{ link.url }}" {% if link.active %}selected{% endif %}>{{ link.label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+</div>
+<nav class="tabs mt-5" aria-label="Tax year">
+    {% for link in tab_links %}
+    <a href="{{ link.url }}" class="tab"{% if link.active %} aria-current="page"{% endif %}>{{ link.label }}</a>
+    {% endfor %}
+</nav>

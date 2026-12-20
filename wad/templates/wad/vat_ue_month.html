@@ -1,0 +1,253 @@
+{% extends "wad/base.html" %}
+{% load feedback hint icons money static tz %}
+{% block title %}VAT-UE {{ month.name }} - {{ seller.name }} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/filing.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+One month's VAT-UE, under the tax year's VAT-UE tab, on the PIT-28 tab's pattern: on the left the
+rows the month states now, buyer by buyer, and the returns kept for it; on the right its two steps,
+producing the next return and filing it. The next return is a VAT-UE until one is filed, then a
+VAT-UEK taking what was filed to what the month is now.
+
+The return is sent to e-Deklaracje from here, authorised with the przychód from the PIT return for
+the year two years before the one it is sent in, and polled for its UPO (filing.js); or filed
+elsewhere and recorded here with its UPO. Each row says what VIES last said of its VAT number: a row
+VIES says is not valid sends the month elsewhere, and one it gave no answer for is said above, to be
+checked before filing, while the month still owes a return. A month filed elsewhere is recorded with
+the rows the page shows (`shown`), which a later VAT-UEK corrects. A correction filed elsewhere,
+after a buyer's VAT number turned out wrong, stops the month being tracked here.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+{% url 'vat_ue_record' pk=seller.pk year=year month=month.month as record_url %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_tax_year_heading.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    {% include "wad/_holidays_stale.html" %}
+
+    {% if unregistered %}
+    <p class="notice mt-6"><a href="{{ registration_url }}" target="_blank" rel="noopener" class="link">Register for VAT-UE</a> before your first service to an EU business. If you already have, {% if seller.vat_ue_registered_from %}check{% else %}enter{% endif %} the date on the <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">seller's page</a>.</p>
+    {% endif %}
+    {% if not standing.is_settled %}{% for line in month.lines %}{% if line.unanswered %}
+    <p class="notice mt-6">VIES didn't answer for <span data-unmarked>{{ line.vies_check.name }}</span>. <a href="{{ vies_url }}" target="_blank" rel="noopener" class="link">Check its VAT number</a> before you file, or save the buyer later to try again.</p>
+    {% endif %}{% endfor %}{% endif %}
+    {% if not standing.is_tracked %}
+    <p class="notice notice-neutral mt-6">{{ untracked_as }} on {{ standing.filed.filed_on|date:"j M Y" }}. No longer tracked here.</p>
+    {% endif %}
+
+    <div class="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+
+        <aside class="lg:order-2">
+            <ol class="card p-5 steps">
+                <li class="step{% if document and not document.is_filed or standing.is_settled and document %} step-done{% elif not files_elsewhere %} step-current{% endif %}">
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">Produce</h2>
+                            {% if document.produced_at and not document.is_filed %}<p class="text-sm text-muted">Produced {{ document.produced_at|timezone:"Europe/Warsaw"|date:"j M" }}.</p>{% endif %}
+                        </div>
+                        {% if not document or document.is_filed %}
+                        <form method="post" action="{% url 'vat_ue_create' pk=seller.pk year=year month=month.month %}" class="flex flex-col items-start gap-3" novalidate>
+                            {% csrf_token %}
+                            <input type="hidden" name="after" value="{{ document.pk|default:'' }}">
+                            {% if uninvoiced %}
+                            <div class="notice w-full">
+                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span> yet.</p>{% endfor %}
+                            </div>
+                            <div>
+                                <label class="choice"><input type="checkbox" id="complete" name="complete" class="check" {% invalid "complete" %}>Nothing else to report for {{ month.date|date:"F" }}</label>
+                                {% field_error "complete" %}
+                            </div>
+                            {% endif %}
+                            {% if not produce_reason %}
+                            <p class="text-sm text-muted">False or missing data is punishable under the Kodeks karny skarbowy.</p>
+                            {% endif %}
+                            <div class="flex flex-col items-start">
+                                <button type="submit" class="btn btn-primary"{% if produce_reason %} disabled{% endif %}>Produce {{ form_name }}</button>
+                                <span class="reason">{{ produce_reason }}</span>
+                            </div>
+                        </form>
+                        {% endif %}
+                    </div>
+                </li>
+                <li class="step{% if standing.is_settled and document.is_filed %} step-done{% elif document and not document.is_filed or files_elsewhere %} step-current{% endif %}"{% if document.is_sendable or document.is_in_flight %} data-sends="{% url 'vat_ue_status' pk=document.pk %}" data-csrf="{{ csrf_token }}" data-noun="return"{% if document.is_in_flight %} data-in-flight{% endif %}{% endif %}>
+                    <span class="step-mark" aria-hidden="true"></span>
+                    <div class="flex flex-col gap-3 min-w-0">
+                        <div>
+                            <h2 class="font-semibold leading-7">File</h2>
+                            {% if document.is_in_flight %}
+                            {% include "wad/_awaiting_upo.html" %}
+                            {% if waited_long %}<p class="mt-1 text-sm text-muted">Sent {{ document.sent_at|timezone:"Europe/Warsaw"|date:"j M" }} with reference <span class="figures">{{ document.reference_number }}</span>. Check e-Urząd Skarbowy.</p>{% endif %}
+                            {% elif document and not document.is_filed %}
+                            <p class="text-sm text-muted">{% if correction %}Due now.{% else %}By {{ standing.due_on|date:"j M Y" }}.{% endif %}</p>
+                            {% elif standing.filed %}
+                            <p class="text-sm text-muted">Filed {{ standing.filed.filed_on|date:"j M" }}.</p>
+                            {% elif files_elsewhere %}
+                            <p class="text-sm text-muted">By {{ standing.due_on|date:"j M Y" }}.</p>
+                            {% else %}
+                            <p class="text-sm text-subtle">Produce it first.</p>
+                            {% endif %}
+                        </div>
+                        {% url 'vat_ue_send' pk=document.pk as send_url %}
+                        {% include "wad/_send_form.html" with action=send_url %}
+                        {% if document.is_filed %}
+                        <div class="flex flex-wrap gap-3">
+                            {% if document.upo %}<button type="button" class="btn btn-secondary" data-opens="upo-{{ document.pk }}-dialog">Show UPO</button>{% endif %}
+                            {% if document.is_recorded_by_hand %}
+                            <button type="button" class="btn btn-secondary" data-opens="unrecord-dialog">Mark as not filed</button>
+                            {% elif filed_elsewhere %}
+                            <form method="post" action="{{ record_url }}" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
+                                <input type="hidden" name="after" value="{{ document.pk }}">
+                                <input type="hidden" name="unrecord" value="1">
+                                <button type="submit" class="btn btn-secondary">Mark as not filed</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                        {% if waited_long %}
+                        {% comment %}
+                        A return the gateway has held for a day or more: recorded as filed, as
+                        e-Urząd Skarbowy shows it, or as not sent, to send it again.
+                        {% endcomment %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Record what e-Urząd Skarbowy shows</summary>
+                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
+                                <input type="hidden" name="after" value="{{ document.pk }}">
+                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
+                                {% include "wad/_filed_fields.html" %}
+                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
+                            </form>
+                            <form method="post" action="{{ record_url }}" class="mt-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
+                                <input type="hidden" name="after" value="{{ document.pk }}">
+                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
+                                <input type="hidden" name="unrecord" value="1">
+                                <button type="submit" class="btn btn-secondary">Mark as not sent</button>
+                            </form>
+                        </details>
+                        {% endif %}
+                        {% if document.is_sendable %}
+                        {% comment %}
+                        The return produced here, uploaded with the Ministry's own tool or filed in
+                        e-Urząd Skarbowy: recorded as filed with its date and UPO. One the month
+                        moved on from after it was produced may have been uploaded already, so it
+                        is still recorded as filed; the next return corrects it.
+                        {% endcomment %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
+                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
+                                <input type="hidden" name="after" value="{{ document.pk }}">
+                                {% include "wad/_filed_fields.html" %}
+                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
+                            </form>
+                        </details>
+                        {% endif %}
+                        {% if record_offered %}
+                        {% comment %}
+                        A return filed elsewhere, of which the date, the UPO and the rows the page
+                        shows are kept: the month's first, or a correction of the one filed. Where
+                        an invoice stands in the way of the month's rows, they are not what was
+                        filed, and the month is no longer tracked here once it is recorded. One still to
+                        be issued, deleted or converted to PLN is waited for.
+                        {% endcomment %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
+                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="after" value="{{ document.pk|default:'' }}">
+                                <input type="hidden" name="rows" value="{{ shown }}">
+                                {% if month.goes_elsewhere %}
+                                <input type="hidden" name="untrack" value="1">
+                                <p class="text-sm text-muted">Any later correction for this month is then filed in e-Urząd Skarbowy.</p>
+                                {% include "wad/_filed_fields.html" with prefix="untrack_" %}
+                                {% else %}
+                                {% include "wad/_filed_fields.html" %}
+                                {% endif %}
+                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
+                            </form>
+                        </details>
+                        {% endif %}
+                        {% if untrack_offered %}
+                        {% comment %}
+                        A correction filed in e-Urząd Skarbowy that this cannot state, such as a buyer's
+                        VAT number found wrong after the invoice was issued: recorded, it stops the
+                        month being tracked here.
+                        {% endcomment %}
+                        <details class="fold-line">
+                            <summary>{% icon "chevron-right" class="fold-chevron" %}Corrected elsewhere</summary>
+                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="after" value="{{ document.pk }}">
+                                <input type="hidden" name="rows" value="{{ shown }}">
+                                <input type="hidden" name="untrack" value="1">
+                                <p class="text-sm text-muted">Any later correction for this month is then filed in e-Urząd Skarbowy.</p>
+                                {% include "wad/_filed_fields.html" with prefix="untrack_" %}
+                                <button type="submit" class="btn btn-secondary self-start">Record correction</button>
+                            </form>
+                        </details>
+                        {% endif %}
+                    </div>
+                </li>
+            </ol>
+        </aside>
+
+        <div class="lg:order-1 min-w-0 flex flex-col gap-8">
+            <section>
+                <div class="card"><div class="card-head flex items-center justify-between gap-3"><div class="flex items-center gap-1.5"><h2>VAT-UE for {{ month.name }}</h2>
+                    {% hint "hint-vat-ue" about="About VAT-UE" guide=guide_taxes|add:"#vat-ue" %}Net totals of the month's invoices and corrections, in whole złote.{% endhint %}</div>
+                    <span class="chip {{ chip.chip }}">{{ chip.chip_text }}</span></div>
+                    {% if month.lines %}
+                    <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm whitespace-nowrap">
+                        <thead>
+                            <tr class="border-b border-line">
+                                <th class="label text-left py-3 px-5">Country</th>
+                                <th class="label text-left py-3 px-5">VAT number</th>
+                                <th class="label text-left py-3 px-5">VIES</th>
+                                <th class="label text-left py-3 px-5">Buyer</th>
+                                <th class="label text-left py-3 px-5">Invoices</th>
+                                <th class="label text-right py-3 px-5">PLN</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for line in month.lines %}
+                            <tr class="border-b border-line">
+                                <td class="py-2.5 px-5 figures">{{ line.row.country }}</td>
+                                <td class="py-2.5 px-5 figures">{{ line.row.number }}</td>
+                                <td class="py-2.5 px-5">{% if line.vies_check %}{% include "wad/_vies_result.html" with buyer=line.vies_check %}{% else %}<span class="text-subtle">Not checked</span>{% endif %}</td>
+                                <td class="py-2.5 px-5" data-unmarked>{{ line.buyers|join:", " }}</td>
+                                <td class="py-2.5 px-5">{% for invoice in line.invoices %}<a href="{% url 'invoice_detail' pk=invoice.pk %}" target="_blank" class="link figures">{{ invoice.number }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+                                <td class="py-2.5 px-5 text-right money">{{ line.row.amount|money }}</td>
+                            </tr>
+                            {% endfor %}
+                            <tr>
+                                <td colspan="5" class="py-2.5 px-5 font-semibold">Total</td>
+                                <td class="py-2.5 px-5 text-right money font-semibold">{{ month.total|money }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    </div>
+                    {% else %}
+                    <p class="px-5 py-4 text-sm text-muted">Nothing to report.</p>
+                    {% endif %}
+                </div>
+            </section>
+
+            {% include "wad/_month_documents.html" with heading="Returns" documents=returns download="vat_ue_download" delete="vat_ue_delete" form_name=purpose %}
+            {% if document.is_recorded_by_hand %}
+            {% with lost="The filing date and UPO you entered for "|add:month.name|add:" are deleted." %}
+            {% include "wad/_dialog.html" with dialog_id="unrecord-dialog" dialog_title="Mark as not filed?" content_template="wad/_confirm.html" text=lost action=record_url sends=unrecords confirm="Mark as not filed" %}
+            {% endwith %}
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

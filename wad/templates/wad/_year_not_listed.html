@@ -1,0 +1,12 @@
+{% comment %}
+Why a tax year lists nothing (`obligations.lists`): the business has no start date, started after
+the year, or ran in it before the seller's first month in Work Another Day. Said in place of the
+year's months on the Overview, and of the year's figures on its other tabs.
+{% endcomment %}
+{% if not seller.business_started_on %}
+Enter the business start date on <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">the seller</a>.
+{% elif seller.business_started_on.year > year %}
+Nothing is due for {{ year }}: the business started {{ seller.business_started_on|date:"j F Y" }}.
+{% else %}
+Your first month in Work Another Day is {{ seller.taxes_from|date:"F Y" }}.
+{% endif %}

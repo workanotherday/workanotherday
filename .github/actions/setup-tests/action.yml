@@ -1,0 +1,18 @@
+name: Set up the tests
+description: Sets up the project with what its tests need beside it
+
+runs:
+  using: composite
+  steps:
+    - name: Set up the project
+      uses: $/.github/actions/setup
+
+    # HarfBuzz's subsetter, as in the image. The runner has the rest of what WeasyPrint needs, which warns without it.
+    - name: Install HarfBuzz
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libharfbuzz-subset0
+
+    # The templates find them through the manifest of their hashed names, as in production.
+    - name: Collect the static files
+      shell: bash
+      run: make static

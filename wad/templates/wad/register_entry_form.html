@@ -1,0 +1,144 @@
+{% extends "wad/base.html" %}
+{% load feedback hint money %}
+{% block title %}{% if entry %}Entry {{ entry.document }}{% else %}Add entry{% endif %} - {{ seller.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+An entry of the register kept elsewhere, as the form that adds or changes it: each field a JPK_EWP
+column, in the file's order. A document is an invoice issued elsewhere, dated from
+the first month to today, or one of the register kept elsewhere before the first month; an FX
+difference is on an earlier invoice paid later, up to today, and named by that invoice's number.
+Deleting it asks first. A document in another currency is converted to PLN at NBP's rate, and once saved takes the
+day it was paid, in its own form (`views.register_entry_payment`), from which the register works
+out its FX difference.
+{% endcomment %}
+{% block body %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% if entry %}Entry {{ entry.document }}{% else %}Add entry{% endif %}</h1>
+    <p class="text-sm text-subtle mt-1" data-unmarked>{{ seller.name }}</p>
+    {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form method="post" action="{% if entry %}{% url 'register_entry_edit' pk=entry.pk %}{% else %}{% url 'register_entry_create' pk=seller.pk %}?year={{ back_year }}{% endif %}" class="mt-6 flex flex-col gap-8" novalidate>
+        {% csrf_token %}
+        <section>
+            <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Entry</h2>
+                {% hint "hint-entry" about="About entries" guide=guide_taxes|add:"#register" %}An invoice issued elsewhere, or an entry from your previous register.{% endhint %}</div></div>
+            <div class="p-5 flex flex-col gap-5">
+                <div>
+                    <label class="choice"><input type="checkbox" class="check" id="difference" name="difference" value="1"{% if is_difference %} checked{% endif %}>FX difference on an earlier invoice</label>
+                </div>
+                <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+                    <div>
+                        <div class="field-head"><label for="revenue_date">Data uzyskania przychodu <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-revenue_date" about="About the date" %}Invoice issued elsewhere: from {{ kept_from|date:"j F Y" }}.{% if takes_documents %} Previous register: {{ earliest|date:"j F" }} to {{ kept_elsewhere_to|date:"j F Y" }}.{% endif %}{% endhint %}</div>
+                        <input type="date" id="revenue_date" name="revenue_date" value="{% kept "revenue_date" entry.revenue_date|date:'Y-m-d' %}" required class="field w-full" {% invalid "revenue_date" %}>
+                        {% field_error "revenue_date" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="entered_on">Entered on</label>{% hint "hint-entered_on" about="About the entry date" %}Leave empty for the date of the przychód.{% endhint %}</div>
+                        <input type="date" id="entered_on" name="entered_on" value="{% kept "entered_on" entry.entered_on|date:'Y-m-d' %}" class="field w-full" {% invalid "entered_on" %}>
+                        {% field_error "entered_on" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="document">Document <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-document" about="About the document" %}The invoice number. For an FX difference, the invoice it arose on.{% endhint %}</div>
+                        <input type="text" id="document" name="document" maxlength="256" value="{% kept "document" entry.document %}" required class="field w-full figures" {% invalid "document" %}>
+                        {% field_error "document" %}
+                    </div>
+                    <div>
+                        <label for="ksef_number" class="form-label">KSeF number</label>
+                        <input type="text" id="ksef_number" name="ksef_number" maxlength="50" value="{% kept "ksef_number" entry.ksef_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "ksef_number" %}>
+                        {% field_error "ksef_number" %}
+                    </div>
+                    <div>
+                        <label for="buyer_country" class="form-label">Buyer's country</label>
+                        {% kept "buyer_country" entry.buyer_country as buyer_country %}
+                        <select data-dropdown data-searchable id="buyer_country" name="buyer_country" class="field w-full" {% invalid "buyer_country" %}>
+                            <option value=""{% if not buyer_country %} selected{% endif %}>None</option>
+                            {% for code, name in countries %}
+                            <option value="{{ code }}"{% if code == buyer_country %} selected{% endif %}>{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                        {% field_error "buyer_country" %}
+                    </div>
+                    <div>
+                        <label for="buyer_tax_id" class="form-label">Buyer's tax ID</label>
+                        <input type="text" id="buyer_tax_id" name="buyer_tax_id" maxlength="50" value="{% kept "buyer_tax_id" entry.buyer_tax_id %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "buyer_tax_id" %}>
+                        {% field_error "buyer_tax_id" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="amount">Przychód <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-amount" about="About the amount" %}Net, in the invoice's currency. Negative for a correction that lowers an invoice, or a negative FX difference.{% endhint %}</div>
+                        <div class="flex gap-2">
+                            <input type="text" id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% if entry.currency %}{% kept "amount" entry.currency_amount %}{% else %}{% kept "amount" entry.amount %}{% endif %}" required class="field min-w-0 flex-1 figures" {% invalid "amount" %}>
+                            <div class="w-28">
+                                <select data-dropdown id="currency" name="currency" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
+                                    {% kept "currency" entry.currency|default:"PLN" as currency %}
+                                    {% include "wad/_currency_options.html" with selected=currency short=True %}
+                                </select>
+                            </div>
+                        </div>
+                        {% if entry.currency and entry.revenue_rate %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span> at NBP {{ entry.revenue_rate|floatformat:4 }} ({{ entry.revenue_rate_date|date:"j M" }})</p>{% elif entry.currency %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span></p>{% endif %}
+                        {% field_error "amount" %}
+                        {% field_error "currency" %}
+                    </div>
+                    <div>
+                        <label for="rate" class="form-label">Rate <span class="text-red-600" aria-hidden="true">*</span></label>
+                        {% kept "rate" selected_rate as rate %}
+                        <div class="w-28">
+                            <select data-dropdown id="rate" name="rate" class="field w-full figures" {% invalid "rate" %}>
+                                {% for value, label in rates %}
+                                <option value="{{ value }}"{% if value == rate %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {% field_error "rate" %}
+                    </div>
+                </div>
+                <div>
+                    <label for="note" class="form-label">Note</label>
+                    <input type="text" id="note" name="note" maxlength="256" value="{% kept "note" entry.note %}" class="field w-full" {% invalid "note" %}>
+                    {% field_error "note" %}
+                </div>
+            </div></div>
+        </section>
+
+        {% if entry.takes_payment %}
+        <section>
+            <div class="card"><div class="card-head"><h2>Payment</h2></div>
+            <div class="p-5 flex flex-col gap-5">
+                <dl class="flex flex-col text-sm md:w-1/2">
+                    <div class="flex justify-between gap-3"><dt class="text-muted">Net amount</dt><dd class="money">{{ entry.currency }} {{ entry.currency_amount|money }}</dd></div>
+                    {% if entry.payment_pln is not None %}
+                    <div class="mt-2.5 pt-2.5 border-t border-line">
+                        <div class="flex justify-between gap-3"><dt class="text-muted">Paid</dt><dd class="money">PLN {{ entry.payment_pln|money }}</dd></div>
+                        <dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ entry.payment_rate|floatformat:4 }} ({{ entry.payment_rate_date|date:"j M" }})</dd>
+                    </div>
+                    <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">FX difference</dt><dd class="money">PLN {% if entry.exchange_difference > 0 %}+{% endif %}{{ entry.exchange_difference|money }}</dd></div>
+                    {% endif %}
+                </dl>
+                <div class="flex flex-wrap items-end gap-3">
+                    <div>
+                        <label for="paid_on" class="form-label">Paid on</label>
+                        <input id="paid_on" name="paid_on" type="date" form="payment-form" class="field" min="{{ entry.revenue_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" value="{% typed 'paid_on' entry.paid_on|date:'Y-m-d' %}" {% invalid "paid_on" %}>
+                        {% field_error "paid_on" %}
+                    </div>
+                    <button type="submit" form="payment-form" class="btn btn-secondary">{% if entry.paid_on %}Save{% else %}Record payment{% endif %}</button>
+                </div>
+            </div></div>
+        </section>
+        {% endif %}
+
+        <div class="flex flex-wrap gap-3">
+            <button type="submit" class="btn btn-primary">{% if entry %}Save{% else %}Add entry{% endif %}</button>
+            <a href="{{ back }}" class="btn btn-secondary">Cancel</a>
+            {% if entry %}
+            <button type="button" class="btn btn-danger ml-auto" data-opens="delete-dialog">Delete entry</button>
+            {% endif %}
+        </div>
+    </form>
+    {% if entry.takes_payment %}<form id="payment-form" method="post" action="{% url 'register_entry_payment' pk=entry.pk %}" novalidate>{% csrf_token %}</form>{% endif %}
+</div>
+{% if entry %}
+{% url 'register_entry_delete' pk=entry.pk as delete_entry_url %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete entry "|add:entry.document|add:"?" content_template="wad/_confirm.html" text="It is removed from the register and your taxes." action=delete_entry_url confirm="Delete" %}
+{% endif %}
+{% endblock %}

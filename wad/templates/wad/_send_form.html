@@ -1,0 +1,23 @@
+{% comment %}
+A File step's sending (filing.js): what came of the last send, and the form sending the `document` to
+`action`, authorised with the przychód from the PIT return for `authorising_year`. In place of the
+form, `outdated` says why the document should not be filed as it is. Nor is the form there for a return
+refused as already filed (`refused_as_filed`), which a send can only repeat.
+{% endcomment %}
+{% if document.error and not document.is_filed %}
+<p class="notice notice-error" id="gateway-error">{% if document.state == "rejected" %}Rejected: {% endif %}{{ document.error }}</p>
+{% elif document.is_sendable or document.is_in_flight %}
+<p class="notice notice-error" id="gateway-error" hidden></p>
+{% endif %}
+{% if outdated %}
+<p class="notice notice-error">{{ outdated }}</p>
+{% elif document.is_sendable and not refused_as_filed %}
+<form id="send-form" method="post" action="{{ action }}" class="flex flex-col gap-3" novalidate>
+    {% csrf_token %}
+    <div>
+        <label for="revenue" class="form-label">Przychód in your PIT return for {{ authorising_year }}</label>
+        <input id="revenue" name="revenue" class="field w-full figures" inputmode="decimal" placeholder="0.00" autocomplete="off" spellcheck="false">
+    </div>
+    <button type="submit" class="btn btn-primary self-start">{% if document.state == "rejected" %}Send again{% else %}Send{% endif %}</button>
+</form>
+{% endif %}

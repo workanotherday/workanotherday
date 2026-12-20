@@ -1,0 +1,27 @@
+{% load feedback %}
+{% comment %}
+Creating an API token, in its dialog: the name it is listed under, and whether it may change
+records or only read them, sent as "can_write" ("1" or empty) and back on Read when the dialog is
+closed unsent. The token itself is shown by the page that answers, in a dialog of its own
+(wad/_created_token.html), so this one always offers another.
+{% endcomment %}
+<form method="post" action="{% url 'api_token_create' %}" novalidate>
+    {% csrf_token %}
+    <div class="field-head"><label for="api-token-name">Name</label></div>
+    <input type="text" id="api-token-name" name="name" autofocus maxlength="{{ api_token_name_length }}" placeholder="Claude, MacBook"
+           autocomplete="off" class="field w-full" value="{% kept "name" "" %}" {% invalid "api-token-name" %}>
+    {% field_error "api-token-name" %}
+    {% kept "can_write" "" as can_write %}
+    <div class="mt-5">
+        <div class="field-head"><span id="api-token-access-label">Access</span></div>
+        <input type="hidden" id="api-token-access" name="can_write" value="{{ can_write }}">
+        <div class="segmented" role="group" aria-labelledby="api-token-access-label" data-sets="api-token-access" data-resets-to="">
+            <button type="button" data-value="" aria-current="{% if can_write %}false{% else %}true{% endif %}">Read</button>
+            <button type="button" data-value="1" aria-current="{% if can_write %}true{% else %}false{% endif %}">Read and change</button>
+        </div>
+    </div>
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Create</button>
+    </div>
+</form>

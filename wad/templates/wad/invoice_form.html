@@ -1,0 +1,119 @@
+{% extends "wad/base.html" %}
+{% load feedback hint icons money static wad_filters %}
+{% block title %}Edit invoice {{ invoice.number }} - Work Another Day{% endblock %}
+{% block scripts %}<script src="{% static 'js/invoice-form.js' %}" defer></script>{% endblock %}
+
+{% comment %}
+A draft's form, opened by Edit on its page and saving back to it (wad/views.py, invoice_edit).
+It holds what is the invoice's own; the parties are the seller's and the buyer's, shown on the
+invoice's page and changed on their own. Lines are added and removed, the total and the due date
+following what is typed (static/js/invoice-form.js); the server works out what is stored. The
+IBAN field is as wide as the longest IBAN, 34 characters, written in groups of four.
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    <h1 class="text-[28px] font-bold tracking-tight leading-tight">Edit invoice <span class="figures">{{ invoice.number }}</span></h1>
+    {% include "wad/_notices.html" with class="mt-4" %}
+    {% include "wad/_error_summary.html" with class="mt-6" %}
+
+    <form method="post" class="mt-6 flex flex-col gap-8" novalidate data-invoice-form>
+        {% csrf_token %}
+        <section>
+            <div class="card"><div class="card-head"><h2>Details</h2></div><div class="p-5 flex flex-wrap gap-x-6 gap-y-5">
+                <div class="flex-[3] basis-40">
+                    <div class="field-head"><label for="number">Number <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                    <input id="number" name="number" class="field figures w-full" value="{% kept 'number' invoice.number %}" {% invalid "number" %}>
+                    {% field_error "number" %}
+                </div>
+                <div class="w-28 flex-none">
+                    <div class="field-head"><label for="currency">Currency <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                    <select data-dropdown id="currency" name="currency" class="field w-full figures" {% invalid "currency" %}>
+                        {% kept "currency" invoice.currency as currency %}
+                        {% include "wad/_currency_options.html" with selected=currency short=True %}
+                    </select>
+                    {% field_error "currency" %}
+                </div>
+                <div class="flex-1 basis-40">
+                    <div class="field-head"><label for="issue_date">Issue date <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "issue-date-hint" about="About the issue date" %}Must be today.{% endhint %}</div>
+                    <input id="issue_date" name="issue_date" type="date" class="field w-full" value="{% kept 'issue_date' issue_date|date:'Y-m-d' %}" {% invalid "issue_date" %}>
+                    {% field_error "issue_date" %}
+                </div>
+                <div class="w-44 flex-none">
+                    <div class="field-head"><label for="payment_terms">Payment terms</label></div>
+                    <div class="flex"><input id="payment_terms" name="payment_terms" class="field field-joined min-w-0 flex-1 figures text-right" value="{% kept 'payment_terms' payment_terms %}" inputmode="numeric" {% invalid "payment_terms" %}><span class="field-addon">days</span></div>
+                    {% field_error "payment_terms" %}
+                </div>
+                <div class="flex-1 basis-40">
+                    <div class="field-head"><label for="due_date">Due date <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                    <input id="due_date" name="due_date" type="date" class="field w-full" value="{% kept 'due_date' due_date|date:'Y-m-d' %}" {% invalid "due_date" %}>
+                    {% field_error "due_date" %}
+                </div>
+            </div></div>
+        </section>
+
+        <section>
+            <div class="card"><div class="card-head"><h2>Lines</h2></div><div class="p-5 flex flex-col gap-3">
+                <div class="hidden sm:grid grid-cols-[minmax(0,1fr)_96px_140px_28px] gap-3 text-sm font-medium text-muted">
+                    <span>Description</span><span class="text-right">Quantity</span><span class="text-right">Price</span><span></span>
+                </div>
+                <div class="flex flex-col gap-3" data-lines>
+                    {% for line in lines %}
+                    {% include "wad/_invoice_line.html" %}
+                    {% endfor %}
+                </div>
+                {% field_error "lines" %}
+                <template data-line-template>{% include "wad/_invoice_line.html" with line=None %}</template>
+                <button type="button" class="btn btn-secondary self-start gap-2" data-adds-line>{% icon "plus" %}Add line</button>
+                <div class="border-t border-line pt-3 flex justify-end gap-6 text-sm"><span class="text-muted">Total</span><span class="money font-semibold" data-total>{{ invoice.currency }} {{ total|money }}</span></div>
+            </div></div>
+        </section>
+
+        <div class="grid gap-x-6 gap-y-8 lg:grid-cols-2">
+            <section>
+                <div class="card"><div class="card-head"><h2>VAT</h2></div><div class="p-5 flex flex-col gap-5">
+                    <div class="max-w-48">
+                        <div class="field-head"><label for="vat_rate">VAT rate</label></div>
+                        <div class="flex"><input id="vat_rate" name="vat_rate" class="field field-joined min-w-0 flex-1 figures text-right" value="{% kept 'vat_rate' '0' %}" inputmode="decimal" {% invalid "vat_rate" %}><span class="field-addon">%</span></div>
+                        {% field_error "vat_rate" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="vat_note">Note</label>{% hint "vat-note-hint" about="About the note" %}Printed on the invoice.{% endhint %}</div>
+                        <textarea id="vat_note" name="vat_note" rows="2" maxlength="{{ max_note_length }}" class="field w-full" {% invalid "vat_note" %}>{% kept "vat_note" invoice.vat_note %}</textarea>
+                        {% field_error "vat_note" %}
+                    </div>
+                </div></div>
+            </section>
+
+            <section>
+                <div class="card"><div class="card-head"><h2>Payment</h2></div><div class="p-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                    <div class="sm:col-span-2">
+                        <div class="field-head"><label for="account_holder">Account holder <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                        <input id="account_holder" name="account_holder" class="field w-full" value="{% kept 'account_holder' invoice.account_holder %}" {% invalid "account_holder" %}>
+                        {% field_error "account_holder" %}
+                    </div>
+                    <div class="sm:col-span-2">
+                        <div class="field-head"><label for="iban">IBAN <span class="text-red-600" aria-hidden="true">*</span></label></div>
+                        <input id="iban" name="iban" class="field figures w-[calc(42ch+2rem+2px)] max-w-full" value="{% kept 'iban' invoice.iban|iban %}" data-iban {% invalid "iban" %}>
+                        {% field_error "iban" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="bic">BIC / SWIFT</label></div>
+                        <input id="bic" name="bic" class="field w-full figures" value="{% kept 'bic' invoice.bic %}" {% invalid "bic" %}>
+                        {% field_error "bic" %}
+                    </div>
+                    <div>
+                        <div class="field-head"><label for="payment_reference">Reference</label></div>
+                        <input id="payment_reference" name="payment_reference" class="field w-full" value="{% kept 'payment_reference' invoice.payment_reference %}" placeholder="{{ invoice.number }}" {% invalid "payment_reference" %}>
+                        {% field_error "payment_reference" %}
+                    </div>
+                </div></div>
+            </section>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="submit" class="btn btn-primary">Save</button>
+            <a href="{% url 'invoice_detail' pk=invoice.pk %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends "wad/_joining_step.html" %}
+{% load feedback money %}
+
+{% comment %}
+The joining mid-year wizard's Ryczałt paid (views.joining_ryczalt): the ryczałt worked out for each
+month handled elsewhere, with the month it was due to be paid in, or the payment recorded on its
+page, and the total of those with none. Did you pay them is a .segmented pair of links drawing the
+page again with the answer (`?paid=`), which a hidden field sends; No opens one Total paid field.
+A notice above the table says when the total was saved for other figures than it shows now.
+Where every month's payment is recorded there is nothing to ask. The form posts a digest of what it
+shows (`revision`).
+{% endcomment %}
+{% block info %}<p>Check the ryczałt you paid for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if held.recorded %} Months whose payment is recorded on their page are left out of the total.{% endif %}</p>{% endblock %}
+
+{% block fields %}
+{% url 'joining_ryczalt' seller.pk as step_url %}
+{% if step.warning %}<p class="notice">{{ step.warning }}</p>{% endif %}
+<div class="overflow-x-auto">
+    <table class="w-full border-collapse text-sm">
+        <caption class="sr-only">Ryczałt by month</caption>
+        <thead>
+            <tr class="border-b border-line">
+                <th class="label text-left py-3 pr-4">Month</th>
+                <th class="label text-right py-3 px-4">Ryczałt</th>
+                <th class="label text-left py-3 pl-4">Paid in</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for month in held.months %}
+            <tr class="border-b border-line">
+                <td class="py-2.5 pr-4">{{ month.date|date:"F" }}</td>
+                <td class="py-2.5 px-4 text-right money">{{ month.tax|money }}</td>
+                <td class="py-2.5 pl-4{% if month.paid_on %} text-muted{% endif %}">{% if month.paid_on %}Paid <span class="money">{{ month.paid|money }}</span> on {{ month.paid_on|date:"j M" }}{% else %}{{ month.due_on|date:"F Y" }}{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr class="font-semibold">
+                <td class="py-2.5 pr-4">Total</td>
+                <td class="py-2.5 px-4 text-right money">{{ held.total|money }}</td>
+                <td></td>
+            </tr>
+        </tfoot>
+    </table>
+</div>
+{% if held.asked %}
+<div>
+    <div class="field-head"><span id="paid-label">Did you pay all of these in full, in the month shown?</span></div>
+    <input type="hidden" name="paid" value="{{ answer }}">
+    <div id="paid" tabindex="-1" class="segmented focus:outline-none" role="group" aria-labelledby="paid-label" {% invalid "paid" %}><a href="{{ step_url }}?paid=yes" aria-current="{% if answer == 'yes' %}true{% else %}false{% endif %}">Yes</a><a href="{{ step_url }}?paid=no" aria-current="{% if answer == 'no' %}true{% else %}false{% endif %}">No</a></div>
+    {% field_error "paid" %}
+</div>
+{% if answer == "no" %}
+<div class="md:w-1/2 md:pr-3">
+    <label for="total_paid" class="form-label">Total paid</label>
+    <div class="flex">
+        <input type="text" id="total_paid" name="total_paid" inputmode="decimal" placeholder="0.00" autocomplete="off"
+               value="{% kept 'total_paid' total_paid %}" class="field field-joined min-w-0 flex-1 figures" {% invalid "total_paid" %}>
+        <span class="field-addon">PLN</span>
+    </div>
+    {% field_error "total_paid" %}
+</div>
+{% endif %}
+{% endif %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{% endblock %}

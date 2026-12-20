@@ -1,0 +1,9 @@
+{% comment %}
+A year whose announced bases nobody has entered, said to whoever is reading it. The figures are
+national and one set serves the whole instance, so only staff with admin access can put this
+right: they get the page to enter them on.
+
+`bases_year` is the year missing them, which is not always the year the page is being read at.
+{% endcomment %}
+No contribution bases for {{ bases_year }} yet.
+{% if admin_access %}<a href="{% url 'contribution_bases' year=bases_year %}">Enter them</a>.{% endif %}

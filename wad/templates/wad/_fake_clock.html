@@ -1,0 +1,25 @@
+{% comment %}
+The business clock's card on /fake/ (wad/fakes/clock.py): the day the instance runs on, and the
+form that moves it forward to a later one.
+{% endcomment %}
+<section class="card" id="clock">
+    <div class="card-head"><h2>Clock</h2></div>
+    <div class="p-5 flex flex-col gap-4">
+        <p class="text-sm">Today is {{ today|date:"j M Y" }}.</p>
+        <p class="text-sm text-muted">A year after the real one with no contribution bases entered gets the latest entered year's when the clock reaches it.</p>
+        {% if tomorrow <= furthest %}
+            <form method="post" action="{% url 'fake_clock_advance' %}" class="flex flex-col gap-4" novalidate>
+                {% csrf_token %}
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <div class="field-head"><label for="clock-day">Advance to</label></div>
+                        <input type="date" id="clock-day" name="day" min="{{ tomorrow|date:'Y-m-d' }}" max="{{ furthest|date:'Y-m-d' }}" value="{{ tomorrow|date:'Y-m-d' }}" required class="field w-full">
+                    </div>
+                </div>
+                <div><button type="submit" class="btn btn-secondary">Advance</button></div>
+            </form>
+        {% else %}
+            <p class="text-sm text-muted">Furthest day reached.</p>
+        {% endif %}
+    </div>
+</section>

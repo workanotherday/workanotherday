@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}{% comment %}
+Sent by wad.accounts.mail_invite, with the invitation's `link` and the `days` it lasts.
+{% endcomment %}{% block content %}You are invited to Work Another Day, for your JDG's invoices and taxes in English.
+
+Create your account within {{ days }} days:
+{{ link }}
+
+You'll log in with this email address.{% endblock content %}

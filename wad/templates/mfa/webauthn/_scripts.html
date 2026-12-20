@@ -1,0 +1,12 @@
+{% load static %}
+{% comment %}
+allauth's scripts asking the browser for a security key, for a page's `scripts` block, and ours
+showing the page's notice when the browser could not use one (mfa/webauthn/_key_error.html).
+Deferred, as every script is: allauth's last one runs each `data-allauth-onload` block on the page
+once it is read. The blocks are `type="application/json"` and so data the browser never runs, as
+is the `js_data` beside them, which holds what the key is asked: neither needs a nonce.
+{% endcomment %}
+<script src="{% static 'mfa/js/webauthn-json.js' %}" defer></script>
+<script src="{% static 'mfa/js/webauthn.js' %}" defer></script>
+<script src="{% static 'account/js/onload.js' %}" defer></script>
+<script src="{% static 'js/security-key.js' %}" defer></script>

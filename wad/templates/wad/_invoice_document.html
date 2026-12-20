@@ -1,0 +1,266 @@
+{% load money wad_filters %}
+{% comment %}
+The printable invoice: on its page, inside `document_class` (a card there), in its PDF, and
+among a contract's records, so the document is defined once.
+{% endcomment %}
+    <article class="invoice-page text-[#222] {{ document_class }}">
+        {% comment %}
+        Says on the document what the document is. Inside the invoice rather than beside it,
+        and not hidden in print, because the browser's own print command is always there to
+        be used: whatever reaches somebody else has to carry this with it.
+
+        Drawn with a border and text rather than a fill, since print dialogues leave
+        background graphics out by default and a mark that vanishes on paper is worse than
+        none - it would be there on screen to be trusted.
+
+        On the demo every document carries it, issued or not, so one whose KSeF number only the
+        fake KSeF gave cannot pass for an invoice.
+        {% endcomment %}
+        {% if unissued or demo %}
+        <div id="not-an-invoice-mark" class="mb-8 border-2 border-[#a33] px-4 py-2 text-center text-[#a33]">
+            <div class="text-[18px] font-bold uppercase tracking-[0.2em]">{% if unissued %}Not issued{% else %}Demo{% endif %}</div>
+            <div class="text-[11px]">This is not {% if invoice.is_correction %}a correction invoice{% else %}an invoice{% endif %}.</div>
+        </div>
+        {% endif %}
+        <div class="flex items-start justify-between pb-5 border-b border-[#eee] gap-6">
+            {% comment %}
+            The name takes whatever width the dates leave. Sized to its content instead, it
+            breaks onto two lines in the PDF: WeasyPrint measures text under the heading's
+            negative letter-spacing narrower than it sets it.
+            {% endcomment %}
+            <div class="grow">
+                <h2 class="text-[24px] font-bold tracking-tight leading-tight" data-part="issuer">{{ invoice.seller_name }}</h2>
+            </div>
+            <div class="text-right">
+                {% comment %}
+                What the document is. A correction says so in both languages, because it is the
+                Polish name that identifies the document to a Polish authority and the English
+                one that a foreign buyer reads.
+                {% endcomment %}
+                <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-1">{% if invoice.is_correction %}Correction invoice / Faktura koryguj&#261;ca{% else %}Invoice{% endif %}</div>
+                <div class="text-[20px] font-bold leading-none mb-3">#<span>{{ invoice.number }}</span></div>
+                <div class="inline-block text-left text-sm space-y-0.5">
+                    <div><span class="inline-block w-[110px] text-[#888]">Issue date</span><span>{{ invoice.issue_date|date:'j F Y' }}</span></div>
+                    <div><span class="inline-block w-[110px] text-[#888]">Service period</span><span>{{ invoice.period_start|date:'F Y' }}</span></div>
+                    <div><span class="inline-block w-[110px] text-[#888]">Due date</span><span>{{ invoice.due_date|date:'j F Y' }}</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-8 mt-5 mb-8">
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">From</div>
+                <div class="font-semibold text-[15px] mb-1" data-part="seller">{{ invoice.seller_name }}</div>
+                <div class="text-sm leading-relaxed">{{ invoice.seller_address|linebreaksbr }}</div>
+                {% comment %}
+                The country closes the address. It is held apart from it as a code, because
+                that is what decides whether the sale is reverse-charged and what goes to
+                KSeF, so without this line the document would leave out the one part of the
+                address the invoice actually asserts. Rendered by the server on both pages:
+                the address is the seller's to write, the country the contract's to say.
+                {% endcomment %}
+                {% if seller_country_name %}
+                <div class="text-sm leading-relaxed">{{ seller_country_name }}</div>
+                {% endif %}
+                {% comment %}
+                The NIP and the buyer's tax number, which art. 106e requires, from their own
+                fields; then the party's tax IDs on the invoice, as written, for any other.
+                {% endcomment %}
+                {% if seller_tax_number or invoice.seller_tax_ids %}
+                <div class="mt-2 text-sm text-[#888] leading-relaxed">
+                    {% if seller_tax_number %}<div>{{ seller_tax_number }}</div>{% endif %}
+                    {% if invoice.seller_tax_ids %}<div>{{ invoice.seller_tax_ids|linebreaksbr }}</div>{% endif %}
+                </div>
+                {% endif %}
+            </div>
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">Billed to</div>
+                <div class="font-semibold text-[15px] mb-1" data-part="buyer">{{ invoice.buyer_name }}</div>
+                <div class="text-sm leading-relaxed">{{ invoice.buyer_address|linebreaksbr }}</div>
+                {% if buyer_country_name %}
+                <div class="text-sm leading-relaxed">{{ buyer_country_name }}</div>
+                {% endif %}
+                {% if buyer_tax_number or invoice.buyer_tax_ids %}
+                <div class="mt-2 text-sm text-[#888] leading-relaxed">
+                    {% if buyer_tax_number %}<div>{{ buyer_tax_number }}</div>{% endif %}
+                    {% if invoice.buyer_tax_ids %}<div>{{ invoice.buyer_tax_ids|linebreaksbr }}</div>{% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        {% comment %}
+        What the correction corrects, and why. Art. 106j ust. 2 pkt 2a and 3 require the corrected
+        invoice to be identified on the document, and the reason is here because it is what
+        makes the document readable years later - the KSeF number so the invoice named can be
+        found in the system that holds it.
+        {% endcomment %}
+        {% if invoice.is_correction %}
+        <div class="mb-8 border border-[#ddd] rounded-[10px] px-5 py-3 text-sm">
+            <div class="flex flex-wrap gap-x-2">
+                <span class="text-[#888]">Corrects invoice</span>
+                <span class="font-semibold">{{ invoice.original.number }}</span>
+                <span class="text-[#888]">of {{ invoice.original.issue_date|date:"j F Y" }}</span>
+            </div>
+            {% if invoice.original.ksef_number %}
+            <div class="mt-1 text-[11px] text-[#888] money break-all">{{ invoice.original.ksef_number }}</div>
+            {% endif %}
+            {% if invoice.corrects.is_correction %}
+            <div class="mt-1 text-[11px] text-[#888]">as last corrected by {{ invoice.corrects.number }}</div>
+            {% endif %}
+            <div class="mt-2"><span class="text-[#888]">Reason</span> {{ invoice.correction_reason }}</div>
+        </div>
+        {% endif %}
+
+        <table class="w-full border-collapse mb-5">
+            <thead>
+                <tr>
+                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] w-[55%]">Description</th>
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Qty</th>
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Price</th>
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Amount</th>
+                </tr>
+            </thead>
+            <tbody class="text-[15px]">
+                {% comment %}
+                A correction shows both states as separate rows, which is how FA(3) has it and
+                how the difference under the table is arrived at. The rows before the
+                correction come first, marked, because they are the ones being withdrawn.
+                {% endcomment %}
+                {% if invoice.is_correction %}
+                <tr>
+                    <td colspan="4" class="pt-2 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">Before correction</td>
+                </tr>
+                {% for line in before_lines %}
+                <tr class="border-b border-[#eee] text-[#888]">
+                    <td class="py-3 px-3 align-top"><div class="line-through">{{ line.description }}</div></td>
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ line.quantity|quantity }}</td>
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.net_value|money }}</td>
+                </tr>
+                {% endfor %}
+                <tr>
+                    <td colspan="4" class="pt-4 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">After correction</td>
+                </tr>
+                {% if not lines %}
+                {% comment %}
+                A correction that withdrew every line: the invoice stands unwound, and saying
+                so is what stops the section above reading as the whole document.
+                {% endcomment %}
+                <tr class="border-b border-[#eee]">
+                    <td colspan="4" class="py-3 px-3 text-sm">All lines withdrawn.</td>
+                </tr>
+                {% endif %}
+                {% endif %}
+                {% for line in lines %}
+                <tr class="border-b border-[#eee]">
+                    <td class="py-3 px-3 align-top"><div class="font-semibold">{{ line.description }}</div></td>
+                    <td class="py-3 px-3 text-right align-top money">{{ line.quantity|quantity }}</td>
+                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.net_value|money }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        {% comment %}
+        A correction's totals are three figures rather than one, and the difference is the
+        figure that matters: it is what FA(3) carries as the amount of the document, and what
+        one party owes the other on account of it. Stated as its own block, because "Total
+        due" over a negative number would be saying the buyer owes a refund.
+        {% endcomment %}
+        {% if invoice.is_correction %}
+        <div class="flex justify-end mb-5">
+            <table class="min-w-[320px]">
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
+                    <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ invoice.corrects.net_total|money }}</td>
+                </tr>
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">After correction</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ net_total|money }}</td>
+                </tr>
+                <tr>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Difference</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">
+                        {{ invoice.currency }} {% if invoice.difference > 0 %}+{% endif %}{{ invoice.difference|money }}
+                    </td>
+                </tr>
+            </table>
+        </div>
+        {% else %}
+        <div class="flex justify-end mb-5">
+            <table class="min-w-[320px]">
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Subtotal</td>
+                    <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ net_total|money }}</td>
+                </tr>
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% else %}{{ invoice.currency }} 0.00{% endif %}</td>
+                </tr>
+                <tr>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Total due</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {{ net_total|money }}</td>
+                </tr>
+            </table>
+        </div>
+        {% endif %}
+
+        {% comment %}
+        One notes block. The reverse-charge statement is a required element of the invoice,
+        so it reads as a statement rather than as a heading over whatever the seller chose
+        to add. The block is present when either part has something to say.
+        {% endcomment %}
+        {% if reverse_charge or invoice.vat_note %}
+        <div class="bg-bg border-l-[3px] border-[#333] px-5 py-2.5 mb-5 text-sm leading-relaxed">
+            {% if reverse_charge %}
+            {% comment %}
+            Only the words "odwrotne obciążenie" are prescribed, by art. 106e ust. 1 pkt 18,
+            so that is all this line asserts. Anything explanatory belongs in the note below,
+            which the seller can edit: a legal basis is their statement to make, not ours.
+            {% endcomment %}
+            <div>VAT reverse charge (odwrotne obciążenie)</div>
+            {% endif %}
+            {% if invoice.vat_note %}<div class="{% if reverse_charge %}mt-2{% endif %}">{{ invoice.vat_note|linebreaksbr }}</div>{% endif %}
+        </div>
+        {% endif %}
+
+        <div class="pt-5 border-t border-[#eee]">
+            <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">Payment details</div>
+            <div class="space-y-1 text-sm">
+                <div class="flex"><span class="w-[110px] text-[#888]">Account holder</span><span>{{ invoice.account_holder }}</span></div>
+                <div class="flex"><span class="w-[110px] text-[#888]">IBAN</span><span class="money">{{ invoice.iban|iban }}</span></div>
+                {% if invoice.bic %}<div class="flex"><span class="w-[110px] text-[#888]">BIC / SWIFT</span><span class="money">{{ invoice.bic }}</span></div>{% endif %}
+                <div class="flex"><span class="w-[110px] text-[#888]">Reference</span><span>{% firstof invoice.payment_reference invoice.number '' %}</span></div>
+            </div>
+        </div>
+
+        {% comment %}
+        The verification code required by art. 106gb ust. 5 for an invoice handed over
+        outside KSeF. It may be a direct link or a QR graphic; this is the link, which has
+        only to carry the KSeF number along with it, in no prescribed order. MF's rule that
+        the number sits "bezpośrednio pod" the code is written for the graphic form, so
+        putting a QR here would mean moving the number back underneath it.
+
+        Wording is English because nothing requires otherwise: the invoice in the legal
+        sense is the XML, where the reverse-charge annotation is a numeric flag rather
+        than text, and MF's own manual allows a foreign-language visualisation.
+
+        On the demo, an invoice the fake KSeF took carries its KSeF number and no link: only the fake
+        holds it. One sent with a real token has the link to KSeF's test environment.
+        {% endcomment %}
+        {% if verification %}
+        <div class="pt-5 mt-5 border-t border-[#eee] text-[11px] leading-relaxed" data-part="stamp">
+            <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">National e-Invoicing System (KSeF)</div>
+            <div class="text-[#888]">KSeF number</div>
+            <div class="money">{{ invoice.ksef_number }}</div>
+            {% if verification.verification_url %}
+            <div class="text-[#888] mt-2">Verify this invoice</div>
+            <a class="money break-all link text-[#0f3b2e]"
+               target="_blank" rel="noopener"
+               href="{{ verification.verification_url }}">{{ verification.verification_url }}</a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </article>

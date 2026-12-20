@@ -1,0 +1,14 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+A page before the application - logging in, signing up, a forgotten password - as a card in the
+middle of the page.
+{% endcomment %}
+{% block layout %}
+<div class="page">
+    <div class="mx-auto mt-6 md:mt-14 w-full max-w-sm">
+        <section class="card p-6">
+            {% block content %}{% endblock content %}
+        </section>
+    </div>
+</div>
+{% endblock layout %}

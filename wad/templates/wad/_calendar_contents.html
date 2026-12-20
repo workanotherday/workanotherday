@@ -1,0 +1,24 @@
+{% comment %}
+What the calendar subscription carries, a switch to a kind of date, each saved as it changes:
+htmx posts the one switch changed, which is all the server changes, and puts back the line under
+them, worked out from both as saved. Their saves queue one behind another, so each puts the
+line back into the one the save before it left. A switch the server would not save goes back
+(static/js/feedback.js), with a red toast saying so.
+
+Neither ticked is a working address serving an empty calendar, which silences a subscription
+without replacing it. Said, because an app that quietly empties looks broken.
+{% endcomment %}
+{% if calendar_token %}
+<div class="flex flex-col gap-3 border-t border-edge pt-5">
+    {% for kind, label, carried in calendar_kinds %}
+    <form method="post" action="{% url 'save_calendar_contents' %}" hx-post="{% url 'save_calendar_contents' %}"
+          hx-trigger="change" hx-target="#feed-empty" hx-swap="outerHTML" hx-sync="closest div:queue all"
+          data-saves-as-changed novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <label class="choice font-medium"><input type="checkbox" id="{{ kind }}" name="carried" value="1" class="check" {% if carried %}checked{% endif %}>{{ label }}</label>
+    </form>
+    {% endfor %}
+    {% include "wad/_feed_empty.html" %}
+</div>
+{% endif %}

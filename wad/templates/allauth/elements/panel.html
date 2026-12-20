@@ -1,0 +1,15 @@
+{% load allauth %}
+{% comment %}
+One thing an account has set up, as a card: what it is, how it stands, and what can be done with
+it. allauth draws its two-factor overview from these.
+{% endcomment %}
+<section class="mt-4 card p-5">
+    <h2 class="text-lg font-semibold text-ink mb-2">{% slot title %}{% endslot %}</h2>
+    {% slot body %}
+    {% endslot %}
+    {% if slots.actions %}
+    <div class="flex flex-wrap gap-2">
+        {% for action in slots.actions %}{{ action }}{% endfor %}
+    </div>
+    {% endif %}
+</section>

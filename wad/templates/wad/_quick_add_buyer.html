@@ -1,0 +1,27 @@
+{% comment %}
+A buyer made from only what it requires, so the contract form under the dialog keeps what was
+typed into it. The fields are the buyer form's own names, checked as that form checks them.
+{% endcomment %}
+<form data-quick-add="{% url 'buyer_quick_add' %}" data-for="buyer" novalidate>
+    {% csrf_token %}
+    <div class="flex flex-col gap-4">
+        <p class="notice notice-error" data-errors hidden>Not added. Reload the page and try again.</p>
+        <div>
+            <div class="field-head"><label for="new-buyer-name">Name <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            <input type="text" id="new-buyer-name" name="name" required autofocus class="field w-full">
+        </div>
+        <div>
+            <div class="field-head"><label for="new-buyer-country">Country <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            <select data-dropdown id="new-buyer-country" name="country" required class="field w-full">
+                <option value="">Choose a country</option>
+                {% for code, label in countries %}
+                <option value="{{ code }}">{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button type="button" data-closes-dialog class="btn btn-secondary">Cancel</button>
+        <button type="submit" class="btn btn-primary">Add buyer</button>
+    </div>
+</form>

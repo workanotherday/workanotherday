@@ -1,0 +1,15 @@
+{% load icons %}
+{% comment %}
+Turns while something is in flight on somebody else's system, which a page has only polling to
+tell it the end of.
+
+Lucide's loader-circle. Decorative, because the line beside it already says what is happening,
+and still when the reader has asked for less motion. Its colour is the text's around it.
+
+Drawn turning only for what was already in flight when the page was opened. The script on the
+page takes it from there.
+
+Included with an id and whether it starts turning:
+    {% include "wad/_spinner.html" with id="ksef-spinner" spinning=True %}
+{% endcomment %}
+{% icon "loader-circle" id=id class="size-4 shrink-0 animate-spin motion-reduce:animate-none" stroke_width=3 style=spinning|yesno:",display:none" %}

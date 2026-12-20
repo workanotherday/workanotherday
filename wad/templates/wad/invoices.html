@@ -1,0 +1,38 @@
+{% extends "wad/base.html" %}
+{% block title %}Invoices - {{ contract.name }} - Work Another Day{% endblock %}
+
+{% comment %}
+A contract's second tab: its invoices by the year of the month each bills (wad/_invoice_years.html).
+{% endcomment %}
+{% block body %}
+<div class="page py-6 md:py-8">
+    {% include "wad/_contract_header.html" %}
+    {% include "wad/_notices.html" with class="mt-6" %}
+
+    <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+        <div class="flex flex-wrap gap-2">
+            {% comment %}
+            Offered once the contract has run in a month, there being no records before then.
+            {% endcomment %}
+            {% if records_months %}<button type="button" class="btn btn-secondary" data-opens="records-dialog">Download records</button>{% endif %}
+            {% if contract.invoicing_enabled %}
+            <button type="button" class="btn btn-secondary" data-opens="monthly-dialog"
+                    data-loads="{% url 'monthly_summary' pk=contract.pk %}" data-into="#monthly-summary-content">New invoice</button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="mt-4 flex flex-col gap-8">
+    {% include "wad/_invoice_years.html" %}
+    {% if not years %}
+    <div class="card px-5 py-8 text-sm text-muted">No invoices yet.</div>
+    {% endif %}
+    </div>
+</div>
+{% if contract.invoicing_enabled %}
+{% include "wad/_dialog.html" with dialog_id="monthly-dialog" dialog_title="New invoice" dialog_class="dialog-large" content_id="monthly-summary-content" %}
+{% endif %}
+{% if records_months %}
+{% include "wad/_dialog.html" with dialog_id="records-dialog" dialog_title="Download records" dialog_note="One PDF: each month's timesheet, followed by its issued invoices." dialog_class="dialog-wide" content_template="wad/_records_form.html" %}
+{% endif %}
+{% endblock %}

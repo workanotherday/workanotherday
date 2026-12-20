@@ -1,0 +1,5 @@
+{% comment %}
+The text version of every email about an account, sent with its HTML version (base_message.html):
+the same words, complete on their own for a client that shows only text. Each says only what it
+has to, with no greeting or sign-off around it.
+{% endcomment %}{% autoescape off %}{% block content %}{% endblock content %}{% endautoescape %}

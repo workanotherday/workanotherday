@@ -1,0 +1,79 @@
+{% extends "wad/_joining_step.html" %}
+{% load feedback money wad_filters %}
+
+{% comment %}
+The joining mid-year wizard's Paid for <year before> (views.joining_year_before): December's składki
+of the year before the first month's year, and its rozliczenie składki zdrowotnej from the first year
+settled annually, each as the month paid and the amount, shown as recorded. A row with nothing
+recorded offers the month it falls due in. A row holding several payments, or one made in December
+itself, shows them as recorded, without fields (`joining.PaidFor.editable`). The tick says December
+was paid in that December, or not paid, so the first month's year has nothing of it to deduct; it
+is offered while December holds no payment the step leaves as it is. The form posts a digest of
+what it shows (`revision`).
+{% endcomment %}
+{% block info %}<p>Enter what you paid ZUS in {{ year|add:1 }} for {{ year }}.</p><p>Find them on your bank statement, or on the DRA for December.{% if settles_elsewhere %} If you paid no rozliczenie, leave its amount empty.{% endif %}</p>{% endblock %}
+
+{% block fields %}
+<div class="flex flex-col gap-5">
+    <h3 class="label">Składki for December {{ year }}</h3>
+    {% include "wad/joining_year_before.html#transfer" with row="december" shown=december %}
+    {% if not december.recorded %}
+    {% kept "december_none" no_december as none %}
+    <label class="choice"><input type="checkbox" class="check" id="december_none" name="december_none" value="1"{% if none %} checked{% endif %}>Paid in December {{ year }}, or not at all</label>
+    {% endif %}
+</div>
+{% if settles_elsewhere %}
+<div class="border-t border-line pt-5 flex flex-col gap-5">
+    <h3 class="label">Rozliczenie składki zdrowotnej for {{ year }}</h3>
+    {% include "wad/joining_year_before.html#transfer" with row="settlement" shown=settlement %}
+</div>
+{% endif %}
+<input type="hidden" name="revision" value="{{ revision }}">
+{% endblock %}
+
+{% comment %}
+A row's month paid, from the menu of months, and its amount, under `row`'s field names; or the
+payments it holds, as the Overview's Paid in card states one, where the step doesn't ask for it.
+Half of a rozliczenie ZUS refunded goes back into the przychód (art. 21 ust. 2a), which the PIT-28
+here doesn't state, so the rozliczenie's note sends that case to e-Urząd Skarbowy.
+{% endcomment %}
+{% partialdef transfer %}
+{% if shown.recorded %}
+<div>
+    <ul class="text-sm text-muted">
+        {% for each in shown.recorded %}<li>Paid <span class="money">{{ each.total|money }}</span> {% paid_when each.paid_on each.month_only "j M Y" %}.</li>{% endfor %}
+    </ul>
+    {% if row == "settlement" %}{% include "wad/joining_year_before.html#refund" %}{% endif %}
+</div>
+{% else %}
+<div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
+    <div>
+        <label for="{{ row }}_month" class="form-label">Paid in</label>
+        {% with field=row|add:"_month" %}
+        {% kept field shown.month as chosen %}
+        <select data-dropdown id="{{ field }}" name="{{ field }}" class="field w-full" {% invalid field %}>
+            {% for month in months %}
+            {% with value=month|date:"Y-m" %}<option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ month|date:"F Y" }}</option>{% endwith %}
+            {% endfor %}
+        </select>
+        {% field_error field %}
+        {% endwith %}
+    </div>
+    <div>
+        <label for="{{ row }}_amount" class="form-label">Amount</label>
+        {% with field=row|add:"_amount" %}
+        <div class="flex">
+            <input type="text" id="{{ field }}" name="{{ field }}" inputmode="decimal" placeholder="0.00" autocomplete="off"
+                   value="{% kept field shown.amount %}" class="field field-joined min-w-0 flex-1 figures" {% invalid field %}>
+            <span class="field-addon">PLN</span>
+        </div>
+        {% if row == "settlement" %}{% include "wad/joining_year_before.html#refund" %}{% endif %}
+        {% field_error field %}
+        {% endwith %}
+    </div>
+</div>
+{% endif %}
+{% endpartialdef %}
+
+{% comment %} The rozliczenie's note, under its amount or under its payments as recorded. {% endcomment %}
+{% partialdef refund %}<p class="field-note">If ZUS refunded part of it, file your PIT-28 for {{ year|add:1 }} in e-Urząd Skarbowy.</p>{% endpartialdef %}
