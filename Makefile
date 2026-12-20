@@ -143,7 +143,7 @@ static:
 ##@ Other
 
 build: ## Build the Docker image
-	docker build --tag ghcr.io/workanotherday/workanotherday .
+	docker build --tag workanotherday .
 
 screenshots: ## Retake the guide's pictures (needs agent-browser)
 	uv run scripts/screenshots.py

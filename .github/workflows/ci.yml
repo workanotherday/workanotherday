@@ -34,6 +34,10 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One release's image at a time, so that latest ends on the newest whatever order their checks finish in.
+    concurrency:
+      group: image
+      queue: max
     permissions:
       contents: read
       packages: write # to push the image
@@ -47,6 +51,8 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
 
       - name: Log in to GitHub's registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -55,14 +61,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # Tagged with the version and latest. The labels name the repository, the commit and the license. The registry's
-      # page reads its description from the index of the two platforms' images.
+      # Only the newest release is tagged latest, so that an older one run again doesn't move it back.
+      - name: Find whether this is the newest release
+        id: newest
+        run: |
+          newest=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" | sed 's|.*refs/tags/||' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          echo "latest=$([ "$newest" = "$GITHUB_REF_NAME" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Tagged with the version, and latest if it is the newest. The labels name the repository, the commit and the
+      # license. The registry's page reads its description from the index of the two platforms' images.
       - name: Name and label the image
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: type=semver,pattern={{version}}
+          flavor: latest=${{ steps.newest.outputs.latest }}
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: index
 
