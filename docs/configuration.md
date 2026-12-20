@@ -7,7 +7,7 @@ The variables of a deployed instance:
 | `WAD_SECRET_KEY` | in production | - | At least 50 random characters. Whoever has it can forge the links that confirm an address, and with a copy of the database those that reset a password. |
 | `WAD_TWO_FACTOR_KEY` | in production | - | 32 random bytes in base64, which encrypt the authenticator apps' secrets and the recovery codes. Keep a copy outside the server and never change it: under another key nobody can log in with the app or a recovery code. |
 | `WAD_ALLOWED_HOSTS` | in production | - | Comma-separated hostnames. |
-| `WAD_CANONICAL_HOST` | in production | - | The host that reminder emails, invitations and the MCP tools link to. The instance starts without it, but `manage.py invite` refuses, the two MCP tools that save an invoice draft fail, and with a mail server no reminder is sent: the daily run logs an error instead. |
+| `WAD_CANONICAL_HOST` | in production | - | The host, with `:port` if it is not 443, that reminder emails, invitations and the MCP tools link to. The instance starts without it, but `manage.py invite` refuses, the two MCP tools that save an invoice draft fail, and with a mail server no reminder is sent: the daily run logs an error instead. |
 | `WAD_CLIENT_IP_HEADER` | behind a proxy | - | The header the proxy puts the visitor's address in ([The proxy](#the-proxy)). |
 | `WAD_KSEF_ENVIRONMENT` | yes | - | `TEST`, `DEMO` or `PRODUCTION`: the KSeF invoices are sent to. A seller's token has to come from the same one. A rehearsal always goes to demo. |
 | `WAD_JPK_GATEWAY_ENVIRONMENT` | yes | - | `TEST` or `PRODUCTION`: the gateway a JPK_EWP or JPK_V7M is filed through. |
@@ -43,8 +43,9 @@ docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 
     -p 127.0.0.1:8080:8080 -v workanotherday-data:/app/data --env-file workanotherday.env workanotherday
 ```
 
-`workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Let nobody else read it. These are
-enough to start, with `openssl rand -base64 48` for the secret key and `openssl rand -base64 32` for the two-factor key:
+`workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Create it readable by you alone
+(`touch workanotherday.env && chmod 600 workanotherday.env`) before you add them. These are enough to start, with
+`openssl rand -base64 48` for the secret key and `openssl rand -base64 32` for the two-factor key:
 
 ```
 WAD_SECRET_KEY=...
@@ -70,7 +71,7 @@ docker exec workanotherday python manage.py staff you@example.com
 Staff also enter each year's [contribution bases](#every-year-the-contribution-bases).
 
 To change a variable, remove the container (`docker stop`, `docker rm`) and run it again. To update,
-[back up](#backing-up), build the image again and do the same.
+[back up](#backing-up), `git pull`, build the image again and do the same.
 
 - **Run one copy, never more.** SQLite is a local file, and the limits on logging in are in the process's memory.
 - **Keep it running.** The daily run, at 08:00 in Poland, is a thread of the application. It sends the reminder emails,
@@ -78,6 +79,13 @@ To change a variable, remove the container (`docker stop`, `docker rm`) and run 
 - **Wait 300 seconds before killing it.** Filing a JPK_EWP can take minutes, and a stop waits for it.
 - **Memory:** about 150 MB idle and 300 MB after printing invoices. Reading a purchase's PDF takes up to 160 MB more.
 - **Disk:** under 300 MB free the daily run logs an error. Under 200 MB no more purchase PDFs are taken.
+- **Outgoing connections:**
+  - HTTPS to date.nager.at (holidays), api.nbp.pl (exchange rates), ec.europa.eu (VIES) and dane.biznes.gov.pl (CEIDG)
+  - HTTPS to the KSeF of the environment chosen, and to KSeF demo for rehearsals
+  - HTTPS to the JPK and e-Deklaracje gateways of the environments chosen
+  - HTTPS to the JPK gateway's storage, at `*.blob.core.windows.net`
+  - with mail, SMTP to the mail server on `WAD_EMAIL_PORT`
+  - with `WAD_SENTRY_DSN`, HTTPS to the Sentry host it names
 
 ## The proxy
 
@@ -103,7 +111,7 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;  # With the port, if it is not 443.
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 300s;  # Filing a JPK_EWP can take minutes. nginx waits 60 seconds by default.
@@ -147,7 +155,8 @@ docker exec workanotherday python manage.py health_contribution --year 2027 --wa
 ## Backing up
 
 The application makes no backups. Don't copy `db.sqlite3` while it runs: the latest records can still be in
-`db.sqlite3-wal`. Have SQLite write a whole copy:
+`db.sqlite3-wal`. Have SQLite write a whole copy, and run this in a directory only you can read
+(`mkdir -m 700 backups`):
 
 ```bash
 docker exec workanotherday python -m sqlite3 /app/data/db.sqlite3 "VACUUM INTO '/tmp/backup.sqlite3'"
@@ -155,7 +164,8 @@ docker cp workanotherday:/tmp/backup.sqlite3 .
 docker exec workanotherday rm /tmp/backup.sqlite3
 ```
 
-Whoever has the copy can read every record but the KSeF tokens. To restore it, with the same `WAD_TWO_FACTOR_KEY`:
+Whoever has the copy can read every record but the KSeF tokens. To restore it, with the same `workanotherday.env` (on a
+new machine, first run the container with it as in [Running the image](#running-the-image)):
 
 ```bash
 docker stop workanotherday
