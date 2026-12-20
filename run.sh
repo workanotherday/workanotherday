@@ -1,5 +1,9 @@
 #!/bin/sh
 set -e
+# Until gunicorn replaces it, this shell is the container's first process, which ignores a stop signal it has no
+# handler for: a stop during the migrations would wait out the stop timeout and kill them. With the handler the
+# command in progress finishes, then the shell exits.
+trap 'exit 143' TERM INT
 
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
