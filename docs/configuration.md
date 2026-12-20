@@ -43,9 +43,9 @@ docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 
     -p 127.0.0.1:8080:8080 -v workanotherday-data:/app/data --env-file workanotherday.env workanotherday
 ```
 
-`workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Let nobody else read it
-(`chmod 600 workanotherday.env`). These are enough to start, with `openssl rand -base64 48` for the secret key and
-`openssl rand -base64 32` for the two-factor key:
+`workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Create it readable by you alone
+(`install -m 600 /dev/null workanotherday.env`) before you add them. These are enough to start, with
+`openssl rand -base64 48` for the secret key and `openssl rand -base64 32` for the two-factor key:
 
 ```
 WAD_SECRET_KEY=...
@@ -79,9 +79,13 @@ To change a variable, remove the container (`docker stop`, `docker rm`) and run 
 - **Wait 300 seconds before killing it.** Filing a JPK_EWP can take minutes, and a stop waits for it.
 - **Memory:** about 150 MB idle and 300 MB after printing invoices. Reading a purchase's PDF takes up to 160 MB more.
 - **Disk:** under 300 MB free the daily run logs an error. Under 200 MB no more purchase PDFs are taken.
-- **Outgoing connections:** HTTPS to date.nager.at (holidays), api.nbp.pl (exchange rates), ec.europa.eu (VIES),
-  dane.biznes.gov.pl (CEIDG), and the KSeF, JPK and e-Deklaracje gateways of the environments chosen. With mail, the
-  mail server too.
+- **Outgoing connections:** HTTPS to
+  - date.nager.at (holidays), api.nbp.pl (exchange rates), ec.europa.eu (VIES) and dane.biznes.gov.pl (CEIDG)
+  - the KSeF of the environment chosen, and KSeF demo for rehearsals
+  - the JPK and e-Deklaracje gateways of the environments chosen
+  - the JPK gateway's storage, at `*.blob.core.windows.net`
+  - with mail, the mail server
+  - with `WAD_SENTRY_DSN`, the Sentry host it names
 
 ## The proxy
 
@@ -107,7 +111,7 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;  # With the port, if it is not 443.
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 300s;  # Filing a JPK_EWP can take minutes. nginx waits 60 seconds by default.
@@ -155,13 +159,12 @@ The application makes no backups. Don't copy `db.sqlite3` while it runs: the lat
 
 ```bash
 docker exec workanotherday python -m sqlite3 /app/data/db.sqlite3 "VACUUM INTO '/tmp/backup.sqlite3'"
-docker cp workanotherday:/tmp/backup.sqlite3 .
-chmod 600 backup.sqlite3
+(umask 077 && docker exec workanotherday cat /tmp/backup.sqlite3 > backup.sqlite3)
 docker exec workanotherday rm /tmp/backup.sqlite3
 ```
 
-Whoever has the copy can read every record but the KSeF tokens. To restore it, with the same `WAD_TWO_FACTOR_KEY` (on a
-new machine, first run the container as in [Running the image](#running-the-image)):
+Whoever has the copy can read every record but the KSeF tokens. To restore it, with the same `workanotherday.env` (on a
+new machine, first run the container with it as in [Running the image](#running-the-image)):
 
 ```bash
 docker stop workanotherday
