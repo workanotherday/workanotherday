@@ -44,7 +44,7 @@ docker run -d --name workanotherday --restart unless-stopped --stop-timeout 300 
 ```
 
 `workanotherday.env` holds the variables, a `NAME=value` on each line, without quotes. Create it readable by you alone
-(`install -m 600 /dev/null workanotherday.env`) before you add them. These are enough to start, with
+(`(umask 077 && touch workanotherday.env)`) before you add them. These are enough to start, with
 `openssl rand -base64 48` for the secret key and `openssl rand -base64 32` for the two-factor key:
 
 ```
@@ -79,13 +79,13 @@ To change a variable, remove the container (`docker stop`, `docker rm`) and run 
 - **Wait 300 seconds before killing it.** Filing a JPK_EWP can take minutes, and a stop waits for it.
 - **Memory:** about 150 MB idle and 300 MB after printing invoices. Reading a purchase's PDF takes up to 160 MB more.
 - **Disk:** under 300 MB free the daily run logs an error. Under 200 MB no more purchase PDFs are taken.
-- **Outgoing connections:** HTTPS to
-  - date.nager.at (holidays), api.nbp.pl (exchange rates), ec.europa.eu (VIES) and dane.biznes.gov.pl (CEIDG)
-  - the KSeF of the environment chosen, and KSeF demo for rehearsals
-  - the JPK and e-Deklaracje gateways of the environments chosen
-  - the JPK gateway's storage, at `*.blob.core.windows.net`
-  - with mail, the mail server
-  - with `WAD_SENTRY_DSN`, the Sentry host it names
+- **Outgoing connections:**
+  - HTTPS to date.nager.at (holidays), api.nbp.pl (exchange rates), ec.europa.eu (VIES) and dane.biznes.gov.pl (CEIDG)
+  - HTTPS to the KSeF of the environment chosen, and to KSeF demo for rehearsals
+  - HTTPS to the JPK and e-Deklaracje gateways of the environments chosen
+  - HTTPS to the JPK gateway's storage, at `*.blob.core.windows.net`
+  - with mail, SMTP to the mail server on `WAD_EMAIL_PORT`
+  - with `WAD_SENTRY_DSN`, HTTPS to the Sentry host it names
 
 ## The proxy
 
@@ -155,11 +155,11 @@ docker exec workanotherday python manage.py health_contribution --year 2027 --wa
 ## Backing up
 
 The application makes no backups. Don't copy `db.sqlite3` while it runs: the latest records can still be in
-`db.sqlite3-wal`. Have SQLite write a whole copy:
+`db.sqlite3-wal`. Have SQLite write a whole copy, and run this in a directory only you can read (`mkdir -m 700`):
 
 ```bash
 docker exec workanotherday python -m sqlite3 /app/data/db.sqlite3 "VACUUM INTO '/tmp/backup.sqlite3'"
-(umask 077 && docker exec workanotherday cat /tmp/backup.sqlite3 > backup.sqlite3)
+docker cp workanotherday:/tmp/backup.sqlite3 .
 docker exec workanotherday rm /tmp/backup.sqlite3
 ```
 
