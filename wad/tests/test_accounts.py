@@ -10,6 +10,7 @@ from io import StringIO
 from unittest import mock
 
 import pytest
+import time_machine
 from allauth.account.forms import default_token_generator
 from allauth.account.models import EmailAddress
 from allauth.account.utils import user_pk_to_url_str
@@ -17,6 +18,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, OperationalError
@@ -28,6 +30,8 @@ from django.utils import timezone
 from wad import accounts as accounts_module
 from wad import keys
 from wad.accounts import (
+    EMAIL_LENGTH,
+    TOO_MANY_RESETS,
     TOO_MANY_SIGNUPS,
     UNCONFIRMED_ACCOUNT_KEPT,
     UNCONFIRMED_DELETED_PER_SIGNUP,
@@ -176,6 +180,48 @@ class InviteSignupTests(TestCase):
 
         self._assert_confirmation_sent(self._sign_up("not-a-token-anybody-was-given"))
         assert Invite.objects.get().used_at is None
+
+    def _sent_twice_at_once(self, email: str, link: str):  # noqa: ANN202
+        """The answer to the second of two, both checked before the first makes the account."""
+        first, second = Client(), Client()
+        for browser in (first, second):
+            browser.get(link)
+        form = {"email": email, "password1": PASSWORD}
+
+        def make_the_first(**_: object) -> None:
+            deleting.side_effect = None
+            first.post(reverse("account_signup"), form)
+            # As if its email were still to be sent: nothing counted against the limit yet.
+            cache.clear()
+
+        with mock.patch("wad.accounts.delete_unconfirmed_accounts", side_effect=make_the_first) as deleting:
+            return second.post(reverse("account_signup"), form)
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_a_form_sent_twice_at_once_makes_one_account(self) -> None:
+        """The second is answered as the first is, and mails nothing."""
+        response = self._sent_twice_at_once("twice@example.com", reverse("account_signup"))
+
+        self.assertRedirects(response, reverse("account_email_verification_sent"))
+        assert User.objects.filter(email="twice@example.com").count() == 1
+        assert [message.subject for message in mail.outbox] == ["Confirm your email"]
+
+    @override_settings(OPEN_SIGNUP=False)
+    def test_an_invitation_s_form_sent_twice_at_once_makes_one_account(self) -> None:
+        response = self._sent_twice_at_once(INVITED, _signup_url(invite(INVITED)))
+
+        self.assertRedirects(response, reverse("account_email_verification_sent"))
+        assert User.objects.filter(email=INVITED).count() == 1
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_an_address_too_long_to_keep_is_refused(self) -> None:
+        email = f"{'a' * 60}@{'.'.join(['b' * 60] * 3)}.{'c' * 20}.example.com"
+        assert len(email) > EMAIL_LENGTH
+
+        response = self.client.post(reverse("account_signup"), {"email": email, "password1": PASSWORD})
+
+        self.assertContains(response, "Enter at most 254 characters.")
+        assert not User.objects.exists()
 
     @override_settings(ACCOUNT_RATE_LIMITS={"signup": "1/m/ip"})
     def test_a_sign_up_over_the_limit_says_to_wait(self) -> None:
@@ -446,6 +492,70 @@ class LoginTests(TestCase):
 
         self.assertRedirects(response, self.calendar, fetch_redirect_response=False)
 
+    @override_settings(ALLOWED_HOSTS=["wad.example.com", "wad.example.org"])
+    def test_failed_logins_are_counted_by_the_address(self) -> None:
+        """However it is typed, and together for an instance reached at two hosts: after five wrong
+        passwords the right one is refused at both."""
+        typed = (
+            "owner@example.com",
+            "Owner@Example.com",
+            " owner@example.com",
+            "OWNER@EXAMPLE.COM ",
+            "owner@example.COM",
+        )
+        for login in typed:
+            refused = self.client.post(
+                reverse("account_login"), {"login": login, "password": NEW_PASSWORD}, HTTP_HOST="wad.example.com"
+            )
+            self.assertContains(refused, "Wrong email or password.")
+
+        for host in ("wad.example.com", "wad.example.org"):
+            with self.subTest(host=host):
+                response = self.client.post(
+                    reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD}, HTTP_HOST=host
+                )
+
+                self.assertContains(response, "Too many tries. Try again in a few minutes.")
+                assert "_auth_user_id" not in self.client.session
+
+    def test_a_login_with_the_right_password_is_not_counted(self) -> None:
+        """Four wrong passwords leave one more try, which logging in does not use up."""
+        for _ in range(4):
+            self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": NEW_PASSWORD})
+
+        for _ in range(2):
+            browser = Client()
+            browser.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
+
+            assert browser.session["_auth_user_id"] == str(self.user.pk)
+
+    def test_an_unconfirmed_address_is_mailed_five_confirmations_a_day(self) -> None:
+        """One at each login, three minutes apart at least, and again a day after the first."""
+        EmailAddress.objects.update(verified=False)
+        start = timezone.now()
+
+        for tried in range(7):
+            with time_machine.travel((start + datetime.timedelta(minutes=4 * tried)).timestamp()):
+                self._log_in(reverse("account_login"))
+        assert [message.to for message in mail.outbox] == [["owner@example.com"]] * 5
+
+        with time_machine.travel((start + datetime.timedelta(days=1, minutes=1)).timestamp()):
+            self._log_in(reverse("account_login"))
+        assert len(mail.outbox) == 6
+
+    def test_signing_up_again_with_a_taken_address_counts_as_a_confirmation(self) -> None:
+        """The email that the address has an account comes out of the same five a day. Each sign-up from
+        an IP address of its own, as one makes three a day."""
+        start = timezone.now()
+
+        for tried in range(7):
+            with time_machine.travel((start + datetime.timedelta(minutes=4 * tried)).timestamp()):
+                Client(REMOTE_ADDR=f"203.0.113.{tried}").post(
+                    reverse("account_signup"), {"email": "Owner@example.com", "password1": PASSWORD}
+                )
+
+        assert [message.subject for message in mail.outbox] == ["You already have a Work Another Day account"] * 5
+
     def test_an_unconfirmed_address_does_not_log_in(self) -> None:
         EmailAddress.objects.update(verified=False)
 
@@ -587,6 +697,132 @@ class ResetTests(TestCase):
 
         assert refused.status_code == 429
         self.assertNotContains(self.client.get(reverse("account_reset_password_done")), "owner@example.com")
+
+    def _ask(self, email: str, browser: Client | None = None):  # noqa: ANN202
+        return (browser or self.client).post(reverse("account_reset_password"), {"email": email})
+
+    def _set_from_the_email(self) -> None:
+        """Set the password from the last email's link, in a browser of its own."""
+        link = re.search(r"http://testserver(/accounts/password/reset/key/\S+/)", str(mail.outbox[-1].body))
+        assert link is not None
+        browser = Client()
+        page = browser.get(link.group(1), follow=True).redirect_chain[-1][0]
+        browser.post(page, {"password1": NEW_PASSWORD})
+
+    def _logs_in(self, email: str, password: str) -> bool:
+        browser = Client()
+        browser.post(reverse("account_login"), {"login": email, "password": password})
+
+        return "_auth_user_id" in browser.session
+
+    def test_a_password_set_confirms_the_address(self) -> None:
+        """From the last link of the day too. The new password logs in at once, and the old one does not."""
+        EmailAddress.objects.update(verified=False)
+
+        for _ in range(5):
+            self._ask("owner@example.com")
+        assert len(mail.outbox) == 5
+        assert not EmailAddress.objects.get().verified
+        self._set_from_the_email()
+
+        assert EmailAddress.objects.filter(email="owner@example.com", verified=True, primary=True).exists()
+        assert not self._logs_in("owner@example.com", PASSWORD)
+        assert self._logs_in("owner@example.com", NEW_PASSWORD)
+
+    def test_a_password_set_confirms_the_address_of_an_account_with_no_address_record(self) -> None:
+        """As a command makes one."""
+        User.objects.create_superuser(username="made", email="made@example.com", password=PASSWORD)
+
+        self._ask("made@example.com")
+        self._set_from_the_email()
+
+        assert EmailAddress.objects.filter(email="made@example.com", verified=True, primary=True).exists()
+        assert self._logs_in("made@example.com", NEW_PASSWORD)
+
+    def test_a_password_set_confirms_none_of_several_addresses(self) -> None:
+        """Which of them the link went to is not known."""
+        EmailAddress.objects.update(verified=False)
+        EmailAddress.objects.create(user=self.user, email="other@example.com", primary=False, verified=False)
+
+        self._ask("other@example.com")
+        self._set_from_the_email()
+
+        assert not EmailAddress.objects.filter(verified=True).exists()
+
+    def test_reset_links_do_not_come_out_of_the_confirmations(self) -> None:
+        """An address sent its five confirmations for the day is still sent a reset link."""
+        EmailAddress.objects.update(verified=False)
+        start = timezone.now()
+        for tried in range(6):
+            with time_machine.travel((start + datetime.timedelta(minutes=4 * tried)).timestamp()):
+                self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
+        assert len(mail.outbox) == 5
+
+        with time_machine.travel((start + datetime.timedelta(minutes=30)).timestamp()):
+            self._ask("owner@example.com")
+
+        assert len(mail.outbox) == 6
+        assert "http://testserver/accounts/password/reset/key/" in mail.outbox[-1].body
+
+    def test_the_answer_is_the_same_whatever_the_address(self) -> None:
+        """Confirmed, not confirmed and of no account: the same page after asking, and the same refusal
+        over the limit."""
+        unconfirmed = User.objects.create_user(username="new", email="new@example.com", password=PASSWORD)
+        EmailAddress.objects.create(user=unconfirmed, email="new@example.com", primary=True, verified=False)
+
+        def said(response) -> str:  # noqa: ANN001
+            """The page, but for the address and what is made for each page: the CSRF token and the nonce."""
+            page = response.content.decode().replace(email, "")
+            return re.sub(
+                r"""nonce="[^"]*"|name="csrfmiddlewaretoken" value="[^"]*"|'X-CSRFToken'] = '[^']*'""", "", page
+            )
+
+        answers = set()
+        for email in ("owner@example.com", "new@example.com", "nobody@example.com"):
+            browser = Client()
+            statuses = [self._ask(email, browser).status_code for _ in range(5)]
+            page = said(browser.get(reverse("account_reset_password_done")))
+            refused = self._ask(email, browser)
+            answers.add((*statuses, page, refused.status_code, said(refused)))
+
+        assert len(answers) == 1
+
+    def test_an_address_is_sent_five_reset_links_a_day(self) -> None:
+        """However it is typed, and again a day after the first. Over the limit the page says to wait,
+        holding the address."""
+        start = timezone.now()
+        typed = (
+            "owner@example.com",
+            "Owner@Example.com",
+            " owner@example.com",
+            "OWNER@EXAMPLE.COM ",
+            "owner@example.COM",
+        )
+        for minute, email in enumerate(typed):
+            with time_machine.travel((start + datetime.timedelta(minutes=2 * minute)).timestamp()):
+                self._ask(email)
+        assert [message.to for message in mail.outbox] == [["owner@example.com"]] * 5
+
+        with time_machine.travel((start + datetime.timedelta(hours=23)).timestamp()):
+            refused = self._ask("owner@example.com")
+        self.assertContains(refused, TOO_MANY_RESETS, status_code=429)
+        self.assertContains(refused, 'value="owner@example.com"', status_code=429)
+        assert len(mail.outbox) == 5
+
+        with time_machine.travel((start + datetime.timedelta(days=1, minutes=1)).timestamp()):
+            self._ask("owner@example.com")
+        assert len(mail.outbox) == 6
+
+    def test_a_password_set_starts_the_count_of_failed_logins_again(self) -> None:
+        for _ in range(5):
+            self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD + "!"})
+        refused = self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
+        self.assertContains(refused, "Too many tries. Try again in a few minutes.")
+
+        self._set()
+        self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": NEW_PASSWORD})
+
+        assert self.client.session["_auth_user_id"] == str(self.user.pk)
 
     def test_a_password_set_goes_to_log_in_saying_so(self) -> None:
         response = self._set()
@@ -996,6 +1232,14 @@ class UnconfirmedAccountTests(TestCase):
         assert sorted(User.objects.values_list("email", flat=True)) == ["confirmed@example.com", "recent@example.com"]
         assert not EmailAddress.objects.filter(email="stale@example.com").exists()
 
+    @override_settings(OPEN_SIGNUP=True)
+    def test_an_account_signed_up_for_is_deleted(self) -> None:
+        self.client.post(reverse("account_signup"), {"email": "new@example.com", "password1": PASSWORD})
+        User.objects.update(date_joined=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT * 2)
+
+        assert self._delete() == (1, 0)
+        assert not User.objects.exists()
+
     def test_an_account_with_a_confirmed_address_beside_an_unconfirmed_one_stays(self) -> None:
         user = self._account("old@example.com", UNCONFIRMED_ACCOUNT_KEPT * 10, verified=True)
         EmailAddress.objects.create(user=user, email="new@example.com", verified=False, primary=False)
@@ -1011,6 +1255,16 @@ class UnconfirmedAccountTests(TestCase):
 
         self._delete()
 
+        assert User.objects.filter(pk=user.pk).exists()
+
+    def test_an_account_made_with_no_address_record_stays_once_a_reset_link_is_asked_for(self) -> None:
+        """Which has allauth record its address, not confirmed."""
+        user = User.objects.create_user(username="made", email="made@example.com")
+        User.objects.filter(pk=user.pk).update(date_joined=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT * 10)
+        self.client.post(reverse("account_reset_password"), {"email": "made@example.com"})
+        assert not EmailAddress.objects.get(user=user).verified
+
+        assert self._delete() == (0, 0)
         assert User.objects.filter(pk=user.pk).exists()
 
     def test_a_sign_up_deletes_them_first(self) -> None:
