@@ -1474,6 +1474,56 @@ class HolidayAvailabilityTests(TestCase):
 
         self.assertContains(response, "Holidays may be out of date.")
 
+    def test_the_calendar_asks_only_for_the_year_it_shows(self) -> None:
+        Contract.objects.update(end_date=datetime.date(2028, 12, 31))
+        for year in (2026, 2027, 2028):
+            self.publisher.add_holiday("NL", datetime.date(year, 5, 5), f"Bevrijdingsdag {year}")
+            self.publisher.add_country_year("CH", year)
+
+        response = self.client.get(self.url, {"year": "2027"})
+
+        self.assertContains(response, "Bevrijdingsdag 2027")
+        self.assertNotContains(response, "Holidays may be out of date.")
+        assert [request.url.path for request in self.publisher.requests] == [
+            "/api/v3/PublicHolidays/2027/NL",
+            "/api/v3/PublicHolidays/2027/CH",
+        ]
+
+    def test_a_year_the_api_does_not_cover_is_said_to_have_no_holidays_available(self) -> None:
+        """No later try would have them, so they are not said to be out of date, on the first view or the next."""
+        Contract.objects.update(end_date=datetime.date(2077, 12, 31))
+        self.publisher.refuses_years(2077)
+
+        with self.assertLogs("wad.services", "WARNING"):
+            first = self.client.get(self.url, {"year": "2077"})
+        second = self.client.get(self.url, {"year": "2077"})
+
+        for response in (first, second):
+            self.assertContains(response, "No public holidays available for 2077.")
+            self.assertNotContains(response, "Holidays may be out of date.")
+        assert len(self.publisher.requests) == 1
+
+    def test_the_comparison_covers_the_whole_term(self) -> None:
+        Contract.objects.update(end_date=datetime.date(2027, 12, 31))
+        for year in (2026, 2027):
+            self.publisher.add_holiday("NL", datetime.date(year, 5, 5), f"Bevrijdingsdag {year}")
+            self.publisher.add_holiday("CH", datetime.date(year, 8, 1), f"Nationalfeiertag {year}")
+
+        response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
+
+        for year in (2026, 2027):
+            self.assertContains(response, f"Bevrijdingsdag {year}")
+            self.assertContains(response, f"Nationalfeiertag {year}")
+        self.assertNotContains(response, "Holidays may be out of date.")
+
+    def test_the_comparison_says_when_some_holidays_could_not_be_had(self) -> None:
+        self.publisher.unreachable(HOLIDAY_API)
+
+        with self.assertLogs("wad.services", "WARNING"):
+            response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
+
+        self.assertContains(response, "Holidays may be out of date.")
+
     def test_a_day_booked_in_northern_ireland_keeps_its_holiday(self) -> None:
         """Its holidays are kept under GB, which the redrawn day is looked up by too."""
         Buyer.objects.filter(contracts=self.contract).update(country="XI")

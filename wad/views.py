@@ -199,6 +199,7 @@ from wad.services import (
     get_holidays_for_years,
     get_overlapping_holidays,
     holiday_feed,
+    holiday_year_refused,
 )
 from wad.submission import (
     DOCUMENTS,
@@ -269,6 +270,7 @@ class HolidayComparisonEntry(TypedDict):
 class HolidayComparisonContext(TypedDict):
     contract: Contract
     holiday_comparison: list[HolidayComparisonEntry]
+    holidays_stale: bool
 
 
 def index(request: AuthenticatedHttpRequest) -> HttpResponse:
@@ -935,11 +937,6 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
     """Open a contract just made on its calendar, which says what to do there first."""
-    # Pre-fetch holidays so the calendar view doesn't block on API calls
-    years = range(contract.start_date.year, contract.end_date.year + 1)
-    get_holidays_for_years(contract.home_country, years)
-    get_holidays_for_years(contract.client_country, years)
-
     feedback.notice(request, "Contract created.")
     _warn_if_domestic(request, contract)
 
@@ -1748,7 +1745,7 @@ def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
     today = today_in_poland()
     year = contract_page.shown_year(contract, request.GET.get("year", ""), today)
-    holidays = contract_holidays(contract)
+    holidays = contract_holidays(contract, year)
     pair = (holidays.home, holidays.client)
 
     context: dict[str, object] = {
@@ -1756,6 +1753,7 @@ def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         "year": year,
         "years": contract_page.year_choices(contract, year),
         "holidays_stale": holidays.stale,
+        "holiday_year_refused": holiday_year_refused(year),
         "holidays_unavailable": [
             country_name(country)
             for country in dict.fromkeys((contract.home_country, contract.client_country))
@@ -9887,10 +9885,12 @@ def _holiday_comparison_rows(
 def _build_holiday_comparison_context(contract: Contract) -> HolidayComparisonContext:
     """Build minimal context for the holiday comparison table."""
     booked = {d.isoformat() for d in contract.time_off.values_list("date", flat=True)}
+    holidays = contract_holidays(contract)
 
     return {
         "contract": contract,
-        "holiday_comparison": _holiday_comparison_rows(contract_holidays(contract), booked),
+        "holiday_comparison": _holiday_comparison_rows(holidays, booked),
+        "holidays_stale": holidays.stale,
     }
 
 

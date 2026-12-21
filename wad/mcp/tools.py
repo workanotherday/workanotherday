@@ -369,6 +369,18 @@ def _year(arguments: dict) -> int:
     return asked
 
 
+def _year_of_term(arguments: dict, contract: Contract) -> int | None:
+    """The year of a contract's term asked about, or None where none was."""
+    if arguments.get("year") is None:
+        return None
+
+    year = _year(arguments)
+    if not contract.start_date.year <= year <= contract.end_date.year:
+        raise ToolError(OUTSIDE_TERM)
+
+    return year
+
+
 def _given_year(arguments: dict) -> int:
     """The year a tool that writes acts on, which has to be named."""
     if arguments.get("year") is None:
@@ -471,19 +483,17 @@ def _contract(contract: Contract) -> dict:
 def get_contract_year(user: User, arguments: dict) -> dict:
     """The day cap and what has been spent against it, year by year."""
     contract = _owned_contract(user, arguments)
-    wanted = _year(arguments) if arguments.get("year") is not None else None
 
     if contract.tracked_in_hours:
         raise ToolError(IN_HOURS)
 
-    holidays = services.contract_holidays(contract)
+    wanted = _year_of_term(arguments, contract)
+    holidays = services.contract_holidays(contract, wanted)
     time_off = list(contract.time_off.all())
     stats = compute_stats(contract, time_off, holidays.home, holidays.client)
 
     if wanted is not None:
         stats = [entry for entry in stats if entry["year"] == wanted]
-        if not stats:
-            raise ToolError(OUTSIDE_TERM)
 
     return {
         "contract": _contract(contract),
@@ -497,7 +507,7 @@ def get_contract_year(user: User, arguments: dict) -> dict:
 def get_monthly_summary(user: User, arguments: dict) -> dict:
     """Working days, or hours logged, month by month across the contract's whole term."""
     contract = _owned_contract(user, arguments)
-    wanted = _year(arguments) if arguments.get("year") is not None else None
+    wanted = _year_of_term(arguments, contract)
 
     if contract.tracked_in_hours:
         months = compute_monthly_hours(contract, list(contract.logged_hours.all()))
@@ -505,8 +515,6 @@ def get_monthly_summary(user: User, arguments: dict) -> dict:
         months = compute_monthly_summary(contract, list(contract.time_off.all()))
     if wanted is not None:
         months = [entry for entry in months if entry["year"] == wanted]
-        if not months:
-            raise ToolError(OUTSIDE_TERM)
 
     return {"contract": _contract(contract), "months": [dict(month) for month in months]}
 
@@ -624,22 +632,12 @@ def log_hours(user: User, arguments: dict) -> dict:
 def list_holidays(user: User, arguments: dict) -> dict:
     """Both countries' public holidays over the contract's term, and where they coincide."""
     contract = _owned_contract(user, arguments)
-    asked = arguments.get("year")
-
-    holidays = services.contract_holidays(contract)
+    holidays = services.contract_holidays(contract, _year_of_term(arguments, contract))
     overlapping = services.get_overlapping_holidays(holidays.home, holidays.client)
 
     home = {holiday.date: holiday.name for holiday in holidays.home}
     client = {holiday.date: holiday.name for holiday in holidays.client}
     booked = set(contract.time_off.values_list("date", flat=True))
-
-    dates = sorted(set(home) | set(client))
-    if asked is not None:
-        wanted = _year(arguments)
-        if not contract.start_date.year <= wanted <= contract.end_date.year:
-            raise ToolError(OUTSIDE_TERM)
-
-        dates = [date for date in dates if date.year == wanted]
 
     return {
         "contract_id": contract.id,
@@ -658,7 +656,7 @@ def list_holidays(user: User, arguments: dict) -> dict:
                 "is_weekend": is_weekend(date),
                 "is_booked_off": date in booked,
             }
-            for date in dates
+            for date in sorted(set(home) | set(client))
         ],
         "holidays_stale": holidays.stale,
     }

@@ -723,6 +723,27 @@ class CalendarToolTests(CallerMixin, TaxpayerTestCase):
             assert result["isError"] is True, name
             assert "does not run through" in result["content"][0]["text"], name
 
+    def test_a_year_asked_about_is_the_only_one_whose_holidays_are_fetched(self) -> None:
+        """Its figures are the same as in the whole term's answer."""
+        Contract.objects.filter(pk=self.contract.pk).update(end_date=datetime.date(YEAR + 1, 12, 31))
+        arguments = {"contract_id": str(self.contract.id)}
+
+        for name in ("get_contract_year", "list_holidays"):
+            Holiday.objects.all().delete()
+            self.publisher.requests.clear()
+            year = self.found(name, arguments | {"year": YEAR})
+
+            asked = [request.url.path for request in self.publisher.requests]
+            assert asked == [f"/api/v3/PublicHolidays/{YEAR}/PL", f"/api/v3/PublicHolidays/{YEAR}/CH"], name
+
+            term = self.found(name, arguments)
+            if name == "get_contract_year":
+                assert year["years"] == [entry for entry in term["years"] if entry["year"] == YEAR]
+                assert len(term["years"]) > 1
+            else:
+                assert year["holidays"] == [row for row in term["holidays"] if row["date"].startswith(str(YEAR))]
+                assert year["holidays"]
+
     def test_a_month_states_its_net_working_days(self) -> None:
         found = self.found("get_monthly_summary", {"contract_id": str(self.contract.id), "year": YEAR})
 

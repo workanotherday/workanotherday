@@ -81,7 +81,9 @@ in place once booking changes them (views._days_changed).
     </details>
     {% endif %}
 
-    {% if holidays_stale %}
+    {% if holiday_year_refused %}
+    <div class="notice mt-4">No public holidays available for {{ year }}.</div>
+    {% elif holidays_stale %}
     <div class="notice mt-4">Holidays may be out of date.</div>
     {% endif %}
     {% if holidays_unavailable %}
