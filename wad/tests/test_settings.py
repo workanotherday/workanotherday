@@ -370,11 +370,18 @@ class DemoTests(SimpleTestCase):
         with pytest.raises(ImproperlyConfigured, match="WAD_DEMO=1 needs WAD_KSEF_ENVIRONMENT=TEST, not DEMO"):
             _settings(WAD_DEMO="1", WAD_KSEF_ENVIRONMENT="DEMO")
 
-    def test_one_address_signs_up_at_most_three_times_a_day(self) -> None:
-        """Anyone signs up, each sign-up mailing the address typed, and on the demo seeding a year.
-        allauth merges this over its own limits, so the others stay."""
-        assert _settings(WAD_DEMO="1").ACCOUNT_RATE_LIMITS == {"signup": "3/d/ip"}
-        assert _settings().ACCOUNT_RATE_LIMITS == {"signup": "3/d/ip"}
+    def test_signing_up_and_the_emails_about_an_account_are_limited_by_the_day(self) -> None:
+        """Three sign-ups from one IP address, each mailing the address typed, and on the demo seeding a
+        year; five reset links and five confirmations to one email address. allauth merges these over its
+        own limits action by action, so those it has for resets and confirmations are repeated."""
+        limits = {
+            "signup": "3/d/ip",
+            "reset_password": "20/m/ip,5/d/key",
+            "confirm_email": "1/3m/key,5/d/key",
+        }
+
+        assert limits == _settings(WAD_DEMO="1").ACCOUNT_RATE_LIMITS
+        assert limits == _settings().ACCOUNT_RATE_LIMITS
 
     def test_a_day_to_start_on_stops_the_process(self) -> None:
         """The demo runs on the real clock, so the day would quietly be ignored."""

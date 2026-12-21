@@ -60,6 +60,7 @@ from allauth.account.adapter import get_adapter as get_account_adapter
 from allauth.account.authentication import get_authentication_records
 from allauth.account.internal.flows.login import record_authentication
 from allauth.account.internal.stagekit import clear_login, unstash_login
+from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.account.utils import has_verified_email
 from allauth.account.views import PasswordResetDoneView, PasswordResetView, SignupView
@@ -88,6 +89,7 @@ from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import MaxLengthValidator
 from django.db import transaction
 from django.dispatch import receiver
 from django.forms import Form as DjangoForm
@@ -172,11 +174,17 @@ TOO_MANY_CODES = "Too many wrong codes. Reset your password or try again tomorro
 KEY_REFUSED = "Security key not recognised."
 KEY_NOT_ADDED = "Not added. Try again."
 
+# The longest address an account can have.
+EMAIL_LENGTH = 254
+
 # What the signup page says on the demo when the account's history could not be seeded.
 SEED_FAILED = "Account not created. Try again in a few minutes."
 
 # What the signup page says to a visitor over the limit on sign-ups from one address, three a day.
 TOO_MANY_SIGNUPS = "Too many tries. Try again in 24 hours."
+
+# What the page asking for a reset link says over either of its limits, by the minute and by the day.
+TOO_MANY_RESETS = "Too many tries. Try again later."
 
 
 def sender() -> str:
@@ -236,16 +244,17 @@ def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     up, and give how many went and how many could not be deleted.
 
     Anyone can sign up with any address, so an account nobody confirmed may hold a stranger's
-    address, and nobody can log in to delete it. An account with no allauth address at all, made by
-    a command, is not one of them. Compared with the real clock, which Django stamps `date_joined`
-    with.
+    address, and nobody can log in to delete it. An account made by a command is not one of them: it
+    has no allauth address, or one allauth recorded since, at a login or a request for a reset link,
+    which is not primary until it is confirmed. Compared with the real clock, which Django stamps
+    `date_joined` with.
 
     Run every day by the daily run (`wad.daily_run`), and at every sign-up for the `most`
     oldest (`InviteSignupView.form_valid`), which is what runs it on the demo. One that cannot be
     deleted is logged, which reports it, and the rest go on.
     """
     stale = (
-        User.objects.filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT, emailaddress__isnull=False)
+        User.objects.filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT, emailaddress__primary=True)
         .exclude(emailaddress__verified=True)
         .distinct()
         .order_by("date_joined", "pk")[:most]
@@ -349,6 +358,10 @@ class AccountAdapter(DefaultAccountAdapter):
             update_session_auth_hash(self.request, checked)
 
         return True
+
+    def _get_login_attempts_cache_key(self, request: HttpRequest, **credentials: Any) -> str:  # noqa: ANN401, ARG002
+        """What failed logins are counted by: the email address, in lower case."""
+        return credentials.get("email", "").lower()
 
     def send_notification_mail(
         self,
@@ -585,12 +598,26 @@ class SignupForm(forms.SignupForm):
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
         super().__init__(*args, **kwargs)
         _word(self.fields["email"], "Email", "Enter your email.")
+        # The form takes 320 characters, and allauth records no address longer than it keeps.
+        self.fields["email"].validators.append(
+            MaxLengthValidator(EMAIL_LENGTH, f"Enter at most {EMAIL_LENGTH} characters.")
+        )
         _word(self.fields["password1"], "Password", "Enter a password.")
 
         own = self.fields
         self.fields = addons.joined(own, (addon.signup_fields() for addon in addons.installed()))
         # As the page draws them, above its button.
         self.addon_fields = [self[name] for name in self.fields if name not in own]
+
+    def try_save(self, request: HttpRequest) -> tuple[AbstractBaseUser | None, HttpResponseBase | None]:
+        """allauth's, which answers a taken address with the page after signing up, also where it was
+        taken since the form was checked, as by the same form sent twice at once. Then with no
+        email, as the other sign-up mails the address, and one more could take its place in the limit.
+        """
+        try:
+            return super().try_save(request)
+        except AddressTakenError:
+            return None, get_account_adapter(request).respond_email_verification_sent(request, None)
 
     def save(self, request: HttpRequest) -> AbstractBaseUser:
         # Read once, so the rates kept and the history seeded are for the same day.
@@ -602,6 +629,10 @@ class SignupForm(forms.SignupForm):
         # failure leaves no account an address could not sign up again over.
         with transaction.atomic():
             user = cast("User", super().save(request))
+            # allauth records no address that another account has. Before the invitation, which the
+            # other sign-up took up.
+            if not EmailAddress.objects.filter(user=user).exists():
+                raise AddressTakenError
             if not _take_up_invite(request, user) and not settings.OPEN_SIGNUP:
                 raise InviteGoneError
             answers = {field.name: self.cleaned_data[field.name] for field in self.addon_fields}
@@ -620,6 +651,11 @@ class SignupForm(forms.SignupForm):
 
 class SeedFailedError(Exception):
     """Raised when a demo account could not be given its history, and so was not created."""
+
+
+class AddressTakenError(Exception):
+    """Raised when another sign-up took the address since the form was checked, so the account was
+    not created."""
 
 
 class InviteGoneError(Exception):
@@ -750,6 +786,9 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
     says so before the reset is made. Changing the password, which takes the old one, keeps the API
     tokens and the calendar address: they are the account holder's own, and Settings lists them to
     remove.
+
+    An address not confirmed yet is confirmed by it (`_confirm_address`).
+
     The new password is typed once, in a field that can show it.
     """
 
@@ -768,6 +807,17 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
             ApiToken.objects.filter(user=self.user).delete()
             CalendarToken.objects.filter(user=self.user).delete()
             throttle.forgive_wrong_codes(self.user)
+            self._confirm_address()
+
+    def _confirm_address(self) -> None:
+        """Following the link confirms the address it was mailed to, as a confirmation link does.
+
+        The link holds only while the account's addresses are those it was made with, so an account's
+        one address is where it went. With several, which one is not known, and none is confirmed.
+        """
+        addresses = list(EmailAddress.objects.filter(user=self.user))
+        if len(addresses) == 1 and addresses[0].set_verified():
+            addresses[0].set_as_primary(conditional=True)
 
 
 class ResetPasswordForm(forms.ResetPasswordForm):
@@ -993,13 +1043,16 @@ class ResetLinkView(PasswordResetView):
     """allauth's page asking for a reset link, which keeps the address for the page saying it was sent.
 
     Kept only once the link was asked for: allauth answers a request over its rate limit with a
-    429 in place of the redirect, having sent nothing.
+    429 in place of the redirect, having sent nothing. The page is then drawn again, saying so.
     """
 
     def form_valid(self, form: Any) -> HttpResponse:  # noqa: ANN401
         response = super().form_valid(form)
         if isinstance(response, HttpResponseRedirect):
             self.request.session[RESET_SENT_TO_KEY] = form.cleaned_data["email"]
+        elif response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            feedback.refuse_here(self.request, TOO_MANY_RESETS)
+            return self.render_to_response(self.get_context_data(form=form), status=HTTPStatus.TOO_MANY_REQUESTS)
 
         return response
 
