@@ -17,6 +17,7 @@ import contextlib
 import datetime
 from typing import TYPE_CHECKING
 
+import time_machine
 from django.test import override_settings
 
 from wad.calendar_utils import POLAND_TZ
@@ -28,6 +29,29 @@ if TYPE_CHECKING:
 # Where in its day a test named by a day stands: hours from either midnight, so a test that
 # takes a while still ends on the day it began.
 NOON = datetime.time(12)
+
+
+def hold_the_day() -> None:
+    """Run the rest of the process from noon in Poland on the day it started, the clock going on from there.
+
+    Many modules read today once, as they are imported, and compare it with what the application
+    reads as a test runs, so a run that went past a Polish midnight failed between the two days.
+    From noon a run has twelve hours before the date changes. Every clock moves, the libraries'
+    with the application's, so what the tests compare stays consistent; tests that reach a real
+    server go back to the real time (`real_time`).
+    """
+    started = datetime.datetime.now(tz=POLAND_TZ)
+    noon = datetime.datetime.combine(started.date(), NOON, tzinfo=POLAND_TZ)
+
+    # In UTC, as a destination in a named zone would also change the process's local time zone.
+    time_machine.travel(noon.astimezone(datetime.UTC), tick=True).start()
+
+
+@contextlib.contextmanager
+def real_time() -> Generator[None]:
+    """Run the block on the real clock, for a server that checks the times a request carries."""
+    with time_machine.travel(time_machine.escape_hatch.datetime.datetime.now(tz=datetime.UTC), tick=True):
+        yield
 
 
 @contextlib.contextmanager
