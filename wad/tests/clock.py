@@ -8,7 +8,7 @@ day of the year.
 Both set the business clock (wad/fakes/clock.py) as an instance with the fakes on keeps it: an
 offset in the database, which every read of today_in_poland and now_in_poland adds. So the
 whole application moves together, the times it stamps on what it writes included, and the clocks
-of the libraries, Django's session expiry among them, stay real.
+of the libraries, Django's session expiry among them, stay on the run's (`hold_the_day`).
 """
 
 from __future__ import annotations
