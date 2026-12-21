@@ -177,9 +177,11 @@ KEY_NOT_ADDED = "Not added. Try again."
 # What the signup page says on the demo when the account's history could not be seeded.
 SEED_FAILED = "Account not created. Try again in a few minutes."
 
-# What the signup page and the page asking for a reset link say over their limits for a day
-# (ACCOUNT_RATE_LIMITS).
-TOO_MANY_TODAY = "Too many tries. Try again in 24 hours."
+# What the signup page says to a visitor over the limit on sign-ups from one address, three a day.
+TOO_MANY_SIGNUPS = "Too many tries. Try again in 24 hours."
+
+# What the page asking for a reset link says over either of its limits, by the minute and by the day.
+TOO_MANY_RESETS = "Too many tries. Try again later."
 
 
 def sender() -> str:
@@ -241,8 +243,8 @@ def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     Anyone can sign up with any address, so an account nobody confirmed may hold a stranger's
     address, and nobody can log in to delete it. An account made by a command is not one of them: it
     has no allauth address, or one allauth recorded since, at a login or a request for a reset link,
-    which is not primary until it is confirmed. Compared with the real clock, which Django stamps `date_joined`
-    with.
+    which is not primary until it is confirmed. Compared with the real clock, which Django stamps
+    `date_joined` with.
 
     Run every day by the daily run (`wad.daily_run`), and at every sign-up for the `most`
     oldest (`InviteSignupView.form_valid`), which is what runs it on the demo. One that cannot be
@@ -539,7 +541,7 @@ class InviteSignupView(SignupView):
         if self.request.user.is_authenticated or not get_account_adapter(self.request).is_open_for_signup(self.request):
             return refused
 
-        feedback.refuse_here(self.request, TOO_MANY_TODAY)
+        feedback.refuse_here(self.request, TOO_MANY_SIGNUPS)
         form = self.get_form_class()(initial={"email": self.request.POST.get("email", ""), **self.get_initial()})
 
         context = self.get_context_data(form=self._fixed(form))
@@ -623,6 +625,9 @@ class SignupForm(forms.SignupForm):
         # failure leaves no account an address could not sign up again over.
         with transaction.atomic():
             user = cast("User", super().save(request))
+            # allauth leaves out the address of a form sent twice at once. Primary, as any sign-up's
+            # is, so the account goes if it is never confirmed (delete_unconfirmed_accounts).
+            EmailAddress.objects.get_or_create(user=user, email=user.email, defaults={"primary": True})
             if not _take_up_invite(request, user) and not settings.OPEN_SIGNUP:
                 raise InviteGoneError
             answers = {field.name: self.cleaned_data[field.name] for field in self.addon_fields}
@@ -1022,7 +1027,7 @@ class ResetLinkView(PasswordResetView):
         if isinstance(response, HttpResponseRedirect):
             self.request.session[RESET_SENT_TO_KEY] = form.cleaned_data["email"]
         elif response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
-            feedback.refuse_here(self.request, TOO_MANY_TODAY)
+            feedback.refuse_here(self.request, TOO_MANY_RESETS)
             return self.render_to_response(self.get_context_data(form=form), status=HTTPStatus.TOO_MANY_REQUESTS)
 
         return response

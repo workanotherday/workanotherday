@@ -29,7 +29,8 @@ from django.utils import timezone
 from wad import accounts as accounts_module
 from wad import keys
 from wad.accounts import (
-    TOO_MANY_TODAY,
+    TOO_MANY_RESETS,
+    TOO_MANY_SIGNUPS,
     UNCONFIRMED_ACCOUNT_KEPT,
     UNCONFIRMED_DELETED_PER_SIGNUP,
     InFlightError,
@@ -194,7 +195,7 @@ class InviteSignupTests(TestCase):
                     reverse("account_signup"), {"email": "second@example.com", "password1": PASSWORD}
                 )
 
-                self.assertContains(response, TOO_MANY_TODAY, status_code=429)
+                self.assertContains(response, TOO_MANY_SIGNUPS, status_code=429)
                 self.assertContains(response, "second@example.com", status_code=429)
         assert not User.objects.filter(email="second@example.com").exists()
 
@@ -738,7 +739,7 @@ class ResetTests(TestCase):
 
         with time_machine.travel((start + datetime.timedelta(hours=23)).timestamp()):
             refused = self._ask("owner@example.com")
-        self.assertContains(refused, TOO_MANY_TODAY, status_code=429)
+        self.assertContains(refused, TOO_MANY_RESETS, status_code=429)
         self.assertContains(refused, 'value="owner@example.com"', status_code=429)
         assert len(mail.outbox) == 5
 
@@ -1164,6 +1165,17 @@ class UnconfirmedAccountTests(TestCase):
         assert self._delete() == (1, 0)
         assert sorted(User.objects.values_list("email", flat=True)) == ["confirmed@example.com", "recent@example.com"]
         assert not EmailAddress.objects.filter(email="stale@example.com").exists()
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_accounts_signed_up_for_are_deleted(self) -> None:
+        """Both, where the form was sent twice at once: neither finds the other's address taken."""
+        with mock.patch("allauth.account.internal.flows.manage_email.assess_unique_email", return_value=True):
+            for _ in range(2):
+                Client().post(reverse("account_signup"), {"email": "twice@example.com", "password1": PASSWORD})
+        assert User.objects.filter(email="twice@example.com").count() == 2
+        User.objects.update(date_joined=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT * 2)
+
+        assert self._delete() == (2, 0)
 
     def test_an_account_with_a_confirmed_address_beside_an_unconfirmed_one_stays(self) -> None:
         user = self._account("old@example.com", UNCONFIRMED_ACCOUNT_KEPT * 10, verified=True)
