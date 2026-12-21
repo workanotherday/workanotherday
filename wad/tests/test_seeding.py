@@ -29,7 +29,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from wad import ewidencja, keys, nbp, notifications, obligations, pit28, seeding, vatue
-from wad.accounts import SEED_FAILED, TOO_MANY_SIGNUPS, invite, local_address
+from wad.accounts import SEED_FAILED, TOO_MANY_TODAY, invite, local_address
 from wad.calendar_utils import POLAND_TZ
 from wad.fakes import edeklaracje as fake_edeklaracje
 from wad.fakes import ksef as fake_ksef
@@ -861,7 +861,7 @@ class OpenSignupTests(DemoSeedTestCase):
         page = refused.content.decode()
 
         assert refused.status_code == 429
-        assert TOO_MANY_SIGNUPS in page
+        assert TOO_MANY_TODAY in page
         assert f'value="{self.VISITOR}"' in page
         assert not User.objects.exists()
         _publish_rates(self.publisher, SEEDED_ON)

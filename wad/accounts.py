@@ -58,8 +58,10 @@ from allauth.account import forms
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.adapter import get_adapter as get_account_adapter
 from allauth.account.authentication import get_authentication_records
+from allauth.account.internal.flows.email_verification import consume_email_verification_rate_limit
 from allauth.account.internal.flows.login import record_authentication
 from allauth.account.internal.stagekit import clear_login, unstash_login
+from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.account.utils import has_verified_email
 from allauth.account.views import PasswordResetDoneView, PasswordResetView, SignupView
@@ -175,8 +177,9 @@ KEY_NOT_ADDED = "Not added. Try again."
 # What the signup page says on the demo when the account's history could not be seeded.
 SEED_FAILED = "Account not created. Try again in a few minutes."
 
-# What the signup page says to a visitor over the limit on sign-ups from one address, three a day.
-TOO_MANY_SIGNUPS = "Too many tries. Try again in 24 hours."
+# What the signup page and the page asking for a reset link say over their limits for a day
+# (ACCOUNT_RATE_LIMITS).
+TOO_MANY_TODAY = "Too many tries. Try again in 24 hours."
 
 
 def sender() -> str:
@@ -236,8 +239,9 @@ def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     up, and give how many went and how many could not be deleted.
 
     Anyone can sign up with any address, so an account nobody confirmed may hold a stranger's
-    address, and nobody can log in to delete it. An account with no allauth address at all, made by
-    a command, is not one of them. Compared with the real clock, which Django stamps `date_joined`
+    address, and nobody can log in to delete it. An account made by a command is not one of them: it
+    has no allauth address, or one allauth recorded since, at a login or a request for a reset link,
+    which is not primary until it is confirmed. Compared with the real clock, which Django stamps `date_joined`
     with.
 
     Run every day by the daily run (`wad.daily_run`), and at every sign-up for the `most`
@@ -245,7 +249,7 @@ def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     deleted is logged, which reports it, and the rest go on.
     """
     stale = (
-        User.objects.filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT, emailaddress__isnull=False)
+        User.objects.filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT, emailaddress__primary=True)
         .exclude(emailaddress__verified=True)
         .distinct()
         .order_by("date_joined", "pk")[:most]
@@ -349,6 +353,23 @@ class AccountAdapter(DefaultAccountAdapter):
             update_session_auth_hash(self.request, checked)
 
         return True
+
+    def _get_login_attempts_cache_key(self, request: HttpRequest, **credentials: Any) -> str:  # noqa: ANN401, ARG002
+        """What failed logins are counted by: the email address, in lower case."""
+        return credentials.get("email", "").lower()
+
+    def send_password_reset_mail(self, user: AbstractBaseUser, email: str, context: dict[str, Any]) -> None:
+        """The reset link, or for an account whose address is not confirmed yet its confirmation
+        link again, within the limit on those. Once confirmed, the address can be sent a reset link.
+        The page after is the same either way.
+        """
+        # Always there: allauth records the address of an account a command made, not confirmed, as it
+        # makes the link.
+        address = EmailAddress.objects.get_for_user(user, email)
+        if address.verified:
+            super().send_password_reset_mail(user, email, context)
+        elif consume_email_verification_rate_limit(self.request, email):
+            address.send_confirmation(self.request)
 
     def send_notification_mail(
         self,
@@ -518,7 +539,7 @@ class InviteSignupView(SignupView):
         if self.request.user.is_authenticated or not get_account_adapter(self.request).is_open_for_signup(self.request):
             return refused
 
-        feedback.refuse_here(self.request, TOO_MANY_SIGNUPS)
+        feedback.refuse_here(self.request, TOO_MANY_TODAY)
         form = self.get_form_class()(initial={"email": self.request.POST.get("email", ""), **self.get_initial()})
 
         context = self.get_context_data(form=self._fixed(form))
@@ -993,13 +1014,16 @@ class ResetLinkView(PasswordResetView):
     """allauth's page asking for a reset link, which keeps the address for the page saying it was sent.
 
     Kept only once the link was asked for: allauth answers a request over its rate limit with a
-    429 in place of the redirect, having sent nothing.
+    429 in place of the redirect, having sent nothing. The page is then drawn again, saying so.
     """
 
     def form_valid(self, form: Any) -> HttpResponse:  # noqa: ANN401
         response = super().form_valid(form)
         if isinstance(response, HttpResponseRedirect):
             self.request.session[RESET_SENT_TO_KEY] = form.cleaned_data["email"]
+        elif response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            feedback.refuse_here(self.request, TOO_MANY_TODAY)
+            return self.render_to_response(self.get_context_data(form=form), status=HTTPStatus.TOO_MANY_REQUESTS)
 
         return response
 

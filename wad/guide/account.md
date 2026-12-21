@@ -7,6 +7,9 @@
 If you forget your password, select **Forgot password?** on the login page. Enter your email and you'll be sent a link
 to set a new password. Each link works once and is valid for 3 days.
 
+If you have not confirmed your email yet, you'll be sent a link to confirm it instead. Open it, then ask for the
+password link again.
+
 If no email arrives, check your spam folder.
 
 </div>
@@ -15,6 +18,9 @@ If no email arrives, check your spam folder.
 
 If you forget your password, select **Forgot password?** on the login page and enter your email. Then ask the person who
 runs this site for the link to set a new password. Each link works once and is valid for 3 days.
+
+If you have not confirmed your email yet, the link confirms it instead. Open it, then enter your email under
+**Forgot password?** again and ask for the password link.
 
 </div>
 

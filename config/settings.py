@@ -530,9 +530,15 @@ ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS = False
 # An instance one person runs for themselves needs no sign-up.
 OPEN_SIGNUP = os.environ.get("WAD_OPEN_SIGNUP", "0") == "1"
 # Each sign-up mails a confirmation to the address typed, and on the demo seeds a year of history,
-# so one IP address signs up at most three times a day, enough for two typos. allauth merges this
-# over its own limits, which stay as they are.
-ACCOUNT_RATE_LIMITS = {"signup": "3/d/ip"}
+# so one IP address signs up at most three times a day, enough for two typos. One email address is
+# mailed at most five reset links and five confirmations a day, each valid for three days, so whoever
+# reaches the limit has links that work. allauth merges these over its own limits, action by action:
+# 20 resets a minute from one IP address and three minutes between two confirmations are its own.
+ACCOUNT_RATE_LIMITS = {
+    "signup": "3/d/ip",
+    "reset_password": "20/m/ip,5/d/key",
+    "confirm_email": "1/3m/key,5/d/key",
+}
 
 # How many invoice and reminder emails an account sends its buyers in a Polish day, until staff set
 # another default or the account's own (wad/mail.py). Without it, there is no limit. At most
