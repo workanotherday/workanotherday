@@ -16,7 +16,8 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 
 from wad import ewidencja
-from wad.models import RYCZALT_RATE, Invoice
+from wad.drafting import MAX_LINES
+from wad.models import RYCZALT_RATE, Invoice, InvoiceLine
 from wad.tests.factories import store_invoice
 from wad.tests.http import NBP_API
 from wad.tests.pages import refused
@@ -87,6 +88,32 @@ class DrawingUpTests(CorrectionTestCase):
 
         self.assertContains(response, "Description must be at most 512 characters.")
         assert not Invoice.objects.filter(corrects__isnull=False).exists()
+
+    def _rows(self, count: int) -> dict[str, object]:
+        """The form's columns for so many lines."""
+        return {
+            "position": [str(position) for position in range(1, count + 1)],
+            "description": ["Hosting"] * count,
+            "days": ["1"] * count,
+            "rate": ["10.00"] * count,
+        }
+
+    def test_a_correction_has_at_most_as_many_lines_as_an_invoice(self) -> None:
+        invoice = self._issued(3)
+
+        self.assertContains(self._correct(invoice, **self._rows(MAX_LINES + 1)), "An invoice can have up to 100 lines.")
+        assert not Invoice.objects.filter(corrects__isnull=False).exists()
+
+        assert self._correction_of(invoice, **self._rows(MAX_LINES)).lines.count() == MAX_LINES
+
+    def test_an_invoice_stored_with_more_lines_is_corrected_whole(self) -> None:
+        invoice = self._issued(3)
+        InvoiceLine.objects.bulk_create(
+            InvoiceLine(invoice=invoice, position=position, description="Hosting", quantity=2, unit_net_price=10)
+            for position in range(2, MAX_LINES + 2)
+        )
+
+        assert self._correction_of(invoice, **self._rows(MAX_LINES + 1)).lines.count() == MAX_LINES + 1
 
     def test_a_position_that_is_no_number_is_refused(self) -> None:
         """A superscript digit is a digit to `str.isdigit` and no number to `int`, which takes no
