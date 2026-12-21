@@ -44,6 +44,10 @@ if TYPE_CHECKING:
 # refused with a sentence rather than a database error.
 MAX_QUANTITY = decimal.Decimal(10) ** 6 - 1
 MAX_UNIT_PRICE = decimal.Decimal(10) ** 12 - 1
+# The most lines an invoice or a correction is saved with. An invoice already stored with more still
+# opens, prints and is corrected.
+MAX_LINES = 100
+TOO_MANY_LINES = f"An invoice can have up to {MAX_LINES} lines."
 
 
 # The days a first invoice gives to pay, there being no invoice before it to take its terms from.
@@ -308,11 +312,15 @@ def _submitted_date(payload: QueryDict, field: str, errors: dict[str, str], empt
 def _submitted_lines(payload: QueryDict, errors: dict[str, str]) -> list[DraftLine]:
     """The billed items the form sent, each field refused under its own id, line-1-quantity say.
 
-    Bounded by what their columns can hold. A negative quantity and a negative price multiply
-    back into a positive total, so a line nobody meant reads as an ordinary one on the finished
-    invoice.
+    Bounded by `MAX_LINES` and by what their columns can hold. A negative quantity and a negative
+    price multiply back into a positive total, so a line nobody meant reads as an ordinary one on
+    the finished invoice.
     """
     columns = [payload.getlist(name) for name in ("description", "quantity", "price")]
+    if any(len(column) > MAX_LINES for column in columns):
+        errors["lines"] = TOO_MANY_LINES
+        return []
+
     # A line missing a field cannot be told from its neighbours, so none is guessed at.
     if len({len(column) for column in columns}) > 1:
         errors["lines"] = "Each line needs a description, quantity and price."
