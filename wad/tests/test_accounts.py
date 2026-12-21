@@ -1189,15 +1189,28 @@ class UnconfirmedAccountTests(TestCase):
         assert not EmailAddress.objects.filter(email="stale@example.com").exists()
 
     @override_settings(OPEN_SIGNUP=True)
-    def test_accounts_signed_up_for_are_deleted(self) -> None:
-        """Both, where the form was sent twice at once: neither finds the other's address taken."""
-        with mock.patch("allauth.account.internal.flows.manage_email.assess_unique_email", return_value=True):
-            for _ in range(2):
-                Client().post(reverse("account_signup"), {"email": "twice@example.com", "password1": PASSWORD})
-        assert User.objects.filter(email="twice@example.com").count() == 2
+    def test_an_account_signed_up_for_is_deleted(self) -> None:
+        self.client.post(reverse("account_signup"), {"email": "new@example.com", "password1": PASSWORD})
         User.objects.update(date_joined=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT * 2)
 
-        assert self._delete() == (2, 0)
+        assert self._delete() == (1, 0)
+        assert not User.objects.exists()
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_a_form_sent_twice_at_once_makes_one_account(self) -> None:
+        """The second, checked before the first took the address, is answered as the first is."""
+        with mock.patch("allauth.account.internal.flows.manage_email.assess_unique_email", return_value=True):
+            for _ in range(2):
+                response = Client().post(
+                    reverse("account_signup"), {"email": "twice@example.com", "password1": PASSWORD}
+                )
+                self.assertRedirects(response, reverse("account_email_verification_sent"))
+
+        assert User.objects.filter(email="twice@example.com").count() == 1
+        assert [message.subject for message in mail.outbox] == ["Confirm your email"]
+
+        self.client.post(reverse("account_reset_password"), {"email": "twice@example.com"})
+        assert len(mail.outbox) == 2
 
     def test_an_account_with_a_confirmed_address_beside_an_unconfirmed_one_stays(self) -> None:
         user = self._account("old@example.com", UNCONFIRMED_ACCOUNT_KEPT * 10, verified=True)

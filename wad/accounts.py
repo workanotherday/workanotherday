@@ -601,6 +601,15 @@ class SignupForm(forms.SignupForm):
         # As the page draws them, above its button.
         self.addon_fields = [self[name] for name in self.fields if name not in own]
 
+    def try_save(self, request: HttpRequest) -> tuple[AbstractBaseUser | None, HttpResponse | None]:
+        """allauth's, which answers a taken address without making an account, also where the address
+        was taken since the form was checked, as by the same form sent twice at once."""
+        try:
+            return super().try_save(request)
+        except AddressTakenError:
+            self.account_already_exists = True
+            return super().try_save(request)
+
     def save(self, request: HttpRequest) -> AbstractBaseUser:
         # Read once, so the rates kept and the history seeded are for the same day.
         today = today_in_poland()
@@ -611,11 +620,11 @@ class SignupForm(forms.SignupForm):
         # failure leaves no account an address could not sign up again over.
         with transaction.atomic():
             user = cast("User", super().save(request))
-            # allauth leaves out the address of a form sent twice at once. Primary, as any sign-up's
-            # is, so the account goes if it is never confirmed (delete_unconfirmed_accounts).
-            EmailAddress.objects.get_or_create(user=user, email=user.email, defaults={"primary": True})
             if not _take_up_invite(request, user) and not settings.OPEN_SIGNUP:
                 raise InviteGoneError
+            # allauth records no address that another account has.
+            if not EmailAddress.objects.filter(user=user).exists():
+                raise AddressTakenError
             answers = {field.name: self.cleaned_data[field.name] for field in self.addon_fields}
             for addon in addons.installed():
                 addon.signed_up(user, answers)
@@ -632,6 +641,11 @@ class SignupForm(forms.SignupForm):
 
 class SeedFailedError(Exception):
     """Raised when a demo account could not be given its history, and so was not created."""
+
+
+class AddressTakenError(Exception):
+    """Raised when another sign-up took the address since the form was checked, so the account was
+    not created."""
 
 
 class InviteGoneError(Exception):
