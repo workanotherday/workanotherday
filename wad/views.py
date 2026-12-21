@@ -1921,7 +1921,8 @@ def _invoice_form(
         "wad/invoice_form.html",
         {
             "invoice": record,
-            "errors": errors or {},
+            # A draft stored with more lines than it can be saved with says so as it opens.
+            "errors": errors or ({"lines": drafting.TOO_MANY_LINES} if len(lines) > drafting.MAX_LINES else {}),
             "form_data": request.POST if errors else None,
             "lines": lines,
             "issue_date": today,
@@ -2326,6 +2327,9 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     Raises InvoiceInputError for anything a correction cannot mean.
     """
     fields = _correction_fields(corrected, _correction_reason(payload), _correction_cause(payload))
+    # An invoice stored with more lines than one is saved with can still be corrected.
+    if len(payload.getlist("position")) > max(drafting.MAX_LINES, corrected.lines.count()):
+        raise InvoiceInputError(drafting.TOO_MANY_LINES)
     lines = _corrected_lines(payload)
 
     with transaction.atomic():

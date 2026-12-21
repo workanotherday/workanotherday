@@ -26,6 +26,7 @@ from django.urls import reverse
 
 from wad import feedback, invoicing, nbp, obligations, tax_payments, throttle
 from wad.calendar_utils import today_in_poland
+from wad.drafting import MAX_LINES
 from wad.mcp import protocol, tools
 from wad.models import (
     RYCZALT_RATE,
@@ -1549,6 +1550,34 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
         assert found["id"] == str(self.draft.id)
         assert Invoice.objects.count() == 2
 
+    def test_the_most_lines_are_carried_over_and_saved_again(self) -> None:
+        """All of the last invoice's lines, and one more is refused when the draft is saved, which
+        then stays as it was."""
+        self._rate(last_day(5), "4.0000")
+        self._rate(last_day(6), "4.0000")
+        line = ("Hosting", D(1), D("10.00"))
+        for number, count in ((5, MAX_LINES), (6, MAX_LINES + 1)):
+            store_invoice(self.contract, month=month(number), lines=[line] * count)
+
+            with today_is(datetime.date(YEAR + 1, 1, 1)):
+                created = self._create(number + 1)
+                draft = created["structuredContent"]
+                saved = self.call("update_invoice_draft", {"invoice_id": draft["id"], "vat_note": "Changed"})
+            stored = Invoice.objects.get(pk=draft["id"])
+            stored_lines = stored.lines.count()
+            stored.delete()
+
+            assert created["isError"] is False, created
+            assert len(draft["lines"]) == count
+            assert stored_lines == count
+            if count > MAX_LINES:
+                assert saved["isError"] is True
+                assert saved["content"][0]["text"] == "lines: An invoice can have up to 100 lines.\nNothing was saved."
+                assert stored.vat_note == draft["vat_note"]
+            else:
+                assert saved["isError"] is False, saved
+                assert stored.vat_note == "Changed"
+
     def test_a_contract_whose_months_are_not_invoiced_here_is_refused(self) -> None:
         """Invoicing switched off, and a buyer in Poland."""
         Contract.objects.filter(pk=self.contract.pk).update(invoicing_enabled=False)
@@ -1680,6 +1709,24 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
         ]
         assert self.draft.due_date == TODAY + datetime.timedelta(days=14)
         assert result["structuredContent"]["net_total"] == "14920.25"
+
+    def test_an_invoice_is_saved_with_the_most_lines(self) -> None:
+        """As many as the tool's schema states."""
+        listed = {tool["name"]: tool for tool in self.ask(*modern(protocol.LIST_TOOLS))["result"]["tools"]}
+        assert listed["update_invoice_draft"]["inputSchema"]["properties"]["lines"]["maxItems"] == MAX_LINES
+
+        result = self._update(lines=[{"description": "Hosting", "quantity": 1, "price": 10}] * MAX_LINES)
+
+        assert result["isError"] is False, result
+        assert len(self._lines()) == MAX_LINES
+
+    def test_an_invoice_with_more_lines_is_refused(self) -> None:
+        """Before any line is read, so what is wrong with them is not listed."""
+        result = self._update(lines=[{"description": None, "unit": "hour"}] * (MAX_LINES + 1))
+
+        assert result["isError"] is True
+        assert result["content"][0]["text"] == "lines: An invoice can have up to 100 lines.\nNothing was saved."
+        assert [line.description for line in self._lines()] == ["Consulting"]
 
     def test_a_figure_given_as_a_small_or_large_float_is_read_in_full(self) -> None:
         """Python would write both in exponent form, which the form does not read as a number."""

@@ -1276,6 +1276,9 @@ def _typed_lines(asked: object) -> tuple[list[str], list[str], list[str]]:
 
     A figure may be given as a number or as text, which the form's rules then read as typed.
     """
+    if isinstance(asked, list) and len(asked) > drafting.MAX_LINES:
+        _refuse_fields({"lines": drafting.TOO_MANY_LINES})
+
     malformed = "lines must be a list of objects, each with a description, quantity and price."
     if not isinstance(asked, list) or not all(isinstance(line, dict) for line in asked):
         raise ToolError(malformed)
@@ -2034,6 +2037,7 @@ TOOLS: tuple[Tool, ...] = (
                 "lines": {
                     "type": "array",
                     "minItems": 1,
+                    "maxItems": drafting.MAX_LINES,
                     "description": "Every line of the invoice, in order, replacing the ones it has.",
                     "items": input_schema(
                         {
