@@ -224,12 +224,6 @@ class PublishedHolidaysTests(TestCase):
     # None here, because the autouse fixture stands aside for a test marked live.
     publisher: Publisher | None
 
-    # The year being looked at, not a settled one. A past year is served from history and is the
-    # least likely thing to change; the day that goes missing goes missing in the year the
-    # calendar is rendering. Every assertion below holds for any year from 2025 on, which is when
-    # Dz.U. 2024 poz. 1965 made Christmas Eve a public holiday.
-    YEAR = today_in_poland().year
-
     def test_the_countries_with_holidays_published_are_the_ones_listed(self) -> None:
         """A country the feed starts publishing would otherwise go on reading as having none."""
         response = httpx.get("https://date.nager.at/api/v3/AvailableCountries", timeout=10)
@@ -240,10 +234,18 @@ class PublishedHolidaysTests(TestCase):
     def test_the_published_feed_still_carries_the_polish_holidays(self) -> None:
         assert self.publisher is None, "Nothing was fetched, so this proves nothing."
 
-        holidays, stale = get_holidays_for_years("PL", [self.YEAR])
+        # The year being looked at, not a settled one. A past year is served from history and is
+        # the least likely thing to change; the day that goes missing goes missing in the year the
+        # calendar is rendering. Read here, on the real clock, rather than as the module loads on
+        # the clock the run is held on, which a run started before New Year's midnight leaves
+        # in the year before. Every assertion below holds for any year from 2025 on, which is
+        # when Dz.U. 2024 poz. 1965 made Christmas Eve a public holiday.
+        year = today_in_poland().year
+
+        holidays, stale = get_holidays_for_years("PL", [year])
         dates = {holiday.date for holiday in holidays}
 
         assert not stale, "The feed could not be read, so what came back is the cache."
-        assert datetime.date(self.YEAR, 1, 1) in dates
-        assert datetime.date(self.YEAR, 12, 24) in dates, "Christmas Eve has been a holiday since 2025."
-        assert datetime.date(self.YEAR, 12, 25) in dates
+        assert datetime.date(year, 1, 1) in dates
+        assert datetime.date(year, 12, 24) in dates, "Christmas Eve has been a holiday since 2025."
+        assert datetime.date(year, 12, 25) in dates
