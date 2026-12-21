@@ -43,14 +43,16 @@ def hold_the_day() -> None:
     started = datetime.datetime.now(tz=POLAND_TZ)
     noon = datetime.datetime.combine(started.date(), NOON, tzinfo=POLAND_TZ)
 
-    # In UTC, as a destination in a named zone would also change the process's local time zone.
-    time_machine.travel(noon.astimezone(datetime.UTC), tick=True).start()
+    # As a timestamp, as a destination with a time zone, UTC's included, would also set the
+    # process's local time zone (TZ).
+    time_machine.travel(noon.timestamp(), tick=True).start()
 
 
 @contextlib.contextmanager
 def real_time() -> Generator[None]:
     """Run the block on the real clock, for a server that checks the times a request carries."""
-    with time_machine.travel(time_machine.escape_hatch.datetime.datetime.now(tz=datetime.UTC), tick=True):
+    # As a timestamp, for the reason `hold_the_day` gives.
+    with time_machine.travel(time_machine.escape_hatch.time.time(), tick=True):
         yield
 
 

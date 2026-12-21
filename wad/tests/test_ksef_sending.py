@@ -938,9 +938,12 @@ class PublishedKSeFTests(TestCase):
         assert settings.KSEF_ENVIRONMENT == "TEST", "This issues an invoice, so it runs in the sandbox or not at all."
         assert not settings.FAKE_SUBMISSIONS, "KSeF is the fake, so this would prove nothing about KSeF."
 
+        # On the real clock, rather than LAST_MONTH, which the module read on the clock the run is
+        # held on, a month early in a run started before midnight on the last of a month.
+        last_month = (today_in_poland().replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
         taxpayer = self.enterContext(sandbox_taxpayer("invoice_write"))
-        contract = _sandbox_contract(taxpayer)
-        record = store_invoice(contract, month=LAST_MONTH)
+        contract = _sandbox_contract(taxpayer, last_month)
+        record = store_invoice(contract, month=last_month)
 
         # Unsealed as a send from the page unseals it: under the data key logging in opens with
         # the password, from the seller as stored.
@@ -976,8 +979,8 @@ class PublishedKSeFTests(TestCase):
         return False
 
 
-def _sandbox_contract(taxpayer: SandboxTaxpayer) -> Contract:
-    """A contract that issues as the sandbox taxpayer, billing a buyer outside the EU.
+def _sandbox_contract(taxpayer: SandboxTaxpayer, month: datetime.date) -> Contract:
+    """A contract that issues as the sandbox taxpayer, billing a buyer outside the EU in `month`.
 
     The seller's NIP is the one the token was issued for, because a token opens a session for
     one taxpayer and the invoice has to be submitted as the taxpayer it names. The token is
@@ -1010,8 +1013,8 @@ def _sandbox_contract(taxpayer: SandboxTaxpayer) -> Contract:
         max_working_days=220,
         # Relative to the month being billed. A permanent test with a hardcoded end date stops
         # working on the day it passes, and stops by failing to bill rather than by saying so.
-        start_date=LAST_MONTH - datetime.timedelta(days=365),
-        end_date=LAST_MONTH + datetime.timedelta(days=365),
+        start_date=month - datetime.timedelta(days=365),
+        end_date=month + datetime.timedelta(days=365),
         seller=seller,
         buyer=buyer,
     )
