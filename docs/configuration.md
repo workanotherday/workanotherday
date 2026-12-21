@@ -37,7 +37,7 @@ The variables of a deployed instance:
 Keep `/app/data` on a volume: the database there is the only record. A directory of the host mounted there has to belong
 to uid 10001.
 
-Run the published image with [docker-compose.yml](../docker-compose.yml) and Docker Compose 2.30 or later, from a
+Run the published image with [compose.yaml](../compose.yaml) and Docker Compose 2.30 or later, from a
 directory with it and `workanotherday.env`:
 
 ```bash
