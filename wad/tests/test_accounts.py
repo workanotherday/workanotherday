@@ -657,46 +657,68 @@ class ResetTests(TestCase):
     def _ask(self, email: str, browser: Client | None = None):  # noqa: ANN202
         return (browser or self.client).post(reverse("account_reset_password"), {"email": email})
 
-    def test_an_unconfirmed_address_is_sent_its_confirmation_and_once_confirmed_a_reset_link(self) -> None:
-        EmailAddress.objects.update(verified=False)
-
-        self._ask("owner@example.com")
-
-        assert [(message.to, message.subject) for message in mail.outbox] == [
-            (["owner@example.com"], "Confirm your email")
-        ]
-        assert "/password/reset/" not in mail.outbox[0].body
-        link = re.search(r"http://testserver(/accounts/confirm-email/\S+/)", str(mail.outbox[0].body))
+    def _set_from_the_email(self) -> None:
+        """Set the password from the last email's link, in a browser of its own."""
+        link = re.search(r"http://testserver(/accounts/password/reset/key/\S+/)", str(mail.outbox[-1].body))
         assert link is not None
+        browser = Client()
+        page = browser.get(link.group(1), follow=True).redirect_chain[-1][0]
+        browser.post(page, {"password1": NEW_PASSWORD})
 
-        self.client.post(link.group(1))
-        self._ask("owner@example.com")
+    def _logs_in(self, email: str, password: str) -> bool:
+        browser = Client()
+        browser.post(reverse("account_login"), {"login": email, "password": password})
 
-        assert len(mail.outbox) == 2
-        assert "http://testserver/accounts/password/reset/key/" in mail.outbox[1].body
+        return "_auth_user_id" in browser.session
 
-    def test_confirmations_asked_for_here_and_by_logging_in_are_limited_together(self) -> None:
+    def test_a_password_set_confirms_the_address(self) -> None:
+        """From the last link of the day too. The new password logs in at once, and the old one does not."""
         EmailAddress.objects.update(verified=False)
 
-        self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
-        self._ask("owner@example.com")
+        for _ in range(5):
+            self._ask("owner@example.com")
+        assert len(mail.outbox) == 5
+        assert not EmailAddress.objects.get().verified
+        self._set_from_the_email()
 
-        assert len(mail.outbox) == 1
+        assert EmailAddress.objects.filter(email="owner@example.com", verified=True, primary=True).exists()
+        assert not self._logs_in("owner@example.com", PASSWORD)
+        assert self._logs_in("owner@example.com", NEW_PASSWORD)
 
-    def test_an_account_with_no_address_record_resets_its_password_once_confirmed(self) -> None:
-        """As a command makes one: the first request mails the link to confirm the address, and the
-        next a reset link."""
+    def test_a_password_set_confirms_the_address_of_an_account_with_no_address_record(self) -> None:
+        """As a command makes one."""
         User.objects.create_superuser(username="made", email="made@example.com", password=PASSWORD)
-        assert not EmailAddress.objects.filter(email="made@example.com").exists()
 
         self._ask("made@example.com")
-        link = re.search(r"http://testserver(/accounts/confirm-email/\S+/)", str(mail.outbox[0].body))
-        assert link is not None
-        self.client.post(link.group(1))
-        self._ask("made@example.com")
+        self._set_from_the_email()
 
-        assert [message.to for message in mail.outbox] == [["made@example.com"]] * 2
-        assert "http://testserver/accounts/password/reset/key/" in mail.outbox[1].body
+        assert EmailAddress.objects.filter(email="made@example.com", verified=True, primary=True).exists()
+        assert self._logs_in("made@example.com", NEW_PASSWORD)
+
+    def test_a_password_set_confirms_none_of_several_addresses(self) -> None:
+        """Which of them the link went to is not known."""
+        EmailAddress.objects.update(verified=False)
+        EmailAddress.objects.create(user=self.user, email="other@example.com", primary=False, verified=False)
+
+        self._ask("other@example.com")
+        self._set_from_the_email()
+
+        assert not EmailAddress.objects.filter(verified=True).exists()
+
+    def test_reset_links_do_not_come_out_of_the_confirmations(self) -> None:
+        """An address sent its five confirmations for the day is still sent a reset link."""
+        EmailAddress.objects.update(verified=False)
+        start = timezone.now()
+        for tried in range(6):
+            with time_machine.travel((start + datetime.timedelta(minutes=4 * tried)).timestamp()):
+                self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
+        assert len(mail.outbox) == 5
+
+        with time_machine.travel((start + datetime.timedelta(minutes=30)).timestamp()):
+            self._ask("owner@example.com")
+
+        assert len(mail.outbox) == 6
+        assert "http://testserver/accounts/password/reset/key/" in mail.outbox[-1].body
 
     def test_the_answer_is_the_same_whatever_the_address(self) -> None:
         """Confirmed, not confirmed and of no account: the same page after asking, and the same refusal

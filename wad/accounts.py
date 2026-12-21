@@ -58,7 +58,6 @@ from allauth.account import forms
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.adapter import get_adapter as get_account_adapter
 from allauth.account.authentication import get_authentication_records
-from allauth.account.internal.flows.email_verification import consume_email_verification_rate_limit
 from allauth.account.internal.flows.login import record_authentication
 from allauth.account.internal.stagekit import clear_login, unstash_login
 from allauth.account.models import EmailAddress
@@ -359,19 +358,6 @@ class AccountAdapter(DefaultAccountAdapter):
     def _get_login_attempts_cache_key(self, request: HttpRequest, **credentials: Any) -> str:  # noqa: ANN401, ARG002
         """What failed logins are counted by: the email address, in lower case."""
         return credentials.get("email", "").lower()
-
-    def send_password_reset_mail(self, user: AbstractBaseUser, email: str, context: dict[str, Any]) -> None:
-        """The reset link, or for an account whose address is not confirmed yet its confirmation
-        link again, within the limit on those. Once confirmed, the address can be sent a reset link.
-        The page after is the same either way.
-        """
-        # Always there: allauth records the address of an account a command made, not confirmed, as it
-        # makes the link.
-        address = EmailAddress.objects.get_for_user(user, email)
-        if address.verified:
-            super().send_password_reset_mail(user, email, context)
-        elif consume_email_verification_rate_limit(self.request, email):
-            address.send_confirmation(self.request)
 
     def send_notification_mail(
         self,
@@ -776,6 +762,9 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
     says so before the reset is made. Changing the password, which takes the old one, keeps the API
     tokens and the calendar address: they are the account holder's own, and Settings lists them to
     remove.
+
+    An address not confirmed yet is confirmed by it (`_confirm_address`).
+
     The new password is typed once, in a field that can show it.
     """
 
@@ -794,6 +783,17 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
             ApiToken.objects.filter(user=self.user).delete()
             CalendarToken.objects.filter(user=self.user).delete()
             throttle.forgive_wrong_codes(self.user)
+            self._confirm_address()
+
+    def _confirm_address(self) -> None:
+        """Following the link confirms the address it was mailed to, as a confirmation link does.
+
+        The link holds only while the account's addresses are those it was made with, so an account's
+        one address is where it went. With several, which one is not known, and none is confirmed.
+        """
+        addresses = list(EmailAddress.objects.filter(user=self.user))
+        if len(addresses) == 1 and addresses[0].set_verified():
+            addresses[0].set_as_primary(conditional=True)
 
 
 class ResetPasswordForm(forms.ResetPasswordForm):
