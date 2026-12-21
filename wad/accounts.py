@@ -89,6 +89,7 @@ from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import MaxLengthValidator
 from django.db import transaction
 from django.dispatch import receiver
 from django.forms import Form as DjangoForm
@@ -172,6 +173,9 @@ TOO_MANY_CODES = "Too many wrong codes. Reset your password or try again tomorro
 # asked for again, and a key that could not be added.
 KEY_REFUSED = "Security key not recognised."
 KEY_NOT_ADDED = "Not added. Try again."
+
+# The longest address an account can have.
+EMAIL_LENGTH = 254
 
 # What the signup page says on the demo when the account's history could not be seeded.
 SEED_FAILED = "Account not created. Try again in a few minutes."
@@ -594,6 +598,10 @@ class SignupForm(forms.SignupForm):
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
         super().__init__(*args, **kwargs)
         _word(self.fields["email"], "Email", "Enter your email.")
+        # The form takes 320 characters, and allauth records no address longer than it keeps.
+        self.fields["email"].validators.append(
+            MaxLengthValidator(EMAIL_LENGTH, f"Enter at most {EMAIL_LENGTH} characters.")
+        )
         _word(self.fields["password1"], "Password", "Enter a password.")
 
         own = self.fields
@@ -601,14 +609,15 @@ class SignupForm(forms.SignupForm):
         # As the page draws them, above its button.
         self.addon_fields = [self[name] for name in self.fields if name not in own]
 
-    def try_save(self, request: HttpRequest) -> tuple[AbstractBaseUser | None, HttpResponse | None]:
-        """allauth's, which answers a taken address without making an account, also where the address
-        was taken since the form was checked, as by the same form sent twice at once."""
+    def try_save(self, request: HttpRequest) -> tuple[AbstractBaseUser | None, HttpResponseBase | None]:
+        """allauth's, which answers a taken address with the page after signing up, also where it was
+        taken since the form was checked, as by the same form sent twice at once. Then with no
+        email, as the other sign-up mails the address, and one more could take its place in the limit.
+        """
         try:
             return super().try_save(request)
         except AddressTakenError:
-            self.account_already_exists = True
-            return super().try_save(request)
+            return None, get_account_adapter(request).respond_email_verification_sent(request, None)
 
     def save(self, request: HttpRequest) -> AbstractBaseUser:
         # Read once, so the rates kept and the history seeded are for the same day.
@@ -620,11 +629,12 @@ class SignupForm(forms.SignupForm):
         # failure leaves no account an address could not sign up again over.
         with transaction.atomic():
             user = cast("User", super().save(request))
-            if not _take_up_invite(request, user) and not settings.OPEN_SIGNUP:
-                raise InviteGoneError
-            # allauth records no address that another account has.
+            # allauth records no address that another account has. Before the invitation, which the
+            # other sign-up took up.
             if not EmailAddress.objects.filter(user=user).exists():
                 raise AddressTakenError
+            if not _take_up_invite(request, user) and not settings.OPEN_SIGNUP:
+                raise InviteGoneError
             answers = {field.name: self.cleaned_data[field.name] for field in self.addon_fields}
             for addon in addons.installed():
                 addon.signed_up(user, answers)

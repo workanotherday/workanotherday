@@ -18,6 +18,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, OperationalError
@@ -29,6 +30,7 @@ from django.utils import timezone
 from wad import accounts as accounts_module
 from wad import keys
 from wad.accounts import (
+    EMAIL_LENGTH,
     TOO_MANY_RESETS,
     TOO_MANY_SIGNUPS,
     UNCONFIRMED_ACCOUNT_KEPT,
@@ -178,6 +180,48 @@ class InviteSignupTests(TestCase):
 
         self._assert_confirmation_sent(self._sign_up("not-a-token-anybody-was-given"))
         assert Invite.objects.get().used_at is None
+
+    def _sent_twice_at_once(self, email: str, link: str):  # noqa: ANN202
+        """The answer to the second of two, both checked before the first makes the account."""
+        first, second = Client(), Client()
+        for browser in (first, second):
+            browser.get(link)
+        form = {"email": email, "password1": PASSWORD}
+
+        def make_the_first(**_: object) -> None:
+            deleting.side_effect = None
+            first.post(reverse("account_signup"), form)
+            # As if its email were still to be sent: nothing counted against the limit yet.
+            cache.clear()
+
+        with mock.patch("wad.accounts.delete_unconfirmed_accounts", side_effect=make_the_first) as deleting:
+            return second.post(reverse("account_signup"), form)
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_a_form_sent_twice_at_once_makes_one_account(self) -> None:
+        """The second is answered as the first is, and mails nothing."""
+        response = self._sent_twice_at_once("twice@example.com", reverse("account_signup"))
+
+        self.assertRedirects(response, reverse("account_email_verification_sent"))
+        assert User.objects.filter(email="twice@example.com").count() == 1
+        assert [message.subject for message in mail.outbox] == ["Confirm your email"]
+
+    @override_settings(OPEN_SIGNUP=False)
+    def test_an_invitation_s_form_sent_twice_at_once_makes_one_account(self) -> None:
+        response = self._sent_twice_at_once(INVITED, _signup_url(invite(INVITED)))
+
+        self.assertRedirects(response, reverse("account_email_verification_sent"))
+        assert User.objects.filter(email=INVITED).count() == 1
+
+    @override_settings(OPEN_SIGNUP=True)
+    def test_an_address_too_long_to_keep_is_refused(self) -> None:
+        email = f"{'a' * 60}@{'.'.join(['b' * 60] * 3)}.{'c' * 20}.example.com"
+        assert len(email) > EMAIL_LENGTH
+
+        response = self.client.post(reverse("account_signup"), {"email": email, "password1": PASSWORD})
+
+        self.assertContains(response, "Enter at most 254 characters.")
+        assert not User.objects.exists()
 
     @override_settings(ACCOUNT_RATE_LIMITS={"signup": "1/m/ip"})
     def test_a_sign_up_over_the_limit_says_to_wait(self) -> None:
@@ -1195,22 +1239,6 @@ class UnconfirmedAccountTests(TestCase):
 
         assert self._delete() == (1, 0)
         assert not User.objects.exists()
-
-    @override_settings(OPEN_SIGNUP=True)
-    def test_a_form_sent_twice_at_once_makes_one_account(self) -> None:
-        """The second, checked before the first took the address, is answered as the first is."""
-        with mock.patch("allauth.account.internal.flows.manage_email.assess_unique_email", return_value=True):
-            for _ in range(2):
-                response = Client().post(
-                    reverse("account_signup"), {"email": "twice@example.com", "password1": PASSWORD}
-                )
-                self.assertRedirects(response, reverse("account_email_verification_sent"))
-
-        assert User.objects.filter(email="twice@example.com").count() == 1
-        assert [message.subject for message in mail.outbox] == ["Confirm your email"]
-
-        self.client.post(reverse("account_reset_password"), {"email": "twice@example.com"})
-        assert len(mail.outbox) == 2
 
     def test_an_account_with_a_confirmed_address_beside_an_unconfirmed_one_stays(self) -> None:
         user = self._account("old@example.com", UNCONFIRMED_ACCOUNT_KEPT * 10, verified=True)
