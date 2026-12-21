@@ -3,6 +3,9 @@ The two countries' holidays side by side over the contract's term, a row per dat
 marks, in the Compare holidays dialog (wad/views.py, holiday_comparison). A holiday on a weekend
 says so; one booked off says that.
 {% endcomment %}
+{% if holidays_stale %}
+<div class="notice mb-4">Holidays may be out of date.</div>
+{% endif %}
 <div class="overflow-x-auto">
     <table class="w-full border-collapse text-sm whitespace-nowrap">
         <caption class="sr-only">Holidays in {{ contract.home_country|country }} and {{ contract.client_country|country }}</caption>

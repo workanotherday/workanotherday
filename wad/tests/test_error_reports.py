@@ -30,6 +30,7 @@ from sentry_sdk.transport import Transport
 from config.wsgi import application
 from wad import error_reports
 from wad.models import CalendarToken, TimeUnit, hash_token
+from wad.services import YearHolidays
 from wad.tests.factories import make_contract
 
 if TYPE_CHECKING:
@@ -215,7 +216,7 @@ class ErrorReportTests(TestCase):
         path = reverse("fill_hours", kwargs={"pk": contract.pk, "year": 2026, "month": 3})
 
         with (
-            mock.patch("wad.views.get_holidays_for_years", return_value=([], True)),
+            mock.patch("wad.views.holidays_in_year", return_value=YearHolidays([], stale=True, missing={2026})),
             self.assertLogs("django.request", level="ERROR"),
         ):
             response = self.client.post(f"{path}?period={query}")

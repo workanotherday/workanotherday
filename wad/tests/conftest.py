@@ -60,12 +60,13 @@ def set_up() -> None:
 
 @pytest.fixture(autouse=True)
 def _empty_cache() -> None:
-    """Start every test with no request counted against any limit.
+    """Start every test with no request counted against any limit, and the holiday service answering.
 
     The caches hold what the rate limits have counted (allauth's for logging in and signing
     up, and wad/throttle.py's), and outlive the transaction a test is rolled back in. Left
     alone, the logins of every earlier test in the same minute count against the next, so
-    whether a test is refused would depend on how many ran before it and how fast.
+    whether a test is refused would depend on how many ran before it and how fast. They hold too
+    that the holiday service did not answer, or refused a year, for an earlier test (wad/services.py).
     """
     for name in caches:
         caches[name].clear()

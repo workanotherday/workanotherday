@@ -10,6 +10,7 @@ import httpx
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -27,6 +28,16 @@ CACHE_MAX_AGE = datetime.timedelta(days=30)
 # threads, so a slow third party is a slow page and a thread fewer for everyone else. Short
 # enough that an outage costs a noticeable pause rather than a broken page.
 HOLIDAY_API_TIMEOUT = 5
+
+# How long the service is not asked again, for any year or country, after it did not answer or answered
+# with a server error. Holidays come from what is stored until then.
+NOT_ANSWERING_SECONDS = 60
+NOT_ANSWERING_KEY = "holidays:not-answering"
+
+# How long a year the service refuses is not asked for again. In December 2026 it answered for 1976 to
+# 2076, and any other year with a 400 that names the year, whatever the country. A day, as the last
+# year it covers moves on.
+REFUSED_YEAR_SECONDS = 24 * 60 * 60
 
 HOLIDAY_NAME_LENGTH = 200
 
@@ -274,8 +285,9 @@ def _get_holidays(client: httpx.Client, country_code: str, year: int) -> tuple[l
         response.raise_for_status()
         holidays_data = response.json()
         fetched = _parse_holidays(country_code, year, holidays_data)
-    except httpx.HTTPError, ValueError, TypeError, KeyError:
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
         logger.warning("Could not refresh holidays for %s %s", country_code, year, exc_info=True)
+        _remember_failure(error, year)
         return cached, True
 
     # Replaced together, so a year is never half-written: an exception between the delete
@@ -285,6 +297,40 @@ def _get_holidays(client: httpx.Client, country_code: str, year: int) -> tuple[l
         Holiday.objects.bulk_create(fetched)
 
     return fetched, False
+
+
+def _remember_failure(error: Exception, year: int) -> None:
+    """Keep what a failed request says of the next ones: that the service is not answering, or that it
+    refuses the year. Any other failure is of the one country-year alone, which is asked for again."""
+    response = error.response if isinstance(error, httpx.HTTPStatusError) else None
+
+    if response is not None and _refuses_year(response):
+        cache.set(_refused_year_key(year), value=True, timeout=REFUSED_YEAR_SECONDS)
+    elif isinstance(error, httpx.TransportError) or (response is not None and response.is_server_error):
+        cache.set(NOT_ANSWERING_KEY, value=True, timeout=NOT_ANSWERING_SECONDS)
+
+
+def _refuses_year(response: httpx.Response) -> bool:
+    """Whether the answer is the service's 400 naming the year, which no other 400 is taken for."""
+    if response.status_code != httpx.codes.BAD_REQUEST:
+        return False
+
+    try:
+        answer = response.json()
+    except ValueError:
+        return False
+
+    errors = answer.get("errors") if isinstance(answer, dict) else None
+    return isinstance(errors, dict) and "year" in errors
+
+
+def _refused_year_key(year: int) -> str:
+    return f"holidays:refused:{year}"
+
+
+def holiday_year_refused(year: int) -> bool:
+    """Whether the service refused the year, of any country, when it was last asked for it."""
+    return cache.get(_refused_year_key(year), False)
 
 
 def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holiday]:
@@ -325,18 +371,27 @@ def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holid
 
 
 def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[list[Holiday], bool]:
-    """Fetch holidays for a country across multiple years in one query.
+    """A country's holidays across multiple years, and whether any year's are stale (`_read_years`)."""
+    holidays, stale_years = _read_years(country_code, years)
 
-    Returns (list[Holiday], is_stale: bool).
+    return holidays, bool(stale_years)
+
+
+def _read_years(country_code: str, years: Iterable[int]) -> tuple[list[Holiday], set[int]]:
+    """Fetch holidays for a country across multiple years in one query, with the years that are stale.
+
     Fetches only the years that aren't freshly cached, over a single client: a contract
     spanning a decade is a decade of requests, and a client per request would spend more on
     opening connections than on making them. The client is opened on the first year that
     actually needs fetching, so a span already cached opens none. A country with no holidays
     published (`holiday_feed`) has none, and that is not stale.
+
+    A year not freshly cached is given as it is cached, and is stale, where the service refuses it or
+    is not answering (`_remember_failure`).
     """
     feed = holiday_feed(country_code)
     if not feed:
-        return [], False
+        return [], set()
 
     years = list(years)
     cached = list(Holiday.objects.filter(country_code=feed, year__in=years))
@@ -348,7 +403,7 @@ def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[lis
 
     now = timezone.now()
     all_holidays = []
-    any_stale = False
+    stale_years = set()
 
     with contextlib.ExitStack() as connections:
         client = None
@@ -361,15 +416,20 @@ def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[lis
                     all_holidays.extend(year_holidays)
                     continue
 
+            if cache.get(NOT_ANSWERING_KEY) or holiday_year_refused(year):
+                all_holidays.extend(year_holidays)
+                stale_years.add(year)
+                continue
+
             if client is None:
                 client = connections.enter_context(httpx.Client(timeout=HOLIDAY_API_TIMEOUT, verify=tls.context()))
 
             hh, stale = _get_holidays(client, feed, year)
             all_holidays.extend(hh)
             if stale:
-                any_stale = True
+                stale_years.add(year)
 
-    return all_holidays, any_stale
+    return all_holidays, stale_years
 
 
 def get_overlapping_holidays(
@@ -382,18 +442,49 @@ def get_overlapping_holidays(
 
 
 class ContractHolidays(NamedTuple):
-    """A contract's two holiday calendars, cut down to the period it covers."""
+    """A contract's two holiday calendars, cut down to the period it covers, or to one year of it."""
 
     home: list[Holiday]
     client: list[Holiday]
     stale: bool
 
 
-def contract_holidays(contract: Contract) -> ContractHolidays:
-    """Both countries' holidays for the years this contract spans, within its dates."""
-    years = range(contract.start_date.year, contract.end_date.year + 1)
-    home, home_stale = get_holidays_for_years(contract.home_country, years)
-    client, client_stale = get_holidays_for_years(contract.client_country, years)
+class YearHolidays(NamedTuple):
+    """A country's holidays dated in one year, and the years whose lists were neither had nor kept."""
+
+    holidays: list[Holiday]
+    stale: bool
+    missing: set[int]
+
+
+def holidays_in_year(contract: Contract, country_code: str, year: int) -> YearHolidays:
+    """A country's holidays dated in one year of a contract's term.
+
+    The years of the term on either side are read too, as a year's list can hold a day of the one
+    beside it: the United States' for 2028 has New Year's Day observed on 31 December 2027. One of
+    them the service refuses makes the year neither stale nor short of a list, as no later try would
+    have it.
+    """
+    beside = [each for each in (year - 1, year + 1) if contract.start_date.year <= each <= contract.end_date.year]
+    found, stale_years = _read_years(country_code, [year, *beside])
+    stale_years = {each for each in stale_years if each == year or not holiday_year_refused(each)}
+
+    return YearHolidays(
+        holidays=[holiday for holiday in found if holiday.date.year == year],
+        stale=bool(stale_years),
+        missing=stale_years - {holiday.year for holiday in found},
+    )
+
+
+def contract_holidays(contract: Contract, year: int | None = None) -> ContractHolidays:
+    """Both countries' holidays within a contract's dates: in one year of its term, or in all of them."""
+    if year is None:
+        years = range(contract.start_date.year, contract.end_date.year + 1)
+        home, home_stale = get_holidays_for_years(contract.home_country, years)
+        client, client_stale = get_holidays_for_years(contract.client_country, years)
+    else:
+        home, home_stale, _ = holidays_in_year(contract, contract.home_country, year)
+        client, client_stale, _ = holidays_in_year(contract, contract.client_country, year)
 
     return ContractHolidays(
         home=[h for h in home if contract.start_date <= h.date <= contract.end_date],

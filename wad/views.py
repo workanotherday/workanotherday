@@ -199,6 +199,8 @@ from wad.services import (
     get_holidays_for_years,
     get_overlapping_holidays,
     holiday_feed,
+    holiday_year_refused,
+    holidays_in_year,
 )
 from wad.submission import (
     DOCUMENTS,
@@ -269,6 +271,7 @@ class HolidayComparisonEntry(TypedDict):
 class HolidayComparisonContext(TypedDict):
     contract: Contract
     holiday_comparison: list[HolidayComparisonEntry]
+    holidays_stale: bool
 
 
 def index(request: AuthenticatedHttpRequest) -> HttpResponse:
@@ -935,11 +938,6 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
     """Open a contract just made on its calendar, which says what to do there first."""
-    # Pre-fetch holidays so the calendar view doesn't block on API calls
-    years = range(contract.start_date.year, contract.end_date.year + 1)
-    get_holidays_for_years(contract.home_country, years)
-    get_holidays_for_years(contract.client_country, years)
-
     feedback.notice(request, "Contract created.")
     _warn_if_domestic(request, contract)
 
@@ -1465,21 +1463,19 @@ def _working_hours(post_data: QueryDict) -> int:
     return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
 
 
-def _holiday_dates_for_mode(contract: Contract, mode: str, days: set[datetime.date]) -> set[datetime.date]:
-    """The dates among these days that a bulk book or clear covers.
+def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
+    """The dates among these days of a year that a bulk book or clear covers.
 
-    Only the countries the mode names are asked for, and only for the years the days are in,
-    each a fetch where they are not cached. Raises Http404 for a mode with no meaning, because
-    doing nothing and reporting success is indistinguishable from a button that quietly stopped
-    working.
+    Only the countries the mode names are asked for, and only for the year as the calendar reads it
+    (`holidays_in_year`), a fetch where it is not cached. Raises Http404 for a mode with no meaning,
+    because doing nothing and reporting success is indistinguishable from a button that quietly
+    stopped working.
     """
-    years = sorted({day.year for day in days})
 
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        holidays, _ = get_holidays_for_years(country, years)
-        return {h.date for h in holidays if h.date in days}
+        return {h.date for h in holidays_in_year(contract, country, year).holidays if h.date in days}
 
     match mode:
         case "home":
@@ -1535,7 +1531,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
     year = _shown_year(request, contract)
     bookable = contract_page.bookable_in(contract, year)
 
-    return sorted(_holiday_dates_for_mode(contract, request.POST.get("mode", ""), bookable)), year
+    return sorted(_holiday_dates_for_mode(contract, request.POST.get("mode", ""), year, bookable)), year
 
 
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
@@ -1589,8 +1585,9 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     A holiday of either country is passed over, as a day nobody expects worked, and a day
     already logged keeps what it holds. Days still to come are left for when they are worked.
 
-    Nothing is filled while a country's holidays for the year cannot be had at all: filled in
-    without them, a holiday would be logged as worked, and filling again later would leave it so.
+    Nothing is filled while a country's holidays for the year cannot be had at all, nor for December
+    or January those of the year beside it, whose list can hold a day of the month: filled in without
+    them, a holiday would be logged as worked, and filling again later would leave it so.
     """
     contract = _owned(request, Contract, pk)
 
@@ -1599,14 +1596,16 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         return refused
 
     days = _term_days(contract, year, month)
+    needed = {year, (days[0] - datetime.timedelta(days=1)).year, (days[-1] + datetime.timedelta(days=1)).year}
 
     off: set[datetime.date] = set()
     for country in (contract.home_country, contract.client_country):
-        holidays, stale = get_holidays_for_years(country, [year])
-        if stale and not holidays:
-            error = f"Holidays for {country_name(country)} {year} are unavailable. Try again later."
+        found = holidays_in_year(contract, country, year)
+        missing = found.missing & needed
+        if missing:
+            error = f"Holidays for {country_name(country)} {min(missing)} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
-        off |= {holiday.date for holiday in holidays}
+        off |= {holiday.date for holiday in found.holidays}
 
     logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
@@ -1748,7 +1747,7 @@ def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
     today = today_in_poland()
     year = contract_page.shown_year(contract, request.GET.get("year", ""), today)
-    holidays = contract_holidays(contract)
+    holidays = contract_holidays(contract, year)
     pair = (holidays.home, holidays.client)
 
     context: dict[str, object] = {
@@ -1756,6 +1755,7 @@ def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         "year": year,
         "years": contract_page.year_choices(contract, year),
         "holidays_stale": holidays.stale,
+        "holiday_year_refused": holidays.stale and not any(pair) and holiday_year_refused(year),
         "holidays_unavailable": [
             country_name(country)
             for country in dict.fromkeys((contract.home_country, contract.client_country))
@@ -9891,10 +9891,12 @@ def _holiday_comparison_rows(
 def _build_holiday_comparison_context(contract: Contract) -> HolidayComparisonContext:
     """Build minimal context for the holiday comparison table."""
     booked = {d.isoformat() for d in contract.time_off.values_list("date", flat=True)}
+    holidays = contract_holidays(contract)
 
     return {
         "contract": contract,
-        "holiday_comparison": _holiday_comparison_rows(contract_holidays(contract), booked),
+        "holiday_comparison": _holiday_comparison_rows(holidays, booked),
+        "holidays_stale": holidays.stale,
     }
 
 
