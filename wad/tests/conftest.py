@@ -7,6 +7,7 @@ import pytest
 from django.core.cache import caches
 
 from wad.management.commands import seed_dev
+from wad.tests import clock
 from wad.tests.http import Publisher, serving
 
 if TYPE_CHECKING:
@@ -37,7 +38,8 @@ def set_up_with(addon: str) -> None:
 
 
 def set_up() -> None:
-    """Read pages as they say, and hash test passwords and wrap their keys cheaply.
+    """Hold the run on the day it started, read pages as they say, and hash test passwords and wrap
+    their keys cheaply.
 
     Passwords are hashed, and the key every account's tokens are sealed under is wrapped under
     the password, with Argon2id at a cost of 19 MiB and two passes (wad/keys.py): 20ms each
@@ -48,6 +50,8 @@ def set_up() -> None:
     """
     from wad import keys
     from wad.tests import pages
+
+    clock.hold_the_day()
 
     pages.read_unmarked()
 
@@ -98,7 +102,8 @@ def standing_in(request: pytest.FixtureRequest, publisher: Publisher) -> Iterato
         if request.instance is not None:
             request.instance.publisher = None
 
-        yield None
+        with clock.real_time():
+            yield None
         return
 
     with serving(publisher):
