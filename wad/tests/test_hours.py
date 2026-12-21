@@ -196,6 +196,21 @@ class FillAndClearTests(HoursTestCase):
 
         assert not LoggedHours.objects.exists()
 
+    def test_december_is_not_filled_without_the_next_year_s_list(self) -> None:
+        """It can hold a day of December, and only of December: the months before it are filled."""
+        observed = self._runs_on_with_a_holiday_in_the_next_year_s_list()
+        self.publisher.answers_with("CH", YEAR + 1, {"not": "a list"})
+
+        with today_is(observed), self.assertLogs("wad.services", "WARNING"):
+            december = self._fill(month=12)
+            november = self._fill(month=11)
+
+        assert december.status_code == 503
+        error = f"Holidays for Switzerland {YEAR + 1} are unavailable. Try again later."
+        assert json.loads(december.content)["error"] == error
+        assert november.status_code == 200
+        assert {day.month for day in self._logged()} == {11}
+
     def test_clear_takes_every_hour_of_the_month_and_none_of_another(self) -> None:
         self._log(MONDAY, "8")
         self._log(SATURDAY, "2")

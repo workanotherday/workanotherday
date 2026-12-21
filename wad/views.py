@@ -1475,8 +1475,7 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        holidays, _ = holidays_in_year(contract, country, year)
-        return {h.date for h in holidays if h.date in days}
+        return {h.date for h in holidays_in_year(contract, country, year).holidays if h.date in days}
 
     match mode:
         case "home":
@@ -1586,8 +1585,9 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     A holiday of either country is passed over, as a day nobody expects worked, and a day
     already logged keeps what it holds. Days still to come are left for when they are worked.
 
-    Nothing is filled while a country's holidays for the year cannot be had at all: filled in
-    without them, a holiday would be logged as worked, and filling again later would leave it so.
+    Nothing is filled while a country's holidays for the year cannot be had at all, nor for December
+    or January those of the year beside it, whose list can hold a day of the month: filled in without
+    them, a holiday would be logged as worked, and filling again later would leave it so.
     """
     contract = _owned(request, Contract, pk)
 
@@ -1596,15 +1596,16 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         return refused
 
     days = _term_days(contract, year, month)
+    needed = {year, (days[0] - datetime.timedelta(days=1)).year, (days[-1] + datetime.timedelta(days=1)).year}
 
     off: set[datetime.date] = set()
     for country in (contract.home_country, contract.client_country):
-        holidays, stale = holidays_in_year(contract, country, year)
-        # A day the list of the year beside it holds does not stand for the year's own list.
-        if stale and not any(holiday.year == year for holiday in holidays):
-            error = f"Holidays for {country_name(country)} {year} are unavailable. Try again later."
+        found = holidays_in_year(contract, country, year)
+        missing = found.missing & needed
+        if missing:
+            error = f"Holidays for {country_name(country)} {min(missing)} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
-        off |= {holiday.date for holiday in holidays}
+        off |= {holiday.date for holiday in found.holidays}
 
     logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
