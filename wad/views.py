@@ -1753,7 +1753,7 @@ def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         "year": year,
         "years": contract_page.year_choices(contract, year),
         "holidays_stale": holidays.stale,
-        "holiday_year_refused": holiday_year_refused(year),
+        "holiday_year_refused": holidays.stale and not any(pair) and holiday_year_refused(year),
         "holidays_unavailable": [
             country_name(country)
             for country in dict.fromkeys((contract.home_country, contract.client_country))

@@ -16,6 +16,7 @@ from wad.services import (
     contract_holidays,
     get_holidays_for_years,
     get_overlapping_holidays,
+    holiday_year_refused,
 )
 from wad.tests.factories import make_contract
 from wad.tests.http import HOLIDAY_API, Publisher
@@ -241,6 +242,34 @@ class HolidayRequestsTests(TestCase):
             assert holidays.stale
             assert [holiday.date.year for holiday in holidays.home] == [2075, 2076]
             assert [holiday.date.year for holiday in holidays.client] == [2075, 2076]
+
+    def test_a_400_that_does_not_name_the_year_is_of_its_country_alone(self) -> None:
+        self.publisher.answers_bad_request("NL", 2075)
+        self.publisher.add_holiday("CH", datetime.date(2075, 1, 1), "Neujahr")
+
+        with self.assertLogs("wad.services", "WARNING"):
+            _, stale = get_holidays_for_years("NL", [2075])
+        holidays, client_stale = get_holidays_for_years("CH", [2075])
+
+        assert stale
+        assert not client_stale
+        assert [holiday.name for holiday in holidays] == ["Neujahr"]
+        assert not holiday_year_refused(2075)
+
+    def test_one_year_has_the_holidays_the_lists_beside_it_hold_for_it(self) -> None:
+        """As the United States' New Year's Day of 2028 is observed on 31 December 2027, in the list for 2028."""
+        observed = {"date": "2076-12-31", "localName": "New Year's Day"}
+        for country in ("NL", "CH"):
+            for year in (2075, 2076, 2077, 2078):
+                self.publisher.add_country_year(country, year)
+        self.publisher.answers_with("CH", 2077, [observed, {"date": "2077-07-05", "localName": "Independence Day"}])
+
+        in_2076 = contract_holidays(self.contract, 2076)
+        assert self._asked() == ["2075/NL", "2076/NL", "2077/NL", "2075/CH", "2076/CH", "2077/CH"]
+        in_2077 = contract_holidays(self.contract, 2077)
+
+        assert [holiday.name for holiday in in_2076.client] == ["New Year's Day"]
+        assert [holiday.name for holiday in in_2077.client] == ["Independence Day"]
 
     def test_a_refused_year_is_asked_for_again_a_day_later(self) -> None:
         """The API moves its last year on, and the year it then covers is had."""

@@ -302,12 +302,23 @@ def _get_holidays(client: httpx.Client, country_code: str, year: int) -> tuple[l
 def _remember_failure(error: Exception, year: int) -> None:
     """Keep what a failed request says of the next ones: that the service is not answering, or that it
     refuses the year. Any other failure is of the one country-year alone, which is asked for again."""
-    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    response = error.response if isinstance(error, httpx.HTTPStatusError) else None
 
-    if status == httpx.codes.BAD_REQUEST:
+    if response is not None and _refuses_year(response):
         cache.set(_refused_year_key(year), value=True, timeout=REFUSED_YEAR_SECONDS)
-    elif isinstance(error, httpx.TransportError) or (status is not None and httpx.codes.is_server_error(status)):
+    elif isinstance(error, httpx.TransportError) or (response is not None and response.is_server_error):
         cache.set(NOT_ANSWERING_KEY, value=True, timeout=NOT_ANSWERING_SECONDS)
+
+
+def _refuses_year(response: httpx.Response) -> bool:
+    """Whether the answer is the service's 400 naming the year, which no other 400 is taken for."""
+    if response.status_code != httpx.codes.BAD_REQUEST:
+        return False
+
+    try:
+        return "year" in response.json()["errors"]
+    except ValueError, TypeError, KeyError:
+        return False
 
 
 def _refused_year_key(year: int) -> str:
@@ -366,8 +377,8 @@ def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[lis
     actually needs fetching, so a span already cached opens none. A country with no holidays
     published (`holiday_feed`) has none, and that is not stale.
 
-    A year the service refuses, and every year while it is not answering (`_remember_failure`), is
-    given as it is cached, and is stale.
+    A year not freshly cached is given as it is cached, and is stale, where the service refuses it or
+    is not answering (`_remember_failure`).
     """
     feed = holiday_feed(country_code)
     if not feed:
@@ -430,13 +441,22 @@ class ContractHolidays(NamedTuple):
 
 
 def contract_holidays(contract: Contract, year: int | None = None) -> ContractHolidays:
-    """Both countries' holidays within a contract's dates: in one year of its term, or in all of them."""
-    years = range(contract.start_date.year, contract.end_date.year + 1) if year is None else [year]
+    """Both countries' holidays within a contract's dates: in one year of its term, or in all of them.
+
+    For one year, the years of the term on either side are read too, as a year's list can hold a day of
+    the one beside it: the United States' for 2028 has New Year's Day observed on 31 December 2027.
+    """
+    first, last = contract.start_date, contract.end_date
+    years = range(first.year, last.year + 1)
+    if year is not None:
+        years = range(max(first.year, year - 1), min(last.year, year + 1) + 1)
+        first, last = max(first, datetime.date(year, 1, 1)), min(last, datetime.date(year, 12, 31))
+
     home, home_stale = get_holidays_for_years(contract.home_country, years)
     client, client_stale = get_holidays_for_years(contract.client_country, years)
 
     return ContractHolidays(
-        home=[h for h in home if contract.start_date <= h.date <= contract.end_date],
-        client=[h for h in client if contract.start_date <= h.date <= contract.end_date],
+        home=[h for h in home if first <= h.date <= last],
+        client=[h for h in client if first <= h.date <= last],
         stale=home_stale or client_stale,
     )

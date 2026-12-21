@@ -39,6 +39,7 @@ class Publisher:
         self._holidays: dict[tuple[str, int], list[dict[str, str]]] = {}
         self._malformed: dict[tuple[str, int], object] = {}
         self._refused_years: set[int] = set()
+        self._bad_requests: set[tuple[str, int]] = set()
         self._documents: dict[str, bytes] = {}
         self._rates: dict[tuple[str, datetime.date], object] = {}
         self._businesses: dict[str, object] = {}
@@ -63,6 +64,10 @@ class Publisher:
         """Have the holiday API refuse these years and no others, for every country, as it does those
         past the last it covers."""
         self._refused_years = set(years)
+
+    def answers_bad_request(self, country: str, year: int) -> None:
+        """Have the holiday API answer a country-year with a 400 that does not say the year is at fault."""
+        self._bad_requests.add((country, year))
 
     def answers_with(self, country: str, year: int, payload: object) -> None:
         """Have the holiday API answer with something of the test's choosing.
@@ -213,6 +218,9 @@ class Publisher:
         if int(year) in self._refused_years:
             errors = {"year": [f"The specified year '{year}' is not supported."]}
             return httpx.Response(400, json={"status": 400, "errors": errors}, request=request)
+
+        if wanted in self._bad_requests:
+            return httpx.Response(400, text="Bad Request", request=request)
 
         if wanted in self._malformed:
             known = self._malformed[wanted]
