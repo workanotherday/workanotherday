@@ -215,7 +215,7 @@ class ErrorReportTests(TestCase):
         path = reverse("fill_hours", kwargs={"pk": contract.pk, "year": 2026, "month": 3})
 
         with (
-            mock.patch("wad.views.get_holidays_for_years", return_value=([], True)),
+            mock.patch("wad.views.holidays_in_year", return_value=([], True)),
             self.assertLogs("django.request", level="ERROR"),
         ):
             response = self.client.post(f"{path}?period={query}")

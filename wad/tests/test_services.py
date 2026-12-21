@@ -265,11 +265,34 @@ class HolidayRequestsTests(TestCase):
         self.publisher.answers_with("CH", 2077, [observed, {"date": "2077-07-05", "localName": "Independence Day"}])
 
         in_2076 = contract_holidays(self.contract, 2076)
-        assert self._asked() == ["2075/NL", "2076/NL", "2077/NL", "2075/CH", "2076/CH", "2077/CH"]
+        assert self._asked() == ["2076/NL", "2075/NL", "2077/NL", "2076/CH", "2075/CH", "2077/CH"]
         in_2077 = contract_holidays(self.contract, 2077)
 
         assert [holiday.name for holiday in in_2076.client] == ["New Year's Day"]
         assert [holiday.name for holiday in in_2077.client] == ["Independence Day"]
+
+    def test_a_year_is_not_stale_for_one_beside_it_that_is_refused(self) -> None:
+        self._covers_up_to_2076()
+
+        with self.assertLogs("wad.services", "WARNING"):
+            first = contract_holidays(self.contract, 2076)
+        second = contract_holidays(self.contract, 2076)
+
+        for holidays in (first, second):
+            assert not holidays.stale
+            assert len(holidays.home) == len(holidays.client) == 1
+
+    def test_a_year_is_stale_for_one_beside_it_that_was_not_had(self) -> None:
+        self._covers_up_to_2076()
+        contract_holidays(self.contract, 2076)
+        Holiday.objects.filter(year=2075).delete()
+        self.publisher.unreachable(HOLIDAY_API)
+
+        with self.assertLogs("wad.services", "WARNING"):
+            holidays = contract_holidays(self.contract, 2076)
+
+        assert holidays.stale
+        assert len(holidays.home) == len(holidays.client) == 1
 
     def test_a_refused_year_is_asked_for_again_a_day_later(self) -> None:
         """The API moves its last year on, and the year it then covers is had."""

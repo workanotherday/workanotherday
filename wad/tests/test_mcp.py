@@ -738,7 +738,7 @@ class CalendarToolTests(CallerMixin, TaxpayerTestCase):
             assert asked == [
                 f"/api/v3/PublicHolidays/{each}/{country}"
                 for country in ("PL", "CH")
-                for each in (YEAR - 1, YEAR, YEAR + 1)
+                for each in (YEAR, YEAR - 1, YEAR + 1)
             ], name
 
             term = self.found(name, arguments)

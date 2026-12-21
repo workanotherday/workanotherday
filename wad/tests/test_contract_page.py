@@ -415,7 +415,7 @@ class BookingRedrawTests(TestCase):
 
 
 class BookingFetchTests(TestCase):
-    """A booking asks for holidays only of the countries its choice names, in the year shown."""
+    """A booking asks for holidays only of the countries its choice names, in the year shown and those beside it."""
 
     # Assigned by the autouse publisher fixture.
     publisher: Publisher
@@ -428,28 +428,50 @@ class BookingFetchTests(TestCase):
             seller_country="NL",
             buyer_country="CH",
             start_date=datetime.date(2026, 1, 1),
-            end_date=datetime.date(2028, 12, 31),
+            end_date=datetime.date(2030, 12, 31),
         )
         self.publisher.add_holiday("NL", datetime.date(2027, 4, 27), "Koningsdag")
+        for country in ("NL", "CH"):
+            for year in (2026, 2027, 2028):
+                self.publisher.add_country_year(country, year)
 
     def _asked(self, mode: str, today: datetime.date = datetime.date(2027, 1, 4)) -> list[str]:
         self.publisher.requests.clear()
         with today_is(today):
             self.client.post(reverse("bulk_book", kwargs={"pk": self.contract.pk}), {"mode": mode, "year": "2027"})
 
-        return [request.url.path for request in self.publisher.requests if request.url.host == HOLIDAY_API]
+        return [
+            request.url.path.removeprefix("/api/v3/PublicHolidays/")
+            for request in self.publisher.requests
+            if request.url.host == HOLIDAY_API
+        ]
 
-    def test_one_country_s_holidays_are_fetched_for_the_year_shown_only(self) -> None:
-        assert self._asked("home") == ["/api/v3/PublicHolidays/2027/NL"]
+    def test_one_country_s_holidays_are_fetched_for_the_year_shown_and_those_beside_it(self) -> None:
+        assert self._asked("home") == ["2027/NL", "2026/NL", "2028/NL"]
         assert list(TimeOff.objects.values_list("date", flat=True)) == [datetime.date(2027, 4, 27)]
 
     def test_both_countries_are_fetched_for_holidays_in_both(self) -> None:
-        assert sorted(self._asked("overlap")) == ["/api/v3/PublicHolidays/2027/CH", "/api/v3/PublicHolidays/2027/NL"]
+        assert self._asked("overlap") == ["2027/NL", "2026/NL", "2028/NL", "2027/CH", "2026/CH", "2028/CH"]
 
     def test_a_year_gone_by_is_fetched_and_booked(self) -> None:
-        assert self._asked("home", today=datetime.date(2028, 1, 4)) == ["/api/v3/PublicHolidays/2027/NL"]
+        assert self._asked("home", today=datetime.date(2028, 1, 4)) == ["2027/NL", "2026/NL", "2028/NL"]
 
         assert list(TimeOff.objects.values_list("date", flat=True)) == [datetime.date(2027, 4, 27)]
+
+    def test_a_holiday_of_the_year_in_the_next_one_s_list_is_counted_booked_and_cleared(self) -> None:
+        """As the United States' New Year's Day of 2028 is observed on Friday 31 December 2027."""
+        observed = datetime.date(2027, 12, 31)
+        self.publisher.answers_with("CH", 2028, [{"date": observed.isoformat(), "localName": "Neujahr"}])
+
+        page = self.client.get(f"/contracts/{self.contract.pk}/", {"year": "2027"})
+        self.assertContains(page, "Neujahr")
+        assert ("client", "Holidays in Switzerland", "1 weekday in 2027") in page.context["holiday_choices"]
+
+        self._asked("client")
+        assert list(TimeOff.objects.values_list("date", flat=True)) == [observed]
+
+        self.client.post(reverse("clear_time_off", kwargs={"pk": self.contract.pk}), {"mode": "client", "year": "2027"})
+        assert not TimeOff.objects.exists()
 
 
 class DaysCardTests(TestCase):

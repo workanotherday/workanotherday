@@ -1485,7 +1485,7 @@ class HolidayAvailabilityTests(TestCase):
         self.assertContains(response, "Bevrijdingsdag 2028")
         self.assertNotContains(response, "Holidays may be out of date.")
         assert [request.url.path for request in self.publisher.requests] == [
-            f"/api/v3/PublicHolidays/{year}/{country}" for country in ("NL", "CH") for year in (2027, 2028, 2029)
+            f"/api/v3/PublicHolidays/{year}/{country}" for country in ("NL", "CH") for year in (2028, 2027, 2029)
         ]
 
     def test_a_year_the_api_does_not_cover_is_said_to_have_no_holidays_available(self) -> None:

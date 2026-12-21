@@ -167,6 +167,35 @@ class FillAndClearTests(HoursTestCase):
         }
         assert json.loads(response.content)["month"]["hours"] == "34.0"
 
+    def _runs_on_with_a_holiday_in_the_next_year_s_list(self) -> datetime.date:
+        """The contract's next year too, whose Swiss list holds a holiday on 31 December of this one."""
+        self.hourly.end_date = datetime.date(YEAR + 1, 12, 31)
+        self.hourly.save()
+        observed = datetime.date(YEAR, 12, 31)
+        self.publisher.add_country_year("PL", YEAR + 1)
+        self.publisher.answers_with("CH", YEAR + 1, [{"date": observed.isoformat(), "localName": "Neujahr"}])
+
+        return observed
+
+    def test_fill_passes_over_a_holiday_in_the_next_year_s_list(self) -> None:
+        observed = self._runs_on_with_a_holiday_in_the_next_year_s_list()
+
+        with today_is(observed):
+            assert self._fill(month=12).status_code == 200
+
+        assert datetime.date(YEAR, 12, 30) in self._logged()
+        assert observed not in self._logged()
+
+    def test_fill_is_refused_without_the_year_s_own_list(self) -> None:
+        """A holiday the next year's list holds does not stand for it."""
+        observed = self._runs_on_with_a_holiday_in_the_next_year_s_list()
+        self.publisher.answers_with("CH", YEAR, {"not": "a list"})
+
+        with today_is(observed), self.assertLogs("wad.services", "WARNING"):
+            assert self._fill(month=12).status_code == 503
+
+        assert not LoggedHours.objects.exists()
+
     def test_clear_takes_every_hour_of_the_month_and_none_of_another(self) -> None:
         self._log(MONDAY, "8")
         self._log(SATURDAY, "2")

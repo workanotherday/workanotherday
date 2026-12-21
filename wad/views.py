@@ -200,6 +200,7 @@ from wad.services import (
     get_overlapping_holidays,
     holiday_feed,
     holiday_year_refused,
+    holidays_in_year,
 )
 from wad.submission import (
     DOCUMENTS,
@@ -1462,20 +1463,19 @@ def _working_hours(post_data: QueryDict) -> int:
     return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
 
 
-def _holiday_dates_for_mode(contract: Contract, mode: str, days: set[datetime.date]) -> set[datetime.date]:
-    """The dates among these days that a bulk book or clear covers.
+def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
+    """The dates among these days of a year that a bulk book or clear covers.
 
-    Only the countries the mode names are asked for, and only for the years the days are in,
-    each a fetch where they are not cached. Raises Http404 for a mode with no meaning, because
-    doing nothing and reporting success is indistinguishable from a button that quietly stopped
-    working.
+    Only the countries the mode names are asked for, and only for the year as the calendar reads it
+    (`holidays_in_year`), a fetch where it is not cached. Raises Http404 for a mode with no meaning,
+    because doing nothing and reporting success is indistinguishable from a button that quietly
+    stopped working.
     """
-    years = sorted({day.year for day in days})
 
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        holidays, _ = get_holidays_for_years(country, years)
+        holidays, _ = holidays_in_year(contract, country, year)
         return {h.date for h in holidays if h.date in days}
 
     match mode:
@@ -1532,7 +1532,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
     year = _shown_year(request, contract)
     bookable = contract_page.bookable_in(contract, year)
 
-    return sorted(_holiday_dates_for_mode(contract, request.POST.get("mode", ""), bookable)), year
+    return sorted(_holiday_dates_for_mode(contract, request.POST.get("mode", ""), year, bookable)), year
 
 
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
@@ -1599,8 +1599,9 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
 
     off: set[datetime.date] = set()
     for country in (contract.home_country, contract.client_country):
-        holidays, stale = get_holidays_for_years(country, [year])
-        if stale and not holidays:
+        holidays, stale = holidays_in_year(contract, country, year)
+        # A day the list of the year beside it holds does not stand for the year's own list.
+        if stale and not any(holiday.year == year for holiday in holidays):
             error = f"Holidays for {country_name(country)} {year} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
         off |= {holiday.date for holiday in holidays}

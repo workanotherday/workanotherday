@@ -220,7 +220,8 @@ class Publisher:
             return httpx.Response(400, json={"status": 400, "errors": errors}, request=request)
 
         if wanted in self._bad_requests:
-            return httpx.Response(400, text="Bad Request", request=request)
+            errors = "Invalid country code for the requested year."
+            return httpx.Response(400, json={"status": 400, "errors": errors}, request=request)
 
         if wanted in self._malformed:
             known = self._malformed[wanted]

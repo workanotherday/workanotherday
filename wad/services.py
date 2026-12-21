@@ -316,9 +316,12 @@ def _refuses_year(response: httpx.Response) -> bool:
         return False
 
     try:
-        return "year" in response.json()["errors"]
-    except ValueError, TypeError, KeyError:
+        answer = response.json()
+    except ValueError:
         return False
+
+    errors = answer.get("errors") if isinstance(answer, dict) else None
+    return isinstance(errors, dict) and "year" in errors
 
 
 def _refused_year_key(year: int) -> str:
@@ -440,23 +443,36 @@ class ContractHolidays(NamedTuple):
     stale: bool
 
 
-def contract_holidays(contract: Contract, year: int | None = None) -> ContractHolidays:
-    """Both countries' holidays within a contract's dates: in one year of its term, or in all of them.
+def holidays_in_year(contract: Contract, country_code: str, year: int) -> tuple[list[Holiday], bool]:
+    """A country's holidays dated in one year of a contract's term, and whether they are stale.
 
-    For one year, the years of the term on either side are read too, as a year's list can hold a day of
-    the one beside it: the United States' for 2028 has New Year's Day observed on 31 December 2027.
+    The years of the term on either side are read too, as a year's list can hold a day of the one
+    beside it: the United States' for 2028 has New Year's Day observed on 31 December 2027. One of
+    them the service refuses does not make the year stale, as no later try would have it.
     """
-    first, last = contract.start_date, contract.end_date
-    years = range(first.year, last.year + 1)
-    if year is not None:
-        years = range(max(first.year, year - 1), min(last.year, year + 1) + 1)
-        first, last = max(first, datetime.date(year, 1, 1)), min(last, datetime.date(year, 12, 31))
+    found, stale = get_holidays_for_years(country_code, [year])
 
-    home, home_stale = get_holidays_for_years(contract.home_country, years)
-    client, client_stale = get_holidays_for_years(contract.client_country, years)
+    for beside in (year - 1, year + 1):
+        if contract.start_date.year <= beside <= contract.end_date.year:
+            holidays, beside_stale = get_holidays_for_years(country_code, [beside])
+            found += holidays
+            stale = stale or (beside_stale and not holiday_year_refused(beside))
+
+    return [holiday for holiday in found if holiday.date.year == year], stale
+
+
+def contract_holidays(contract: Contract, year: int | None = None) -> ContractHolidays:
+    """Both countries' holidays within a contract's dates: in one year of its term, or in all of them."""
+    if year is None:
+        years = range(contract.start_date.year, contract.end_date.year + 1)
+        home, home_stale = get_holidays_for_years(contract.home_country, years)
+        client, client_stale = get_holidays_for_years(contract.client_country, years)
+    else:
+        home, home_stale = holidays_in_year(contract, contract.home_country, year)
+        client, client_stale = holidays_in_year(contract, contract.client_country, year)
 
     return ContractHolidays(
-        home=[h for h in home if first <= h.date <= last],
-        client=[h for h in client if first <= h.date <= last],
+        home=[h for h in home if contract.start_date <= h.date <= contract.end_date],
+        client=[h for h in client if contract.start_date <= h.date <= contract.end_date],
         stale=home_stale or client_stale,
     )
