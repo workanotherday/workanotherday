@@ -5,6 +5,7 @@ or produce output that can be read as something other than data.
 """
 
 import datetime
+import decimal
 
 from django.contrib.auth.models import User
 from django.db import connection
@@ -12,10 +13,10 @@ from django.test import TestCase
 from django.urls import reverse
 
 from wad import keys
-from wad.drafting import can_invoice_month, month_end
+from wad.drafting import MAX_LINES, can_invoice_month, month_end
 from wad.ical import MAX_LINE_OCTETS, _fold, escape, export_time_off
 from wad.ksef.submission import claim_for_sending, record_rejection
-from wad.models import ApiToken, Buyer, Contract, Invoice, Seller, TimeOff, hash_token
+from wad.models import ApiToken, Buyer, Contract, Invoice, InvoiceLine, Seller, TimeOff, hash_token
 from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, draft_form, log_in, make_contract, seal_token, store_invoice, today
 from wad.tests.pages import refused
@@ -282,6 +283,42 @@ class InvoiceFormTests(HostileInputTestCase):
         response = self._save(description=[], quantity=[], price=[])
 
         assert self._refused(response, "lines") == "Add a line."
+
+    def _lines(self, count: int) -> dict[str, object]:
+        """The form's three columns for so many lines."""
+        return {"description": ["Hosting"] * count, "quantity": ["1"] * count, "price": ["10.00"] * count}
+
+    def _stored_lines(self) -> int:
+        return InvoiceLine.objects.filter(invoice=self.record).count()
+
+    def test_an_invoice_is_saved_with_the_most_lines(self) -> None:
+        assert self._save(**self._lines(MAX_LINES)).status_code == 302
+        assert self._stored_lines() == MAX_LINES
+
+    def test_an_invoice_with_more_lines_is_refused(self) -> None:
+        """Under the lines alone, whatever else is wrong with them, and with what was typed kept."""
+        response = self._save(**self._lines(MAX_LINES + 1) | {"price": ["x"] * (MAX_LINES + 1)})
+
+        assert self._refused(response, "lines") == "An invoice can have up to 100 lines."
+        assert list(response.context["errors"]) == ["lines"]
+        assert len(response.context["lines"]) == MAX_LINES + 1
+
+    def test_a_draft_stored_with_more_lines_opens_and_is_saved_once_it_has_fewer(self) -> None:
+        """Its form says how many it can have, and Save is refused until then."""
+        line = ("Hosting", decimal.Decimal(1), decimal.Decimal("10.00"))
+        self.record = store_invoice(self.contract, month=CONTRACT_START, lines=[line] * (MAX_LINES + 1))
+        message = "An invoice can have up to 100 lines."
+
+        assert self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk})).status_code == 200
+        opened = self.client.get(reverse("invoice_edit", kwargs={"pk": self.record.pk}))
+        self.assertContains(opened, message)
+        assert len(opened.context["lines"]) == MAX_LINES + 1
+
+        assert self._refused(self._save(), "lines") == message
+        assert self._stored_lines() == MAX_LINES + 1
+
+        assert self._save(**self._lines(MAX_LINES)).status_code == 302
+        assert self._stored_lines() == MAX_LINES
 
     def test_a_line_needs_a_description(self) -> None:
         assert self._refused(self._save(description=[" "]), "line-1-description") == "Enter a description."
