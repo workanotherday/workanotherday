@@ -1526,7 +1526,8 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
         assert Invoice.objects.count() == 2
 
     def test_the_most_lines_are_carried_over_and_saved_again(self) -> None:
-        """All of the last invoice's lines, and one more is refused when the draft is saved."""
+        """All of the last invoice's lines, and one more is refused when the draft is saved, which
+        then stays as it was."""
         self._rate(last_day(5), "4.0000")
         self._rate(last_day(6), "4.0000")
         line = ("Hosting", D(1), D("10.00"))
@@ -1537,11 +1538,20 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
                 created = self._create(number + 1)
                 draft = created["structuredContent"]
                 saved = self.call("update_invoice_draft", {"invoice_id": draft["id"], "vat_note": "Changed"})
-            Invoice.objects.filter(pk=draft["id"]).delete()
+            stored = Invoice.objects.get(pk=draft["id"])
+            stored_lines = stored.lines.count()
+            stored.delete()
 
             assert created["isError"] is False, created
             assert len(draft["lines"]) == count
-            assert saved["isError"] is (count > MAX_LINES), saved
+            assert stored_lines == count
+            if count > MAX_LINES:
+                assert saved["isError"] is True
+                assert saved["content"][0]["text"] == "lines: An invoice can have up to 100 lines.\nNothing was saved."
+                assert stored.vat_note == draft["vat_note"]
+            else:
+                assert saved["isError"] is False, saved
+                assert stored.vat_note == "Changed"
 
     def test_a_contract_whose_months_are_not_invoiced_here_is_refused(self) -> None:
         """Invoicing switched off, and a buyer in Poland."""
