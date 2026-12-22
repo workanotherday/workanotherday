@@ -193,7 +193,7 @@ billed in them, and the reliefs count from it.
     <div class="field-head"><label for="business_started_on">Business start date <span class="text-red-600" aria-hidden="true">*</span></label></div>
     <input type="date" id="business_started_on" name="business_started_on" required
            value="{% kept "business_started_on" party.business_started_on|date:'Y-m-d' %}"
-           class="field w-full" {% invalid "business_started_on" %}>
+           class="field w-full"{% if party %} autocomplete="off"{% endif %} {% invalid "business_started_on" %}>
     {% field_error "business_started_on" %}
 </div>
 {% endpartialdef %}
@@ -210,7 +210,7 @@ before the month the business started as the start date moves.
     {% kept "first_month_month" first_month.month as first_month_month %}
     <div class="flex gap-2">
         <div class="flex-1">
-            <select data-dropdown id="first_month_month" name="first_month_month" required class="field w-full" {% invalid "first_month_month" %}>
+            <select data-dropdown id="first_month_month" name="first_month_month" required class="field w-full"{% if party %} autocomplete="off"{% endif %} {% invalid "first_month_month" %}>
                 {% for number, name in month_names %}
                 <option value="{{ number }}" {% if number|stringformat:"s" == first_month_month|stringformat:"s" %}selected{% endif %}>{{ name }}</option>
                 {% endfor %}
@@ -218,7 +218,7 @@ before the month the business started as the start date moves.
         </div>
         <input type="text" id="first_month_year" name="first_month_year" inputmode="numeric" maxlength="4" aria-label="Year"
                value="{% kept "first_month_year" first_month.year %}"
-               class="field w-24 figures" {% invalid "first_month_month" %}>
+               class="field w-24 figures"{% if party %} autocomplete="off"{% endif %} {% invalid "first_month_month" %}>
     </div>
     {% comment %}
     One message for the month and the year, under the month's id, which the error summary's link

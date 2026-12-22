@@ -208,11 +208,18 @@ CHECKED_COLUMNS = (
 def revenue_revision(seller: Seller) -> str:
     """A digest of what Earlier revenue's check is of: the start date, the first month, the answer
     to where the register was kept, and the columns of every entry dated in the months handled
-    elsewhere (`CHECKED_COLUMNS`). Posted with the check and stored once it is passed, so an entry
+    elsewhere (`CHECKED_COLUMNS`), and of every row the register has there of an invoice issued
+    here. Posted with the check and stored once it is passed, so an entry
     added, changed or deleted since, other months, or another answer, leave the step not done until
     it is passed again."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
-    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows))
+    issued = [
+        (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
+        for row in _earlier_rows(seller)
+        if row.invoice_id is not None
+    ]
+    # Added only where there are any, so a check passed before they were part of it stays passed.
+    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *issued))
 
     return hashlib.sha256(shown.encode()).hexdigest()
 
@@ -875,6 +882,10 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     month, which other dates make other months, so going back to the dates they were given for
     brings them back. The records the steps wrote stay.
 
+    Ryczałt paid's total is brought back only while the months are as it was saved for: a payment
+    recorded for one of them meanwhile, on the page it had here, would count twice. Dropped, the
+    step asks for it again.
+
     Each set of answers is set aside with its dates, as they are stored (`Seller.joining_set_aside`):
     `business_started_on` and `first_month`, as ISO dates, and `answers`, by field. Answers none of
     which was given are not kept."""
@@ -892,6 +903,12 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     for answer, cleared in ANSWERS.items():
         field = seller._meta.get_field(answer)  # noqa: SLF001
         setattr(seller, answer, field.to_python(taken_up.get(answer, cleared)))  # ty: ignore[missing-union-attribute]
+
+    year = earlier_year(seller)
+    if seller.earlier_ryczalt_paid is not None and (
+        year is None or ryczalt_paid(seller, year).figures != seller.joining_ryczalt_checked
+    ):
+        seller.earlier_ryczalt_paid = None
 
 
 def _dates(started: datetime.date | None, first: datetime.date | None) -> dict[str, str | None]:
@@ -932,8 +949,8 @@ def earlier_period(seller: Seller) -> str:
 
 @dataclass(frozen=True)
 class EarlierMonth:
-    """A month handled elsewhere as Earlier revenue lists it: how many entries it holds, and the
-    przychód they come to."""
+    """A month handled elsewhere as Earlier revenue lists it: how many rows the register holds of
+    it, and the przychód they come to."""
 
     month: datetime.date
     count: int
@@ -941,33 +958,37 @@ class EarlierMonth:
 
 
 def earlier_revenue(seller: Seller) -> tuple[EarlierMonth, ...]:
-    """Each month handled elsewhere with its entries' count and przychód, the FX differences the
-    register works out from the payments recorded on entries among them, every month listed, so
-    one with nothing entered shows, as Earlier revenue's check shows them."""
-    months = earlier_months(seller)
-    rows = list(earlier_entries(seller).values_list("revenue_date", "amount"))
-    if months:
-        rows += [
-            (each.revenue_date, each.amount)
-            for each in ewidencja.carried_difference_entries(seller, months[0].year)
-            if each.revenue_date.replace(day=1) in months
-        ]
-
+    """Each month handled elsewhere with its rows' count and przychód as the register and the
+    Overview hold them, an invoice issued here for it among them, every month listed, so one with
+    nothing entered shows, as Earlier revenue's check shows them."""
     counts: dict[datetime.date, int] = collections.Counter()
     revenues: dict[datetime.date, decimal.Decimal] = collections.defaultdict(decimal.Decimal)
-    for revenue_date, amount in rows:
-        month = revenue_date.replace(day=1)
+    for row in _earlier_rows(seller):
+        month = row.revenue_date.replace(day=1)
         counts[month] += 1
-        revenues[month] += amount
+        revenues[month] += row.amount
 
-    return tuple(EarlierMonth(month, counts[month], revenues[month]) for month in months)
+    return tuple(EarlierMonth(month, counts[month], revenues[month]) for month in earlier_months(seller))
+
+
+def _earlier_rows(seller: Seller) -> list[ewidencja.Entry]:
+    """The register's rows dated in the months handled elsewhere: the entries brought over, the FX
+    differences worked out from the payments recorded on them, and the invoices issued here."""
+    months = earlier_months(seller)
+    if not months:
+        return []
+
+    rows = ewidencja.register(seller, months[0].year).entries
+
+    return [row for row in rows if row.revenue_date.replace(day=1) in months]
 
 
 @dataclass(frozen=True)
 class BroughtOver:
     """What the Done page says was brought over, each part nothing where its step is left out:
 
-    - the entries of the months handled elsewhere, how many and their przychód (Earlier revenue);
+    - the entries of the months handled elsewhere, how many and their przychód, without the invoices
+      issued here (Earlier revenue);
     - the składki recorded as paid for those months, and for the year before's December and
       rozliczenie składki zdrowotnej where paid after it ended (Paid to ZUS, Paid for <year
       before>);
@@ -990,9 +1011,9 @@ def brought_over(seller: Seller, held: RyczaltPaid | None) -> BroughtOver:
     nothing where that step is left out."""
     count = revenue = None
     if entries.takes_documents(seller):
-        months = earlier_revenue(seller)
-        count = sum(each.count for each in months)
-        revenue = sum((each.revenue for each in months), obligations.ZERO)
+        rows = [row for row in _earlier_rows(seller) if row.invoice_id is None]
+        count = len(rows)
+        revenue = sum((row.amount for row in rows), obligations.ZERO)
 
     covered = models.Q(covers__in=earlier_months(seller))
     year = year_before(seller)
