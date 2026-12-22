@@ -205,7 +205,7 @@ def _deadline_events(user: User, base_url: str, today: datetime.date) -> list[st
             year_page = page_url(base_url, "obligations", pk=seller.pk, year=year)
 
             dated.extend(
-                (deadline.on, _deadline_to_vevent(seller, deadline, year_page))
+                (deadline.on, _deadline_to_vevent(seller, year, deadline, year_page))
                 for deadline in (*schedule.deadlines, schedule.holiday_application, *schedule.registrations)
                 if deadline is not None
             )
@@ -226,12 +226,13 @@ def _deadline_events(user: User, base_url: str, today: datetime.date) -> list[st
     return [line for _, event in sorted(dated, key=lambda pair: pair[0]) for line in event]
 
 
-def _deadline_to_vevent(seller: Seller, deadline: obligations.Deadline, page: str) -> list[str]:
+def _deadline_to_vevent(seller: Seller, year: int, deadline: obligations.Deadline, page: str) -> list[str]:
     """One dated obligation as an all-day event.
 
     A deadline is computed rather than stored, so its identity is what it is for rather than a
     row: the same date exported again is the same event in the reader's calendar, and a figure
-    that has moved since updates it in place instead of arriving twice.
+    that has moved since updates it in place instead of arriving twice. The event a filed PIT-28's
+    correction becomes is the PIT-28's own, renamed.
 
     What it comes to, and the page as a link beside it. The page states what the obligation is,
     what it is filed in and what has become of it already, and it states all of that against
@@ -244,6 +245,7 @@ def _deadline_to_vevent(seller: Seller, deadline: obligations.Deadline, page: st
     (`obligations.DeadlineKind.RETURN_PAYMENT`).
     """
     what = f"{seller.name} - {deadline.what}"
+    named = f"PIT-28 for {year}" if deadline.kind is obligations.DeadlineKind.RETURN else deadline.what
     amount = stated(deadline)
     if deadline.kind is obligations.DeadlineKind.RETURN and deadline.settled_on is not None:
         refund = f" {amount}" if deadline.amount is not None and deadline.amount < 0 else ""
@@ -251,7 +253,7 @@ def _deadline_to_vevent(seller: Seller, deadline: obligations.Deadline, page: st
 
     return [
         "BEGIN:VEVENT",
-        uid(f"{seller.pk}-{_slug(deadline.what)}"),
+        uid(f"{seller.pk}-{_slug(named)}"),
         f"DTSTART;VALUE=DATE:{deadline.on.strftime('%Y%m%d')}",
         f"SUMMARY:{escape(what)}",
         *([f"DESCRIPTION:{escape(amount)}"] if amount else []),
@@ -270,9 +272,14 @@ def stated(deadline: obligations.Deadline) -> str:
     its own right.
 
     Empty where the figure it is taken from is missing, which is a year at more than one ryczałt
-    rate or one whose published bases nobody has entered. A zero is said in words.
+    rate or one whose published bases nobody has entered. A zero is said in words. A PIT-28's
+    correction says what it is for, and what it changes.
     """
     amount = deadline.amount
+    if deadline.correction:
+        changed = f" {money(abs(amount))} {'more' if amount > 0 else 'less'} to pay." if amount else ""
+        return f"The year changed after it was filed. File a correction now.{changed}"
+
     if amount is None:
         return ""
 
@@ -380,7 +387,7 @@ def month_note(month: obligations.Month) -> str:
     """Where the month's DRA stands, what was paid of each of its transfers, and what is left to
     pay. A transfer paid short of a figure that has grown since is both: what was paid, and the
     rest still to pay, as the month's page says. A transfer that comes to nothing says so in words,
-    as does a ryczałt the year's filed PIT-28 settled.
+    as does a ryczałt the year's filed PIT-28 settled, or its correction will.
 
     The DRA first, being filed before the składki are paid. The transfers are named separately
     rather than totalled, the two going to different offices, so a figure covering both is one
@@ -405,7 +412,7 @@ def month_note(month: obligations.Month) -> str:
     for obligation in month.obligations:
         label = obligation.kind.label
         if obligation.settled_in_return:
-            nothing.append(f"{capfirst(label)} settled in PIT-28")
+            nothing.append(f"{capfirst(label)} {'to correct' if obligation.awaits_correction else 'settled'} in PIT-28")
             continue
 
         # A ryczałt typed in for a year at more than one rate has no figure, but what was paid.

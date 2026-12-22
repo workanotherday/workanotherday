@@ -49,6 +49,9 @@ TEN_GROSZY: Final = decimal.Decimal("0.1")
 # P_239 is January's ryczałt, and each month after it the next position.
 FIRST_MONTH_POSITION: Final = 239
 
+# The positions that are no figure of the year's: the kind of correction, and the 1.5% for an OPP.
+CHOSEN_POSITIONS: Final = frozenset({"P_7", "P_253", "P_254", "P_255", "P_256"})
+
 
 class Form(NamedTuple):
     """One year's electronic PIT-28, as the Centralne Repozytorium Wzorów publishes it."""
@@ -231,6 +234,36 @@ def positions_of(xml: bytes) -> list[tuple[str, str]]:
     return [(etree.QName(position).localname, position.text or "") for position in positions]
 
 
+def months_of(xml: bytes) -> dict[int, decimal.Decimal]:
+    """The ryczałt a return states for each month of the year (part Q), by the month's number."""
+    stated = dict(positions_of(xml))
+    positions = {month: f"P_{FIRST_MONTH_POSITION + month - 1}" for month in range(1, 13)}
+
+    return {month: decimal.Decimal(stated[name]) for month, name in positions.items() if name in stated}
+
+
+def changed_since(schedule: Schedule, xml: bytes) -> bool:
+    """Whether the year no longer comes to what a return states, which a correction puts right.
+
+    The figures alone, so the taxpayer's details, which are stated as they were on the day of filing,
+    are not asked for, and neither is the 1.5% for an OPP, which is the taxpayer's choice. A year whose
+    figures the form cannot state any longer has changed too: the return stated them.
+    """
+    try:
+        _refuse_figures(schedule)
+    except UnfilableError:
+        return True
+
+    form = _form_of(xml)
+    root = etree.Element(_name(form, "Deklaracja"))
+    _positions(root, form, schedule, purpose=Purpose.FIRST, opp=None)
+
+    def figures(document: bytes) -> list[tuple[str, str]]:
+        return [each for each in positions_of(document) if each[0] not in CHOSEN_POSITIONS]
+
+    return figures(etree.tostring(root)) != figures(xml)
+
+
 def filename(nip: str, year: int) -> str:
     """What the downloaded return is called."""
     return f"PIT-28-{nip}-{year}.xml"
@@ -289,6 +322,15 @@ def _refuse_unfilable(schedule: Schedule) -> Form:
         message = f"Enter the seller's {listed(missing)}."
         raise UnfilableError(message)
 
+    _refuse_figures(schedule)
+
+    return form
+
+
+def _refuse_figures(schedule: Schedule) -> None:
+    """Say which of the year's figures the form cannot state, whoever the taxpayer is."""
+    year = schedule.year
+
     # Art. 11 ust. 3 would apportion the deductions between the rates, which nothing here does.
     if schedule.mixed_rates:
         message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
@@ -303,8 +345,6 @@ def _refuse_unfilable(schedule: Schedule) -> Form:
     if schedule.register.revenue < 0:
         message = f"Przychód for {year} is negative. Check the year's invoices and corrections in the Register."
         raise UnfilableError(message)
-
-    return form
 
 
 def _form_of(xml: bytes) -> Form:

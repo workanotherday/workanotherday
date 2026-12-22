@@ -208,8 +208,9 @@ class Deadline:
     joins: contributions.Regime | None = None
     # A month's VAT-UE or JPK_V7M filed, the month having changed since: the id of the filed document
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
-    # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. Empty where
-    # none is owed.
+    # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. The same of a
+    # filed PIT-28 the year no longer comes to, whose `amount` is then how much more its correction
+    # leaves to pay, or, negative, how much less (`_return_correction`). Empty where none is owed.
     corrects: str = ""
     # Whether `settled_on` stands for the month it was paid in alone, its day not known: the
     # settlement paid as Joining mid-year brings it over (`ContributionPayment.month_only`).
@@ -286,6 +287,10 @@ class Obligation:
     # return's balance is the year's tax less what was paid.
     returned: bool = False
 
+    # Whether this ryczałt is not what that return states for the month, which its correction puts
+    # right (`Deadline.corrects`). Never for a return recorded by hand, which states nothing.
+    restated: bool = False
+
     @property
     def is_settled(self) -> bool:
         """Whether a payment has been recorded against this."""
@@ -315,6 +320,12 @@ class Obligation:
     def settled_in_return(self) -> bool:
         """Whether it was never recorded as paid and the year's filed PIT-28 settles it instead."""
         return self.returned and self.owed and not self.is_settled and (bool(self.amount) or self.typed)
+
+    @property
+    def awaits_correction(self) -> bool:
+        """Whether what is unpaid of it is not what the year's filed PIT-28 states, so that it goes into a
+        correction rather than being settled by that return."""
+        return self.restated and (self.settled_in_return or bool(self.shortfall))
 
     @property
     def shortfall(self) -> decimal.Decimal:
@@ -415,6 +426,8 @@ class Month:
 
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
+    # Whether that return states another ryczałt for the month (`Obligation.restated`).
+    restated: bool = False
 
     @property
     def base(self) -> decimal.Decimal:
@@ -511,6 +524,7 @@ class Month:
                 owed=not self.handled_elsewhere,
                 typed=self.tax is None and self.base > 0,
                 returned=self.returned,
+                restated=self.restated,
             ),
             Obligation(
                 kind=Kind.SKLADKI,
@@ -553,6 +567,11 @@ class Month:
         """Whether this month still has a transfer to make that this application can state, or
         składki that wait only on the reliefs for their figure (`Obligation.is_payable`)."""
         return any(obligation.is_payable for obligation in self.obligations)
+
+    @property
+    def awaits_correction(self) -> bool:
+        """Whether the month's ryczałt goes into a correction of the PIT-28 (`Obligation.awaits_correction`)."""
+        return any(obligation.awaits_correction for obligation in self.obligations)
 
     @property
     def owes_declaration(self) -> bool:
@@ -946,6 +965,7 @@ def schedule(
     vat_ue = _vat_ue_deadlines(seller, year, holidays, day)
     vat = _vat_deadlines(seller, year, holidays, day)
     tax_return = filed_return(seller, year)
+    stated = _stated_months(tax_return)
 
     months = []
     cumulative = ZERO
@@ -1020,6 +1040,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
+                restated=stated is not None and tax != stated.get(month),
             )
         )
 
@@ -1193,7 +1214,8 @@ def _deadlines(
     )
 
     return (
-        Deadline(
+        _return_correction(built, due, tax_return)
+        or Deadline(
             kind=DeadlineKind.RETURN,
             settled_as="filed" if tax_return else "",
             settled_on=tax_return.filed_on if tax_return else None,
@@ -1258,6 +1280,67 @@ def return_filed_on(seller: Seller, year: int) -> datetime.date | None:
     return returns.aggregate(first=Min("filed_on"))["first"]
 
 
+def _stated_months(tax_return: TaxReturn | None) -> dict[int, decimal.Decimal] | None:
+    """The ryczałt the year's filed return states for each month, or nothing where none is filed or
+    it was recorded by hand."""
+    from wad import pit28  # the return is rendered from the schedule built here
+
+    return None if tax_return is None or tax_return.is_recorded_by_hand else pit28.months_of(bytes(tax_return.xml))
+
+
+def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxReturn | None) -> Deadline | None:
+    """The correction a filed PIT-28 needs once the year no longer comes to what it states, or nothing
+    while it does.
+
+    What the return states is compared, the ryczałt paid before it was filed included (P_236): a payment
+    recorded or taken off since makes its balance wrong. One made after the filing paid that balance
+    (`_months_paid_since`), so it corrects nothing. A return recorded by hand states nothing to compare.
+
+    Until the correction is filed, the filed return's balance stays what is to pay (`_return_payment`).
+    """
+    if tax_return is None or tax_return.is_recorded_by_hand or tax_return.balance is None:
+        return None
+
+    from wad import pit28  # the return is rendered from the schedule built here
+
+    now = dataclasses.replace(built, paid=built.paid - _paid_since(built.seller, built.year, tax_return))
+    if not pit28.changed_since(now, bytes(tax_return.xml)):
+        return None
+
+    return Deadline(
+        kind=DeadlineKind.RETURN,
+        on=due,
+        what=f"PIT-28 correction for {built.year}",
+        note=(
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
+            "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
+            "The amount is how much more the correction leaves to pay, or, negative, how much less."
+        ),
+        amount=None if now.balance is None else pit28.figures_of(now).balance - tax_return.balance,
+        corrects=str(tax_return.pk),
+    )
+
+
+def needs_correction(seller: Seller, year: int) -> bool:
+    """Whether a year's filed PIT-28 needs a correction, read off the year's totals alone, as building
+    the schedule of every closed year on every visit would cost too much. Revenue moved between months,
+    or anything else that changes no total, shows on the year's own pages only (`_return_correction`).
+    """
+    tax_return = filed_return(seller, year)
+    if tax_return is None or tax_return.is_recorded_by_hand or tax_return.ryczalt is None or tax_return.balance is None:
+        return False
+
+    register = ewidencja.register(seller, year)
+    settled, _ = _tax_paid(seller, year)
+    paid = sum(settled.values(), _earlier_paid(seller, year)) - _paid_since(seller, year, tax_return)
+
+    return (register.revenue, register.tax, ewidencja.whole_zlote(paid)) != (
+        tax_return.revenue,
+        tax_return.ryczalt,
+        tax_return.ryczalt - tax_return.balance,
+    )
+
+
 def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal | None:
     """What the year's PIT-28 leaves to pay, negative for a refund: the balance the filed return
     stated, which is what the tax office collects, or before then, or for a return recorded by hand,
@@ -1315,6 +1398,11 @@ def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list
     return list(
         seller.tax_payments.filter(covers__year=year, paid_on__gt=filed_on, created_at__gt=tax_return.created_at)
     )
+
+
+def _paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> decimal.Decimal:
+    """What the payments of `_months_paid_since` come to."""
+    return sum((payment.amount for payment in _months_paid_since(seller, year, tax_return)), ZERO)
 
 
 def _return_payment(built: Schedule, due: datetime.date, tax_return: TaxReturn | None) -> tuple[Deadline, ...]:

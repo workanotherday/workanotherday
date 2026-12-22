@@ -1,0 +1,4 @@
+{% comment %}
+Sends a month whose ryczałt is not what the filed PIT-28 states to the year's PIT-28 tab.
+{% endcomment %}
+<a href="{% url 'tax_return_list' pk=seller.pk year=month.year %}" class="link">Correct the PIT-28</a>.
