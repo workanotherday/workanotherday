@@ -144,7 +144,8 @@ You can use ulga na start and preferencyjne składki only if both are true (art.
 [Prawo przedsiębiorców](https://eli.gov.pl/eli/DU/2026/1484) and art. 18a of the
 [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)):
 
-- you have not run a business in the last 60 months. If you ran one abroad, ask ZUS whether it counts;
+- you have not run a business in the last 60 months. One in another EU country, under its social insurance, doesn't
+  count. If you ran one outside the EU, ask ZUS;
 - you don't do the same work for a former employer that you did for them as an employee, in the year you start or the
   year before.
 
