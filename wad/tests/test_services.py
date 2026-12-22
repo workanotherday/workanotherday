@@ -1,8 +1,10 @@
 import datetime
+import importlib
 
 import httpx
 import pytest
 import time_machine
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.utils import timezone
@@ -19,7 +21,7 @@ from wad.services import (
     holiday_year_refused,
 )
 from wad.tests.factories import make_contract
-from wad.tests.http import HOLIDAY_API, Publisher
+from wad.tests.http import HOLIDAY_API, Publisher, holiday_entry
 
 NL_2026 = [
     (datetime.date(2026, 1, 1), "Nieuwjaarsdag"),
@@ -178,7 +180,7 @@ class HolidayRequestsTests(TestCase):
         for year in (2075, 2076):
             for country in ("NL", "CH"):
                 self.publisher.add_holiday(country, datetime.date(year, 1, 1), "New Year")
-        self.publisher.refuses_years(2077, 2078)
+        self.publisher.refuses_years(2077, 2078, 2079)
 
     def test_an_outage_is_met_once_for_every_year_and_both_countries(self) -> None:
         """The first year unanswered stands for the rest, which come from what is kept, and are stale."""
@@ -233,7 +235,7 @@ class HolidayRequestsTests(TestCase):
         with self.assertLogs("wad.services", "WARNING"):
             first = contract_holidays(self.contract)
 
-        assert self._asked() == ["2075/NL", "2076/NL", "2077/NL", "2078/NL", "2075/CH", "2076/CH"]
+        assert self._asked() == ["2075/NL", "2076/NL", "2077/NL", "2078/NL", "2079/NL", "2075/CH", "2076/CH"]
 
         second = contract_holidays(self.contract)
 
@@ -258,11 +260,13 @@ class HolidayRequestsTests(TestCase):
 
     def test_one_year_has_the_holidays_the_lists_beside_it_hold_for_it(self) -> None:
         """As the United States' New Year's Day of 2028 is observed on 31 December 2027, in the list for 2028."""
-        observed = {"date": "2076-12-31", "localName": "New Year's Day"}
+        observed = holiday_entry(datetime.date(2076, 12, 31), "New Year's Day")
         for country in ("NL", "CH"):
             for year in (2075, 2076, 2077, 2078):
                 self.publisher.add_country_year(country, year)
-        self.publisher.answers_with("CH", 2077, [observed, {"date": "2077-07-05", "localName": "Independence Day"}])
+        self.publisher.answers_with(
+            "CH", 2077, [observed, holiday_entry(datetime.date(2077, 7, 5), "Independence Day")]
+        )
 
         in_2076 = contract_holidays(self.contract, 2076)
         assert self._asked() == ["2076/NL", "2075/NL", "2077/NL", "2076/CH", "2075/CH", "2077/CH"]
@@ -270,6 +274,41 @@ class HolidayRequestsTests(TestCase):
 
         assert [holiday.name for holiday in in_2076.client] == ["New Year's Day"]
         assert [holiday.name for holiday in in_2077.client] == ["Independence Day"]
+
+    def test_the_list_after_the_term_s_last_year_is_asked_for_too(self) -> None:
+        """Its last day can be a holiday there, whether one year or the whole term is read."""
+        self.contract.start_date = datetime.date(2076, 1, 1)
+        self.contract.end_date = datetime.date(2076, 12, 31)
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2076)
+            self.publisher.answers_with(country, 2077, [holiday_entry(datetime.date(2076, 12, 31), "Observed")])
+
+        for year in (2076, None):
+            Holiday.objects.all().delete()
+            holidays = contract_holidays(self.contract, year)
+
+            assert self._asked() == ["2076/NL", "2077/NL", "2076/CH", "2077/CH"], year
+            assert [holiday.name for holiday in holidays.client] == ["Observed"], year
+            assert not holidays.stale, year
+
+    def test_a_term_that_ends_before_the_year_does_asks_for_no_list_after_it(self) -> None:
+        self.contract.start_date = datetime.date(2076, 1, 1)
+        self.contract.end_date = datetime.date(2076, 12, 30)
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2076)
+
+        for year in (2076, None):
+            contract_holidays(self.contract, year)
+            assert self._asked() == ["2076/NL", "2076/CH"], year
+
+    def test_the_whole_term_is_not_stale_for_the_year_after_it_that_is_refused(self) -> None:
+        self._covers_up_to_2076()
+        self.contract.end_date = datetime.date(2076, 12, 31)
+
+        with self.assertLogs("wad.services", "WARNING"):
+            holidays = contract_holidays(self.contract)
+
+        assert not holidays.stale
 
     def test_a_year_is_not_stale_for_one_beside_it_that_is_refused(self) -> None:
         self._covers_up_to_2076()
@@ -372,6 +411,160 @@ class GetOverlappingHolidaysTests(TestCase):
         assert overlap == set()
 
 
+class HolidayKindTests(TestCase):
+    """Which days are public holidays of the whole country, and how the others are labelled."""
+
+    # Assigned by the autouse publisher fixture.
+    publisher: Publisher
+
+    def _one(self, country: str, *entries: dict[str, object]) -> Holiday:
+        """The one holiday kept of these entries, as it is read back."""
+        self.publisher.answers_with(country, 2026, list(entries))
+        get_holidays_for_years(country, [2026])
+
+        return Holiday.objects.get(country_code=country, date=entries[-1]["date"])
+
+    def test_a_nationwide_public_holiday_has_no_label(self) -> None:
+        day = self._one("DE", holiday_entry(datetime.date(2026, 5, 1), "Tag der Arbeit"))
+
+        assert day.is_nationwide
+        assert (day.label, day.labelled_name) == ("", "Tag der Arbeit")
+
+    def test_a_holiday_of_some_regions_names_them(self) -> None:
+        day = self._one(
+            "DE",
+            holiday_entry(datetime.date(2026, 3, 8), "Frauentag", ("DE-BE", "DE-MV")),
+            holiday_entry(datetime.date(2026, 11, 18), "Bußtag", ("DE-SN",)),
+        )
+
+        assert not day.is_nationwide
+        assert (day.label, day.labelled_name) == ("Regional: SN", "Bußtag (regional)")
+
+    def test_a_day_that_is_not_public_says_so(self) -> None:
+        for types in (("School", "Authorities"), ("Bank",), ("Observance",), ("Optional",)):
+            Holiday.objects.all().delete()
+            day = self._one("NL", holiday_entry(datetime.date(2026, 5, 5), "Bevrijdingsdag", types=types))
+
+            assert not day.is_nationwide, types
+            assert (day.label, day.labelled_name) == (
+                "Not a public holiday",
+                "Bevrijdingsdag (not a public holiday)",
+            ), types
+
+    def test_a_public_holiday_banks_also_close_on_is_one(self) -> None:
+        day = self._one("US", holiday_entry(datetime.date(2026, 5, 25), "Memorial Day", types=("Public", "Bank")))
+
+        assert day.is_nationwide
+
+    def test_a_date_listed_for_every_region_is_nationwide(self) -> None:
+        """As New Year's Day is in the United Kingdom."""
+        every = ("GB-ENG", "GB-NIR", "GB-SCT", "GB-WLS")
+        self._one(
+            "GB",
+            holiday_entry(datetime.date(2026, 1, 1), "New Year's Day", every),
+            holiday_entry(datetime.date(2026, 4, 6), "Easter Monday", ("GB-ENG", "GB-WLS", "GB-NIR")),
+        )
+
+        assert {day.name: day.is_nationwide for day in Holiday.objects.all()} == {
+            "New Year's Day": True,
+            "Easter Monday": False,
+        }
+
+    def test_the_only_region_a_country_s_list_names_is_not_the_whole_country(self) -> None:
+        """As South Tyrol, the one region Italy's list names."""
+        day = self._one("IT", holiday_entry(datetime.date(2026, 5, 25), "Lunedì di Pentecoste", ("IT-32",)))
+
+        assert day.label == "Regional: 32"
+
+    def test_a_date_listed_more_than_once_is_the_widest_public_holiday_on_it(self) -> None:
+        """With every region it is a public holiday in, and none where it is only observed."""
+        date = datetime.date(2026, 2, 16)
+        day = self._one(
+            "CA",
+            holiday_entry(date, "Bank day", types=("Bank",)),
+            holiday_entry(date, "Heritage Day", ("CA-NS",)),
+            holiday_entry(date, "Family Day", ("CA-ON", "CA-AB")),
+            holiday_entry(date, "Observed", ("CA-YT", "CA-NT", "CA-NU"), types=("Observance",)),
+        )
+
+        assert (day.name, day.label) == ("Family Day", "Regional: AB, NS, ON")
+
+    def test_a_nationwide_holiday_wins_over_a_regional_one_listed_first(self) -> None:
+        date = datetime.date(2026, 6, 4)
+        day = self._one("DE", holiday_entry(date, "Landesfest", ("DE-BY", "DE-SN")), holiday_entry(date, "Feiertag"))
+
+        assert day.is_nationwide
+        assert day.labelled_name == "Feiertag"
+
+
+def _age_kept_holidays() -> None:
+    """What the migration that brought the kinds in did to the holidays kept before it."""
+    importlib.import_module("wad.migrations.0005_holiday_kind").age_kept_holidays(apps, None)
+
+
+class PolishHolidaysTests(TestCase):
+    """Poland's own holidays, which move tax dates, are the days the API lists and nothing else."""
+
+    # Assigned by the autouse publisher fixture.
+    publisher: Publisher
+
+    def test_every_day_of_poland_s_list_is_kept_nationwide_under_its_name(self) -> None:
+        listed = [
+            (datetime.date(2026, 1, 1), "Nowy Rok"),
+            (datetime.date(2026, 1, 6), "Święto Trzech Króli"),
+            (datetime.date(2026, 4, 5), "Wielkanoc"),
+            (datetime.date(2026, 4, 6), "Drugi Dzień Wielkanocy"),
+            (datetime.date(2026, 5, 1), "Święto Pracy"),
+            (datetime.date(2026, 5, 3), "Święto Narodowe Trzeciego Maja"),
+            (datetime.date(2026, 5, 24), "Zielone Świątki"),
+            (datetime.date(2026, 6, 4), "Boże Ciało"),
+            (datetime.date(2026, 8, 15), "Wniebowzięcie Najświętszej Maryi Panny"),
+            (datetime.date(2026, 11, 1), "Wszystkich Świętych"),
+            (datetime.date(2026, 11, 11), "Narodowe Święto Niepodległości"),
+            (datetime.date(2026, 12, 24), "Wigilia Bożego Narodzenia"),
+            (datetime.date(2026, 12, 25), "Boże Narodzenie"),
+            (datetime.date(2026, 12, 26), "Drugi Dzień Bożego Narodzenia"),
+        ]
+        for date, name in listed:
+            self.publisher.add_holiday("PL", date, name)
+
+        holidays, stale = get_holidays_for_years("PL", [2026])
+
+        assert not stale
+        assert [(day.date, day.labelled_name) for day in holidays] == listed
+        assert all(day.is_nationwide for day in holidays)
+
+    def test_the_migration_leaves_poland_s_kept_holidays_as_they_are(self) -> None:
+        """They were all nationwide, so the kept list stays right. Another country's is fetched again."""
+        now = timezone.now()
+        for country in ("PL", "DE"):
+            date = datetime.date(2026, 1, 6)
+            Holiday.objects.create(country_code=country, year=2026, date=date, name="Kept", fetched_at=now)
+        self.publisher.add_holiday("DE", datetime.date(2026, 1, 6), "Heilige Drei Könige", ("DE-BW", "DE-BY"))
+        self.publisher.add_holiday("DE", datetime.date(2026, 11, 18), "Buß- und Bettag", ("DE-SN",))
+        self.publisher.add_country_year("PL", 2026)
+
+        _age_kept_holidays()
+
+        polish, _ = get_holidays_for_years("PL", [2026])
+        german, _ = get_holidays_for_years("DE", [2026])
+        assert [day.labelled_name for day in polish] == ["Kept"]
+        assert [day.labelled_name for day in german] == ["Heilige Drei Könige (regional)", "Buß- und Bettag (regional)"]
+
+    def test_kept_holidays_that_cannot_be_fetched_again_are_still_read(self) -> None:
+        now = timezone.now()
+        date = datetime.date(2026, 1, 1)
+        Holiday.objects.create(country_code="DE", year=2026, date=date, name="Neujahr", fetched_at=now)
+        self.publisher.unreachable(HOLIDAY_API)
+
+        _age_kept_holidays()
+        with self.assertLogs("wad.services", "WARNING"):
+            holidays, stale = get_holidays_for_years("DE", [2026])
+
+        assert stale
+        assert [day.labelled_name for day in holidays] == ["Neujahr"]
+
+
 @pytest.mark.live
 class PublishedHolidaysTests(TestCase):
     """The tests here that ask the holiday API itself.
@@ -414,3 +607,4 @@ class PublishedHolidaysTests(TestCase):
         assert datetime.date(year, 1, 1) in dates
         assert datetime.date(year, 12, 24) in dates, "Christmas Eve has been a holiday since 2025."
         assert datetime.date(year, 12, 25) in dates
+        assert all(holiday.is_nationwide for holiday in holidays), "Every Polish holiday is of the whole country."

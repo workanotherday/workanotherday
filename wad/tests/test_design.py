@@ -127,7 +127,7 @@ class DesignPageTests(TestCase):
         assert month.count('<div class="h-9 w-9"></div>') == 16
         assert 'data-home-country="Poland" data-client-country="Germany"' in month
         assert 'class="day day-work day-off day-marked" data-home="Example holiday" data-booked="Booked off"' in month
-        assert 'class="day day-work day-client day-past" data-client="Day of Prayer and Repentance"' in month
+        assert 'class="day day-work day-client day-past" data-client="Day of Prayer and Repentance (regional)"' in month
         assert "hx-post" not in month
 
     @override_settings(DEBUG=True)
@@ -300,6 +300,7 @@ class DesignPageTests(TestCase):
         assert ">1 Nov</td>" in dialog
         assert '<span class="text-subtle">Weekend</span>' in dialog
         assert "Day of Prayer and Repentance" in dialog
+        assert "Regional: SN" in dialog
         assert dialog.count('<span class="chip chip-quiet">Booked off</span>') == 1
 
     @override_settings(DEBUG=True)

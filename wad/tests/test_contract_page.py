@@ -18,7 +18,7 @@ from wad.models import Contract, Holiday, Invoice, TimeOff
 from wad.templatetags.money import GAP
 from wad.tests.clock import today_is
 from wad.tests.factories import make_contract, make_seller, store_invoice
-from wad.tests.http import HOLIDAY_API
+from wad.tests.http import HOLIDAY_API, holiday_entry
 
 if TYPE_CHECKING:
     from wad.tests.http import Publisher
@@ -434,6 +434,8 @@ class BookingFetchTests(TestCase):
         for country in ("NL", "CH"):
             for year in (2026, 2027, 2028):
                 self.publisher.add_country_year(country, year)
+        # A region with a holiday of its own, so that no test's regional day is one of every region listed.
+        self.publisher.add_holiday("CH", datetime.date(2027, 3, 1), "Jahrestag der Republik", ("CH-NE",))
 
     def _asked(self, mode: str, today: datetime.date = datetime.date(2027, 1, 4)) -> list[str]:
         self.publisher.requests.clear()
@@ -461,7 +463,7 @@ class BookingFetchTests(TestCase):
     def test_a_holiday_of_the_year_in_the_next_one_s_list_is_counted_booked_and_cleared(self) -> None:
         """As the United States' New Year's Day of 2028 is observed on Friday 31 December 2027."""
         observed = datetime.date(2027, 12, 31)
-        self.publisher.answers_with("CH", 2028, [{"date": observed.isoformat(), "localName": "Neujahr"}])
+        self.publisher.answers_with("CH", 2028, [holiday_entry(observed, "Neujahr")])
 
         page = self.client.get(f"/contracts/{self.contract.pk}/", {"year": "2027"})
         self.assertContains(page, "Neujahr")
@@ -472,6 +474,49 @@ class BookingFetchTests(TestCase):
 
         self.client.post(reverse("clear_time_off", kwargs={"pk": self.contract.pk}), {"mode": "client", "year": "2027"})
         assert not TimeOff.objects.exists()
+
+    def test_only_nationwide_public_holidays_are_counted_and_booked(self) -> None:
+        """A region's holiday and a day that is not public stay on the calendar, labelled."""
+        nationwide, regional, observed = (datetime.date(2027, month, 27) for month in (4, 5, 7))
+        self.publisher.add_holiday("CH", nationwide, "Feiertag")
+        self.publisher.add_holiday("CH", regional, "Fronleichnam", ("CH-LU", "CH-UR"))
+        self.publisher.add_holiday("NL", regional, "Sacramentsdag")
+        self.publisher.add_holiday("CH", observed, "Gedenktag", types=("Observance",))
+
+        page = self.client.get(f"/contracts/{self.contract.pk}/", {"year": "2027"})
+        self.assertContains(page, 'data-client="Fronleichnam (regional)"')
+        self.assertContains(page, 'data-client="Gedenktag (not a public holiday)"')
+        assert [note for _, _, note in page.context["holiday_choices"]] == [
+            "2 weekdays in 2027",
+            "1 weekday in 2027",
+            "1 weekday in 2027",
+            "2 weekdays in 2027",
+        ]
+
+        for mode, booked in (("client", {nationwide}), ("overlap", {nationwide}), ("union", {nationwide, regional})):
+            TimeOff.objects.all().delete()
+            self._asked(mode)
+            assert set(TimeOff.objects.values_list("date", flat=True)) == booked, mode
+
+    def test_a_regional_day_already_booked_stays_booked(self) -> None:
+        regional = datetime.date(2027, 5, 27)
+        self.publisher.add_holiday("CH", regional, "Fronleichnam", ("CH-LU", "CH-UR"))
+        TimeOff.objects.create(contract=self.contract, date=regional, hours=8)
+
+        for path in ("bulk_book", "clear_time_off"):
+            self.client.post(reverse(path, kwargs={"pk": self.contract.pk}), {"mode": "client", "year": "2027"})
+
+        assert list(TimeOff.objects.values_list("date", flat=True)) == [regional]
+
+    def test_a_regional_day_drawn_again_keeps_its_label(self) -> None:
+        self.publisher.add_holiday("CH", datetime.date(2027, 5, 27), "Fronleichnam", ("CH-LU", "CH-UR"))
+        self.client.get(f"/contracts/{self.contract.pk}/", {"year": "2027"})
+
+        response = self.client.post(
+            reverse("toggle_day", kwargs={"pk": self.contract.pk, "date": "2027-05-27"}), HTTP_HX_REQUEST="true"
+        )
+
+        self.assertContains(response, 'data-client="Fronleichnam (regional)"')
 
 
 class DaysCardTests(TestCase):

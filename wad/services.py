@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import logging
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import httpx
 
@@ -40,6 +40,10 @@ NOT_ANSWERING_KEY = "holidays:not-answering"
 REFUSED_YEAR_SECONDS = 24 * 60 * 60
 
 HOLIDAY_NAME_LENGTH = 200
+
+# The API's type of a public holiday. A day may have others beside it, and one without it is a day
+# off for some at most: Bank, School, Authorities, Optional or Observance.
+PUBLIC_TYPE = "Public"
 
 # The countries date.nager.at publishes public holidays for (its /api/v3/AvailableCountries, read
 # 5 December 2026). Any other it answers with nothing at all, which is not an outage: their holidays
@@ -337,7 +341,12 @@ def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holid
     """Read the API's answer, raising rather than storing anything it cannot account for.
 
     The API can return several holidays on one date, and only one of them can be kept:
-    the date is what the calendar marks, and the constraint allows one row per date.
+    the date is what the calendar marks, and the constraint allows one row per date. The one
+    kept is the public holiday of the most regions, or the first of those alike.
+
+    Britain's New Year's Day is listed for each of its regions rather than for the country, so a date
+    that is a public holiday in every region the year's list names is nationwide. A list that names
+    a single region, as Italy's does South Tyrol, says nothing of how many there are.
     """
     if not isinstance(payload, list) or not all(isinstance(entry, dict) for entry in payload):
         message = "Holiday API returned something other than a list of holidays."
@@ -346,23 +355,35 @@ def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holid
     # Established by the check above, which the checker cannot follow through `all`. A key
     # that is missing or holds the wrong sort of value still raises, and the caller treats
     # that the same as the API being unreachable.
-    entries = cast("list[dict[str, str]]", payload)
+    entries = cast("list[dict[str, Any]]", payload)
 
-    now = timezone.now()
-    seen_dates = set()
-    holidays = []
+    by_date: dict[datetime.date, list[dict[str, Any]]] = {}
     for entry in entries:
-        date = datetime.date.fromisoformat(str(entry["date"]))
-        if date in seen_dates:
-            continue
+        by_date.setdefault(datetime.date.fromisoformat(str(entry["date"])), []).append(entry)
 
-        seen_dates.add(date)
+    every_region = {region for entry in entries for region in entry["counties"] or ()}
+    now = timezone.now()
+    holidays = []
+    for date, listed in by_date.items():
+        public = [entry for entry in listed if PUBLIC_TYPE in entry["types"]]
+        kept = max(public or listed, key=lambda entry: (entry["global"], len(entry["counties"] or ())))
+        regions = {region for entry in public for region in entry["counties"] or ()}
+
+        if not public:
+            kind = Holiday.Kind.NOT_PUBLIC
+        elif kept["global"] or (len(every_region) > 1 and regions == every_region):
+            kind = Holiday.Kind.NATIONWIDE
+        else:
+            kind = Holiday.Kind.REGIONAL
+
         holidays.append(
             Holiday(
                 country_code=country_code,
                 year=year,
                 date=date,
-                name=str(entry["localName"])[:HOLIDAY_NAME_LENGTH],
+                name=str(kept["localName"])[:HOLIDAY_NAME_LENGTH],
+                kind=kind,
+                regions=sorted(regions) if kind == Holiday.Kind.REGIONAL else [],
                 fetched_at=now,
             )
         )
@@ -460,14 +481,9 @@ class YearHolidays(NamedTuple):
 def holidays_in_year(contract: Contract, country_code: str, year: int) -> YearHolidays:
     """A country's holidays dated in one year of a contract's term.
 
-    The years of the term on either side are read too, as a year's list can hold a day of the one
-    beside it: the United States' for 2028 has New Year's Day observed on 31 December 2027. One of
-    them the service refuses makes the year neither stale nor short of a list, as no later try would
-    have it.
+    The years beside it are read too (`_read_term`).
     """
-    beside = [each for each in (year - 1, year + 1) if contract.start_date.year <= each <= contract.end_date.year]
-    found, stale_years = _read_years(country_code, [year, *beside])
-    stale_years = {each for each in stale_years if each == year or not holiday_year_refused(each)}
+    found, stale_years = _read_term(contract, country_code, year, year)
 
     return YearHolidays(
         holidays=[holiday for holiday in found if holiday.date.year == year],
@@ -476,12 +492,31 @@ def holidays_in_year(contract: Contract, country_code: str, year: int) -> YearHo
     )
 
 
+def _read_term(contract: Contract, country_code: str, first: int, last: int) -> tuple[list[Holiday], set[int]]:
+    """A country's holidays listed for these years of a contract's term, with the years that are stale.
+
+    The lists beside them are read too, as a year's can hold a day of the one beside it: the United
+    States' for 2028 has New Year's Day observed on 31 December 2027. The one before is read only
+    where the term runs through it, and the one after wherever the term reaches 31 December. One
+    of them the service refuses is not stale, as no later try would have it.
+    """
+    years = [*range(first, last + 1)]
+    if first > contract.start_date.year:
+        years.append(first - 1)
+    if contract.end_date >= datetime.date(last, 12, 31):
+        years.append(last + 1)
+
+    found, stale_years = _read_years(country_code, years)
+
+    return found, {each for each in stale_years if first <= each <= last or not holiday_year_refused(each)}
+
+
 def contract_holidays(contract: Contract, year: int | None = None) -> ContractHolidays:
     """Both countries' holidays within a contract's dates: in one year of its term, or in all of them."""
     if year is None:
-        years = range(contract.start_date.year, contract.end_date.year + 1)
-        home, home_stale = get_holidays_for_years(contract.home_country, years)
-        client, client_stale = get_holidays_for_years(contract.client_country, years)
+        years = contract.start_date.year, contract.end_date.year
+        home, home_stale = _read_term(contract, contract.home_country, *years)
+        client, client_stale = _read_term(contract, contract.client_country, *years)
     else:
         home, home_stale, _ = holidays_in_year(contract, contract.home_country, year)
         client, client_stale, _ = holidays_in_year(contract, contract.client_country, year)
@@ -489,5 +524,5 @@ def contract_holidays(contract: Contract, year: int | None = None) -> ContractHo
     return ContractHolidays(
         home=[h for h in home if contract.start_date <= h.date <= contract.end_date],
         client=[h for h in client if contract.start_date <= h.date <= contract.end_date],
-        stale=home_stale or client_stale,
+        stale=bool(home_stale or client_stale),
     )
