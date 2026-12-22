@@ -128,7 +128,7 @@ class SellerFormTestCase(TestCase):
         self.user = User.objects.create_user(username="owner")
         self.client.force_login(self.user)
 
-    def _post(self, url: str, **overrides: str):  # noqa: ANN202
+    def _post(self, url: str, **overrides: str | list[str]):  # noqa: ANN202
         data = {
             "name": "Sarniecki Software",
             "address": "ul. X 1",
@@ -516,6 +516,151 @@ class InsuredElsewhereTests(SellerFormTestCase):
             '<option value="job" selected>A job (umowa o pracę) paying at least the minimum wage</option>',
             html=True,
         )
+
+
+class SuspensionTests(SellerFormTestCase):
+    """The suspensions of the business, a row each, asked for under the job or pension."""
+
+    TWO: ClassVar = {"suspended_on": ["2026-05-10", "2025-02-01"], "resumed_on": ["", "2025-03-01"]}
+
+    def _stored(self) -> list[tuple[str, str | None]]:
+        return [
+            (each.suspended_on.isoformat(), each.resumed_on.isoformat() if each.resumed_on else None)
+            for each in Seller.objects.get().suspensions.all()
+        ]
+
+    def test_they_are_stored_and_shown(self) -> None:
+        self._post(reverse("seller_create"), **self.TWO)
+
+        assert self._stored() == [("2025-02-01", "2025-03-01"), ("2026-05-10", None)]
+
+        page = self.client.get(reverse("seller_edit", args=[Seller.objects.get().pk]))
+        self.assertContains(page, '<input type="checkbox" id="suspended" class="check" checked>', html=True)
+        self.assertContains(page, 'id="suspended_on-2"')
+        for day in ("2025-02-01", "2025-03-01", "2026-05-10"):
+            self.assertContains(page, f'value="{day}"')
+
+    def test_a_seller_without_one_has_the_box_unticked(self) -> None:
+        self._post(reverse("seller_create"))
+
+        assert self._stored() == []
+        page = self.client.get(reverse("seller_edit", args=[Seller.objects.get().pk]))
+        self.assertContains(page, '<input type="checkbox" id="suspended" class="check">', html=True)
+
+    def test_one_is_changed_and_one_taken_off(self) -> None:
+        self._post(reverse("seller_create"), **self.TWO)
+        edit = reverse("seller_edit", args=[Seller.objects.get().pk])
+        kept = Seller.objects.get().suspensions.get(suspended_on="2026-05-10").pk
+
+        self._post(edit, suspended_on=["2026-05-10"], resumed_on=[""])
+        assert self._stored() == [("2026-05-10", None)]
+        assert Seller.objects.get().suspensions.get().pk == kept
+
+        self._post(edit, suspended_on=["2026-05-10"], resumed_on=["2026-08-21"])
+        assert self._stored() == [("2026-05-10", "2026-08-21")]
+
+        self._post(edit)
+        assert self._stored() == []
+
+    def test_a_seller_moved_abroad_loses_them(self) -> None:
+        self._post(reverse("seller_create"), **self.TWO)
+        self._post(reverse("seller_edit", args=[Seller.objects.get().pk]), **{**self.TWO, "country": "NL", "nip": ""})
+
+        assert self._stored() == []
+
+    def test_taxes_turned_off_keep_them(self) -> None:
+        self._post(reverse("seller_create"), **self.TWO)
+        self.client.post(
+            reverse("seller_edit", args=[Seller.objects.get().pk]),
+            data={"name": "S", "address": "ul. X 1", "country": "PL", "nip": NIP, "invoicing_enabled": "1"},
+        )
+
+        assert not Seller.objects.get().taxes_enabled
+        assert len(self._stored()) == 2
+
+    def test_what_is_wrong_is_refused(self) -> None:
+        late = views.today_in_poland().year + 11
+        for periods, refused in (
+            ([("", "")], {"suspended_on-1": "Enter the first suspended day."}),
+            ([("2026-02-30", "x")], dict.fromkeys(("suspended_on-1", "resumed_on-1"), "Enter a valid date.")),
+            ([("9999-12-31", "")], {"suspended_on-1": f"Enter a date before {late}."}),
+            (
+                [("2019-12-31", "")],
+                {"suspended_on-1": "Enter 1 January 2020, when the business started, or later."},
+            ),
+            (
+                [("2026-05-10", "2026-06-08")],
+                {"resumed_on-1": "Enter 9 June 2026 or later: a suspension lasts at least 30 days."},
+            ),
+            (
+                [("2026-05-10", "2026-05-01")],
+                {"resumed_on-1": "Enter 9 June 2026 or later: a suspension lasts at least 30 days."},
+            ),
+            (
+                [("2026-02-01", "2026-02-20")],
+                {"resumed_on-1": "Enter 1 March 2026 or later: a suspension lasts at least 28 days."},
+            ),
+            (
+                [("2026-02-01", "2026-03-02")],
+                {"resumed_on-1": "Enter 3 March 2026 or later: a suspension lasts at least 30 days."},
+            ),
+            (
+                [("2026-06-20", "2026-09-01"), ("2026-05-01", "2026-06-20")],
+                {"suspended_on-1": "Enter a day after 20 June 2026, when the business resumed."},
+            ),
+            (
+                [("2026-05-01", ""), ("2026-07-01", "")],
+                {"resumed_on-1": "Enter a day before 1 July 2026, when the next suspension starts."},
+            ),
+            (
+                [("2026-05-01", ""), ("2026-05-01", "2026-07-01")],
+                {"suspended_on-2": "Enter another day: two suspensions start on this one."},
+            ),
+        ):
+            with self.subTest(periods=periods):
+                sent = {
+                    "suspended_on": [first for first, _ in periods],
+                    "resumed_on": [last for _, last in periods],
+                }
+                response = self._post(reverse("seller_create"), **sent)
+
+                assert response.context["errors"] == refused
+                assert not Seller.objects.exists()
+
+    def test_the_shortest_ones_are_taken(self) -> None:
+        """30 days, and all of a February, however long (art. 23 ust. 1 and 3 Prawo przedsiębiorców). The
+        next can start the day after the business resumed."""
+        self._post(
+            reverse("seller_create"),
+            suspended_on=["2026-02-01", "2026-05-10", "2026-06-10", "2024-02-01"],
+            resumed_on=["2026-03-01", "2026-06-09", "", "2024-03-01"],
+        )
+
+        assert len(self._stored()) == 4
+
+    def test_a_refused_form_shows_what_it_sent(self) -> None:
+        response = self._post(reverse("seller_create"), suspended_on=["", "2026-07-01"], resumed_on=["2026-06-09", ""])
+
+        self.assertContains(response, '<input type="checkbox" id="suspended" class="check" checked>', html=True)
+        self.assertContains(response, 'value="2026-06-09"')
+        self.assertContains(response, 'value="2026-07-01"')
+        self.assertContains(response, 'id="suspended_on-1-error"')
+
+    def test_one_changed_in_another_tab_is_not_undone(self) -> None:
+        self._post(reverse("seller_create"))
+        seller = Seller.objects.get()
+        edit = reverse("seller_edit", args=[seller.pk])
+        drawn = self.client.get(edit).context["suspensions_drawn"]
+        seller.suspensions.create(suspended_on=datetime.date(2026, 5, 10))
+
+        response = self._post(edit, suspensions_drawn=drawn)
+
+        assert response.context["errors"] == {"suspended": views.DATE_MOVED}
+        self.assertContains(response, 'value="2026-05-10"')
+        assert self._stored() == [("2026-05-10", None)]
+
+        self._post(edit, suspensions_drawn=response.context["suspensions_drawn"])
+        assert self._stored() == []
 
 
 class VatUeRegistrationTests(SellerFormTestCase):

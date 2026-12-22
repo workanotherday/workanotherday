@@ -67,6 +67,7 @@ from wad import (
     ppe_import,
     purchase_reading,
     purchases,
+    suspensions,
     tax_payments,
     teryt,
     throttle,
@@ -225,6 +226,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from django.db.models import QuerySet
+    from django.utils.safestring import SafeString
 
 
 # Where a rehearsal goes. Demo is the one the Ministry runs for rehearsing in: real
@@ -1124,6 +1126,7 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
         "insured_elsewhere_choices": InsuredElsewhere.choices,
+        **_suspensions_shown(None, request.POST),
         "month_names": MONTH_NAMES,
         "first_month": _first_month_shown(None),
         "ryczalt_rates": ryczalt_rates(),
@@ -2594,6 +2597,7 @@ def _party_context(
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
         "insured_elsewhere_choices": InsuredElsewhere.choices,
+        **_suspensions_shown(party, request.POST),
         "list_url": reverse(f"{kind}_list"),
         "delete_url": reverse(f"{kind}_delete", kwargs={"pk": party.pk}) if party else "",
         # What the elections come to in months, which is the whole of the derivation being
@@ -2605,6 +2609,34 @@ def _party_context(
         # Where a token is generated: the KSeF this instance sends to, the only one it opens.
         "ksef_app_url": KSEF_APPS[settings.KSEF_ENVIRONMENT],
         "ceidg_lookup": is_seller and ceidg.available(),
+    }
+
+
+def _suspensions_shown(party: Seller | Buyer | None, post_data: QueryDict) -> dict[str, object]:
+    """The suspensions of the business as the seller form and the setup wizard show them: whether the box
+    over them is ticked, a row each with its number, or one empty row where there are none, and the
+    ones stored, for the form to send back (`_moved_dates`). A form shown again with its errors holds
+    what it sent."""
+    stored = []
+    if isinstance(party, Seller):
+        stored = [
+            (each.suspended_on.isoformat(), each.resumed_on.isoformat() if each.resumed_on else "")
+            for each in party.suspensions.all()
+        ]
+    rows = list(parties.suspension_rows(post_data)) if post_data.get("taxes_enabled") else stored
+
+    return {
+        "suspended": bool(rows),
+        "suspensions": [
+            {
+                "suspended_on_id": f"suspended_on-{number}",
+                "resumed_on_id": f"resumed_on-{number}",
+                "suspended_on": suspended_on,
+                "resumed_on": resumed_on,
+            }
+            for number, (suspended_on, resumed_on) in enumerate(rows or [("", "")], start=1)
+        ],
+        "suspensions_drawn": ",".join(f"{first}:{last}" for first, last in stored),
     }
 
 
@@ -8645,13 +8677,20 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             errors = _stranding(request, party)
         if errors:
             party.refresh_from_db()
-            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
+            shown = _suspensions_shown(party, form_data)
+            return render(
+                request, "wad/party_form.html", {**context, **shown, "errors": errors, "form_data": form_data}
+            )
 
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
         party.save()
+        moved_on: list[SafeString] = []
         if isinstance(party, Seller):
             parties.follow_switches(party)
+            if party.taxes_enabled or party.country != POLAND:
+                periods = parties.suspensions(request.POST) if party.taxes_enabled else ()
+                moved_on = suspensions.store(party, periods)
         moved = refresh_drafts(party)
 
     # As `fill_gaps` does: asking NBP only where the revenue date has arrived, and stopping at the
@@ -8668,6 +8707,8 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             break
 
     feedback.toast(request, done)
+    for text in moved_on:
+        feedback.warn(request, text)
 
     return redirect(f"{kind.lower()}_edit", pk=party.pk)
 
@@ -8720,9 +8761,9 @@ DATE_MOVED = "Changed since you opened this page. Check it and save again."
 
 
 def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
-    """The seller form's errors where its start date or first month changed since it was drawn, in
-    another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
-    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
+    """The seller form's errors where its start date, first month or suspensions changed since it was
+    drawn, in another tab or in Joining mid-year, and saving the ones it was sent would undo that, with
+    the form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
     for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
     if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
         return {}, post_data
@@ -8743,6 +8784,14 @@ def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str,
         else:
             shown["first_month_month"] = str(now.month) if now else ""
             shown["first_month_year"] = str(now.year) if now else ""
+
+    periods = [(each.suspended_on, each.resumed_on) for each in stored.suspensions.all()]
+    drawn = str(_suspensions_shown(stored, QueryDict())["suspensions_drawn"])
+    if post_data.get("suspensions_drawn", drawn) != drawn and set(parties.suspensions(post_data)) != set(periods):
+        errors["suspended"] = DATE_MOVED
+        shown["suspensions_drawn"] = drawn
+        shown.setlist("suspended_on", [first.isoformat() for first, _ in periods])
+        shown.setlist("resumed_on", [last.isoformat() if last else "" for _, last in periods])
 
     return errors, shown
 

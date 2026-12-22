@@ -1,4 +1,4 @@
-{% load feedback hint wad_filters %}
+{% load feedback hint icons wad_filters %}
 {% comment %}
 The fields a seller's or a buyer's own form shares with the setup wizard (wad/setup.html), each a
 partial, so the two forms ask for a party the same way and cannot drift apart:
@@ -414,6 +414,32 @@ refused save that sent any of it comes back ticked.
 </div>
 {% endpartialdef %}
 
+
+{% comment %}
+The suspensions of the business, a row each (`_suspension.html`), added and taken off by
+static/js/taxpayer.js. The box works as the one over the job or pension: unticked, no row is sent, which
+takes them all off (`suspensions.store`).
+{% endcomment %}
+{% partialdef suspensions %}
+<div class="flex flex-col gap-5">
+    <div>
+        <div class="flex items-center gap-1.5">
+            <label class="choice"><input type="checkbox" id="suspended" class="check"{% if suspended %} checked{% endif %}{% invalid "suspended" %}>Suspended in CEIDG, now or before</label>
+            {% url 'guide_chapter' 'taxes' as guide_taxes %}
+            {% hint "hint-suspended" about="About suspension" guide=guide_taxes|add:"#suspension" %}You owe no składki and file no DRA for a month your business was suspended all of.{% endhint %}
+        </div>
+        {% field_error "suspended" %}
+    </div>
+    <div data-suspensions class="flex flex-col gap-5"{% if not suspended %} hidden{% endif %}>
+        <div data-suspension-rows class="flex flex-col gap-5">
+            {% for row in suspensions %}{% include "wad/_suspension.html" %}{% endfor %}
+        </div>
+        <p class="field-note">Resumed on is your first day back. Leave it empty while suspended.</p>
+        <template data-suspension-template>{% include "wad/_suspension.html" with row=None %}</template>
+        <button type="button" class="btn btn-secondary self-start gap-2" data-adds-suspension>{% icon "plus" %}Add suspension</button>
+    </div>
+</div>
+{% endpartialdef %}
 
 {% comment %}
 Ryczałt is the only form built. The others are named so what applies reads plainly, and cannot be

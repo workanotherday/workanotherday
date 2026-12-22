@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import itertools
 import re
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,8 @@ from wad.nip import bare_nip, valid_nip
 
 if TYPE_CHECKING:
     from django.http import QueryDict
+
+DAY = datetime.timedelta(days=1)
 
 # A Polish postcode, as PIT-28's KodPocztowy takes it.
 POSTCODE_PATTERN = re.compile(r"\d{2}-\d{3}", re.ASCII)
@@ -220,6 +223,7 @@ def _taxpayer_errors(post_data: QueryDict, *, nip: str) -> dict[str, str]:
         errors["zus_account"] = "Enter the ZUS account ZUS gave you: 26 digits, ending with the NIP."
 
     errors.update(_insured_elsewhere_errors(post_data))
+    errors.update(_suspension_errors(post_data, started=_date(started)))
 
     return errors
 
@@ -248,6 +252,79 @@ def _insured_elsewhere_errors(post_data: QueryDict) -> dict[str, str]:
         errors["insured_elsewhere_until"] = f"Enter {started:%-d %B %Y} or later."
 
     return errors
+
+
+# The shortest suspension there is (art. 23 ust. 1 Prawo przedsiębiorców). One of all of February and
+# nothing else is as long as that February (ust. 3).
+SUSPENSION_DAYS = 30
+
+
+def suspension_rows(post_data: QueryDict) -> tuple[tuple[str, str], ...]:
+    """The suspensions a form sent, a row of it each: the first suspended day and the day the business
+    resumed, as typed. None where the box over them was not ticked, which sends no row."""
+    return tuple(
+        itertools.zip_longest(post_data.getlist("suspended_on"), post_data.getlist("resumed_on"), fillvalue="")
+    )
+
+
+def suspensions(post_data: QueryDict) -> tuple[tuple[datetime.date, datetime.date | None], ...]:
+    """Read the suspensions a form sent, once `validate` has nothing against them."""
+    periods = ((_date(suspended), _date(resumed)) for suspended, resumed in suspension_rows(post_data))
+
+    return tuple((suspended, resumed) for suspended, resumed in periods if suspended is not None)
+
+
+def _suspension_errors(post_data: QueryDict, *, started: datetime.date | None) -> dict[str, str]:
+    """What is wrong with the submitted suspensions, by the id of each row's field: a day missing, not
+    one, or before the business `started`, a suspension shorter than the law's, or one that overlaps
+    the one before it. Only the last may have no day the business resumed."""
+    errors: dict[str, str] = {}
+    periods = []
+    for number, (first, last) in enumerate(suspension_rows(post_data), start=1):
+        suspended, resumed = _date(first), _date(last)
+        if not first:
+            errors[f"suspended_on-{number}"] = "Enter the first suspended day."
+        elif refusal := _day_refusal(first):
+            errors[f"suspended_on-{number}"] = refusal
+        elif suspended is not None and started is not None and suspended < started:
+            errors[f"suspended_on-{number}"] = f"Enter {started:%-d %B %Y}, when the business started, or later."
+
+        if last and (refusal := _day_refusal(last) or _too_short(suspended, resumed)):
+            errors[f"resumed_on-{number}"] = refusal
+        if suspended is not None:
+            periods.append((suspended, number, resumed))
+
+    for (suspended, number, resumed), (following, next_number, _) in itertools.pairwise(sorted(periods)):
+        if suspended == following:
+            errors.setdefault(f"suspended_on-{next_number}", "Enter another day: two suspensions start on this one.")
+        elif resumed is None:
+            errors.setdefault(
+                f"resumed_on-{number}", f"Enter a day before {following:%-d %B %Y}, when the next suspension starts."
+            )
+        elif following <= resumed:
+            errors.setdefault(
+                f"suspended_on-{next_number}",
+                f"Enter a day after {resumed:%-d %B %Y}, when the business resumed.",
+            )
+
+    return errors
+
+
+def _too_short(suspended: datetime.date | None, resumed: datetime.date | None) -> str:
+    """What is wrong with the day the business resumed where the suspension would be shorter than the
+    law's (`SUSPENSION_DAYS`), or nothing."""
+    if suspended is None or resumed is None:
+        return ""
+
+    february = suspended.replace(month=3, day=1) if (suspended.month, suspended.day) == (2, 1) else None
+    if resumed == february:
+        return ""
+
+    earliest = february if february is not None and resumed < february else suspended + SUSPENSION_DAYS * DAY
+    if resumed >= earliest:
+        return ""
+
+    return f"Enter {earliest:%-d %B %Y} or later: a suspension lasts at least {(earliest - suspended).days} days."
 
 
 def _day_refusal(value: str) -> str:

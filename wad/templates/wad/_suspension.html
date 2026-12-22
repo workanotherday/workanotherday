@@ -1,0 +1,22 @@
+{% load feedback icons %}
+{% comment %}
+A suspension on the seller form and in the setup wizard: its first day, the day the business resumed, and
+the bin taking it off, each field refused under its own id. Without a `row`, the empty one the form adds
+(static/js/taxpayer.js gives its fields their ids). On a phone the days stand one over the other, the
+bin beside the first.
+{% endcomment %}
+<div class="grid grid-cols-[minmax(0,1fr)_28px] gap-x-3 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px]" data-suspension>
+    <div>
+        <div class="field-head"><label for="{{ row.suspended_on_id }}">Suspended from <span class="text-red-600" aria-hidden="true">*</span></label></div>
+        <input type="date" id="{{ row.suspended_on_id }}" name="suspended_on" required autocomplete="off" value="{{ row.suspended_on }}"
+               class="field w-full" {% invalid row.suspended_on_id %}{% if row and not suspended %} disabled{% endif %}>
+        {% field_error row.suspended_on_id %}
+    </div>
+    <div class="col-start-1 md:col-start-auto">
+        <div class="field-head"><label for="{{ row.resumed_on_id }}">Resumed on</label></div>
+        <input type="date" id="{{ row.resumed_on_id }}" name="resumed_on" autocomplete="off" value="{{ row.resumed_on }}"
+               class="field w-full" {% invalid row.resumed_on_id %}{% if row and not suspended %} disabled{% endif %}>
+        {% field_error row.resumed_on_id %}
+    </div>
+    <div class="col-start-2 row-start-1 flex flex-col md:col-start-3"><div class="field-head" aria-hidden="true">&nbsp;</div><div class="grid h-9 place-items-center"><button type="button" class="icon-button icon-button-danger relative" data-removes-suspension aria-label="Remove suspension" data-tip="Remove suspension">{% icon "trash-2" %}</button></div></div>
+</div>
