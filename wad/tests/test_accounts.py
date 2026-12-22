@@ -6,7 +6,9 @@ from __future__ import annotations
 import datetime
 import re
 import smtplib
+import threading
 from io import StringIO
+from queue import Queue
 from unittest import mock
 
 import pytest
@@ -14,16 +16,18 @@ import time_machine
 from allauth.account.forms import default_token_generator
 from allauth.account.models import EmailAddress
 from allauth.account.utils import user_pk_to_url_str
+from allauth.core import context
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache import cache
+from django.core.mail import EmailMessage
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, OperationalError
 from django.shortcuts import resolve_url
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
@@ -36,6 +40,8 @@ from wad.accounts import (
     UNCONFIRMED_ACCOUNT_KEPT,
     UNCONFIRMED_DELETED_PER_SIGNUP,
     InFlightError,
+    MailNotSentError,
+    after_answering,
     invite,
 )
 from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
@@ -668,6 +674,82 @@ class LoginTests(TestCase):
         link = re.search(r"http://testserver/accounts/password/reset/key/\S+/", str(mail.outbox[0].body))
         assert link is not None
         assert addresses_of(html_of(mail.outbox[0])) == [link.group(), link.group()]
+
+
+class MailRefusedTests(TestCase):
+    """The mail server does not take an email about an account. What is logged and raised is reported
+    outside the application, so it names the kind of error and never the address."""
+
+    REFUSED = smtplib.SMTPRecipientsRefused({"owner@example.com": (550, b"5.1.1 <owner@example.com>: no such user")})
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="owner", email="owner@example.com", password=PASSWORD)
+        self.address = EmailAddress.objects.create(
+            user=self.user, email="owner@example.com", primary=True, verified=True
+        )
+        refusing = mock.patch.object(EmailMessage, "send", side_effect=self.REFUSED)
+        refusing.start()
+        self.addCleanup(refusing.stop)
+
+    def test_a_reset_link_not_sent_is_logged(self) -> None:
+        with self.assertLogs("wad.accounts", level="ERROR") as logged:
+            response = self.client.post(reverse("account_reset_password"), {"email": "owner@example.com"})
+
+        self.assertRedirects(response, reverse("account_reset_password_done"))
+        assert logged.output == ["ERROR:wad.accounts:A password reset email was not sent: SMTPRecipientsRefused"]
+
+    def test_a_notification_not_sent_is_logged_and_the_change_stands(self) -> None:
+        self.client.force_login(self.user)
+        keys.create(self.user, PASSWORD)
+
+        with self.assertLogs("wad.accounts", level="ERROR") as logged:
+            self.client.post(reverse("account_change_password"), {"oldpassword": PASSWORD, "password1": NEW_PASSWORD})
+
+        (said,) = logged.output
+        assert f"notification to user {self.user.pk} was not sent: SMTPRecipientsRefused" in said
+        assert "Traceback" not in said
+        assert User.objects.get().check_password(NEW_PASSWORD)
+
+    def test_a_confirmation_link_not_sent_raises_the_kind_of_error_alone(self) -> None:
+        EmailAddress.objects.update(verified=False)
+
+        with pytest.raises(MailNotSentError) as raised:
+            self.client.post(reverse("account_login"), {"login": "owner@example.com", "password": PASSWORD})
+
+        assert str(raised.value) == "SMTPRecipientsRefused"
+
+
+class AfterAnsweringTests(TestCase):
+    """What a request leaves for after its answer."""
+
+    def test_asking_for_a_link_does_the_same_whether_or_not_there_is_an_account(self) -> None:
+        user = User.objects.create_user(username="owner", email="owner@example.com", password=PASSWORD)
+        EmailAddress.objects.create(user=user, email="owner@example.com", primary=True, verified=True)
+
+        for email, sent in (("owner@example.com", 1), ("stranger@example.com", 0)):
+            with self.subTest(email=email), mock.patch("wad.accounts.after_answering") as after:
+                mail.outbox.clear()
+
+                response = self.client.post(reverse("account_reset_password"), {"email": email})
+
+                self.assertRedirects(response, reverse("account_reset_password_done"))
+                assert mail.outbox == []
+                (work,) = after.call_args.args
+                with context.request_context(response.wsgi_request):
+                    work()
+                assert len(mail.outbox) == sent
+
+    def test_it_is_done_in_a_thread_of_its_own_which_the_process_waits_for(self) -> None:
+        done: Queue[tuple[threading.Thread, object]] = Queue()
+        request = RequestFactory().get("/")
+
+        with mock.patch("wad.accounts.ANSWERED_AFTER", 0), context.request_context(request):
+            after_answering(lambda: done.put((threading.current_thread(), context.request)))
+
+        thread, seen = done.get(timeout=10)
+        assert thread is not threading.current_thread()
+        assert not thread.daemon
+        assert seen is request
 
 
 class ResetTests(TestCase):

@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 from django.core.cache import caches
 
+import wad.accounts
 from wad.management.commands import seed_dev
 from wad.tests import clock
 from wad.tests.http import Publisher, serving
@@ -80,6 +81,15 @@ def no_pause_between_rate_passes() -> Iterator[None]:
     that seeds without rates. The test of the wait itself puts the pause back.
     """
     with mock.patch.object(seed_dev, "RATE_PAUSE_SECONDS", 0):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def nothing_waits_for_the_answer() -> Iterator[None]:
+    """Do what a request leaves for after its answer within the request, so a test reads the email it
+    sent, and the thread that would send it opens no database connection of its own. The test of the
+    thread itself puts it back."""
+    with mock.patch.object(wad.accounts, "after_answering", lambda work: work()):
         yield
 
 

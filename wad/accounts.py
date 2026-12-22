@@ -43,10 +43,12 @@ staff's alone.
 
 from __future__ import annotations
 
+import contextvars
 import datetime
 import functools
 import logging
 import secrets
+import threading
 import time
 from email.utils import formataddr, parseaddr
 from http import HTTPStatus
@@ -90,7 +92,7 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxLengthValidator
-from django.db import transaction
+from django.db import connections, transaction
 from django.dispatch import receiver
 from django.forms import Form as DjangoForm
 from django.http import HttpResponseRedirect
@@ -152,6 +154,9 @@ RESET_SENT_TO_KEY = "wad_reset_sent_to"
 
 # Set once a new set of recovery codes is made, so the page they are shown on next says to save them.
 CODES_MADE_KEY = "wad_recovery_codes_made"
+
+# How many seconds after a request its answer is taken to have been sent (`after_answering`).
+ANSWERED_AFTER = 1
 
 # What a change of the password is refused with when another was saved first.
 JUST_CHANGED = "Not saved: your password was changed a moment ago."
@@ -326,6 +331,10 @@ def _open_invite(token_hash: str) -> Invite | None:
     return Invite.objects.filter(token_hash=token_hash, used_at__isnull=True, expires_at__gt=now_in_poland()).first()
 
 
+class MailNotSentError(Exception):
+    """Raised for an email about an account the mail server did not take, naming the kind of error."""
+
+
 class AccountAdapter(DefaultAccountAdapter):
     # Logging in refused, and a password refused where it is asked for again.
     error_messages = {  # noqa: RUF012
@@ -369,6 +378,16 @@ class AccountAdapter(DefaultAccountAdapter):
         """What failed logins are counted by: the email address, in lower case."""
         return credentials.get("email", "").lower()
 
+    def send_mail(self, template_prefix: str, email: str, context: dict[str, Any]) -> None:
+        """allauth's, but where the mail server refuses the email, whose error names the address, or
+        does not answer, only the kind of error is raised: an error is reported outside the
+        application with its text (wad/error_reports.py)."""
+        try:
+            super().send_mail(template_prefix, email, context)
+        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
+        except OSError as error:
+            raise MailNotSentError(type(error).__name__) from None
+
     def send_notification_mail(
         self,
         template_prefix: str,
@@ -396,9 +415,8 @@ class AccountAdapter(DefaultAccountAdapter):
 
         try:
             super().send_notification_mail(template_prefix, user, {**said, **(context or {})}, email)
-        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-        except OSError:
-            logger.exception("The %s notification to user %s was not sent", template_prefix, user.pk)
+        except MailNotSentError as error:
+            logger.error("The %s notification to user %s was not sent: %s", template_prefix, user.pk, error)  # noqa: TRY400
 
     def add_message(  # noqa: PLR0913, PLR0917
         self,
@@ -851,12 +869,44 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
             addresses[0].set_as_primary(conditional=True)
 
 
+def after_answering(work: Callable[[], object]) -> None:
+    """Do this in a thread of its own once the request is answered, so the time the answer takes does
+    not depend on it.
+
+    Started a moment later rather than at once, as Python runs one thread at a time and this would
+    take its share of the time the answer is still being made in. The process waits for it before it
+    exits.
+    """
+    context = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            context.run(work)
+        finally:
+            connections.close_all()
+
+    threading.Timer(ANSWERED_AFTER, run).start()
+
+
 class ResetPasswordForm(forms.ResetPasswordForm):
-    """allauth's form asking for a reset link."""
+    """allauth's form asking for a reset link, which is made and mailed once the request is answered:
+    the page says the same, after the same time, whether or not the address has an account."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
         super().__init__(*args, **kwargs)
         _word(self.fields["email"], "Email", "Enter your email.")
+
+    def save(self, request: HttpRequest, **kwargs: Any) -> str:  # noqa: ANN401
+        after_answering(lambda: self._mail_link(request, **kwargs))
+
+        return self.cleaned_data["email"]
+
+    def _mail_link(self, request: HttpRequest, **kwargs: Any) -> None:  # noqa: ANN401
+        """Mail the address its link, where it has an account."""
+        try:
+            super().save(request, **kwargs)
+        except MailNotSentError as error:
+            logger.error("A password reset email was not sent: %s", error)  # noqa: TRY400
 
 
 class ReauthenticateForm(forms.ReauthenticateForm):
