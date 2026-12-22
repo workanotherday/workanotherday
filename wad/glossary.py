@@ -81,6 +81,13 @@ SECTIONS: Final = (
                 english="Business register",
             ),
             Term(
+                "CEIDG-1",
+                "Wniosek o wpis do Centralnej Ewidencji i Informacji o Działalności Gospodarczej",
+                "The application that opens a business in CEIDG. The same application asks for a NIP "
+                "and a REGON, and registers the business with ZUS.",
+                english="Business registration application",
+            ),
+            Term(
                 "NIP",
                 "Numer Identyfikacji Podatkowej",
                 "The ten-digit tax number. It identifies the taxpayer on an invoice, on a tax "
@@ -142,10 +149,28 @@ SECTIONS: Final = (
                 english="Municipality",
             ),
             Term(
+                "Urząd wojewódzki",
+                "",
+                "The province's government office. It decides on foreigners' residence permits.",
+                english="Province office",
+            ),
+            Term(
+                "Karta Polaka",
+                "",
+                "A document that lets a foreigner run a JDG on the same terms as a Polish citizen.",
+                english="Card of the Pole",
+            ),
+            Term(
                 "KAS",
                 "Krajowa Administracja Skarbowa",
                 "The revenue administration as a whole: the tax offices, and the Ministry's systems behind them.",
                 english="National Revenue Administration",
+            ),
+            Term(
+                "Krajowa Informacja Skarbowa",
+                "",
+                "The revenue administration's information service, which answers questions about tax.",
+                english="National Tax Information",
             ),
             Term(
                 "GUS",
@@ -426,6 +451,12 @@ SECTIONS: Final = (
                 "The free government identity that signs filings in e-Urząd Skarbowy and eZUS "
                 "where no qualified signature is held.",
                 english="Government e-ID",
+            ),
+            Term(
+                "Punkt potwierdzający",
+                "",
+                "An office that checks an identity document and confirms a Profil Zaufany.",
+                english="Confirmation point",
             ),
             Term(
                 "e-Urząd Skarbowy",
