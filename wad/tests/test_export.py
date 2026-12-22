@@ -265,6 +265,19 @@ class ExportTests(IsolationTestCase):
             "recorded_vat": _vat_return_name(self.recorded_vat),
         }
 
+    def test_time_recorded_outside_a_contracts_dates_is_included(self) -> None:
+        """The export holds every record, where the tools leave out what a shortened contract left behind."""
+        for contract in Contract.objects.filter(user=self.stranger.user):
+            days = [contract.end_date + datetime.timedelta(days=after) for after in (1, 2)]
+            TimeOff.objects.create(contract=contract, date=days[0], hours=contract.working_hours_per_day)
+            LoggedHours.objects.create(contract=contract, date=days[1], hours=2)
+
+        for contract in self._records()["contracts"]:
+            stored = Contract.objects.get(pk=contract["id"])
+            for key, records in (("time_off", stored.time_off), ("logged_hours", stored.logged_hours)):
+                dates = [day.isoformat() for day in records.order_by("date").values_list("date", flat=True)]
+                assert [entry["date"] for entry in contract[key]] == dates
+
     def test_it_holds_every_document_exactly_where_the_account_has_one(self) -> None:
         """A PDF for every invoice, and each XML and UPO stored for one: no more, no fewer.
 

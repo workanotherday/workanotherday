@@ -72,7 +72,7 @@ add-ons keep too (`addons.Addon.export_format`). A change to the export changes 
                     <li><code>exported_at</code>: when the export was made.</li>
                     <li><code>sellers</code>: each seller with its tax details, and its ZUS, ryczałt and VAT payments, contribution holidays, JPK_EWP filings, PIT-28 and VAT-UE returns, purchases from abroad and DRA declarations.</li>
                     <li><code>buyers</code>: each buyer's current details.</li>
-                    <li><code>contracts</code>: each contract with its rate, dates and invoicing settings, and its days off, hours logged and invoices.</li>
+                    <li><code>contracts</code>: each contract with its rate, dates and invoicing settings, and its days off, hours logged and invoices. Days off and hours logged outside the contract's dates are included.</li>
                     {% for template in addon_user_keys %}{% include template %}{% endfor %}
                 </ul>
                 <p>
