@@ -31,6 +31,11 @@ FULL_BASE = D("5652.00")
 
 STARTED = datetime.date(2026, 8, 1)
 
+# Made up: a woman born on 14 March 1971, a man on 1 March 1966, and a man on 14 March 1971.
+WOMAN = "71031400024"
+MAN = "66030100013"
+MAN_OF_55 = "71031400017"
+
 
 def month(year: int, number: int) -> datetime.date:
     """The first of a month, which is how a month is named to `regime_on`."""
@@ -625,3 +630,56 @@ class PartMonthTests(ContributionTestCase):
         self._elects(business_started_on=datetime.date(2018, 3, 8), ulga_na_start=True)
 
         assert self._social(2018, 3) == contributions.NONE_OWED
+
+
+class FundsAgeTests(ContributionTestCase):
+    """FP and FS end with the month a woman turns 55 or a man 60, read off the PESEL."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._wages()
+        self._elects(business_started_on=datetime.date(2020, 1, 1))
+
+    def _funds(self, year: int, number: int) -> contributions.Component:
+        owed = self._social(year, number)
+        assert owed is not None
+
+        return component(owed, "FP + FS")
+
+    def test_a_woman_owes_none_from_the_month_after_she_turns_55(self) -> None:
+        """Born 14 March 1971."""
+        self._elects(pesel=WOMAN)
+
+        assert self._funds(2026, 3).amount == D("138.47")
+        assert (self._funds(2026, 4).amount, self._funds(2026, 4).note) == (D(0), "not owed from age 55")
+
+    def test_a_man_owes_none_from_the_month_after_he_turns_60(self) -> None:
+        """Born 1 March 1966: ZUS frees the month of a birthday on the 1st for employees alone."""
+        self._elects(pesel=MAN)
+
+        assert self._funds(2026, 3).amount == D("138.47")
+        assert (self._funds(2026, 4).amount, self._funds(2026, 4).note) == (D(0), "not owed from age 60")
+
+    def test_a_man_of_55_still_owes_them(self) -> None:
+        self._elects(pesel=MAN_OF_55)
+
+        assert self._funds(2026, 12).amount == D("138.47")
+
+    def test_without_a_pesel_they_are_owed(self) -> None:
+        self._elects(pesel="", date_of_birth=datetime.date(1950, 1, 1))
+
+        assert self._funds(2026, 12).amount == D("138.47")
+
+    def test_the_other_contributions_stay(self) -> None:
+        self._elects(pesel=WOMAN)
+
+        owed = self._social(2026, 4)
+
+        assert owed is not None
+        assert (owed.funds, owed.total) == (D(0), D("1649.82"))
+
+    def test_the_preferential_base_states_the_minimum_wage(self) -> None:
+        self._elects(pesel=WOMAN, business_started_on=datetime.date(2026, 1, 1), preferential_contributions=True)
+
+        assert self._funds(2026, 4).note == contributions.BELOW_MINIMUM_WAGE

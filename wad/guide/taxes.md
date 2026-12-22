@@ -74,6 +74,9 @@ differ from the monthly ryczałt added up.
 - Ulga na start comes from art. 18 ust. 1 of the Prawo przedsiębiorców.
 - Rates: emerytalne 19.52%, rentowe 8%, wypadkowe 1.67%, chorobowe 2.45%, FP and FS 2.45%. ZUS publishes
   [this year's amounts](https://www.zus.pl/-/nowe-wysoko%C5%9Bci-sk%C5%82adek-na-ubezpieczenia-spo%C5%82eczne-w-2026-r.).
+- FP and FS are not owed from the month after a woman turns 55 or a man turns 60 (art. 261 of the
+  [employment act](https://eli.gov.pl/eli/DU/2026/1575)). Enter your PESEL on the seller's page, which this is worked
+  out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
   register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. The

@@ -19,6 +19,7 @@ import enum
 import itertools
 from typing import Final
 
+from wad import parties
 from wad.models import ACCIDENT_RATE, GROSZ, Seller, SocialContributionYear
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
@@ -33,8 +34,13 @@ SICKNESS_RATE: Final = decimal.Decimal("2.45")
 
 # Fundusz Pracy at 1.00 percent and Fundusz Solidarnościowy at 1.45, declared and paid as one
 # figure. Owed only where the base reaches the minimum wage in force that month, which is why
-# the preferential base never carries them.
+# the preferential base never carries them, and only until the ages below (`_past_funds_age`).
 FUNDS_RATE: Final = decimal.Decimal("2.45")
+
+# Art. 261 ustawy o rynku pracy i służbach zatrudnienia, and art. 4 ust. 1 ustawy o Funduszu
+# Solidarnościowym, which applies it to FS.
+FUNDS_AGE_WOMAN: Final = 55
+FUNDS_AGE_MAN: Final = 60
 
 # What a figure is called that covers the social insurances and the funds together.
 SOCIAL_AND_FUNDS: Final = "Społeczne + FP + FS"
@@ -90,6 +96,7 @@ def contribution(base: decimal.Decimal, rate: decimal.Decimal) -> decimal.Decima
 # Which rule leaves a component off, for the two a base can charge nothing on.
 NOT_ELECTED: Final = "not elected"
 BELOW_MINIMUM_WAGE: Final = "not owed below the minimum wage"
+PAST_FUNDS_AGE: Final = "not owed from age {age}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,20 +136,20 @@ def _component(
     return Component(label=label, amount=ZERO, rate=None, note=left_off, voluntary=voluntary)
 
 
-def _components(charged: AnnouncedBase | Social) -> tuple[Component, ...]:
+def _components(charged: AnnouncedBase | Social, no_funds: str = BELOW_MINIMUM_WAGE) -> tuple[Component, ...]:
     """What a base charges, line by line, each against the rate that charged it.
 
     In the order a DRA states them.
 
-    Only two of them can be left off - chorobowe unless the payer elected it, and FP and FS below
-    the minimum wage - and only those two carry the rule that would leave them off.
+    Only two of them can be left off - chorobowe unless the payer elected it, and FP and FS by the
+    rule `no_funds` states - and only those two carry the rule that would leave them off.
     """
     return (
         _component("Emerytalne", charged.pension, PENSION_RATE),
         _component("Rentowe", charged.disability, DISABILITY_RATE),
         _component("Wypadkowe", charged.accident, charged.accident_rate),
         _component("Chorobowe", charged.sickness, SICKNESS_RATE, NOT_ELECTED, voluntary=True),
-        _component("FP + FS", charged.funds, FUNDS_RATE, BELOW_MINIMUM_WAGE),
+        _component("FP + FS", charged.funds, FUNDS_RATE, no_funds),
     )
 
 
@@ -414,13 +421,15 @@ class Social:
     disability: decimal.Decimal
     accident: decimal.Decimal
     sickness: decimal.Decimal  # zero where chorobowe was not elected
-    funds: decimal.Decimal  # FP + FS, zero below the minimum wage
+    funds: decimal.Decimal  # FP + FS, zero where `no_funds` applies
     # A granted wakacje składkowe month, art. 17a: the contributions are owed and the state
     # pays them. Not the same thing as a ulga month, which owes none, and the page says so.
     exempt: bool
     # The days insured, in a month insured only in part, whose base is reduced to them; nothing
     # in any other.
     insured_days: int | None = None
+    # The rule that leaves FP and FS off, where one does.
+    no_funds: str = BELOW_MINIMUM_WAGE
 
     @property
     def total(self) -> decimal.Decimal:
@@ -456,7 +465,7 @@ class Social:
         A month charging none of them states `not_charged` instead, so every base these lines
         are read against is above zero.
         """
-        return _components(self)
+        return _components(self, self.no_funds)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -531,6 +540,7 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
         chorobowe=seller.chorobowe,
         exempt=first in published.granted,
         insured_days=_insured_days(seller, first),
+        past_funds_age=_past_funds_age(seller, first),
     )
 
 
@@ -542,18 +552,24 @@ def charged(  # noqa: PLR0913
     chorobowe: bool,
     exempt: bool = False,
     insured_days: int | None = None,
+    past_funds_age: int | None = None,
 ) -> Social:
     """What a month under preferencyjne or pełne składki is charged, from the year's wages alone.
 
     `chorobowe` is whether sickness insurance was elected, `exempt` whether the month is a granted
-    wakacje składkowe month, `insured_days` how many days of it were insured where not all were.
+    wakacje składkowe month, `insured_days` how many days of it were insured where not all were, and
+    `past_funds_age` the age FP and FS are no longer owed from where the payer is past it.
     """
     whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
     base = whole if insured_days is None else _reduced(whole, month, insured_days)
 
     # Art. 259 ust. 1 ustawy o rynku pracy i służbach zatrudnienia measures the base against the
     # minimum wage "w przeliczeniu na okres miesiąca", so a reduced one is measured whole.
-    owes_funds = whole >= announced.minimum_wage_in(month)
+    no_funds = ""
+    if whole < announced.minimum_wage_in(month):
+        no_funds = BELOW_MINIMUM_WAGE
+    elif past_funds_age is not None:
+        no_funds = PAST_FUNDS_AGE.format(age=past_funds_age)
 
     # Art. 17a ust. 1 frees the month of the four insurances and of FP and FS alike, the state
     # paying all of them; only the health contribution is left for the payer to transfer.
@@ -564,7 +580,7 @@ def charged(  # noqa: PLR0913
         disability = contribution(base, DISABILITY_RATE)
         accident = contribution(base, ACCIDENT_RATE)
         sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
-        funds = contribution(base, FUNDS_RATE) if owes_funds else ZERO
+        funds = ZERO if no_funds else contribution(base, FUNDS_RATE)
 
     return Social(
         regime=regime,
@@ -577,6 +593,7 @@ def charged(  # noqa: PLR0913
         funds=funds,
         exempt=exempt,
         insured_days=insured_days,
+        no_funds=no_funds,
     )
 
 
@@ -601,3 +618,20 @@ def _insured_days(seller: Seller, month: datetime.date) -> int | None:
         return None
 
     return calendar.monthrange(month.year, month.month)[1] - started.day + 1
+
+
+def _past_funds_age(seller: Seller, month: datetime.date) -> int | None:
+    """The age from which FP and FS are not owed, where the seller had reached it before `month`, or
+    nothing where they had not or have entered no PESEL, which says whether it is 55 or 60.
+
+    From the month after the birthday, as ZUS's guide for sole traders states it (Przewodnik dla
+    rozpoczynających działalność gospodarczą, 2026). Its guide to FP frees the month of a birthday
+    on the 1st for employees alone.
+    """
+    born = parties.pesel_born(seller.pesel) if parties.valid_pesel(seller.pesel) else None
+    if born is None:
+        return None
+
+    age = FUNDS_AGE_WOMAN if parties.pesel_of_woman(seller.pesel) else FUNDS_AGE_MAN
+
+    return age if (month.year - age, month.month) > (born.year, born.month) else None
