@@ -21,6 +21,8 @@ its correction: the next month takes over the excess it carries.
 
     {% include "wad/_holidays_stale.html" %}
 
+    {% include "wad/_vies_unanswered.html" %}
+
     {% if carry_moved %}
     <p class="notice mt-6">The VAT carried over from {{ before|date:"F" }} changed. Correct {{ month.date|date:"F" }} elsewhere.</p>
     {% endif %}
@@ -51,7 +53,7 @@ its correction: the next month takes over the excess it carries.
                             <input type="hidden" name="after" value="{{ document.pk|default:'' }}">
                             {% if uninvoiced or payment_dates_missing %}
                             <div class="notice w-full">
-                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span> yet.</p>{% endfor %}
+                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.unissuable %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
                                 {% for purchase, by in payment_dates_missing %}<p>No payment date for <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span>. Enter it if you paid by {{ by|date:"j F Y" }}.</p>{% endfor %}
                             </div>
                             <div>

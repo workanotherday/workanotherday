@@ -1314,7 +1314,13 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
 
     if request.method == "POST":
         seller, buyer = _contract_parties(request)
-        errors = _validate_contract_form(request.POST, contract, seller, buyer)
+        # Checked and saved under the database's write lock, taken as a transaction starts, so an
+        # assistant books no day off between the two in a length of day about to change.
+        with transaction.atomic():
+            contract.refresh_from_db()
+            errors = _validate_contract_form(request.POST, contract, seller, buyer)
+            if not errors:
+                _save_contract_form(request, contract, seller, buyer)
         if errors:
             return render(
                 request,
@@ -1327,20 +1333,6 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
                 },
             )
 
-        contract.name = request.POST["name"]
-        fields = (
-            _contract_dates(request.POST)
-            | _contract_time_fields(request, contract)
-            | _contract_party_fields(request, seller, buyer)
-            | _contract_rate_fields(request, seller)
-            | _contract_tax_fields(request, seller)
-            | _contract_message_fields(request, seller)
-        )
-        for field, value in fields.items():
-            setattr(contract, field, value)
-        with transaction.atomic():
-            contract.save()
-            refresh_draft_rates(contract)
         feedback.toast(request, "Contract saved.")
         _warn_if_unissuable(request, contract)
 
@@ -1351,6 +1343,30 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         "wad/contract_form.html",
         {**context, **_contract_form_options(request, contract, submitted=False)},
     )
+
+
+def _save_contract_form(
+    request: AuthenticatedHttpRequest, contract: Contract, seller: Seller | None, buyer: Buyer | None
+) -> None:
+    """Save a contract as its form was submitted, with what that deletes outside its term
+    (`timekeeping.deletes_outside_term`). Validated before this is reached."""
+    unit = _submitted_unit(request.POST, contract)
+    if timekeeping.deletes_outside_term(contract, unit, int(_submitted_working_hours(request.POST, contract))):
+        timekeeping.outside_term(contract).delete()
+
+    contract.name = request.POST["name"]
+    fields = (
+        _contract_dates(request.POST)
+        | _contract_time_fields(request, contract)
+        | _contract_party_fields(request, seller, buyer)
+        | _contract_rate_fields(request, seller)
+        | _contract_tax_fields(request, seller)
+        | _contract_message_fields(request, seller)
+    )
+    for field, value in fields.items():
+        setattr(contract, field, value)
+    contract.save()
+    refresh_draft_rates(contract)
 
 
 @require_POST
@@ -1448,7 +1464,7 @@ def _contract_time_fields(request: AuthenticatedHttpRequest, contract: Contract 
         "unit": unit,
         "max_working_days": _optional_count(request.POST, "max_working_days") if in_days else None,
         "max_hours_per_month": None if in_days else _optional_count(request.POST, "max_hours_per_month"),
-        "working_hours_per_day": _working_hours(request.POST),
+        "working_hours_per_day": int(_submitted_working_hours(request.POST, contract)),
     }
 
 
@@ -1472,9 +1488,15 @@ def _optional_count(post_data: QueryDict, field: str) -> int | None:
     return int(count) if count else None
 
 
-def _working_hours(post_data: QueryDict) -> int:
-    """What a full working day means for a contract. Validated before this is reached."""
-    return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
+def _submitted_working_hours(post_data: QueryDict, contract: Contract | None) -> str:
+    """The hours in a working day a contract form states.
+
+    A form that sends none, the field greyed once a day off is booked, keeps the contract's, and a
+    new contract starts at the default.
+    """
+    kept = contract.working_hours_per_day if contract is not None else DEFAULT_WORKING_HOURS
+
+    return str(post_data.get("working_hours_per_day") or kept)
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
@@ -1556,7 +1578,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
 
-    time_off_entries = list(contract.time_off.all())
+    time_off_entries = list(contract.time_off_in_term)
     ics_content = export_time_off(contract, time_off_entries)
 
     # Quoted and encoded by Django, because a contract name may hold the very characters
@@ -1651,7 +1673,7 @@ def clear_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: in
         return refused
 
     _term_days(contract, year, month)
-    contract.logged_hours.filter(date__year=year, date__month=month).delete()
+    contract.logged_hours_in_term.filter(date__year=year, date__month=month).delete()
 
     return JsonResponse({"month": _logged_month(contract, year, month)})
 
@@ -4669,8 +4691,8 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
             ),
             # Shown beside Produce, which a return leaving out a buyer would be false data without.
             "uninvoiced": vatue.uninvoiced(seller, read) if not produce_reason else [],
-            # A month with rows owed a registration before its first service.
-            "unregistered": bool(read.rows) and (registered_from is None or registered_from >= read.ends),
+            # A month with a sale to an EU business owed a registration before its first service.
+            "unregistered": read.sold and (registered_from is None or registered_from >= read.ends),
             "registration_url": VAT_UE_REGISTRATION_URL,
             "vies_url": VIES_URL,
             # Not offered again once refused because a return for the month is filed, which a send
@@ -4739,12 +4761,13 @@ def _hand_label(document: VatUeReturn | VatReturn, documents: Sequence[VatUeRetu
 
 def _vat_ue_outdated(document: VatUeReturn, read: vatue.Month) -> bool:
     """Whether a document not yet filed no longer states what the month needs: its rows are not
-    the month's now, or an invoice without a row has come to send the month elsewhere, or it corrects
-    a filed document another has superseded since, or it is a first return and one is filed since."""
+    the month's now, or an invoice without a row or VIES's answer has come to send the month
+    elsewhere, or it corrects a filed document another has superseded since, or it is a first
+    return and one is filed since."""
     if not document.is_sendable or document.is_recorded_by_hand or document.may_have_arrived:
         return False
 
-    if vatue.kept(document.rows) != read.rows or read.elsewhere:
+    if vatue.kept(document.rows) != read.rows or read.goes_elsewhere:
         return True
 
     if is_correction(document):
@@ -4758,7 +4781,7 @@ def _vat_ue_outdated_notice(document: VatUeReturn, read: vatue.Month) -> str:
     if not _vat_ue_outdated(document, read):
         return ""
 
-    return OUTDATED_VAT_UE_ELSEWHERE if read.elsewhere else OUTDATED_VAT_UE
+    return OUTDATED_VAT_UE_ELSEWHERE if read.goes_elsewhere else OUTDATED_VAT_UE
 
 
 def _vat_ue_reason(seller: Seller, read: vatue.Month, documents: list[VatUeReturn]) -> str:
@@ -4820,7 +4843,7 @@ def vat_ue_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: 
     # No answer does not stop the return: VIES and the member states' registers are down for hours at a
     # time, and the 25th does not move for them.
     if not _vat_ue_reason(seller, read, documents):
-        vatue.recheck(read)
+        vatue.recheck(read.lines)
 
     complete = request.POST.get("complete") is not None
     refusal = _store_vat_ue(
@@ -5298,13 +5321,18 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             # without.
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
+            "lines": vatue.lines(read.invoices),
+            "vies_url": VIES_URL,
             "asks_carry": vat.asks_carry(seller, read),
             "before": read.date - datetime.timedelta(days=1),
             "carry_moved": carry_moved,
             # Filing elsewhere is what is left to do, and not producing: not before the month is over,
             # nor before the VAT it takes over is known, which Produce asks for.
             "files_elsewhere": (
-                today >= read.ends and read.carried_in is not None and (bool(read.elsewhere) or carry_moved)
+                today >= read.ends
+                and read.carried_in is not None
+                and not standing.is_settled
+                and (bool(read.goes_elsewhere) or carry_moved)
             ),
             # What the dialog deleting a record made by hand sends.
             "unrecords": {"vat_return": document.pk, "after": document.pk, "unrecord": 1} if document else {},
@@ -5353,12 +5381,14 @@ def _vat_form(document: VatReturn) -> str:
 
 def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, str, int]]:
     """The declaration's fields, each with its words and its amount: as recorded for a month filed
-    elsewhere, otherwise as the month stands, and none while something stands in the way."""
+    elsewhere, otherwise as the month stands, and none while something stands in the way. What VIES
+    says of a buyer since does not take a filed month's away."""
     if filed is not None and filed.is_recorded_by_hand:
         recorded = {"P_39": filed.carried_in, "P_51": filed.to_pay, "P_62": filed.carried_over}
         stated = {field: amount for field, amount in recorded.items() if amount or field == "P_51"}
     else:
-        stated = {} if read.refusals else read.declaration
+        in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
+        stated = {} if in_the_way else read.declaration
 
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
@@ -5373,7 +5403,7 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
     if not document.is_sendable or document.is_recorded_by_hand:
         return ""
 
-    if read.elsewhere:
+    if read.goes_elsewhere:
         return OUTDATED_VAT_ELSEWHERE
 
     superseded = document.based_on_id != (filed.pk if filed else None)
@@ -5386,12 +5416,19 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
 
 @require_POST
 def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
-    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`)."""
+    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`).
+
+    The VAT number of each buyer in the EU is checked in VIES again first, as `vat_ue_create` does."""
     seller = _vat_payer(request, pk)
     _month_exists(month)
     page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
 
     release_lapsed_claims(VatReturn, seller.pk)
+    documents = list(seller.vat_returns.filter(year=year, month=month))
+    read = vat.month(seller, year, month)
+    if not vat.refusal(seller, read, documents):
+        vatue.recheck(vatue.lines(read.invoices))
+
     try:
         refusal = vat.produce(
             seller,
@@ -10051,11 +10088,21 @@ def _validate_contract_form(
     # A day of no hours divides into every statistic the calendar shows, so a contract
     # that got one would be created and then be unopenable for good.
     try:
-        hours = int(str(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS))
+        hours = int(_submitted_working_hours(post_data, contract))
     except ValueError:
         hours = 0
     if not 1 <= hours <= HOURS_IN_A_DAY:
         errors["working_hours_per_day"] = f"Enter hours from 1 to {HOURS_IN_A_DAY}."
+    elif contract is not None and hours != contract.working_hours_per_day and contract.day_length_lock_reason:
+        errors["working_hours_per_day"] = "You can't change this once a day off is booked."
+
+    # The form asks before a change that deletes records, and sends back what it named. One opened
+    # before those records were outside the term named nothing, or something else.
+    if contract is not None and not errors.keys() & {"unit", "working_hours_per_day"}:
+        named = contract_page.deleted_outside_term(contract)
+        if timekeeping.deletes_outside_term(contract, unit, hours) and post_data.get("deletes") != named:
+            field = "unit" if unit != contract.unit else "working_hours_per_day"
+            errors[field] = f"{named} Save again to confirm."
 
     # Offered from a fixed list, so anything else did not come from the form.
     if seller.on_ryczalt and _submitted_ryczalt_rate(post_data) is None:
@@ -10220,6 +10267,7 @@ def _contract_form_options(
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     unit_locked = contract.unit_lock_reason if contract is not None else ""
+    day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
     return {
         "sellers": sellers,
@@ -10237,6 +10285,8 @@ def _contract_form_options(
         "ryczalt_rates": ryczalt_rates(),
         "selected_ryczalt_rate": rate,
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
+        # Changing it corrects the months already filed, whose files state each invoice with it.
+        "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
         # Both on for a new contract. A box left unticked is not submitted at all.
         "invoicing_enabled": (
             "invoicing_enabled" in request.POST if submitted else (contract is None or contract.invoicing_enabled)
@@ -10256,6 +10306,13 @@ def _contract_form_options(
         else (contract.unit if contract else TimeUnit.DAY),
         # Greyed, with why, once anything is recorded in the unit: days off, hours or an invoice.
         "unit_locked": unit_locked,
+        # The stored hours wherever they are greyed, as for the unit.
+        "working_hours": request.POST.get("working_hours_per_day", "")
+        if submitted and not day_length_locked
+        else (contract.working_hours_per_day if contract else DEFAULT_WORKING_HOURS),
+        "day_length_locked": day_length_locked,
+        # What a change of either deletes, which the form asks about first.
+        "deletes": contract_page.deleted_outside_term(contract) if contract is not None else "",
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),

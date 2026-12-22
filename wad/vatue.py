@@ -10,7 +10,8 @@ invoice and correction of the month whose own copy of the parties names a Polish
 business in another member state: a buyer with a VAT number, or one said to be a business without
 it, whose invoice sends the month to e-Urząd Skarbowy. The register leaves out an invoice whose
 contract has no ryczałt rate, and one with no PLN figure yet, so a return built from it would miss
-them without a word.
+them without a word. An invoice issued elsewhere is only in the register, and one to a buyer with a
+VAT number sends its month to be filed elsewhere.
 
 The month is the invoice's `revenue_date` and the amount its `revenue_pln`. For every invoice this
 application issues, those are the VAT tax point (art. 19a ust. 3, the end of the settlement
@@ -32,7 +33,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
-import operator
+import time
 from collections import defaultdict
 from typing import TYPE_CHECKING, Final, NamedTuple
 
@@ -40,17 +41,23 @@ from django.db.models import Q
 from lxml import etree
 
 from wad import schema, vies
-from wad.countries import EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal, vat_prefix
+from wad.countries import (
+    EU_COUNTRY_CODES,
+    bare_vat_number,
+    is_prefixed_vat_number,
+    vat_number_refusal,
+    vat_prefix,
+)
 from wad.ewidencja import whole_zlote
 from wad.feedback import listed
-from wad.models import POLAND, Contract, Invoice, VatUeReturn, ViesResult
+from wad.models import POLAND, Buyer, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
 
 if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Sequence
 
     from django.db.models import QuerySet
 
-    from wad.models import Buyer, Seller
+    from wad.models import Seller
 
 
 class Form(NamedTuple):
@@ -110,6 +117,13 @@ DUE_DAY: Final = 25
 # The member states whose businesses a service reported here is supplied to: every one but Poland.
 MEMBER_STATES: Final = EU_COUNTRY_CODES - {POLAND}
 
+# Treated as part of France (art. 2 pkt 3 lit. a of the VAT act), so a business there is reported by its
+# French VAT number, which its country's code does not say.
+MONACO: Final = "MC"
+
+# The countries of the buyers a month has to report or refuse.
+REPORTED: Final = MEMBER_STATES | {MONACO}
+
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's VAT-UE in e-Urząd Skarbowy."
 
@@ -143,8 +157,8 @@ class Line:
     row: Row
     buyers: tuple[str, ...]
     invoices: tuple[Invoice, ...]
-    # The buyer whose last check in VIES was of the row's VAT number, the latest checked where
-    # several were; nothing where none was.
+    # The buyer whose last check in VIES was of the row's VAT number, the latest VIES answered for
+    # where several were; nothing where none was.
     vies_check: Buyer | None = None
 
     @property
@@ -160,15 +174,17 @@ class Month:
 
     What stands in the way is a sentence naming the invoice or the buyer, of three kinds. `waits`
     go once the invoice is issued, deleted or converted to PLN. `elsewhere` stay: the VAT act dates
-    or values the invoice apart from its przychód, or its buyer's VAT number is not built as its
-    state's, and the month is filed in e-Urząd Skarbowy. A row is stated from the invoices that can
+    or values the invoice apart from its przychód, its buyer's VAT number is not built as its
+    state's or is missing, its buyer is in Monaco, or it was issued elsewhere, and the month is filed in
+    e-Urząd Skarbowy. A row is stated from the invoices that can
     be stated, so the rows of a month with either are short of them. `unconfirmed` are rows whose
     VAT number VIES does not confirm - it last said the number is not valid, or no buyer has the
     number any longer - which send the month to e-Urząd Skarbowy too, but are stated all the same,
     so its page can mark them. They come from what VIES says now, so they do not unsettle a month
     filed as it stands. `sold` is whether any invoice of the month is issued to an EU business,
-    whatever stands in its way, and `advance` whether an invoice for a later month was paid in this
-    one, which leaves the rows as they are and still makes wrong what was filed for them.
+    whatever stands in its way, and `incomplete` whether the month has a sale that never was in its
+    rows: an invoice for a later month paid in this one, one issued elsewhere, or one to a buyer in
+    Monaco or without a VAT number. It leaves the rows as they are and still makes wrong what was filed for them.
     """
 
     year: int
@@ -178,7 +194,7 @@ class Month:
     elsewhere: tuple[str, ...] = ()
     unconfirmed: tuple[str, ...] = ()
     sold: bool = False
-    advance: bool = False
+    incomplete: bool = False
 
     @property
     def refusals(self) -> tuple[str, ...]:
@@ -233,16 +249,20 @@ def months(seller: Seller, year: int) -> dict[int, Month]:
     """The year's months with an invoice to an EU business in them, by number, each as `month`
     reads it.
 
-    Read off the seller's invoices once.
+    Read off the seller's invoices and register once.
     """
     by_month = by_tax_month(_sold(seller), year) if seller.keeps_taxes else {}
+    entered = _entered(seller, year)
 
-    return {number: _month(year, number, invoices) for number, invoices in sorted(by_month.items())}
+    return {
+        number: _month(year, number, by_month.get(number, []), entered.get(number, []))
+        for number in sorted(by_month.keys() | entered.keys())
+    }
 
 
 def month(seller: Seller, year: int, number: int) -> Month:
     """One month's rows and what stops it from being produced."""
-    return _month(year, number, sales(seller, year, number))
+    return _month(year, number, sales(seller, year, number), _entered(seller, year).get(number, []))
 
 
 def sales(seller: Seller, year: int, number: int) -> list[Invoice]:
@@ -258,7 +278,7 @@ def sales(seller: Seller, year: int, number: int) -> list[Invoice]:
 
 def applies(seller: Seller) -> bool:
     """Whether the seller files VAT-UE returns, as far as this can tell: registered for VAT-UE, with
-    a VAT-UE kept here, or with an invoice issued to an EU business."""
+    a VAT-UE kept here, or with an invoice issued to an EU business, here or elsewhere."""
     if not seller.keeps_taxes:
         return False
 
@@ -266,6 +286,7 @@ def applies(seller: Seller) -> bool:
         seller.vat_ue_registered_from is not None
         or seller.vat_ue_returns.exists()
         or _sold(seller).filter(state__in=Invoice.ISSUED_STATES).exists()
+        or bool(_entries_to_eu_businesses(seller))
     )
 
 
@@ -307,25 +328,36 @@ def _unfilable(seller: Seller, year: int, month: int) -> str:
     return ""
 
 
-def recheck(read: Month) -> None:
+def recheck(rows: Iterable[Line]) -> None:
     """Ask VIES again about each row's VAT number, as the month's next return is produced, and keep
-    each answer on the buyers whose number it is, so `month` reads it. A number already answered
+    each answer on the buyers whose number it is, so the month reads it. A number already answered
     today is not asked about again (`vies.check`).
 
-    Run outside any transaction: VIES may take seconds to answer.
+    Run outside any transaction: VIES may take seconds to answer. Once it has taken `vies.TIMEOUT` in
+    all, the rest are kept as not answered, so a month of many buyers does not hold one of the few
+    threads that answer everyone for that long each. A buyer saved or checked by another request
+    meanwhile keeps what that one stored.
     """
-    for line in read.lines:
+    until = time.monotonic() + vies.TIMEOUT
+    for line in rows:
         holders = _holders(line.row, line.invoices)
         if not holders:
             continue
 
-        first, *others = holders
-        vies.check(first)
-        first.save(update_fields=vies.FIELDS)
-        for buyer in others:
-            for field in vies.FIELDS:
-                setattr(buyer, field, getattr(first, field))
-            buyer.save(update_fields=vies.FIELDS)
+        # The one with VIES's last answer, which no answer now may leave standing (`vies.check`).
+        first = line.vies_check if line.vies_check in holders else holders[0]
+        unchanged = [_as_read(buyer) for buyer in holders]
+        vies.check(first, within=until - time.monotonic())
+        answer = {field: getattr(first, field) for field in vies.FIELDS}
+        for buyer in unchanged:
+            buyer.update(**answer)
+
+
+def _as_read(buyer: Buyer) -> QuerySet[Buyer]:
+    """The buyer, as long as its tax number and VIES's answer are the ones it was read with."""
+    read = {field: getattr(buyer, field) for field in ("country", "tax_id", *vies.FIELDS)}
+
+    return Buyer.objects.filter(pk=buyer.pk, **read)
 
 
 def changes(filed: Iterable[Row], now: Iterable[Row]) -> tuple[Change, ...]:
@@ -475,14 +507,14 @@ class Standing:
 
 def standing(read: Month, documents: Iterable[VatUeReturn], *, due_on: datetime.date, today: datetime.date) -> Standing:
     """Where the month's VAT-UE stands: settled by its latest filed document, while that states the
-    rows the month has now and no invoice for a later month was paid in it, or by one that stopped
-    the month being tracked here.
+    rows the month has now and no sale is missing from them (`Month.incomplete`), or by one that
+    stopped the month being tracked here.
 
     A month with a refusal standing in its way owes a return though no row can be stated yet.
     """
     filed = latest_filed(documents)
     if filed is not None:
-        corrected = filed.stops_tracking or (kept(filed.rows) == read.rows and not read.advance)
+        corrected = filed.stops_tracking or (kept(filed.rows) == read.rows and not read.incomplete)
         status = Status.FILED if corrected else Status.CORRECTION
     elif not read.rows and not read.refusals:
         status = Status.NOTHING
@@ -528,7 +560,9 @@ def owes(seller: Seller, year: int, today: datetime.date) -> bool:
 def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
     """The contracts with an EU business that ran in the month, invoice here, and have no invoice
     for it: a return produced before they are issued would leave a buyer out."""
-    contracts = Contract.objects.filter(seller=seller, buyer__country__in=MEMBER_STATES).exclude(buyer__tax_id="")
+    contracts = Contract.objects.filter(
+        ~Q(buyer__tax_id="") | Q(buyer__is_business=True), seller=seller, buyer__country__in=REPORTED
+    )
 
     return without_invoice(contracts, read.date, read.ends)
 
@@ -601,17 +635,50 @@ def _sold(seller: Seller) -> QuerySet[Invoice]:
         ~Q(buyer_tax_id="") | Q(buyer_is_business=True),
         seller=seller,
         seller_country=POLAND,
-        buyer_country__in=MEMBER_STATES,
+        buyer_country__in=REPORTED,
     )
 
 
-def _month(year: int, number: int, invoices: list[Invoice]) -> Month:
+def _entries_to_eu_businesses(seller: Seller) -> list[RegisterEntry]:
+    """The invoices `issued_elsewhere` to businesses in the EU, by the buyer's country, or by its VAT
+    number for an entry kept without one, from before the form asked for it."""
+    entries = issued_elsewhere(seller).filter(buyer_country__in=(*REPORTED, "")).exclude(buyer_tax_id="")
+
+    return [entry for entry in entries if entry.buyer_country or is_prefixed_vat_number(entry.buyer_tax_id)]
+
+
+def issued_elsewhere(seller: Seller) -> QuerySet[RegisterEntry]:
+    """The invoices and corrections issued elsewhere and added to the register, each in the month of
+    its revenue date."""
+    return seller.register_entries.filter(kind=RegisterEntry.Kind.DOCUMENT, issued_elsewhere=True)
+
+
+def issued_elsewhere_reason(document: str, instruction: str) -> str:
+    """What a month says of an invoice issued elsewhere, whose VAT dates and amounts nothing here
+    records."""
+    return f"Invoice {document} was issued elsewhere. {instruction}"
+
+
+def _entered(seller: Seller, year: int) -> dict[int, list[str]]:
+    """The numbers of the invoices to EU businesses issued elsewhere in the year (`issued_elsewhere`),
+    by month. Nothing for a seller whose taxes are not kept here."""
+    entered: dict[int, list[str]] = defaultdict(list)
+    if seller.keeps_taxes:
+        for entry in _entries_to_eu_businesses(seller):
+            if entry.revenue_date.year == year:
+                entered[entry.revenue_date.month].append(entry.document)
+
+    return entered
+
+
+def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) -> Month:
     """A month read off its invoices to EU businesses: the rows, and each invoice standing in the way.
 
     What stands in the way, by invoice: one not issued yet, one whose VAT number is not one of its
-    member state's, and the three whose date or amount the VAT act would put elsewhere - issued
-    or paid before its period ended, or a price raised for a later event. Then every issued one
-    still without a PLN figure, together. Then, by row, a VAT number VIES last said is not valid,
+    member state's or is missing, one to a buyer in Monaco, and the three whose date or amount the VAT act would
+    put elsewhere - issued or paid before its period ended, or a price raised for a later event.
+    Then every issued one still without a PLN figure, together, and each issued elsewhere
+    (`entered`). Then, by row, a VAT number VIES last said is not valid,
     which a VAT-UE may not report (art. 100 ust. 8 pkt 2): the invoice keeps the number it was
     issued with, so the month goes elsewhere, unless VIES says otherwise when the buyer is saved
     again. And a number no buyer of the row has any longer, changed since the invoice, which
@@ -619,7 +686,6 @@ def _month(year: int, number: int, invoices: list[Invoice]) -> Month:
     """
     waits: list[str] = []
     elsewhere: list[str] = []
-    unconfirmed: list[str] = []
     unconverted: list[str] = []
     stated: list[Invoice] = []
     for invoice in invoices:
@@ -634,39 +700,63 @@ def _month(year: int, number: int, invoices: list[Invoice]) -> Month:
 
     if unconverted:
         waits.append(unconverted_wait("invoice", unconverted))
+    elsewhere += [issued_elsewhere_reason(document, FILE_ELSEWHERE) for document in entered]
 
-    grouped: dict[tuple[str, str], list[Invoice]] = defaultdict(list)
-    for invoice in stated:
-        grouped[_key(invoice)].append(invoice)
-
-    lines = []
-    for (country, vat_number), billed in sorted(grouped.items()):
-        amount = int(whole_zlote(sum((invoice.revenue_pln for invoice in billed), decimal.Decimal(0))))  # ty: ignore[no-matching-overload]
-        # An invoice and a credit note for its mistake in the same month come to nothing, and a
-        # row of nothing reports nothing.
-        if amount:
-            buyers = tuple(dict.fromkeys(invoice.buyer_name for invoice in billed))
-            row = Row(country, vat_number, amount)
-            checked = _vies_check(row, billed)
-            lines.append(Line(row=row, buyers=buyers, invoices=tuple(billed), vies_check=checked))
-            if not _holders(row, billed):
-                unconfirmed.append(
-                    f"The VAT number of {billed[0].buyer_name} changed after invoice {billed[0].number} was issued. "
-                    f"{FILE_ELSEWHERE}"
-                )
-            elif checked is not None and checked.vies_result == ViesResult.NOT_VALID:
-                unconfirmed.append(f"The VAT number of {checked.name} is not valid in VIES. {FILE_ELSEWHERE}")
+    # An invoice and a credit note for its mistake in the same month come to nothing, and a row of
+    # nothing reports nothing.
+    rows = tuple(line for line in lines(stated) if line.row.amount)
+    paid_in_advance = any(
+        (invoice.revenue_date.year, invoice.revenue_date.month) != (year, number) for invoice in invoices
+    )
+    unstatable = any(
+        invoice.is_issued and (invoice.buyer_country == MONACO or not invoice.buyer_tax_id) for invoice in invoices
+    )
 
     return Month(
         year=year,
         month=number,
-        lines=tuple(lines),
+        lines=rows,
         waits=tuple(waits),
         elsewhere=tuple(elsewhere),
-        unconfirmed=tuple(unconfirmed),
-        sold=any(invoice.is_issued for invoice in invoices),
-        advance=any((invoice.revenue_date.year, invoice.revenue_date.month) != (year, number) for invoice in invoices),
+        unconfirmed=unconfirmed(rows, FILE_ELSEWHERE),
+        sold=bool(entered) or any(invoice.is_issued for invoice in invoices),
+        incomplete=bool(entered) or paid_in_advance or unstatable,
     )
+
+
+def lines(stated: Iterable[Invoice]) -> tuple[Line, ...]:
+    """The rows these issued invoices come to, those to EU businesses among them, in order. One whose
+    amount comes to 0 is not a VAT-UE's, but a JPK_V7M states its invoices all the same."""
+    grouped: dict[tuple[str, str], list[Invoice]] = defaultdict(list)
+    for invoice in stated:
+        if invoice.buyer_country in MEMBER_STATES:
+            grouped[_key(invoice)].append(invoice)
+
+    rows = []
+    for (country, vat_number), billed in sorted(grouped.items()):
+        amount = int(whole_zlote(sum((invoice.revenue_pln for invoice in billed), decimal.Decimal(0))))  # ty: ignore[no-matching-overload]
+        buyers = tuple(dict.fromkeys(invoice.buyer_name for invoice in billed))
+        row = Row(country, vat_number, amount)
+        rows.append(Line(row=row, buyers=buyers, invoices=tuple(billed), vies_check=_vies_check(row, billed)))
+
+    return tuple(rows)
+
+
+def unconfirmed(rows: Iterable[Line], instruction: str) -> tuple[str, ...]:
+    """Why the VAT numbers of these rows send their month to be filed elsewhere: one VIES last said is
+    not valid, or one no buyer has any longer. Every reason ends with `instruction`, which says what to
+    file and where."""
+    reasons = []
+    for line in rows:
+        first, checked = line.invoices[0], line.vies_check
+        if not _holders(line.row, line.invoices):
+            reasons.append(
+                f"The VAT number of {first.buyer_name} changed after invoice {first.number} was issued. {instruction}"
+            )
+        elif checked is not None and checked.vies_result == ViesResult.NOT_VALID:
+            reasons.append(f"The VAT number of {checked.name} is not valid in VIES. {instruction}")
+
+    return tuple(reasons)
 
 
 def unconverted_wait(what: str, numbers: Sequence[str]) -> str:
@@ -696,6 +786,7 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
     """
     original = not invoice.is_correction
     reasons = (
+        (invoice.buyer_country == MONACO, f"Invoice {invoice.number} is to a buyer in Monaco. {instruction}"),
         (
             invoice.buyer_country in MEMBER_STATES and not invoice.buyer_tax_id,
             f"The buyer on invoice {invoice.number} has no tax number. {instruction}",
@@ -723,14 +814,14 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
 
 
 def _vies_check(row: Row, invoices: Iterable[Invoice]) -> Buyer | None:
-    """Of the invoices' buyers, the one whose last check in VIES was of the row's number, the latest
-    checked of several."""
+    """Of the invoices' buyers, the one whose last check in VIES was of the row's number: of several,
+    the latest VIES answered for, or the latest checked where it answered for none."""
     number = f"{row.country}{row.number}"
     checked = [buyer for buyer in _buyers(invoices) if buyer.vies_number == number and buyer.vies_checked_on]
     if not checked:
         return None
 
-    return max(checked, key=operator.attrgetter("vies_checked_on"))
+    return max(checked, key=lambda buyer: (buyer.vies_result != ViesResult.NOT_ANSWERED, buyer.vies_checked_on))
 
 
 def _buyers(invoices: Iterable[Invoice]) -> list[Buyer]:

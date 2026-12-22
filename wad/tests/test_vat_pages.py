@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import html
+import logging
 import re
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -18,10 +19,11 @@ from lxml import etree
 from wad import jpk_v7m, submission, vat, views
 from wad.fakes.gateway import Outcome
 from wad.jpk_gateway import metadata
-from wad.models import Invoice, Purchase, VatReturn
+from wad.models import Buyer, Invoice, Purchase, VatReturn, ViesResult
 from wad.schema import SchemaValidationError
 from wad.tests import gateway
 from wad.tests.clock import today_is
+from wad.tests.http import VIES_API
 from wad.tests.pages import confirm_unrecord, current_step, refused
 from wad.tests.test_vat import (
     AMERICAN,
@@ -329,6 +331,67 @@ class ProduceTests(PageTestCase):
 
         self._done(self._press(complete="on"))
         assert len(self._documents()) == 1
+
+    def test_a_polish_clients_invoice_is_asked_for_in_the_register(self) -> None:
+        """Issued elsewhere, it is missing from the file until it is added."""
+        self._contract("PL", "5206611611", name="Polna")
+
+        page = self._page()
+
+        register = reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": 2026})
+        named = "No November invoice for <span data-unmarked>Polna contract</span>"
+        assert f'{named} in the <a href="{register}" class="link">register</a> yet.' in page
+        assert refused(self._press(), to=self._url(), field="complete") == vat.UNCONFIRMED_REFUSAL
+
+    def test_a_private_persons_invoice_is_asked_for_in_the_register(self) -> None:
+        contract = self._contract("US", "", name="Roe")
+        Buyer.objects.filter(contracts=contract).update(is_business=False)
+
+        assert 'Roe contract</span> in the <a href="' in self._page()
+
+    def test_producing_checks_the_eu_buyers_in_vies_again(self) -> None:
+        """Before the file is made, so it states no number VIES has come to call not valid."""
+        invoice = self._sale(("DE", "999582762"), "100.00", name="Kernfeld")
+
+        assert offers(self._page(), "Produce JPK_V7M")
+
+        refusal = refused(self._press(), to=self._url())
+        page = self._page()
+
+        reason = "he VAT number of Kernfeld is not valid in VIES. File this month's JPK_V7M elsewhere."
+        assert refusal == f"Not produced: t{reason}"
+        assert f"T{reason}" in page
+        assert invoice.number in page
+        assert not offers(page, "Produce JPK_V7M")
+        assert self._figures(page) == {}
+        assert self._documents() == []
+
+    def test_no_answer_from_vies_is_produced_and_said_on_the_page(self) -> None:
+        self._sale(("DE", "253821484"), "100.00", name="Kernfeld")
+        self.publisher.unreachable(VIES_API)
+
+        with self.assertLogs("wad.vies", logging.WARNING):
+            self._done(self._press())
+
+        assert len(self._documents()) == 1
+        assert "VIES didn't answer for <span data-unmarked>Kernfeld</span>." in self._page()
+
+        self._documents()[0].delete()
+        self._filed()
+
+        assert "VIES didn't answer" not in self._page()
+
+    def test_a_filed_month_keeps_its_figures_whatever_vies_says_since(self) -> None:
+        invoice = self._sale(("DE", "253821484"), "100.00")
+        self._filed()
+        Buyer.objects.filter(pk=invoice.buyer_id).update(
+            vies_number="DE253821484", vies_result=ViesResult.NOT_VALID, vies_checked_on=TODAY
+        )
+
+        page = self._page()
+
+        assert self._figures(page)["P_12"][1] == "100.00"
+        assert "is not valid in VIES" not in page
 
     def test_a_purchase_without_its_payment_date_asks_for_the_tick(self) -> None:
         """Listed in January, it is named on November's page with the day that matters there."""
