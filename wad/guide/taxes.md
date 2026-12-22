@@ -155,7 +155,8 @@ Also:
 - A suspension doesn't extend ulga na start or preferencyjne składki.
 - When you resume, ZUS registers you again as you were before. If your kod tytułu changed meanwhile, file ZUS ZUA or ZUS
   ZZA within 7 days. The year's Overview shows which.
-- A contract's calendar doesn't show suspended days as days off. Book them off there if you need to.
+- A contract's calendar counts suspended days as working days, and so does a new invoice. Book them off in the calendar
+  first, or change the invoice's quantity.
 - If you are suspended for 6 months or more, the tax office takes you off the VAT and VAT-UE registers, and puts you back
   when you resume (art. 96 ust. 9a and 9g of the VAT act). If you buy services abroad meanwhile, ask it first.
 - If you change a suspension later, the payments and returns you recorded stay as they are. The seller's page then lists

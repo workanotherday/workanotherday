@@ -14,7 +14,7 @@ from wad import nbp
 from wad.calendar_utils import today_in_poland, worked_in
 from wad.invoicing import record_revenue
 from wad.ksef.submission import claim_for_sending, freeze, record_acceptance, record_rejection
-from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, InvoiceLine, Seller
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, InvoiceLine, Seller, TimeUnit
 from wad.templatetags.money import money
 from wad.tests.factories import make_contract, seal_token, store_invoice
 from wad.tests.http import NBP_API, Publisher
@@ -320,6 +320,59 @@ class TemplateCommentTests(InvoiceViewTestCase):
 
             assert b"{#" not in content
             assert b"{% comment" not in content
+
+
+class SuspendedDaysTests(InvoiceViewTestCase):
+    """The calendar counts suspended days as working days, so the draft of a month with some says so."""
+
+    NOTICE = "The quantity includes suspended days."
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seller.suspensions.create(suspended_on=datetime.date(2025, 5, 10), resumed_on=datetime.date(2025, 8, 21))
+
+    def _created(self, month: int) -> Invoice:
+        self.client.post(reverse("invoice_create", kwargs={"pk": self.contract.pk, "year": 2025, "month": month}))
+
+        return Invoice.objects.get(period_start__year=2025, period_start__month=month)
+
+    def _page(self, record: Invoice) -> str:
+        return self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+    def test_the_draft_of_a_month_suspended_in_part_says_its_quantity_counts_them(self) -> None:
+        record = self._created(5)
+
+        assert record.lines.get().quantity == 22
+        assert self.NOTICE in self._page(record)
+
+    def test_the_draft_of_a_month_without_a_suspended_day_says_nothing(self) -> None:
+        assert self.NOTICE not in self._page(self._created(4))
+
+    def test_it_goes_once_the_quantity_is_changed(self) -> None:
+        record = self._created(5)
+
+        self._save([{**BILLED, "days": "6"}], number=record.number)
+
+        assert self.NOTICE not in self._page(record)
+
+    def test_suspended_days_booked_off_are_not_in_the_quantity(self) -> None:
+        for day in range(10, 32):
+            self.contract.time_off.create(date=datetime.date(2025, 5, day), hours=8)
+
+        assert self.NOTICE not in self._page(self._created(5))
+
+    def test_logged_hours_are_billed_as_logged(self) -> None:
+        self.contract.unit = TimeUnit.HOUR
+        self.contract.save()
+        self.contract.logged_hours.create(date=datetime.date(2025, 5, 12), hours=8)
+
+        assert self.NOTICE not in self._page(self._created(5))
+
+    def test_an_issued_invoice_says_nothing(self) -> None:
+        record = self._created(5)
+        Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.ISSUED)
+
+        assert self.NOTICE not in self._page(record)
 
 
 class RemoveLineTests(InvoiceViewTestCase):

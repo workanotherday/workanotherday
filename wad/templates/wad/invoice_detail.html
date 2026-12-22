@@ -46,6 +46,9 @@ the document alone: the rest is the owner's own business, not the buyer's.
     {% if invoice.is_issued and corrections_apply and uncorrectable_reason %}
     <p class="notice notice-neutral mt-4 print:hidden">{{ uncorrectable_reason }}</p>
     {% endif %}
+    {% if counts_suspended_days %}
+    <p class="notice mt-4 print:hidden">The quantity includes suspended days. Edit the invoice to take them off.</p>
+    {% endif %}
 
     <div class="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px] print:mt-0 print:block">
         <aside class="flex flex-col gap-6 lg:order-2 print:hidden">

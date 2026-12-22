@@ -9460,6 +9460,7 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "contract": record.contract,
             "chip": chip,
             "chip_class": chip_class,
+            "counts_suspended_days": drafting.counts_suspended_days(record),
             "issue": issue,
             "email": email,
             # Named in the dialog that confirms the email, and found only where that is drawn.

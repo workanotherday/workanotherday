@@ -18,7 +18,7 @@ from django.db import transaction
 from django.http import QueryDict
 
 from wad import contributions, figures, lengths
-from wad.calendar_utils import today_in_poland, worked_in
+from wad.calendar_utils import today_in_poland, worked_days, worked_in
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import (
     InvoiceInputError,
@@ -100,10 +100,9 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
         for line in (last.lines.all() if last is not None else [])
     ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0))]
 
-    worked = decimal.Decimal(str(worked_in(contract, month_start.year, month_start.month)))
     lines[0] = DraftLine(
         f"Software development services - {month_start:%B %Y}",
-        worked.quantize(QUANTITY_STEP, rounding=decimal.ROUND_HALF_UP),
+        _counted(contract, month_start),
         contract.rate if contract.rate is not None else lines[0].unit_net_price,
     )
 
@@ -120,6 +119,31 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
         "iban": last.iban if last is not None else "",
         "bic": last.bic if last is not None else "",
     }, lines
+
+
+def _counted(contract: Contract, month: datetime.date) -> decimal.Decimal:
+    """The quantity a new draft takes from the calendar for a month's own work."""
+    worked = decimal.Decimal(str(worked_in(contract, month.year, month.month)))
+
+    return worked.quantize(QUANTITY_STEP, rounding=decimal.ROUND_HALF_UP)
+
+
+def counts_suspended_days(record: Invoice) -> bool:
+    """Whether a month's invoice still open to change bills days the business was suspended on: its
+    first line has the calendar's count, which takes a suspended day for a working day unless it is
+    booked off. Hours are billed as they were logged."""
+    contract = record.contract
+    if not record.is_editable or record.is_correction or contract.tracked_in_hours:
+        return False
+
+    month = record.period_start
+    days = worked_days(contract, contract.time_off.all(), month.year, month.month)
+    if not any(contributions.suspended(contract.seller, day.date) for day in days):
+        return False
+
+    first = record.lines.first()
+
+    return first is not None and first.quantity == _counted(contract, month)
 
 
 def ensure_invoiced_here(contract: Contract) -> None:
