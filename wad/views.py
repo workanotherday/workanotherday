@@ -5726,9 +5726,8 @@ def _transfer_step(
     was paid: the ryczałt whatever its figure, unless the joining mid-year wizard's Ryczałt paid
     takes it in its total (`in_wizard`, `ryczalt_paid`); the składki once the month's DRA's health
     contribution is entered (`undeclared`), which the payment is divided by. Składki
-    with no figure for another reason, such as a month the business started part way through, are
-    not recorded (`unstated`); where the reason is reliefs not chosen yet, the step gives it
-    (`none`).
+    with no figure for another reason, such as a year whose wages aren't entered, are not recorded
+    (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
 
     The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
     recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
@@ -8161,7 +8160,6 @@ def _zus_page(  # noqa: PLR0913
                 "month": each.month,
                 "amount": amount,
                 "paid_in": paid_in,
-                "reason": each.reason,
                 "editable": each.editable,
                 "unpaid": unpaid,
                 "several": len(each.payments) > 1,

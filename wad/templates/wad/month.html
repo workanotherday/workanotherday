@@ -249,7 +249,7 @@ month kept here does.
                                 {% endcomment %}
                                 {% if month.social.base %}
                                 <tr class="border-b border-edge">
-                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}</div></td>
+                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}{% if month.social.insured_days %}, {{ month.social.insured_days }} day{{ month.social.insured_days|pluralize }} insured{% endif %}</div></td>
                                 </tr>
                                 {% endif %}
                                 {% if month.social.not_charged %}

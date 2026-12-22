@@ -162,15 +162,13 @@ def tax_paid(records: elsewhere.Records) -> D:
     )
 
 
-def brought_over_zus(
-    records: elsewhere.Records, *, left_out: tuple[datetime.date, ...] = ()
-) -> list[elsewhere.Transfer]:
+def brought_over_zus(records: elsewhere.Records) -> list[elsewhere.Transfer]:
     """The bank statement's transfers to ZUS that the wizard brings over: those for the months
-    handled elsewhere of the first month's year, but those `left_out`; the year before's December
-    where it was paid in the first month's year; and the year before's rozliczenie."""
+    handled elsewhere of the first month's year; the year before's December where it was
+    paid in the first month's year; and the year before's rozliczenie."""
     first = records.business.first_month
     december = datetime.date(first.year - 1, 12, 1)
-    earlier = [month for month in records.business.months if month.year == first.year and month not in left_out]
+    earlier = [month for month in records.business.months if month.year == first.year]
 
     return [
         each
@@ -184,13 +182,12 @@ def brought_over_zus(
     ]
 
 
-def dra_table(records: elsewhere.Records, *, unworked: tuple[datetime.date, ...] = ()) -> list[TableRow]:
+def dra_table(records: elsewhere.Records) -> list[TableRow]:
     """Check DRAs' table as the records give it, every figure Work Another Day's agreeing with the
     DRA's but what was paid, which is the bank statement's. For each month's latest DRA, the year
     before's December's included: its składka zdrowotna (not December's, whose przychód isn't kept
     here); its składki społeczne; what was paid for it, nothing where nothing was; and on April's,
-    the rozliczenie of the year before against what was paid on it. A month `unworked`, insured in
-    part, has no składki społeczne worked out here and no payment recorded."""
+    the rozliczenie of the year before against what was paid on it."""
     first = records.business.first_month
     december = datetime.date(first.year - 1, 12, 1)
     latest: dict[datetime.date, elsewhere.eplatnik.Declared] = {}
@@ -206,10 +203,6 @@ def dra_table(records: elsewhere.Records, *, unworked: tuple[datetime.date, ...]
         if month != december:
             rows.append((month, "Składka zdrowotna", declared.health, declared.health))
         social = own - declared.health
-        if month in unworked:
-            rows.extend([(month, "Społeczne + FP + FS", social, None), (month, "Paid", own, None)])
-            continue
-
         rows.append((month, "Społeczne + FP + FS", social, social))
         paid = zus_paid(records, month)
         rows.append((month, "Paid", own, sum((each.amount for each in paid), D(0)) if paid else None))
@@ -634,16 +627,15 @@ class JourneyTestCase(TestCase):
         brought: joining.BroughtOver,
         *,
         ryczalt: D | None,
-        left_out: tuple[datetime.date, ...] = (),
     ) -> None:
         """The Done page's Brought over states the records: the entries of the months handled
         elsewhere and their przychód, the FX differences dated before the first month counted and
-        those dated in it not; the składki the bank statement paid for those months but the ones
-        `left_out`, for the year before's December and its rozliczenie, as one payment for each
-        month's, the wizard recording a month's składki as one amount however many transfers made
-        it up; and the ryczałt paid, `ryczalt`."""
+        those dated in it not; the składki the bank statement paid for those months, for the
+        year before's December and its rozliczenie, as one payment for each month's, the wizard
+        recording a month's składki as one amount however many transfers made it up; and the
+        ryczałt paid, `ryczalt`."""
         rows = earlier_rows(records)
-        transfers = brought_over_zus(records, left_out=left_out)
+        transfers = brought_over_zus(records)
 
         assert (brought.entries, brought.revenue) == (len(rows), sum((row.amount for row in rows), D(0)))
         assert brought.contributions is not None
@@ -938,15 +930,13 @@ class KasiaTests(JourneyTestCase):
     def test_two_rates_leave_the_ryczalt_steps_out_and_the_rest_matches(self) -> None:
         """Every invoice typed in, the workshop at 8.5%, which the check names as outside the
         contract's rate; Ryczałt paid and Check e-Urząd Skarbowy not needed, so Check DRAs leads to
-        Done; Paid to ZUS answered No, the unpaid November emptied, February, insured in part,
-        without a Change; every row of the DRAs matches, February's with no składki społeczne
-        worked out; the Done page states the records but February's składki, which can't be
-        recorded here, and nothing of ryczałt paid, none being recorded on the months' pages."""
+        Done; Paid to ZUS answered No, the unpaid November emptied; every row of the DRAs matches,
+        February's, insured in part, included; the Done page states the records, and nothing of
+        ryczałt paid, none being recorded on the months' pages."""
         with today_is(SEEDED):
             self._seed(SEEDED)
             records = self._records()
             business = records.business
-            february = business.months[0]
             seller = self._set_up(records)
             self._first_month(seller, business.first_month)
 
@@ -968,10 +958,10 @@ class KasiaTests(JourneyTestCase):
         [workshop] = [each.sale for each in records.sales if each.sale.rate == elsewhere.OTHER_SERVICES]
         assert mismatch.rates == ((elsewhere.OTHER_SERVICES, (workshop.revenue_on.replace(day=1),)),)
         assert zus == "no"
-        assert table(dras) == dra_table(records, unworked=(february,))
-        assert differing(dras) == {(february, "Społeczne + FP + FS"), (february, "Paid")}
+        assert table(dras) == dra_table(records)
+        assert differing(dras) == set()
         assert not_needed == [404, 404]
-        self._assert_brought_over(records, brought, left_out=(february,), ryczalt=D(0))
+        self._assert_brought_over(records, brought, ryczalt=D(0))
 
 
 class PawelTests(JourneyTestCase):
