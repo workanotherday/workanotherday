@@ -45,7 +45,7 @@ among a contract's records.
     renderer may fetch nothing.
     {% endcomment %}
     body { background: #fff; font-family: Arial, "Liberation Sans", Helvetica, sans-serif; }
-    .money { font-family: inherit; }
+    .money, .figures { font-family: inherit; }
     .invoice-page {
         margin: 0;
         box-shadow: none;
@@ -54,7 +54,7 @@ among a contract's records.
         max-width: none;
         padding: 0;
     }
-    .invoice-page .money { font-variant-numeric: tabular-nums; }
+    .invoice-page :is(.money, .figures) { font-variant-numeric: tabular-nums; }
     {% comment %}
     A long seller name breaks before the dates beside it do. On a phone's screen they may break too.
     A word of a name too long for its column breaks inside, not over what is beside it.
