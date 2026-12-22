@@ -1,7 +1,7 @@
 {% load money %}
 {% comment %}
-What the Overview and the PIT-28 tab say of a filed PIT-28 the year no longer comes to: that it needs
-a correction, and how much more, or less, the correction leaves to pay (`return_deadline`,
-obligations._return_correction).
+What the Overview and the document's own tab say of a filed PIT-28 the year no longer comes to, or a
+filed JPK_EWP the register no longer matches: that it needs a correction, and how much more, or less,
+a PIT-28's leaves to pay (`amount`, of obligations._return_correction).
 {% endcomment %}
-<p class="notice {{ class }}">The year changed after it was filed. File a correction.{% if return_deadline.amount %} <span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> {% if return_deadline.amount > 0 %}more{% else %}less{% endif %} to pay.{% endif %}</p>
+<p class="notice {{ class }}">The year changed after it was filed. File a correction.{% if amount %} <span class="money">{{ amount|money|cut:"-" }}</span> {% if amount > 0 %}more{% else %}less{% endif %} to pay.{% endif %}</p>

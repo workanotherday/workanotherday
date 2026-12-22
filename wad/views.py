@@ -3212,6 +3212,8 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
     unconverted = ewidencja.unconverted(incomplete, year)
     produce_reason = _produce_reason(seller, year, register, unconverted)
     outdated = filing is not None and _filing_outdated(filing, register, unconverted)
+    listed = obligations.lists(seller, year)
+    filed = obligations.filed_file(seller, year)
 
     # The day the return and the file fall due, moved off a weekend or a holiday as every date is.
     holidays, stale = get_holidays_for_years(POLAND, [year + 1])
@@ -3228,6 +3230,12 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             "filing": filing,
             "purpose": _purpose(filing) if filing else "",
             "outdated": OUTDATED_FILING if outdated else "",
+            # Whether the file the tab is about is filed and the register has changed since. One produced
+            # to correct it takes its place.
+            "needs_correction": listed
+            and filed is not None
+            and filed == filing
+            and obligations.file_needs_correction(filed, register),
             # The gateway's acceptance is the one a file cannot be taken back from here; a filing
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": filing is not None and filing.is_filed and not filing.is_accepted,
@@ -3245,7 +3253,7 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             # the file is being sent in rather than two before the year it covers.
             "authorising_year": today.year - 2,
             # A year that lists nothing states the Overview's reason in place of its figures.
-            "listed": obligations.lists(seller, year),
+            "listed": listed,
             **_tax_year_header(request, seller, year, "filing_list"),
         },
     )
@@ -5710,15 +5718,10 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             ),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
             "tax_return": tax_return,
-            # The file that stands for the year, the newest of its files, and the day the last of
-            # them to go was filed, which a correction produced since is shown beside.
+            # The newest of the year's files, and the last of them to be filed, which a correction
+            # produced since is shown beside.
             "filing": seller.filings.filter(year=year).first(),
-            "filing_filed_on": (
-                seller.filings.filter(year=year, filed_on__isnull=False)
-                .order_by("-filed_on")
-                .values_list("filed_on", flat=True)
-                .first()
-            ),
+            "file_filed": obligations.filed_file(seller, year),
             # The month the wakacje składkowe application claims, the one after its last day.
             "holiday_month": application.on + datetime.timedelta(days=1) if application else None,
             "holiday_taken": seller.contribution_holidays.filter(month__year=year).first(),

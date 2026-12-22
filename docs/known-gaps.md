@@ -45,6 +45,8 @@ What the application does not do, where that is not obvious. The README lists th
   month's page would be deducted twice, and no page would show it.
 - **A PIT-28 refund paid out to you is not recorded.** A correction filed after it states too little left to pay on the
   Overview: add the refund to it.
+- **No correction is asked for of a JPK_EWP filed for a year that needs none**, such as 2025, or of one whose year has
+  nothing left in the register. The Ministry takes corrections of mandatory files only, and a file needs an entry.
 - **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but
   hold only what is in the register. Add such an invoice with Add entry. Both can also be produced before Earlier revenue
   in Joining mid-year is done.

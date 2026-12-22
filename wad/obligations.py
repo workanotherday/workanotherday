@@ -24,13 +24,14 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Min
 
-from wad import contributions, ewidencja, vatue
+from wad import contributions, ewidencja, jpk, vatue
 from wad.calendar_utils import POLAND_TZ, is_weekend, today_in_poland
 from wad.ewidencja import GROSZ, PERCENT
 from wad.feedback import listed
 from wad.models import (
     ContributionDeclaration,
     ContributionPayment,
+    Filing,
     HealthContributionYear,
     Seller,
     TaxPayment,
@@ -221,7 +222,8 @@ class Deadline:
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
     # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. The same of a
     # filed PIT-28 the year no longer comes to, whose `amount` is then how much more its correction
-    # leaves to pay, or, negative, how much less (`_return_correction`). Empty where none is owed.
+    # leaves to pay, or, negative, how much less (`_return_correction`), and of a filed JPK_EWP the
+    # register no longer matches (`_file_correction`). Empty where none is owed.
     corrects: str = ""
     # Whether `settled_on` stands for the month it was paid in alone, its day not known: the
     # settlement paid as Joining mid-year brings it over (`ContributionPayment.month_only`).
@@ -1253,12 +1255,8 @@ def _deadlines(
     opens = datetime.date(year + 1, *RETURN_OPENS)
     due = return_due(year, holidays)
 
-    # The last file to have gone, a year being allowed several: a correction is itself a thing
-    # that was filed, so what stands for the year is the most recent of them.
-    filings = seller.filings.filter(year=year, filed_on__isnull=False)
-    filed = filings.order_by("-filed_on").first()
-
-    filing = Deadline(
+    filed = filed_file(seller, year)
+    filing = _file_correction(built, due, filed) or Deadline(
         kind=DeadlineKind.FILING,
         settled_as="filed" if filed else "",
         settled_on=filed.filed_on if filed else None,
@@ -1347,6 +1345,12 @@ def filed_return(seller: Seller, year: int) -> TaxReturn | None:
     return returns.order_by("-filed_on", "-created_at").first()
 
 
+def filed_file(seller: Seller, year: int) -> Filing | None:
+    """The year's JPK_EWP that stands, as `filed_return` finds the return: the last to have gone, and of
+    two filed on one day the later made."""
+    return seller.filings.filter(year=year, filed_on__isnull=False).order_by("-filed_on", "-produced_at").first()
+
+
 def _corrected(seller: Seller, year: int) -> bool:
     """Whether the year's PIT-28 was filed more than once: a correction is a return of its own."""
     return seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED).count() > 1
@@ -1410,16 +1414,76 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
     )
 
 
+def file_needs_correction(filed: Filing, register: ewidencja.Year) -> bool:
+    """Whether the register no longer holds the rows the year's filed JPK_EWP states, or is short one
+    that has no PLN figure yet.
+
+    Never for a year that owes none: only a mandatory file has a correction (CelZlozenia in the
+    Ministry's brochure for JPK_EWP(4)). Nor for a register with no entries left, as the file takes at
+    least one and no correction could be produced (`lists_jpk_ewp`).
+    """
+    if not owes_jpk_ewp(register.seller, register.year):
+        return False
+
+    changed = bool(register.entries) and not jpk.states(bytes(filed.xml), register)
+
+    return changed or bool(ewidencja.unconverted(ewidencja.incomplete(register.seller), register.year))
+
+
+def _file_correction(built: Schedule, due: datetime.date, filed: Filing | None) -> Deadline | None:
+    """The correction the year's filed JPK_EWP needs (`file_needs_correction`), or nothing.
+
+    It is the whole year's file again, with CelZlozenia 2: the Ministry has a correction of a JPK of the
+    books send all its data again (question 139 of its JPK_PD answers), and takes no JPK_EWP in parts
+    (question 118). Art. 15 ust. 12 of the ryczałt act dates the year's file and sets no day for a
+    correction, so it is due at once, as the PIT-28's is.
+    """
+    if filed is None or not file_needs_correction(filed, built.register):
+        return None
+
+    return Deadline(
+        kind=DeadlineKind.FILING,
+        on=due,
+        what=f"JPK_EWP correction for {built.year}",
+        note=(
+            f"The year changed after its JPK_EWP was filed on {filed.filed_on:%-d %B %Y}. Produce a correction on "
+            "the year's JPK_EWP tab and send it from there, or send the file elsewhere and record it there."
+        ),
+        corrects=str(filed.pk),
+    )
+
+
 def needs_correction(seller: Seller, year: int) -> bool:
-    """Whether a year's filed PIT-28 needs a correction, read off the year's totals alone, as building
-    the schedule of every closed year on every visit would cost too much. Revenue moved between months,
-    or anything else that changes no total, shows on the year's own pages only (`_return_correction`).
+    """Whether a year's filed PIT-28 or JPK_EWP needs a correction, read off the year's totals alone, as
+    building the schedule of every closed year, or reading its file, on every visit would cost too much.
+    Revenue moved between months, or anything else that changes no total, shows on the year's own pages
+    only (`_return_correction`, `_file_correction`).
     """
     tax_return = filed_return(seller, year)
-    if tax_return is None or tax_return.is_recorded_by_hand or tax_return.ryczalt is None or tax_return.balance is None:
+    if tax_return is not None and tax_return.is_recorded_by_hand:
+        tax_return = None
+    filed = filed_file(seller, year) if owes_jpk_ewp(seller, year) else None
+    if tax_return is None and filed is None:
         return False
 
     register = ewidencja.register(seller, year)
+    if tax_return is not None and _return_totals_changed(register, tax_return):
+        return True
+
+    # A register with no entries left leaves no file to correct it with (`file_needs_correction`).
+    return (
+        filed is not None
+        and bool(register.entries)
+        and (register.revenue, len(register.entries)) != (filed.revenue, filed.entry_count)
+    )
+
+
+def _return_totals_changed(register: ewidencja.Year, tax_return: TaxReturn) -> bool:
+    """Whether the year's revenue, ryczałt or what was paid of it is not what its filed PIT-28 states."""
+    if tax_return.ryczalt is None or tax_return.balance is None:
+        return False
+
+    seller, year = register.seller, register.year
     paid = _paid_for_months(seller, year) - _paid_since(seller, year, tax_return)
 
     return (register.revenue, register.tax, ewidencja.whole_zlote(paid)) != (

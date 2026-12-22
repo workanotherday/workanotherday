@@ -116,7 +116,7 @@ figures to state, and the card says why, as the Overview does.
                     {% hint "hint-pit28" about="About PIT-28" guide=guide_taxes|add:"#pit-28" %}To change a filed return, produce a correction.{% endhint %}</div></div>
                     <div class="px-5 py-4">
                         {% if needs_correction %}
-                        {% include "wad/_return_correction.html" with class="mb-4" %}
+                        {% include "wad/_return_correction.html" with class="mb-4" amount=return_deadline.amount %}
                         {% endif %}
                         {% if tax_return and not tax_return.is_recorded_by_hand %}
                         <table class="w-full border-collapse text-sm">

@@ -18,8 +18,9 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 from lxml import etree
 
+from wad import dashboard, ical, notifications, obligations
 from wad.calendar_utils import POLAND_TZ, today_in_poland
-from wad.models import RYCZALT_RATE, Filing, Invoice
+from wad.models import RYCZALT_RATE, ContributionPayment, Filing, Invoice, RegisterEntry
 from wad.submission import claim_for_sending
 from wad.templatetags.money import money
 from wad.tests.clock import now_is, today_is
@@ -27,6 +28,7 @@ from wad.tests.factories import store_correction
 from wad.tests.http import NBP_API, no_network
 from wad.tests.pages import button_disabled, refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
+from wad.tests.test_pit28 import AFTER_IT, FORM_YEAR, ReturnTestCase
 
 if TYPE_CHECKING:
     import contextlib
@@ -641,3 +643,251 @@ class InvoiceRateTests(FilingTestCase):
         assert self._produce().status_code == 302
         record.refresh_from_db()
         assert record.ryczalt_rate == RYCZALT_RATE
+
+
+class CorrectionDueTests(ReturnTestCase):
+    """A filed JPK_EWP the register no longer matches: a correction is due, and only then."""
+
+    # The day after the file was filed, when what changes since is corrected.
+    SINCE = AFTER_IT + datetime.timedelta(days=1)
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        # An active VAT payer as its 2026 books were opened, who owes the year's file.
+        self.seller.vat_registered_from = datetime.date(FORM_YEAR - 1, 1, 1)
+        self.seller.save()
+        self.march = self._issued_in(3)
+        self.filed = self._file()
+
+    def _url(self, name: str = "filing_list") -> str:
+        return reverse(name, kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
+
+    def _get(self, url: str) -> str:
+        with today_is(AFTER_IT):
+            return " ".join(self.client.get(url).content.decode().split())
+
+    def _tab(self) -> str:
+        return self._get(self._url())
+
+    def _overview(self) -> str:
+        return self._get(self._url("obligations"))
+
+    def _produce(self, *, on: datetime.date = AFTER_IT) -> Filing:
+        with today_is(on):
+            self.client.post(self._url("filing_create"))
+
+        return Filing.objects.get(state=Filing.State.PRODUCED)
+
+    def _file(self, *, on: datetime.date = AFTER_IT) -> Filing:
+        """Produce the year's file, or its correction, and record it as filed elsewhere the same day."""
+        filing = self._produce(on=on)
+        with today_is(on):
+            self.client.post(reverse("filing_record", kwargs={"pk": filing.pk}), {"filed_on": on.isoformat()})
+        filing.refresh_from_db()
+        assert filing.is_filed
+
+        return filing
+
+    def _entry(self, **fields: object) -> RegisterEntry:
+        """An entry of the register kept elsewhere before the first month, as typed in or uploaded."""
+        stated = {
+            "entered_on": datetime.date(FORM_YEAR, 1, 31),
+            "revenue_date": datetime.date(FORM_YEAR, 1, 31),
+            "document": "FV/1",
+            "amount": D(1000),
+            "rate": D(12),
+            **fields,
+        }
+
+        return RegisterEntry.objects.create(seller=self.seller, **stated)
+
+    def _deadline(self) -> obligations.Deadline:
+        (deadline,) = [each for each in self._schedule().deadlines if each.kind is obligations.DeadlineKind.FILING]
+
+        return deadline
+
+    def test_an_unchanged_register_needs_none(self) -> None:
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" not in self._overview()
+        assert "The year changed" not in self._tab()
+        assert 'class="btn btn-secondary">Produce a correction</button>' in self._tab()
+
+    def test_revenue_added_since_needs_one(self) -> None:
+        self._issued_in(6)
+
+        deadline = self._deadline()
+
+        assert deadline.what == f"JPK_EWP correction for {FORM_YEAR}"
+        assert (deadline.is_settled, deadline.corrects, deadline.amount) == (False, str(self.filed.pk), None)
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_the_tab_and_the_overview_ask_for_it(self) -> None:
+        self._issued_in(6)
+
+        overview, tab = self._overview(), self._tab()
+
+        for page in (overview, tab):
+            assert "The year changed after it was filed. File a correction.</p>" in page
+        assert 'whitespace-nowrap">due now</span>' in overview
+        assert f'<a href="{self._url()}" class="mt-3 btn btn-secondary">Correct the JPK_EWP</a>' in overview
+        assert 'class="btn btn-primary">Produce a correction</button>' in tab
+
+    def test_what_the_file_states_is_compared(self) -> None:
+        """A row stated otherwise needs a correction though no total moved."""
+        for field, value in (("ryczalt_rate", D("8.5")), ("ksef_number", "5206611611-20260331-0123456789AB-CD")):
+            with self.subTest(field):
+                stood = getattr(self.march, field)
+                Invoice.objects.filter(pk=self.march.pk).update(**{field: value})
+                assert self._deadline().corrects
+
+                Invoice.objects.filter(pk=self.march.pk).update(**{field: stood})
+                assert self._deadline().is_settled
+
+    def test_an_entry_typed_changed_and_deleted_needs_one_until_the_register_is_as_filed(self) -> None:
+        self.seller.first_month = datetime.date(FORM_YEAR, 3, 1)
+        self.seller.save()
+
+        entry = self._entry()
+        assert self._deadline().corrects
+
+        entry.delete()
+        assert self._deadline().is_settled
+        assert "The year changed" not in self._overview()
+
+        entry = self._entry()
+        self.filed = self._file(on=self.SINCE)
+        assert self._deadline().is_settled
+
+        RegisterEntry.objects.filter(pk=entry.pk).update(amount=D(1001))
+        assert self._deadline().corrects == str(self.filed.pk)
+
+    def test_an_entry_uploaded_again_as_it_was_needs_none(self) -> None:
+        """An upload replaces the entries it brought before with others of the same rows."""
+        self.seller.first_month = datetime.date(FORM_YEAR, 3, 1)
+        self.seller.save()
+        entry = self._entry()
+        self._file(on=self.SINCE)
+
+        entry.delete()
+        self._entry()
+
+        assert self._deadline().is_settled
+
+    def test_a_difference_on_a_payment_recorded_since_needs_one(self) -> None:
+        with today_is(AFTER_IT):
+            self._paid(self.march, datetime.date(FORM_YEAR, 4, 10), "4.1000")
+
+        assert self._deadline().corrects
+
+    def test_a_payment_made_in_the_next_year_needs_none(self) -> None:
+        """Its difference is an entry of the year it was paid in."""
+        with today_is(AFTER_IT):
+            self._paid(self.march, datetime.date(FORM_YEAR + 1, 1, 12), "4.1000")
+
+        assert self._deadline().is_settled
+
+    def test_an_invoice_corrected_since_needs_one(self) -> None:
+        """One that moves no amount is still a row of its own."""
+        store_correction(self.march, "0.00", cause=Invoice.CorrectionCause.MISTAKE, issued_on=AFTER_IT)
+
+        assert self._deadline().corrects
+
+    def test_what_no_row_states_needs_none(self) -> None:
+        """The taxpayer's details, the buyer's name, and the contributions, which only the PIT-28 states."""
+        self.seller.last_name = "Nowak"
+        self.seller.kod_urzedu = "1433"
+        self.seller.save()
+        Invoice.objects.filter(pk=self.march.pk).update(buyer_name="Example Holding AG")
+        ContributionPayment.objects.create(
+            seller=self.seller, paid_on=datetime.date(FORM_YEAR, 5, 20), social=D(1000), health=D(500)
+        )
+
+        assert self._deadline().is_settled
+
+    def test_an_invoice_without_its_pln_figure_needs_one(self) -> None:
+        """It is a row the register is short."""
+        june = self._issued_in(6)
+        Invoice.objects.filter(pk=june.pk).update(revenue_pln=None)
+
+        assert self._deadline().corrects
+
+    def test_a_register_with_nothing_left_needs_none(self) -> None:
+        """The file takes at least one entry, so no correction could ever be produced."""
+        self.march.delete()
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" not in self._tab()
+
+    def test_a_year_that_owes_no_file_needs_none(self) -> None:
+        self.seller.vat_registered_from = None
+        self.seller.save()
+        self._issued_in(6)
+
+        assert not [each for each in self._schedule().deadlines if each.kind is obligations.DeadlineKind.FILING]
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" not in self._tab()
+        assert "The year changed" not in self._overview()
+
+    def test_a_correction_produced_and_not_filed_keeps_it_due(self) -> None:
+        self._issued_in(6)
+        self._produce(on=self.SINCE)
+
+        overview = self._overview()
+
+        assert self._deadline().corrects == str(self.filed.pk)
+        assert "Filed 2 Mar 2027. Correction produced 3 Mar 2027, not filed." in overview
+        assert "The year changed" not in overview
+        assert "The year changed" not in self._tab()
+
+    def test_a_correction_filed_the_same_day_settles_it(self) -> None:
+        self._issued_in(6)
+
+        # Recorded in the hours after the first, as `today_is` would put both at noon.
+        with now_is(datetime.datetime.combine(AFTER_IT, datetime.time(15), tzinfo=POLAND_TZ)):
+            self.client.post(self._url("filing_create"))
+            correction = Filing.objects.get(state=Filing.State.PRODUCED)
+            self.client.post(reverse("filing_record", kwargs={"pk": correction.pk}), {"filed_on": AFTER_IT.isoformat()})
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" not in self._overview()
+
+        with today_is(AFTER_IT):
+            self.client.post(reverse("filing_record", kwargs={"pk": correction.pk}), {"filed_on": ""})
+        assert self._deadline().corrects == str(self.filed.pk)
+
+    def test_the_dashboard_lists_it_as_due_now(self) -> None:
+        self._issued_in(6)
+        with today_is(AFTER_IT):
+            taxes = dashboard.taxes_due(self.user, AFTER_IT)
+
+        assert taxes is not None
+        (due,) = [date for date in taxes.dates if date.what == f"JPK_EWP correction for {FORM_YEAR}"]
+        assert (due.on, due.due_now, due.late_days) == (AFTER_IT, True, 0)
+
+    def test_the_bell_and_the_emails_key_it_by_the_file_it_corrects(self) -> None:
+        self._issued_in(6)
+        with today_is(AFTER_IT):
+            lines = notifications.current(self.user, AFTER_IT)
+
+        key = f"filing:{self.seller.pk}:{FORM_YEAR}:correction-{self.filed.pk}"
+        (line,) = [each for each in lines if each.key == key]
+        assert (line.url, line.due, line.due_now) == (self._url(), AFTER_IT, True)
+        assert line.note == "The year changed after it was filed. File a correction now."
+
+    def test_the_feed_renames_the_same_event(self) -> None:
+        def event() -> str:
+            with today_is(AFTER_IT):
+                feed = ical.export_user_calendar(self.user, "https://wad.test", time_off=False, deadlines=True)
+            blocks = feed.replace("\r\n ", "").split("BEGIN:VEVENT")
+
+            return next(block for block in blocks if f"-jpk-ewp-for-{FORM_YEAR}@" in block)
+
+        assert f"JPK_EWP for {FORM_YEAR}" in event()
+
+        self._issued_in(6)
+
+        assert f"JPK_EWP correction for {FORM_YEAR}" in event()

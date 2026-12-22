@@ -113,6 +113,9 @@ DEADLINE_KINDS = {
     obligations.DeadlineKind.SETTLEMENT: Kind.SETTLEMENT,
 }
 
+# The tab a filed document's correction is produced on.
+CORRECTION_PAGES = {Kind.RETURN: "tax_return_list", Kind.FILING: "filing_list"}
+
 # A month's dates apart from the 20th's, by the deadline each is.
 MONTHLY_KINDS = {
     obligations.DeadlineKind.VAT_UE: Kind.VAT_UE,
@@ -126,7 +129,7 @@ class Stage(enum.StrEnum):
 
     SOON = "soon"
     LATE = "late"
-    # A VAT-UE, JPK_V7M or PIT-28 filed, and its month or year changed since: its correction, due at once.
+    # A VAT-UE, JPK_V7M, PIT-28 or JPK_EWP filed, and its month or year changed since: its correction, due at once.
     CORRECTION = "correction"
 
 
@@ -355,13 +358,12 @@ def _stage(deadline: obligations.Deadline, today: datetime.date) -> tuple[str, d
 def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: str) -> list[Notification]:
     """The year's PIT-28 and JPK_EWP, what the filed PIT-28 leaves to pay, last year's health
     settlement where it is a payment, each from
-    `dashboard.LEAD` before its date until it is settled; the correction a filed PIT-28 needs, as due at
-    once; and the re-registrations from the day the change takes effect until they are recorded as filed,
-    keyed by the regimes they move between and their codes as well as the day, so a change made another
-    one by what the seller's page says is new again."""
+    `dashboard.LEAD` before its date until it is settled; the correction a filed PIT-28 or JPK_EWP needs,
+    as due at once; and the re-registrations from the day the change takes effect until they are recorded as
+    filed, keyed by the regimes they move between and their codes as well as the day, so a change made
+    another one by what the seller's page says is new again."""
     pk = schedule.seller.pk
     page = reverse("obligations", kwargs={"pk": pk, "year": schedule.year})
-    correction_page = reverse("tax_return_list", kwargs={"pk": pk, "year": schedule.year})
     settlement = dashboard.last_years_settlement(schedule, today)
 
     found = []
@@ -378,7 +380,9 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
                 key=f"{kind}:{pk}:{schedule.year}:{stage}",
                 kind=kind,
                 title=deadline.what,
-                url=correction_page if deadline.correction else page,
+                url=reverse(CORRECTION_PAGES[kind], kwargs={"pk": pk, "year": schedule.year})
+                if deadline.correction
+                else page,
                 due=due,
                 due_now=deadline.correction,
                 late_days=dashboard.days_late(due, today),

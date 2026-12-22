@@ -581,8 +581,8 @@ you were an active VAT payer who files every month (JPK_V7M) on 1 January 2026, 
 if that was later in 2026. If you file every quarter (JPK_V7K), you
 [start with 2027](https://eureka.mf.gov.pl/informacje/podglad/668277): ignore the reminder for 2026.
 
-For a year with nothing in the register there is no file to produce and no reminder, as a JPK_EWP needs at least one
-entry. The rules don't settle whether such a year needs one: ask your tax office.
+For a year with nothing in the register there is no file or correction to produce and no reminder, as a JPK_EWP needs at
+least one entry. The rules don't settle whether such a year needs one: ask your tax office.
 
 1. Once the year is over, select **Produce the file** on the year's JPK_EWP tab. **Produce a correction** makes a
    second file that corrects the first.
@@ -594,7 +594,9 @@ entry. The rules don't settle whether such a year needs one: ask your tax office
    - If the tab is still waiting a day after you sent it, ask your tax office whether it has the file. Under **Record
      what the tax office says**, record the filing if it does, or select **Mark as not sent** to send it again.
 
-If the year's register changes after producing the file, delete the file and produce it again.
+If the year's register changes after producing the file, delete the file and produce it again. If it changes after you
+file, for example because you add an invoice, the JPK_EWP tab and the Overview ask for a correction. Select **Produce a
+correction** and send it: it holds the whole year again.
 
 <div class="off-demo" markdown>
 
