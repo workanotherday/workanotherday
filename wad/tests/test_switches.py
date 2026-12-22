@@ -553,6 +553,17 @@ class IssueRefusalTests(TestCase):
             'Not sent: the lines "Travel", "Hotel" and "Parking" have a price of 0.'
         )
 
+    def test_a_line_with_a_quantity_of_0_is_refused_named(self) -> None:
+        """As a month with nothing worked starts, and FA(3) cannot state it."""
+        record = self._ksef_draft([("Development", decimal.Decimal(0), decimal.Decimal("800.00"))])
+
+        response = self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+
+        reason = 'line "Development" has a quantity of 0.'
+        page = reverse("invoice_detail", kwargs={"pk": record.pk})
+        assert refused(response, to=page, field="issue") == f"Not sent: the {reason}"
+        assert f"The {reason}".replace('"', "&quot;") in self._detail(record)
+
     def test_a_draft_with_a_line_priced_0_is_neither_sent_nor_rehearsed(self) -> None:
         record = self._ksef_draft([("Development", decimal.Decimal(18), decimal.Decimal(0))])
 

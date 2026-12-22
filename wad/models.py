@@ -2211,6 +2211,12 @@ class Invoice(models.Model):
         return self.state == self.State.SENDING
 
     @property
+    def awaits_upo(self) -> bool:
+        """Whether KSeF accepted it and its receipt is still to be fetched, by its reference. An
+        invoice accepted as a duplicate has no receipt, and keeps no reference."""
+        return self.state == self.State.ACCEPTED and not self.upo and bool(self.invoice_reference)
+
+    @property
     def is_paid(self) -> bool:
         """Whether the money for this invoice has landed, so it carries a value on receipt.
 

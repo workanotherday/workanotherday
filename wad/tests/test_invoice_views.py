@@ -683,18 +683,22 @@ class EditableStateTests(InvoiceViewTestCase):
         assert record.state == Invoice.State.DRAFT
         assert record.error == ""
 
-    def test_an_unchanged_rejected_invoice_keeps_its_verdict(self) -> None:
-        """Resubmitting the same details changes nothing, so there is nothing to reset."""
+    def test_saving_a_rejected_invoice_unchanged_returns_it_to_draft(self) -> None:
+        """KSeF can reject an invoice over a failure of its own, which nothing on the invoice puts
+        right. The same bytes go out again."""
         self._save()
         record = Invoice.objects.get()
+        freeze(record)
         claim_for_sending(record)
-        record_rejection(record, error="Rejected by KSeF.")
+        record_rejection(record, error="500 Nieznany błąd")
+        digest = record.xml_sha256
 
         self._save()
 
         record.refresh_from_db()
-        assert record.state == Invoice.State.REJECTED
-        assert record.error == "Rejected by KSeF."
+        assert record.state == Invoice.State.DRAFT
+        assert record.error == ""
+        assert record.xml_sha256 == digest
 
 
 class IssuedStateTests(InvoiceViewTestCase):
@@ -717,6 +721,20 @@ class IssuedStateTests(InvoiceViewTestCase):
         self.record.refresh_from_db()
         assert response.status_code == 302
         assert self.record.state == Invoice.State.ISSUED
+
+    def test_a_draft_dated_another_day_is_not_marked_issued(self) -> None:
+        """Its page says so and leads to the form, which saves it with today's date."""
+        Invoice.objects.filter(pk=self.record.pk).update(issue_date=TODAY - datetime.timedelta(days=1))
+
+        response = self._issue()
+
+        page = reverse("invoice_detail", kwargs={"pk": self.record.pk})
+        assert refused(response, to=page, field="issue") == "Not issued: the issue date must be today."
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.DRAFT
+        shown = self.client.get(page)
+        self.assertContains(shown, "The issue date must be today.")
+        self.assertNotContains(shown, 'data-opens="issue-dialog"')
 
     def test_an_issued_invoice_cannot_be_changed(self) -> None:
         """The buyer holds a copy, so rewriting this one would only make the two disagree."""
