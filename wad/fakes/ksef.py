@@ -16,7 +16,8 @@ apart by account, and two accounts that type in the same NIP never duplicate eac
 A session lists what it received, and once closed it takes nothing more. A reference it does not
 hold is refused. TEST, DEMO and PRODUCTION each hold their own invoices. An export of a taxpayer's
 own invoices is ready at once, and holds the ones the account had accepted for that NIP, issued in
-the range it asked for, whatever sent them. A query of their metadata answers an empty page.
+the range it asked for, whatever sent them. A query of their metadata answers an empty page. One it
+accepted downloads by its KSeF number as the bytes it arrived as.
 
 What it answers next can be chosen instead (`Outcome`), once: the answer after that is KSeF's
 own again. /fake/ chooses it for an instance, and the tests for themselves. An invoice kept
@@ -194,7 +195,7 @@ class Outcome(enum.StrEnum):
 
     Each but ACCEPT applies once, to the next invoice sent, for REFUSE_TOKEN to the next
     authentication, a status asked for included, and for those of reading (`READING`) to the next
-    export or metadata query; then the fake answers as KSeF would again.
+    export, metadata query or invoice download; then the fake answers as KSeF would again.
     """
 
     # As KSeF would: accepted, or a duplicate of one accepted before.
@@ -210,12 +211,13 @@ class Outcome(enum.StrEnum):
     # The connection drops while the invoice is on its way, so it never arrives, and the sender
     # cannot know that either.
     LOSE = "lose"
-    # The token is one that can issue invoices and not read them, so an export or a metadata query
-    # is refused.
+    # The token is one that can issue invoices and not read them, so an export, a metadata query or
+    # an invoice's download is refused.
     REFUSE_READ = "refuse-read"
-    # The connection fails before an export or a metadata query reaches KSeF.
+    # The connection fails before an export, a metadata query or an invoice's download reaches KSeF.
     UNREACHABLE = "unreachable"
-    # KSeF answers an export or a metadata query with HTTP 429, as it does past its limits.
+    # KSeF answers an export, a metadata query or an invoice's download with HTTP 429, as it does
+    # past its limits.
     LIMIT_REQUESTS = "limit-requests"
 
     @property
@@ -235,7 +237,7 @@ OUTCOME_LABELS = {
     Outcome.LIMIT_REQUESTS: "Limit requests for reading invoices",
 }
 
-# The outcomes that wait for an export or a metadata query.
+# The outcomes that wait for an export, a metadata query or an invoice's download.
 READING = frozenset({Outcome.REFUSE_READ, Outcome.UNREACHABLE, Outcome.LIMIT_REQUESTS})
 
 # The outcomes that wait for something other than an invoice sent.
@@ -588,6 +590,26 @@ class Ksef:
 
         return QueryInvoicesMetadataResponse(has_more=False, is_truncated=False, invoices=[])
 
+    def download(self, environment: str, nip: str, owner: int | None, ksef_number: str) -> bytes:
+        """The bytes of an invoice the account had accepted for that NIP, by its KSeF number, unless
+        the next answer is one of reading's (`READING`)."""
+        with self._transaction() as connection:
+            failure = self._read_failure(connection)
+            row = connection.execute(
+                "SELECT i.xml FROM ksef_invoices i JOIN ksef_sessions s ON s.reference = i.session_reference "
+                "WHERE i.environment = ? AND i.nip = ? AND s.owner IS ? AND i.ksef_number = ?",
+                (environment, nip, owner, ksef_number),
+            ).fetchone()
+
+        if failure is not None:
+            raise failure
+
+        if row is None:
+            what = f"invoice {ksef_number}"
+            raise _not_held(what)
+
+        return bytes(row["xml"])
+
     def export_status(self, environment: str, nip: str, reference: str) -> InvoiceExportStatusResponse:
         """An export, ready: one part holding its invoices, or none where it holds none."""
         package = self.package(environment, nip, reference)
@@ -761,8 +783,8 @@ class Authenticated:
 
 
 class Invoices:
-    """Stands in for `ksef2`'s invoices service: the export of the taxpayer's own invoices, and a
-    query of their metadata."""
+    """Stands in for `ksef2`'s invoices service: the export of the taxpayer's own invoices, a query
+    of their metadata, and the download of one."""
 
     def __init__(self, ksef: Ksef, environment: str, nip: str, owner: int | None) -> None:
         self._ksef = ksef
@@ -779,6 +801,9 @@ class Invoices:
         del filters, params
 
         return Search(self._ksef)
+
+    def download(self, ksef_number: str) -> bytes:
+        return self._ksef.download(self._environment, self._nip, self._owner, ksef_number)
 
 
 class Export:

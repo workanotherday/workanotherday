@@ -5,12 +5,14 @@ import hashlib
 from typing import TYPE_CHECKING
 
 from django.db import transaction
+from ksef2 import KSeFValidationError
 
 from wad.calendar_utils import now_in_poland
-from wad.invoicing import restate_payment, to_domain, unpriced_lines
+from wad.invoicing import lines_at_zero, restate_payment, to_domain
 from wad.ksef import fa3
 from wad.ksef.validation import validate
 from wad.models import Invoice
+from wad.schema import SchemaValidationError
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -38,14 +40,14 @@ def freeze(record: Invoice) -> None:
     exists.
 
     Raises InvoiceStateError when the invoice changed while it was being frozen, or has a line
-    priced 0, which it is not issued with.
+    at 0, which it is not issued with, and SchemaValidationError when FA(3) cannot state it.
     """
     if _frozen(record):
         return
 
     # In UTC, as the invoice states when it was made.
     frozen_at = now_in_poland().astimezone(datetime.UTC)
-    xml = fa3.render(to_domain(record), frozen_at)
+    xml = _rendered(record, frozen_at)
     validate(xml)
 
     with transaction.atomic():
@@ -53,11 +55,11 @@ def freeze(record: Invoice) -> None:
         if not _frozen(current):
             # Asked of the lines the bytes are checked against, under the same lock: a line
             # saved at 0 since the page refused it would otherwise go out in both renders.
-            unpriced = unpriced_lines(current)
-            if unpriced:
-                raise InvoiceStateError(unpriced)
+            at_zero = lines_at_zero(current)
+            if at_zero:
+                raise InvoiceStateError(at_zero)
 
-            if fa3.render(to_domain(current), frozen_at) != xml:
+            if _rendered(current, frozen_at) != xml:
                 message = f"Invoice {record.number} changed while it was being prepared. Try again."
                 raise InvoiceStateError(message)
 
@@ -73,13 +75,23 @@ def freeze(record: Invoice) -> None:
 def _frozen(record: Invoice) -> bool:
     """Whether the invoice has the bytes it is to be sent with.
 
-    A draft's are kept only while it still renders to them. KSeF holds nothing of a draft
-    (`release_claim`; a rehearsal goes to another KSeF), so replacing them issues nothing twice.
+    A draft's are kept only while it still renders to them. Replacing them issues nothing twice: KSeF
+    holds nothing of a draft (`release_claim`; a rehearsal goes to another KSeF), or refuses a second
+    invoice under the number of one it does hold (`sending._duplicate_refusal`).
     """
     if not record.xml or record.frozen_at is None:
         return False
 
-    return record.state != Invoice.State.DRAFT or fa3.render(to_domain(record), record.frozen_at) == bytes(record.xml)
+    return record.state != Invoice.State.DRAFT or _rendered(record, record.frozen_at) == bytes(record.xml)
+
+
+def _rendered(record: Invoice, frozen_at: datetime.datetime) -> bytes:
+    """The invoice as FA(3) XML. The library's own refusal to build it is raised as the schema's is,
+    so it is never taken for an answer from KSeF, which has not been asked."""
+    try:
+        return fa3.render(to_domain(record), frozen_at)
+    except KSeFValidationError as error:
+        raise SchemaValidationError(str(error), (error.field_path,) if error.field_path else ()) from error
 
 
 def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
@@ -183,10 +195,34 @@ def record_acceptance(record: Invoice, *, ksef_number: str, upo: str) -> None:
     restate_payment(record)
 
 
+def record_duplicate(record: Invoice, *, ksef_number: str) -> None:
+    """Record an invoice KSeF already held, under the number it was accepted with before.
+
+    KSeF gives the repeated send no receipt, so the reference one is asked for by is dropped
+    (`Invoice.awaits_upo`).
+    """
+    _settle(record, Invoice.State.ACCEPTED, ksef_number=ksef_number, invoice_reference="", error="")
+    restate_payment(record)
+
+
+def record_upo(record: Invoice, upo: str) -> None:
+    """Keep the receipt of an accepted invoice that had none."""
+    Invoice.objects.filter(pk=record.pk, state=Invoice.State.ACCEPTED, upo="").update(upo=upo)
+
+    record.refresh_from_db()
+
+
+def record_no_upo(record: Invoice) -> None:
+    """Drop the reference of an accepted invoice KSeF has no receipt for, so none is asked for again."""
+    Invoice.objects.filter(pk=record.pk, state=Invoice.State.ACCEPTED, upo="").update(invoice_reference="")
+
+    record.refresh_from_db()
+
+
 def record_rejection(record: Invoice, *, error: str) -> None:
     """Record that KSeF refused the invoice, which means it was never issued.
 
-    Editing it returns it to a draft, to be sent again.
+    Saving it again, changed or not, returns it to a draft, to be sent again.
     """
     _settle(record, Invoice.State.REJECTED, error=error)
 
