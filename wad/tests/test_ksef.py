@@ -380,6 +380,21 @@ class RenderCorrectionTests(TestCase):
 
         assert _text(xml, "fa:Fa/fa:P_15") == "3200.00"
 
+    def test_a_correction_that_moves_no_amount_states_a_difference_of_nothing(self) -> None:
+        """An item's name put right, for a buyer in the EU and for one outside it."""
+        lines = tuple(dataclasses.replace(line, description="Consulting services") for line in CORRECTION.before)
+
+        for name, invoice, summary in (
+            ("EU", dataclasses.replace(_correction(lines=lines), buyer=GERMAN_BUYER), "P_13_9"),
+            ("outside the EU", _correction(lines=lines), "P_13_8"),
+        ):
+            with self.subTest(name):
+                xml = fa3.render(invoice, CREATED_AT)
+                validate(xml)
+
+                assert _text(xml, f"fa:Fa/fa:{summary}") == "0.00"
+                assert _text(xml, "fa:Fa/fa:P_15") == "0.00"
+
     def test_withdrawing_every_line_unwinds_the_invoice(self) -> None:
         """The state after a full unwind is nothing billed, and the whole invoice is withdrawn.
 
