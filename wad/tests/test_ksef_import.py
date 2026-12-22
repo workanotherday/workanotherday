@@ -356,6 +356,18 @@ class ImportTests(ImportTestCase):
             datetime.date(YEAR, 1, 31),
         )
 
+    def test_a_correction_issued_the_year_before_for_january_is_listed(self) -> None:
+        """The invoice it corrects is added at its own amount, so the correction is left to enter."""
+        december = datetime.date(YEAR - 1, 12, 15)
+        self._elsewhere("FV/12/2", 1, issued=december)
+        january = (datetime.date(YEAR, 1, 1), datetime.date(YEAR, 1, 31))
+        xml = invoice_xml("KOR/12", issued=december, period=january).replace(b">VAT<", b">KOR<")
+        issued_elsewhere(self.ksef, self.user.pk, xml)
+
+        self.assertContains(
+            self._import(), "Added 1 entry. This invoice could not be imported. Add it yourself: KOR/12."
+        )
+
     def test_only_invoices_of_the_year_before_are_none(self) -> None:
         billed = (datetime.date(YEAR - 1, 12, 1), datetime.date(YEAR - 1, 12, 31))
         xml = invoice_xml("FV/12", issued=datetime.date(YEAR - 1, 12, 31), period=billed)

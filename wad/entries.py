@@ -1194,7 +1194,8 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
     Read for the issue dates from `IN_ADVANCE` before the first day an entry may be dated, but not
     before the business started, to the end of the first month: an invoice for a month kept elsewhere
     is issued by the 15th of the next (art. 106i ust. 1 of the VAT act). One issued before that first
-    day counts only where its revenue is dated from it on.
+    day counts only where its revenue is dated from it on, as does a correction stating a period
+    that ends from it on, which is left to the seller to enter.
 
     Raises reading.ReadError where KSeF could not be read, and ImportRefusedError where nothing
     would be added or an invoice could not be entered, leaving the register as it was.
@@ -1211,7 +1212,9 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
     sales = [
         sale
         for sale in reading.sales(seller, ksef_token, issued_from=issued_from, issued_to=issued_to)
-        if sale.issued_on is None or sale.issued_on >= opens or (sale.entered and sale.revenue_date >= opens)  # ty: ignore[unsupported-operator]
+        if sale.issued_on is None
+        or sale.issued_on >= opens
+        or (sale.revenue_date is not None and sale.revenue_date >= opens)
     ]
     if not sales:
         # Said only of the range KSeF was read for, which a start date or first month saved
