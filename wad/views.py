@@ -3227,7 +3227,7 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
     if not register.entries:
-        return f"No invoices in the register for {year}."
+        return f"No invoices in the register for {year}, so there is no file to produce."
 
     missing = seller.missing_for_jpk
     if missing:
@@ -3726,7 +3726,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
     tax_return = waiting or (returns[0] if returns else None)
 
     produce_reason = _return_reason(seller, schedule, unconverted)
-    outdated = tax_return is not None and _outdated(tax_return, schedule, unconverted)
+    outdated = _outdated(tax_return, schedule, unconverted) if tax_return is not None else ""
     figures = None if pit28.refusal(schedule) else pit28.figures_of(schedule)
 
     return render(
@@ -3738,7 +3738,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             "tax_return": tax_return,
             # A return whose figures the year no longer has is not offered for sending, nor one
             # refused because a return for the year is filed, which can only be refused again.
-            "outdated": OUTDATED_RETURN if outdated else "",
+            "outdated": outdated,
             "refused_as_filed": tax_return is not None and edeklaracje.refused_as_filed(tax_return),
             "purpose": _return_purpose(tax_return) if tax_return else "",
             # The gateway's acceptance is the one a return cannot be taken back from here; one
@@ -3779,43 +3779,48 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
     )
 
 
-def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> bool:
-    """Whether a return not yet filed states other figures than the year now comes to.
+def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> str:
+    """Why a return not yet filed should not be sent: it states other figures than the year now comes to,
+    or could not be produced now, for the reason given. Nothing where it can be sent. One to
+    file elsewhere is to be deleted first: the other, recorded as filed against it, would be taken to
+    state its figures.
 
     A return can be produced on 1 January, before December's ryczałt is paid on the 20th, and an
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
     it would state the year as it stood on the day it was produced. Every position is compared,
     not the year's totals alone: revenue moved from one month to another changes part Q and
     no total. An invoice issued or paid since with no PLN figure (`unconverted`) is revenue the
-    return cannot yet state, and a year that can no longer be stated is not the one it states either.
+    return cannot yet state.
     """
     if not tax_return.is_sendable or tax_return.is_recorded_by_hand:
-        return False
+        return ""
 
     # One that may already be with the Ministry goes again as it is, to get its UPO: what it
     # stated, filed, is put right by a correction.
     if tax_return.may_have_arrived:
-        return False
+        return ""
 
     if unconverted:
-        return True
+        return OUTDATED_RETURN
 
     stored = bytes(tax_return.xml)
     try:
         current = pit28.render(schedule, purpose=pit28.purpose_of(stored), opp=pit28.opp_of(stored))
-    except pit28.UnfilableError:
-        return True
+    except pit28.ReasonsNeededError as error:
+        return f"Delete this return. {error}"
+    except pit28.UnfilableError as error:
+        return str(error)
 
-    return pit28.positions_of(current) != pit28.positions_of(stored)
+    return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
 
 def _outdated_refusal(tax_return: TaxReturn) -> str:
-    """What stops a return from being sent because the year moved since it was produced, or
-    nothing. Read without the holidays, which move dates and no figure, and without asking NBP
-    anything, as `edeklaracje.send` reads it under the lock that claims the send."""
+    """What stops a return from being sent (`_outdated`), or nothing. Read without the holidays, which
+    move dates and no figure, and without asking NBP anything, as `edeklaracje.send` reads it under
+    the lock that claims the send."""
     schedule, unconverted = _return_year(tax_return.seller, tax_return.year, set(), fill=False)
 
-    return OUTDATED_RETURN if _outdated(tax_return, schedule, unconverted) else ""
+    return _outdated(tax_return, schedule, unconverted)
 
 
 def _return_holidays(year: int) -> tuple[set[datetime.date], bool]:
@@ -3883,7 +3888,10 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
         numbers = feedback.listed([invoice.number for invoice in unconverted])
         return f"No PLN amount yet for invoice{pluralize(unconverted)} {numbers}."
 
-    return pit28.refusal(schedule)
+    # The year's next return corrects the one filed, here or by hand.
+    filed = obligations.filed_return(seller, year)
+
+    return pit28.refusal(schedule, purpose=pit28.Purpose.CORRECTION if filed else pit28.Purpose.FIRST)
 
 
 # A KRS number is ten digits.

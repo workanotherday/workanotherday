@@ -193,6 +193,27 @@ class ProduceTests(TabTestCase):
         assert 'value="0009999999"' in page
         assert 'value="Cel szczegółowy"' in page
 
+    def test_a_correction_claiming_back_over_10_000_is_filed_and_recorded_elsewhere(self) -> None:
+        """The first return may claim as much; its correction is not produced, and Filed elsewhere is offered,
+        though the filed return was produced here."""
+        self._issued_in(3)
+        self._paid_ryczalt(3, "15000.00")
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        TaxReturn.objects.filter(pk=first.pk).update(reference_number="R", upo="<Potwierdzenie/>")
+
+        page = self._page().content.decode()
+        response = self._produce()
+        self._record({"filed_on": "2027-03-02"})
+
+        reason = "correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"A {reason}" in page
+        assert 'id="correction-dialog"' not in page
+        assert ">Filed elsewhere</summary>" in page
+        assert refused(response, to=self._url()) == f"Not produced: a {reason}"
+        assert TaxReturn.objects.filter(xml=b"").get().filed_on == datetime.date(2027, 3, 2)
+
     def test_the_correction_is_offered_in_the_row_of_the_download(self) -> None:
         """Once a produced return is filed, Download and Produce a correction are one row of buttons, as on
         the JPK_EWP tab."""
@@ -260,6 +281,44 @@ class OutdatedTests(TabTestCase):
         Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D("4800.00"))
 
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
+
+    def test_a_return_the_seller_lacks_a_detail_for_asks_for_it_and_not_to_delete_the_return(self) -> None:
+        """With the detail back, it can be sent as it is."""
+        self._issued_in(3)
+        self._produce()
+        Seller.objects.filter(pk=self.seller.pk).update(residence_postcode="")
+
+        page = self._page().content.decode()
+
+        assert '<p class="notice notice-error">Enter the seller&#x27;s postcode' in page
+        assert "Delete this return" not in page
+
+    def test_a_correction_not_sent_that_now_claims_back_over_10_000_says_why(self) -> None:
+        """Producing it again would be refused, so it isn't asked for. Once it is deleted, the one filed
+        elsewhere is recorded with no balance, not the deleted one's."""
+        self._issued_in(3)
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        self._produce()
+        draft = TaxReturn.objects.exclude(pk=first.pk).get()
+        # Of two made at the one frozen moment, neither is the newest.
+        TaxReturn.objects.filter(pk=first.pk).update(created_at=first.created_at - datetime.timedelta(days=1))
+        self._paid_ryczalt(3, "15000.00")
+
+        page = self._page().content.decode()
+
+        reason = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"Delete this return. {reason}" in page
+        assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in page
+        assert "You can produce it again." not in page
+        assert 'id="send-form"' not in page
+
+        self.client.post(reverse("tax_return_delete", kwargs={"pk": draft.pk}))
+        self._record({"filed_on": "2027-03-02"})
+
+        recorded = TaxReturn.objects.exclude(pk=first.pk).get()
+        assert (recorded.filed_on, recorded.balance) == (datetime.date(2027, 3, 2), None)
 
 
 class PouczeniaTests(TabTestCase):

@@ -32,7 +32,7 @@ from wad.models import (
 )
 from wad.obligations import working_day
 from wad.tests.clock import now_is, today_is
-from wad.tests.factories import confirm_who_is_there, make_contract
+from wad.tests.factories import confirm_who_is_there, enter_revenue, make_contract
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_obligations import ScheduleTestCase, enter_bases
 
@@ -465,6 +465,7 @@ class ExportDeadlineTests(TestCase):
         """JPK_EWP states no amount and never did, and the link is the event's URL rather than
         something written in its body, so there is nothing left for a body to hold."""
         self.today = datetime.date(obligations.JPK_EWP_FROM + 1, 5, 15)
+        enter_revenue(self.seller, datetime.date(obligations.JPK_EWP_FROM, 3, 31))
 
         block = self._event(f"JPK_EWP for {obligations.JPK_EWP_FROM}")
 
