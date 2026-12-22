@@ -186,7 +186,7 @@ figures to state, and the card says why, as the Overview does.
                             {% if tax_return.is_sendable and not tax_return.may_have_arrived %}
                             <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
                             {% elif tax_return.is_filed %}
-                            <span class="flex flex-col items-start"><button type="button" class="btn {% if needs_correction %}btn-primary{% else %}btn-secondary{% endif %}" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% include "wad/_produce_reason.html" %}</span>
+                            <span class="flex flex-col items-start">{% if needs_correction %}<button type="button" class="btn btn-primary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% else %}<button type="button" class="btn btn-secondary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% endif %}{% include "wad/_produce_reason.html" %}</span>
                             {% endif %}
                         </div>
                         {% endif %}
