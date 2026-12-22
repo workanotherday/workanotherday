@@ -9,6 +9,7 @@ year's total revenue lands in, and the difference is a lump sum somebody has to 
 from __future__ import annotations
 
 import calendar
+import dataclasses
 import datetime
 import decimal
 import re
@@ -34,6 +35,7 @@ from wad.models import (
     Filing,
     HealthContributionYear,
     Invoice,
+    RegisterEntry,
     SocialContributionYear,
     TaxPayment,
     TaxReturn,
@@ -5384,3 +5386,191 @@ class ReturnPaymentTests(PageTestCase):
             response, f'Filed 15 Feb {YEAR + 1}. <span class="money">{money(D("120.00"))}</span> overpaid.'
         )
         self.assertNotContains(response, reverse("return_payment_record", kwargs={"pk": self.seller.pk, "year": YEAR}))
+
+
+class SuspensionTests(PageTestCase):
+    """The business suspended from 1 July to 30 September, unless a test says otherwise."""
+
+    def _suspend(self, suspended_on: datetime.date, resumed_on: datetime.date | None = None) -> None:
+        self.seller.suspensions.create(suspended_on=suspended_on, resumed_on=resumed_on)
+
+    def _summer(self) -> None:
+        self._suspend(datetime.date(YEAR, 7, 1), datetime.date(YEAR, 10, 1))
+
+    def _earns(self, day: datetime.date, amount: str) -> None:
+        RegisterEntry.objects.filter(pk=enter_revenue(self.seller, day).pk).update(amount=D(amount))
+
+    def test_the_band_leaves_out_what_a_suspension_earned(self) -> None:
+        """Example 72 of ZUS's "Zasady podlegania ubezpieczeniom": 280 000 zł by June, suspended from
+        July to September, nothing in October, 300 010 zł by November, suspended from 1 December."""
+        for month, amount in enumerate(("58000", "32000", "30000", "80000", "50000", "30000"), start=1):
+            self._earns(datetime.date(YEAR, month, 10), amount)
+        self._earns(datetime.date(YEAR, 11, 10), "20010")
+        self._earns(datetime.date(YEAR, 8, 10), "90000")
+        self._summer()
+        self._suspend(datetime.date(YEAR, 12, 1))
+
+        built = self._schedule()
+
+        assert [month.health for month in built.months] == [
+            LOWER_AMOUNT,
+            *[MIDDLE_AMOUNT] * 5,
+            *[D(0)] * 3,
+            MIDDLE_AMOUNT,
+            obligations.health_contribution(UPPER),
+            D(0),
+        ]
+        assert built.bracket_revenue == D(300_010)
+        assert built.revenue == D(390_010)
+        assert built.months[7].tax == D(10_800)
+        # Eight months insured, the limits not reduced for the four suspended.
+        band = built.settled_bracket
+        assert band is not None
+        assert built.health_year_base == band.year_base(8)
+
+    def test_revenue_on_the_suspended_days_of_a_month_counts_towards_no_band(self) -> None:
+        self._earns(datetime.date(YEAR, 6, 5), "50000")
+        self._earns(datetime.date(YEAR, 6, 25), "50000")
+        self._suspend(datetime.date(YEAR, 6, 20), datetime.date(YEAR, 8, 1))
+
+        june = self._month(6)
+
+        assert (june.revenue, june.cumulative, june.health) == (D(100_000), D(50_000), LOWER_AMOUNT)
+        assert june.due_on == obligations.working_day(datetime.date(YEAR, 7, 20), set())
+
+    def test_a_suspended_month_owes_nothing(self) -> None:
+        self._summer()
+
+        august = self._month(8)
+
+        assert (august.dra_total, august.owes_declaration, august.is_open, august.dra_reason) == (0, False, False, "")
+        assert self._month(6).owes_declaration
+        self.assertContains(self._month_page(8), "None owed while suspended")
+        assert self._page().status_code == 200
+
+    def test_without_bases_or_reliefs_a_suspended_month_still_owes_nothing(self) -> None:
+        HealthContributionYear.objects.filter(year=YEAR).delete()
+        self.seller.reliefs_chosen = False
+        self.seller.save()
+        self._summer()
+
+        assert (self._month(8).dra_total, self._month(8).dra_reason) == (0, "")
+        assert self._month(10).dra_reason == obligations.NO_RELIEFS
+
+    def test_the_ryczalt_waits_for_the_month_after_the_business_resumes(self) -> None:
+        """Art. 21 ust. 1g of the ryczałt act, the resumption being in October."""
+        self._summer()
+        self._earns(datetime.date(YEAR, 7, 10), "1000")
+
+        assert [self._month(month).due_on for month in (6, 7, 8, 9, 10)] == [
+            obligations.working_day(datetime.date(YEAR, 7, 20), set()),
+            *[obligations.working_day(datetime.date(YEAR, 11, 20), set())] * 4,
+        ]
+
+    def test_the_ryczalt_of_a_year_not_resumed_in_is_due_on_20_january(self) -> None:
+        """Art. 21 ust. 1i and 1j: each year's by the 20 January after it, however long the suspension."""
+        january = obligations.working_day(datetime.date(YEAR + 1, 1, 20), set())
+        self._suspend(datetime.date(YEAR, 11, 1), datetime.date(YEAR + 1, 3, 1))
+
+        assert [self._month(month).due_on for month in (11, 12)] == [january] * 2
+        after = obligations.schedule(self.seller, YEAR + 1, set()).months
+        assert after[0].due_on == after[1].due_on == after[2].due_on
+
+    def test_what_is_due_next_follows_the_dates(self) -> None:
+        """The ryczałt of July and of August suspended to October falls due with October's składki,
+        after June's, and the earlier month comes first where the two share a date."""
+        self._summer()
+        self._earns(datetime.date(YEAR, 7, 10), "50000")
+        built = self._schedule()
+        june, july, october = (built.months[number - 1] for number in (6, 7, 10))
+        assert july.is_open
+
+        def next_of(*months: obligations.Month) -> obligations.Month | None:
+            return dataclasses.replace(built, months=months).next_due
+
+        assert next_of(june, july, october) == june
+        assert next_of(july, october) == july
+        sooner = dataclasses.replace(october, due_on=july.due_on - datetime.timedelta(days=1))
+        assert next_of(july, sooner) == sooner
+        assert july.what == f"Ryczałt for July {YEAR}"
+
+    def test_a_year_suspended_whole_settles_nothing_but_files_its_pit_28(self) -> None:
+        self._suspend(datetime.date(YEAR - 1, 12, 1))
+
+        built = self._schedule(today=datetime.date(YEAR + 1, 6, 1))
+
+        kinds = [deadline.kind for deadline in built.deadlines]
+        assert obligations.DeadlineKind.RETURN in kinds
+        assert obligations.DeadlineKind.SETTLEMENT not in kinds
+        assert not built.settlement_due
+        assert built.next_due is None
+
+    def test_the_settlement_of_a_suspended_april_takes_a_dra_of_its_own(self) -> None:
+        self._suspend(datetime.date(YEAR, 11, 10))
+
+        [settlement] = [each for each in self._schedule().deadlines if each.kind is obligations.DeadlineKind.SETTLEMENT]
+
+        assert settlement.note.startswith("File a DRA for April with only this settlement, in ePłatnik.")
+        band = self._schedule().settled_bracket
+        assert band is not None
+        assert self._schedule().health_year_base == band.year_base(11)
+
+    def test_what_was_recorded_before_the_suspension_stays_and_is_overpaid(self) -> None:
+        """August's DRA filed and its składki paid, the suspension entered after: they stay recorded
+        and deducted, and the settlement counts neither the month nor what its DRA declared."""
+        august = datetime.date(YEAR, 8, 1)
+        for month in range(1, 13):
+            self._settles(datetime.date(YEAR, month, 1))
+            self._declares(datetime.date(YEAR, month, 1))
+        ContributionDeclaration.objects.update(health=LOWER_AMOUNT)
+        before = self._schedule()
+        self._summer()
+
+        after = self._schedule()
+        month = self._month(8)
+
+        assert ContributionPayment.objects.filter(covers=august).exists()
+        assert month.is_declared
+        assert month.obligations[1].overpayment == SOCIAL_TOTAL + LOWER_AMOUNT
+        assert month.obligations[1].is_settled
+        assert after.tax == before.tax
+        assert after.health_monthly == LOWER_AMOUNT * 9
+        assert after.health_provision == after.health_settled - LOWER_AMOUNT * 9
+        assert self._month_page(8).status_code == 200
+
+    def test_a_month_handled_elsewhere_and_suspended_asks_for_no_dra(self) -> None:
+        self._summer()
+        self.seller.first_month = datetime.date(YEAR, 9, 1)
+        self.seller.save()
+
+        assert [month.month for month in self._schedule().undeclared] == [1, 2, 3, 4, 5, 6]
+
+    def test_a_change_met_on_resuming_asks_for_the_form_it_joins_on(self) -> None:
+        """The 24 months end in the suspension, so ZUS's own registration is under the kod before."""
+        self.seller.business_started_on = datetime.date(YEAR - 2, 9, 1)
+        self.seller.preferential_contributions = True
+        self.seller.save()
+        self._summer()
+
+        [registration] = self._schedule().registrations
+
+        assert registration.what == f"ZUS ZUA (05 10 00), dated 1 October {YEAR}"
+        assert registration.resumes
+        assert "file ZUS ZUA for kod 05 10 00" in registration.note
+        self.assertContains(self._page(), registration.what)
+
+    def test_wakacje_skladkowe_need_a_day_insured_two_months_before(self) -> None:
+        self._summer()
+
+        assert [
+            number for number in range(1, 13) if obligations.is_claimable(self.seller, datetime.date(YEAR, number, 1))
+        ] == [1, 2, 3, 4, 5, 6, 12]
+
+    def test_the_suspensions_are_read_once_a_year(self) -> None:
+        self._summer()
+        self.seller.refresh_from_db()
+
+        with CaptureQueriesContext(connection) as queries:
+            self._schedule()
+
+        assert len([each for each in queries if "wad_suspension" in each["sql"]]) == 1

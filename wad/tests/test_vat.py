@@ -1135,3 +1135,55 @@ class ClaimTests(VatTestCase):
         for field, value in fields.items():
             setattr(copy, field, value)
         copy.save()
+
+
+class SuspensionTests(VatTestCase):
+    """Active from 1 May 2026, and suspended from 10 June to the end of September."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._seller(vat_registered_from=datetime.date(2026, 5, 1))
+        self.seller.suspensions.create(suspended_on=datetime.date(2026, 6, 10), resumed_on=datetime.date(2026, 10, 1))
+
+    def _kept(self) -> list[int]:
+        return list(vat.standings(self.seller, 2026, frozenset(), TODAY))
+
+    def test_a_month_suspended_whole_with_nothing_to_state_has_no_file(self) -> None:
+        """Art. 99 ust. 7a of the VAT act, and ust. 7b pkt 4 for June, suspended in part."""
+        assert [number for number in self._kept() if number < 11] == [5, 6, 10]
+
+    def test_a_purchase_from_abroad_or_a_sale_makes_one_due(self) -> None:
+        """Ust. 7b pkt 3 and 5."""
+        self._purchase("100.00", 7)
+        self._sale(("DE", "123456789"), "1000.00", 8)
+
+        assert [number for number in self._kept() if number < 11] == [5, 6, 7, 8, 10]
+
+    def test_a_file_kept_for_the_month_keeps_it(self) -> None:
+        for number in (5, 6, 7):
+            assert not self._elsewhere(number)
+
+        assert 7 in self._kept()
+
+    def test_the_vat_carried_over_passes_the_suspension(self) -> None:
+        assert self._month(10).waits == ("File JPK_V7M for June 2026 first.",)
+        for number, carried_over in ((5, 0), (6, 40)):
+            assert not self._elsewhere(number, carried_over=carried_over)
+
+        assert self._month(10).carried_in == 40
+
+    def test_it_passes_a_turn_of_the_year_and_more(self) -> None:
+        self.seller.suspensions.update(resumed_on=datetime.date(2028, 2, 1))
+        self.seller.refresh_from_db()
+        for number, carried_over in ((5, 0), (6, 40)):
+            assert not self._elsewhere(number, carried_over=carried_over)
+
+        assert self._month(2, 2028).carried_in == 40
+
+    def test_the_first_month_kept_being_suspended_passes_on_what_was_typed(self) -> None:
+        self._seller(
+            vat_registered_from=datetime.date(2026, 1, 1), first_month=datetime.date(2026, 8, 1), vat_carried_in=70
+        )
+
+        assert self._month(10).carried_in == 70

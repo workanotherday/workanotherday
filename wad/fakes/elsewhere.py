@@ -170,6 +170,16 @@ class Taxpayer:
     preferential: bool
     chorobowe: bool
     accident_rate: decimal.Decimal = ACCIDENT_RATE
+    # The periods the business was suspended for: the first and the last day of each.
+    suspended: tuple[tuple[datetime.date, datetime.date], ...] = ()
+
+    def active_days(self, month: datetime.date) -> int:
+        """How many days of a month the business ran."""
+        days = (month + datetime.timedelta(days=number) for number in range(_end(month).day))
+        return sum(day >= self.started and not self.is_suspended(day) for day in days)
+
+    def is_suspended(self, day: datetime.date) -> bool:
+        return any(first <= day <= last for first, last in self.suspended)
 
     @property
     def name(self) -> str:
@@ -684,7 +694,7 @@ class _Tables:
 def _social(tables: _Tables, taxpayer: Taxpayer, month: datetime.date) -> _Social:
     """What a month's social contributions come to: nothing on ulga na start; otherwise each
     percentage of the base, which is cut in proportion to the days insured in a month the business
-    started in part way (art. 18 ust. 9 of the social insurance act). FP and FS only where the
+    started in, or was suspended, part way (art. 18 ust. 9 of the social insurance act). FP and FS only where the
     whole month's base is at least the minimum wage."""
     started = taxpayer.started
     elapsed = (month.year - started.year) * 12 + month.month - started.month
@@ -702,9 +712,9 @@ def _social(tables: _Tables, taxpayer: Taxpayer, month: datetime.date) -> _Socia
     preferential = taxpayer.preferential and elapsed < reliefs
     base = _grosz((minimum * PREFERENTIAL_SHARE) if preferential else (wages.forecast_average_wage * FULL_SHARE))
     funded = base >= minimum
-    if elapsed == 0 and started.day != 1:
-        days = calendar.monthrange(month.year, month.month)[1]
-        base = _grosz(base * (days - started.day + 1) / days)
+    days = calendar.monthrange(month.year, month.month)[1]
+    if taxpayer.active_days(month) < days:
+        base = _grosz(base * taxpayer.active_days(month) / days)
 
     return _Social(
         code=PREFERENTIAL_CODE if preferential else FULL_CODE,
@@ -771,6 +781,9 @@ def _contributions(
     the month's own included; a month's składki are paid the month after, and those of the last
     month the day the persona pays it. ZUS divides each transfer in proportion to what the month's
     latest DRA declares.
+
+    A month suspended whole has no DRA and no składki, and the przychód of a suspended day counts
+    towards no band. No history is made here of one suspended the year before or in April.
     """
     taxpayer = business.taxpayer
     year = business.year
@@ -790,8 +803,18 @@ def _contributions(
             business.last_zus_paid_on if last and business.last_zus_paid_on else _on(_next(month), business.zus_on)
         )
 
-        revenue += sum((row.amount for row in rows if _first(row.revenue_on) == month), ZERO)
+        revenue += sum(
+            (
+                row.amount
+                for row in rows
+                if _first(row.revenue_on) == month and not taxpayer.is_suspended(row.revenue_on)
+            ),
+            ZERO,
+        )
         revenue -= sum((each.insurances for each in paid if _first(each.day) == month), ZERO)
+        if not taxpayer.active_days(month):
+            continue
+
         # Paid in the month it is for: its whole DRA, so its insurances are what it declares.
         revenue -= social.insurances if _first(paid_on) == month else ZERO
         before, band = band, _band(revenue, band)

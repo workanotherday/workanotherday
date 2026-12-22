@@ -5,8 +5,9 @@ ustawy o systemie ubezpieczeń społecznych states these four and they have not 
 decades, while the bases follow figures announced every year (`SocialContributionYear`).
 
 Which base a month is charged on is not recorded anywhere either. It follows the day the
-business started, the two reliefs the taxpayer elected and what else insures them, which is what
-`regime_on` works out, so nothing has to be kept in step with a date somebody typed twice.
+business started, the two reliefs the taxpayer elected, what else insures them and when the
+business was suspended, which is what `regime_on` works out, so nothing has to be kept in step
+with a date somebody typed twice.
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ import decimal
 import enum
 from typing import Final
 
+from django.db.models import prefetch_related_objects
+
 from wad import parties
-from wad.models import ACCIDENT_RATE, GROSZ, InsuredElsewhere, Seller, SocialContributionYear
+from wad.models import ACCIDENT_RATE, GROSZ, InsuredElsewhere, Seller, SocialContributionYear, Suspension
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
 # split between payer and insured for an employee, and borne whole by a sole trader insuring
@@ -63,6 +66,8 @@ class Regime(enum.StrEnum):
     # A month after ulga na start in which a job or a pension leaves the business owing the health
     # contribution alone (`InsuredElsewhere`).
     HEALTH = "health"
+    # A month the business was suspended for from its first day to its last, which owes nothing.
+    SUSPENDED = "suspended"
 
     @property
     def label(self) -> str:
@@ -76,6 +81,7 @@ class Regime(enum.StrEnum):
             Regime.PREFERENTIAL: "preferencyjne składki",
             Regime.FULL: "pełne składki",
             Regime.HEALTH: "składka zdrowotna only",
+            Regime.SUSPENDED: "suspended",
         }[self]
 
     @property
@@ -257,8 +263,12 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
 
     `month` is the first of it. A month insured elsewhere from its first day to its last owes the
     health contribution alone. One insured elsewhere in part is under its relief's regime, on a base
-    reduced to the other days (`_insured_days`).
+    reduced to the other days (`_insured_days`), as is one suspended in part. One suspended whole owes
+    nothing, whatever the reliefs are, chosen or not.
     """
+    if suspended_throughout(seller, month):
+        return Regime.SUSPENDED
+
     relief = _relief_on(seller, month)
     if relief is not None and relief.owes_social and _insured_days(seller, month) == 0:
         return Regime.HEALTH
@@ -268,8 +278,10 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
 
 def _relief_on(seller: Seller, month: datetime.date) -> Regime | None:
     """Which regime the start date and the reliefs put a month under, whatever else insures the
-    seller, or nothing where `regime_on` has nothing. The reliefs run on while the seller is insured
-    elsewhere (example 94 of the guide `_preferential_months` cites).
+    seller, or nothing without a start date, before it, or before the reliefs are chosen. The
+    reliefs run on while the seller is insured elsewhere (example 94 of the guide
+    `_preferential_months` cites) and while the business is suspended (its example 2, and p. 35: "do
+    24 miesięcy od dnia rozpoczęcia działalności wlicz także okres zawieszenia").
 
     The whole sequence follows from the day the business started
     and the two reliefs elected: art. 18 ust. 2 keeps the month a mid-month start fell in out
@@ -343,6 +355,62 @@ def insured_elsewhere(seller: Seller, day: datetime.date) -> bool:
     return bool(seller.insured_elsewhere) and first is not None and first <= day and (last is None or day <= last)
 
 
+def _suspensions(seller: Seller) -> list[Suspension]:
+    """The seller's suspensions, oldest first, read once and kept with it: a year asks about each of
+    its months."""
+    prefetch_related_objects([seller], "suspensions")
+
+    return list(seller.suspensions.all())
+
+
+def _covering(suspensions: list[Suspension], day: datetime.date) -> Suspension | None:
+    """Which of `suspensions` a day falls in, or nothing where the business ran on it."""
+    return next(
+        (
+            each
+            for each in suspensions
+            if each.suspended_on <= day and (each.resumed_on is None or day < each.resumed_on)
+        ),
+        None,
+    )
+
+
+def suspended(seller: Seller, day: datetime.date) -> bool:
+    """Whether the business was suspended on a day: from the first day of a suspension to the one
+    before it resumed (art. 24 ust. 7 Prawo przedsiębiorców, art. 36a ust. 2 ustawy o sus)."""
+    return _covering(_suspensions(seller), day) is not None
+
+
+def suspended_throughout(seller: Seller, month: datetime.date) -> bool:
+    """Whether the business had started by the end of a month, whose first day `month` is, and was
+    suspended on every day of it since."""
+    started = seller.business_started_on
+    if started is None or started >= _shifted(month, 1) or not suspended(seller, max(month, started)):
+        return False
+
+    return not _days_run(seller, month)
+
+
+def resumed_after(seller: Seller, day: datetime.date) -> datetime.date | None:
+    """The first day the business ran again after a suspended day, or nothing while it hasn't."""
+    suspensions = _suspensions(seller)
+    resumed: datetime.date | None = day
+    while resumed is not None and (suspension := _covering(suspensions, resumed)) is not None:
+        resumed = suspension.resumed_on
+
+    return resumed
+
+
+def _ran_before(seller: Seller, day: datetime.date) -> datetime.date:
+    """The last day before `day` the business was not suspended on."""
+    suspensions = _suspensions(seller)
+    before = day - DAY
+    while (suspension := _covering(suspensions, before)) is not None:
+        before = suspension.suspended_on - DAY
+
+    return before
+
+
 # The first four digits of the kod tytułu ubezpieczenia a sole trader is registered under. A month
 # owing the health contribution alone keeps its relief's (example 94 of the guide
 # `_preferential_months` cites, where ulga na start ends beside a job: from 05 40 to 05 70).
@@ -363,7 +431,7 @@ class Title:
 
 def title_on(seller: Seller, day: datetime.date) -> Title | None:
     """What the seller is registered with ZUS under on a day the business runs, or nothing where
-    `regime_on` has nothing. The last digit, for a degree of disability, is always 0: none is asked."""
+    `_relief_on` has nothing. The last digit, for a degree of disability, is always 0: none is asked."""
     relief = _relief_on(seller, day.replace(day=1))
     if relief is None:
         return None
@@ -423,24 +491,40 @@ def sequence(seller: Seller) -> str:
         for stretch in stretches(seller)
     )
     first, last = seller.insured_elsewhere_from, seller.insured_elsewhere_until
+    breaks = _suspensions_named(seller) if reliefs else ""
     if not reliefs or not seller.insured_elsewhere or first is None:
-        return reliefs
+        return f"{reliefs}{breaks}"
 
     until = f" to {last:%-d %B %Y}" if last is not None else ""
 
-    return f"{reliefs}; insured elsewhere from {first:%-d %B %Y}{until}, {Regime.HEALTH.label}"
+    return f"{reliefs}; insured elsewhere from {first:%-d %B %Y}{until}, {Regime.HEALTH.label}{breaks}"
+
+
+def _suspensions_named(seller: Seller) -> str:
+    """The seller's suspensions as `sequence` ends with them, or nothing without any."""
+    return "".join(
+        f"; suspended from {each.suspended_on:%-d %B %Y}"
+        + (f" to {each.resumed_on - DAY:%-d %B %Y}" if each.resumed_on is not None else "")
+        for each in _suspensions(seller)
+    )
 
 
 @dataclasses.dataclass(frozen=True)
 class Change:
     """A day the seller has to be registered with ZUS anew from: the first under another regime, or
-    under another kod tytułu ubezpieczenia."""
+    under another kod tytułu ubezpieczenia.
+
+    `resumes` where it is the day the business resumed, which ZUS had taken the seller off for: what
+    they leave is what they were registered under before the suspension, and only the ZUS ZUA or ZUS
+    ZZA is theirs to file.
+    """
 
     on: datetime.date
     leaves: Regime
     joins: Regime
     leaves_code: str
     joins_code: str
+    resumes: bool = False
 
     @property
     def named(self) -> tuple[str, ...]:
@@ -456,6 +540,12 @@ def changes(seller: Seller) -> tuple[Change, ...]:
     Nothing without a start date or before the reliefs are chosen, and nothing for a taxpayer who
     elected neither relief and is insured by the business alone, who is on full contributions from
     the start and for good.
+
+    None on a suspended day. ZUS takes the seller off itself when a suspension starts, and registers
+    them again as it ends "zgodnie z ostatnim zgłoszeniem przed zawieszeniem" (ZUS's "ABC płatnika
+    składek", p. 23). So the day the business resumes is a change only where the title is no longer
+    the one before the suspension, and then "musisz samodzielnie zgłosić się do ubezpieczeń
+    (odpowiednio na dokumencie ZUS ZUA lub ZUS ZZA)".
     """
     started = seller.business_started_on
     if started is None:
@@ -466,10 +556,15 @@ def changes(seller: Seller) -> tuple[Change, ...]:
         days.add(seller.insured_elsewhere_from)
     if seller.insured_elsewhere_until is not None:
         days.add(seller.insured_elsewhere_until + DAY)
+    days |= {each.resumed_on for each in _suspensions(seller) if each.resumed_on is not None}
 
     found = []
-    for day in sorted(day for day in days if day > started):
-        before, after = title_on(seller, day - DAY), title_on(seller, day)
+    for day in sorted(day for day in days if day > started and not suspended(seller, day)):
+        ran = _ran_before(seller, day)
+        if ran < started:
+            continue
+
+        before, after = title_on(seller, ran), title_on(seller, day)
         if before is not None and after is not None and before != after:
             found.append(
                 Change(
@@ -478,6 +573,7 @@ def changes(seller: Seller) -> tuple[Change, ...]:
                     joins=after.regime,
                     leaves_code=before.code,
                     joins_code=after.code,
+                    resumes=ran != day - DAY,
                 )
             )
 
@@ -538,10 +634,14 @@ class Social:
     def not_charged(self) -> str:
         """Why the month charges nothing on a base, or empty where it charges the components.
 
-        Three rules leave a month owing none of them: ulga na start and a job or a pension, under
-        which there is no base to charge at all, and a granted wakacje składkowe month, where the
-        base stands and the state pays what it charges.
+        Four rules leave a month owing none of them: a suspension, ulga na start and a job or a
+        pension, under which there is no base to charge at all, and a granted wakacje składkowe month,
+        where the base stands and the state pays what it charges.
         """
+        # Art. 36a ust. 3 ustawy o sus.
+        if self.regime is Regime.SUSPENDED:
+            return "None owed while suspended"
+
         # Art. 18 ust. 1 Prawa przedsiębiorców, and art. 9 and 17a ustawy o sus.
         if self.regime is Regime.ULGA:
             return "None owed under ulga na start"
@@ -615,6 +715,10 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
     regime = regime_on(seller, first)
     if regime is None:
         return None
+
+    # Art. 36a ust. 3 ustawy o sus: no contributions and no DRA, so there is no code to state either.
+    if regime is Regime.SUSPENDED:
+        return dataclasses.replace(NONE_OWED, regime=regime)
 
     # Art. 18 ust. 1 Prawo przedsiębiorców: no social contributions at all, so there is no base
     # to look a wage up for. The health contribution is owed throughout and is worked out
@@ -719,8 +823,8 @@ def _insured_days(seller: Seller, month: datetime.date) -> int | None:
     """How many days of the month the business insured the seller, or nothing where all of them.
 
     `month` is the first of it. The month a business started in counts from the day it started, and
-    the days a job or a pension insures them count in no month (`insured_elsewhere`). It matters
-    only without ulga na start, which covers whole months.
+    the days a job or a pension insures them count in no month (`insured_elsewhere`), nor do the ones
+    the business was suspended on. It matters only without ulga na start, which covers whole months.
     """
     insured = sum(not insured_elsewhere(seller, day) for day in _days_run(seller, month))
 
@@ -728,11 +832,17 @@ def _insured_days(seller: Seller, month: datetime.date) -> int | None:
 
 
 def _days_run(seller: Seller, month: datetime.date) -> list[datetime.date]:
-    """The days of the month the business ran, which is all of them but in the month it started.
+    """The days of the month the business ran: from the day it started, and none it was suspended on.
     `month` is the first of it."""
+    suspensions = _suspensions(seller)
     days = [month + DAY * number for number in range(calendar.monthrange(month.year, month.month)[1])]
 
-    return [day for day in days if seller.business_started_on is None or day >= seller.business_started_on]
+    return [
+        day
+        for day in days
+        if (seller.business_started_on is None or day >= seller.business_started_on)
+        and _covering(suspensions, day) is None
+    ]
 
 
 def _code_in(seller: Seller, month: datetime.date) -> str:

@@ -53,6 +53,7 @@ from wad.models import (
     PurchaseFile,
     RegisterEntry,
     Seller,
+    Suspension,
     TaxPayment,
     TaxReturn,
     TimeOff,
@@ -166,6 +167,7 @@ STATED: dict[type[Model], Callable[[dict], int]] = {
     VatPayment: lambda records: len(_sellers_lists(records, "vat")),
     VatReturn: lambda records: len(_sellers_lists(records, "vat_returns")),
     VatUeReturn: lambda records: len(_sellers_lists(records, "vat_ue_returns")),
+    Suspension: lambda records: len(_sellers_lists(records, "suspensions")),
     ZusRegistration: lambda records: len(_sellers_lists(records, "zus_registrations")),
 }
 
@@ -666,6 +668,7 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
         "records": MONTH_DIGEST,
         "declaration": MONTH_DIGEST,
     },
+    Suspension: {"id": INTERNAL_KEY, "created_at": WRITTEN},
     ZusRegistration: {"id": INTERNAL_KEY, "created_at": WRITTEN},
 }
 

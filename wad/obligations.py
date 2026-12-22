@@ -216,6 +216,9 @@ class Deadline:
     joins: contributions.Regime | None = None
     leaves_code: str = ""
     joins_code: str = ""
+    # Whether that change is the day the business resumed after a suspension, which asks for the
+    # form it joins on alone (`contributions.Change.resumes`).
+    resumes: bool = False
     # A month's VAT-UE or JPK_V7M filed, the month having changed since: the id of the filed document
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
     # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. Empty where
@@ -382,7 +385,8 @@ class Month:
     contributions_month_only: bool
 
     # Revenue from the start of the year through this month, less social contributions paid,
-    # which is the figure art. 81 ust. 2f reads the band off.
+    # which is the figure art. 81 ust. 2f reads the band off. Without the revenue of the days the
+    # business was suspended on, which art. 81 ust. 2zd pkt 1 leaves out.
     cumulative: decimal.Decimal
     bracket: Bracket | None
 
@@ -422,6 +426,10 @@ class Month:
     # filed, so until its figure is entered it takes the health contribution worked out here.
     left_unpaid: bool = False
 
+    # Whether the business was suspended all month. It owes no składki, no DRA and no monthly ryczałt
+    # meanwhile, but stays listed: revenue can fall in it, whose ryczałt is due later (`_month_due`).
+    suspended: bool = False
+
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
 
@@ -458,7 +466,14 @@ class Month:
         Until then, for a month kept here or one handled elsewhere and left unpaid, the one worked
         out here, or nothing where the year's bases are unknown; for any other month handled
         elsewhere, nothing.
+
+        Zero for a month suspended whole, whatever a DRA filed for it before the suspension was
+        entered declared: it is not one of the months insured, so the annual settlement counts
+        neither the month nor that contribution, and what was paid is an overpayment.
         """
+        if self.suspended:
+            return ZERO
+
         if self.health_declared is not None:
             return self.health_declared
 
@@ -470,7 +485,12 @@ class Month:
     @property
     def health_worked_out(self) -> decimal.Decimal | None:
         """The health contribution this application works out for the month, from the band its
-        revenue reaches, or nothing where the year's bases are unknown."""
+        revenue reaches, or nothing where the year's bases are unknown. Zero for a month suspended
+        whole, any other month owing it in full: "Składka jest miesięczna i niepodzielna" (art. 79
+        ust. 2)."""
+        if self.suspended:
+            return ZERO
+
         return self.bracket.amount if self.bracket else None
 
     @property
@@ -492,8 +512,9 @@ class Month:
     @property
     def undeclared(self) -> bool:
         """Whether the month is handled elsewhere and its DRA's health contribution not entered,
-        other than one left unpaid, which takes the one worked out here."""
-        return self.handled_elsewhere and self.health_declared is None and not self.left_unpaid
+        other than one left unpaid, which takes the one worked out here, or one suspended whole,
+        which owes none."""
+        return not self.suspended and self.handled_elsewhere and self.health_declared is None and not self.left_unpaid
 
     @property
     def dra_total(self) -> decimal.Decimal | None:
@@ -566,8 +587,8 @@ class Month:
     @property
     def owes_declaration(self) -> bool:
         """Whether the month owes a DRA of its own here, which every insured month has since 2022
-        but one handled elsewhere."""
-        return not self.handled_elsewhere and self.date >= DRA_REQUIRED_FROM
+        but one handled elsewhere. One suspended whole owes none (art. 36a ust. 3 ustawy o sus)."""
+        return not self.handled_elsewhere and not self.suspended and self.date >= DRA_REQUIRED_FROM
 
     @property
     def is_declared(self) -> bool:
@@ -604,7 +625,10 @@ class Month:
     @property
     def owed(self) -> str:
         """What the month owes: the DRA and both transfers, or before 2022, when a month owed no
-        DRA of its own, the two transfers alone."""
+        DRA of its own, the two transfers alone. For a month suspended whole, the ryczałt."""
+        if self.suspended:
+            return "Ryczałt"
+
         return "Ryczałt, składki and DRA" if self.owes_declaration else "Ryczałt and składki"
 
     @property
@@ -706,6 +730,12 @@ class Schedule:
     registrations: tuple[Deadline, ...]
 
     @property
+    def insured(self) -> tuple[Month, ...]:
+        """The months the business insured the taxpayer in for a day at least: all listed but the
+        ones suspended whole."""
+        return tuple(month for month in self.months if not month.suspended)
+
+    @property
     def revenue(self) -> decimal.Decimal:
         """The year's revenue, exchange differences included."""
         return sum((month.revenue for month in self.months), ZERO)
@@ -718,14 +748,15 @@ class Schedule:
 
     @property
     def next_due(self) -> Month | None:
-        """The earliest month still open, which is the one to file and pay next.
+        """The month still open that is due first, which is the one to file and pay next. That is the
+        earliest, unless it is one suspended whole, whose ryczałt waits (`_month_due`).
 
-        Earliest rather than nearest to today, so a month left behind is what the year offers
+        Due first rather than nearest to today, so a month left behind is what the year offers
         until it is settled: an overdue December is more urgent than the March that followed
         it. A month whose transfers are recorded and whose DRA is not is still offered, and so
         is one with no figure stated, whose DRA is owed all the same. Nothing where every month is done.
         """
-        return next((month for month in self.months if month.is_open), None)
+        return min((month for month in self.months if month.is_open), key=lambda month: month.due_on, default=None)
 
     @property
     def tax(self) -> decimal.Decimal | None:
@@ -820,7 +851,7 @@ class Schedule:
             dras = "DRA" if len(self.undeclared) == 1 else "DRAs"
             return UNDECLARED_MONTHS.format(dras=dras, months=listed([f"{month.date:%B}" for month in self.undeclared]))
 
-        if self.months and not self.brackets:
+        if self.insured and not self.brackets:
             return NO_BASES.format(year=self.year)
 
         return ""
@@ -852,16 +883,17 @@ class Schedule:
 
     @property
     def health_year_base(self) -> decimal.Decimal:
-        """The year's base at the band it settles at, for every month it holds (`Bracket.year_base`,
-        `settled_bracket`).
+        """The year's base at the band it settles at, for every month insured (`Bracket.year_base`,
+        `settled_bracket`): art. 81 ust. 2e counts the months "podlegania ubezpieczeniu zdrowotnemu".
 
-        The months counted are the ones this schedule holds, which `_first_month` decides.
+        The months counted are the ones this schedule holds, which `_first_month` decides, less the
+        ones suspended whole.
         """
         band = self.settled_bracket
         if band is None:
             return ZERO
 
-        return band.year_base(len(self.months))
+        return band.year_base(len(self.insured))
 
     @property
     def health_settled(self) -> decimal.Decimal:
@@ -901,8 +933,8 @@ class Schedule:
         """Whether the annual health settlement may be a payment: one this application can state
         (`settlement_payable`), or one it cannot until a DRA filed elsewhere has its figure entered,
         which is due all the same, as is one whose year's bases are not entered. Not for a year with
-        no months, which settles nothing here."""
-        if self.year >= self.today.year or not self.months:
+        no insured months, which settles nothing here."""
+        if self.year >= self.today.year or not self.insured:
             return False
 
         provision = self.health_provision
@@ -950,7 +982,7 @@ def schedule(
     register = ewidencja.register(seller, year)
     rates = register.rates
 
-    revenue = _grouped((entry.revenue_date.month, entry.amount) for entry in register.entries)
+    revenue, counted = _revenue(seller, register)
     contributions_paid, social, deductible = _contributions(seller, year)
     settled, settled_on = _tax_paid(seller, year)
     contributed, contributed_on, contributed_by_month = _contributions_settled(seller, year)
@@ -1006,10 +1038,11 @@ def schedule(
         taxable = left - deducted
         tax = None if mixed else ewidencja.whole_zlote(ewidencja.whole_zlote(taxable) * (rate or ZERO) / PERCENT)
 
-        cumulative += earned - social.get(month, ZERO)
+        cumulative += counted.get(month, ZERO) - social.get(month, ZERO)
         band = bracket_at(brackets, cumulative, reached=band)
 
         owed = contributions.social(seller, year, month, published)
+        suspended = contributions.suspended_throughout(seller, datetime.date(year, month, 1))
         elsewhere = kept_from is not None and datetime.date(year, month, 1) < kept_from
         # What the month's DRA declared counts once the DRA is recorded: entered for a month
         # handled elsewhere, or filed for one kept here. A figure entered while the month was
@@ -1025,10 +1058,10 @@ def schedule(
             seller,
             datetime.date(year, month, 1),
             owed=owed,
-            bases=bool(brackets) or from_dra or health_entered is not None,
+            bases=bool(brackets) or from_dra or health_entered is not None or suspended,
             wages=published.announced is not None,
         )
-        if from_dra and owed is not None and health_entered is None:
+        if from_dra and owed is not None and health_entered is None and not suspended:
             reason = UNDECLARED
 
         months.append(
@@ -1055,12 +1088,13 @@ def schedule(
                 social=owed,
                 dra_reason=reason,
                 dra_filed_on=declared.get(month),
-                due_on=working_day(_payment_date(year, month), holidays),
+                due_on=working_day(_month_due(seller, year, month), holidays),
                 deadlines=(*vat_ue.get(month, ()), *vat.get(month, ())),
                 handled_elsewhere=elsewhere,
                 health_declared=health_entered,
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
+                suspended=suspended,
                 returned=tax_return is not None,
                 correct_by=correct_by if day <= correct_by else None,
             )
@@ -1178,6 +1212,26 @@ def _payment_date(year: int, month: int) -> datetime.date:
     return datetime.date(year, month + 1, PAYMENT_DAY)
 
 
+def _month_due(seller: Seller, year: int, month: int) -> datetime.date:
+    """The day a month's payments are due, before any shift: `_payment_date`, but for the ryczałt of a
+    month suspended whole.
+
+    That is due by the 20th of the month after the one the business resumed in, and at the latest on
+    20 January after the year, resumed by then or not (art. 21 ust. 1d and 1g-1k of the ryczałt act).
+    A month suspended in part is paid whole on its usual day: the ryczałt of its suspended days may
+    wait too, but paid with the rest of the month it is never late.
+    """
+    first = datetime.date(year, month, 1)
+    if not contributions.suspended_throughout(seller, first):
+        return _payment_date(year, month)
+
+    resumed = contributions.resumed_after(seller, _shifted(first, 1) - DAY)
+    if resumed is None or resumed.year > year:
+        return _payment_date(year, DECEMBER)
+
+    return _payment_date(resumed.year, resumed.month)
+
+
 def return_due(year: int, holidays: Container[datetime.date]) -> datetime.date:
     """The day a year's PIT-28, and its JPK_EWP with it, falls due."""
     return working_day(datetime.date(year + 1, *RETURN_DUE), holidays)
@@ -1224,7 +1278,8 @@ def _deadlines(
     only for a year that lists one (`lists_jpk_ewp`), and the payment the filed PIT-28 leaves to make
     (`_return_payment`). None for a year with no months: one the business did not run in, or
     one before the seller's first month in Work Another Day, whose return and settlement went
-    elsewhere.
+    elsewhere. A year suspended whole has its PIT-28 all the same, and no settlement: ZUS asks for one
+    of whoever was insured in the year "choćby przez jeden dzień". One already recorded as paid stays.
 
     Each carries what became of it, so the list is the year's own checklist rather than three
     dates that stay open however much has been done about them. Two of the three are recorded
@@ -1271,17 +1326,36 @@ def _deadlines(
         ),
         *_return_payment(built, due, tax_return),
         *((filing,) if lists_jpk_ewp(seller, year, built.today, register=built.register) else ()),
-        Deadline(
-            kind=DeadlineKind.SETTLEMENT,
-            settled_as="paid" if settlement else "",
-            settled_on=settlement.paid_on if settlement else None,
-            month_only=bool(settlement and settlement.month_only),
-            on=working_day(datetime.date(year + 1, *SETTLEMENT_DUE), holidays),
-            what=f"Rozliczenie składki zdrowotnej for {year}",
-            note="Filed in the DRA for April. Any amount owed is due the same day. "
-            + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
-            amount=built.health_provision,
-        ),
+        *((_settlement_deadline(built, holidays, settlement),) if built.insured or settlement else ()),
+    )
+
+
+def _settlement_deadline(
+    built: Schedule, holidays: Container[datetime.date], settlement: ContributionPayment | None
+) -> Deadline:
+    """The year's annual health settlement, `settlement` being its payment where one is recorded.
+
+    It rides in the DRA for the April after, which a month suspended whole otherwise owes none of:
+    ZUS then takes one with bloki I, II, X and XII, and XIII ("Jak wypełnić DRA w przypadku
+    zawieszenia / zamknięcia działalności", its questions about the health contribution).
+    """
+    april = datetime.date(built.year + 1, APRIL, 1)
+    filed = (
+        "File a DRA for April with only this settlement, in ePłatnik."
+        if contributions.suspended_throughout(built.seller, april)
+        else "Filed in the DRA for April."
+    )
+
+    return Deadline(
+        kind=DeadlineKind.SETTLEMENT,
+        settled_as="paid" if settlement else "",
+        settled_on=settlement.paid_on if settlement else None,
+        month_only=bool(settlement and settlement.month_only),
+        on=working_day(datetime.date(built.year + 1, *SETTLEMENT_DUE), holidays),
+        what=f"Rozliczenie składki zdrowotnej for {built.year}",
+        note=f"{filed} Any amount owed is due the same day. "
+        + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
+        amount=built.health_provision,
     )
 
 
@@ -1398,21 +1472,45 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
             joins=change.joins,
             leaves_code=change.leaves_code,
             joins_code=change.joins_code,
+            resumes=change.resumes,
             settled_as="filed" if change in filed else "",
             settled_on=filed.get(change),
-            what=(
-                f"ZUS ZWUA ({change.leaves_code}) and {change.joins.form} ({change.joins_code}), "
-                f"both dated {change.on.day} {change.on:%B %Y}"
-            ),
-            note=(
-                f"{_change_stated(change)} ZUS does not "
-                "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
-                f"{change.leaves_code} first, then {change.joins.form} for kod {change.joins_code}. "
-                "Date both the day the change takes effect, so no day goes uninsured."
-                f"{' To elect chorobowe, tick it on the ZUA.' if change.joins.owes_social else ''} {FAMILY_AGAIN}"
-            ),
+            what=_registration_named(change),
+            note=_registration_note(change),
         )
         for change in changes
+    )
+
+
+def _registration_named(change: contributions.Change) -> str:
+    """The forms a change asks for, with the kod tytułu of each and the day they are dated."""
+    joining = f"{change.joins.form} ({change.joins_code})"
+    dated = f"dated {change.on.day} {change.on:%B %Y}"
+    if change.resumes:
+        return f"{joining}, {dated}"
+
+    return f"ZUS ZWUA ({change.leaves_code}) and {joining}, both {dated}"
+
+
+def _registration_note(change: contributions.Change) -> str:
+    """How to file a change's forms. After a suspension only the one joined on
+    (`contributions.changes`), ZUS having taken the seller off as it started. No source says whether
+    ZUS then registers them under the old kod first, so ZUS is who to ask."""
+    chorobowe = " To elect chorobowe, tick it on the ZUA." if change.joins.owes_social else ""
+    if change.resumes:
+        return (
+            f"Your business resumed on {change.on.day} {change.on:%B %Y}, and your kod tytułu ubezpieczenia "
+            f"or składki changed while it was suspended. In ePłatnik in eZUS, file {change.joins.form} for kod "
+            f"{change.joins_code}, dated that day.{chorobowe} If ZUS has already registered you under kod "
+            f"{change.leaves_code}, ask ZUS whether to file ZUS ZWUA for it first."
+        )
+
+    return (
+        f"{_change_stated(change)} ZUS does not "
+        "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
+        f"{change.leaves_code} first, then {change.joins.form} for kod {change.joins_code}. "
+        "Date both the day the change takes effect, so no day goes uninsured."
+        f"{chorobowe} {FAMILY_AGAIN}"
     )
 
 
@@ -1476,8 +1574,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
     accident and sickness contributions and of FP and FS, the state paying all of them, on an
     application ZUS grants. It is filed **during the month before the month claimed** and at
     no other time, and ust. 1 pkt 4 asks that the month before the application was one those
-    insurances were owed for - which no month under ulga na start, or insured elsewhere from its
-    first day to its last, is. So without a job or a pension the earliest month a year
+    insurances were owed for - which no month under ulga na start, or insured elsewhere or suspended
+    from its first day to its last, is. So without a job or a pension the earliest month a year
     can claim is the third one after its first insured month, and this is the last day to ask
     for it.
 
@@ -1597,6 +1695,20 @@ def _grouped(pairs: Iterable[tuple[int, decimal.Decimal]]) -> dict[int, decimal.
         totals[month] = totals.get(month, ZERO) + amount
 
     return totals
+
+
+def _revenue(seller: Seller, register: ewidencja.Year) -> tuple[dict[int, decimal.Decimal], dict[int, decimal.Decimal]]:
+    """A year's revenue by month: what the ryczałt is on, and what the health band is read from, which
+    leaves out "przychodów osiągniętych [...] w okresie zawieszenia wykonywania działalności
+    gospodarczej" (art. 81 ust. 2zd pkt 1)."""
+    return (
+        _grouped((entry.revenue_date.month, entry.amount) for entry in register.entries),
+        _grouped(
+            (entry.revenue_date.month, entry.amount)
+            for entry in register.entries
+            if not contributions.suspended(seller, entry.revenue_date)
+        ),
+    )
 
 
 def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tuple[decimal.Decimal, decimal.Decimal]]:
@@ -1982,7 +2094,7 @@ def health_counting(
     for month in built.months:
         counted += social_paid.get(month.date, ZERO)
         band = bracket_at(built.brackets, month.cumulative - counted, reached=band)
-        worked_out[month.date] = band.amount if band else None
+        worked_out[month.date] = ZERO if month.suspended else band.amount if band else None
 
     return worked_out
 
@@ -2050,9 +2162,8 @@ def _first_month(seller: Seller, year: int) -> int | None:
     The date is required of a Polish seller for that reason, and a row still without one gets
     no schedule rather than a plausible one.
 
-    Every month from the first is counted. A suspended business owes nothing for a full month
-    of suspension, and nothing here records one, so a taxpayer who has suspended is counted
-    months they did not owe.
+    Every month from the first is listed, one suspended whole among them (`Month.suspended`): it
+    owes no contributions, but revenue can fall in it.
     """
     started = seller.business_started_on
     kept_from = seller.taxes_from

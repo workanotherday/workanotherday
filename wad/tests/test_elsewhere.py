@@ -8,6 +8,7 @@ rates move from day to day here, so the FX differences come out as gains and los
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import decimal
 import io
@@ -26,7 +27,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from lxml import etree
 
-from wad import accounts, ceidg, dra_import, entries, jpk, nrb, parties, ppe_import, teryt
+from wad import accounts, ceidg, contributions, dra_import, entries, jpk, nrb, parties, ppe_import, teryt
 from wad.fakes import ceidg as fake_ceidg
 from wad.fakes import elsewhere, ppe
 from wad.fakes.ksef import Ksef
@@ -293,6 +294,30 @@ class PersonaTests(TestCase):
             each for each in built.transfers if each.covers == datetime.date(2026, 12, 1) and each.payee == "ZUS"
         ]
         assert december.day == datetime.date(2026, 12, 28)
+
+
+class SuspensionTests(TestCase):
+    def test_a_suspended_business_owes_here_what_its_history_declares(self) -> None:
+        """Kasia, suspended from 20 April to 14 July: the same months without a DRA, the same reduced
+        bases and bands, worked out apart."""
+        business = elsewhere.persona(KASIA).build(DAY)
+        first, last = datetime.date(2026, 4, 20), datetime.date(2026, 7, 14)
+        business = dataclasses.replace(
+            business, taxpayer=dataclasses.replace(business.taxpayer, suspended=((first, last),))
+        )
+        records = elsewhere.work_out(business, rates(business), {})
+        seller = seller_of(User.objects.create_user(username="owner"), business)
+        seller.suspensions.create(suspended_on=first, resumed_on=last + datetime.timedelta(days=1))
+
+        declared = {each.month.month: each for each in records.dras if each.month.year == 2026}
+
+        assert not {5, 6} & set(declared)
+        assert {4, 7, 8} <= set(declared)
+        for month, dra in declared.items():
+            social = contributions.social(seller, 2026, month)
+            assert social is not None
+            assert (social.base, social.insurances, social.funds) == (dra.base, dra.insurances, dra.funds)
+        assert contributions.regime_on(seller, datetime.date(2026, 5, 1)) is contributions.Regime.SUSPENDED
 
 
 class DocumentTests(TestCase):

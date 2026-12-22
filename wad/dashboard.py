@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 
 from django.urls import reverse
 
-from wad import addons, joining, obligations, vat_payments, vatue
+from wad import addons, contributions, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
 from wad.countries import bare_vat_number
@@ -834,7 +834,8 @@ def _return_paid(seller: Seller, year: int, today: datetime.date) -> bool:
 
 def _months_recorded(seller: Seller, year: int, kept_from: datetime.date) -> bool:
     """Whether every month of a past year whose PIT-28 is filed has its DRA, where one is owed,
-    and its składki recorded, from the seller's first month in Work Another Day.
+    and its składki recorded, from the seller's first month in Work Another Day. One suspended whole
+    owes neither.
 
     Read as counts of the months each is recorded for. The monthly ryczałt is not asked for: the
     return settles the year's ryczałt, its balance being the year's tax less what was paid, and a
@@ -843,7 +844,11 @@ def _months_recorded(seller: Seller, year: int, kept_from: datetime.date) -> boo
     year on every visit, and the tax year's page still shows the month as due.
     """
     first = kept_from.month if kept_from.year == year else 1
-    months = set(range(first, 13))
+    months = {
+        month
+        for month in range(first, 13)
+        if not contributions.suspended_throughout(seller, datetime.date(year, month, 1))
+    }
     owing = {month for month in months if datetime.date(year, month, 1) >= obligations.DRA_REQUIRED_FROM}
 
     # A DRA filed elsewhere, entered for its health contribution alone, has no day and was not
@@ -869,7 +874,10 @@ def _months_of(records: QuerySet, field: str) -> set[int]:
 
 def registration_forms(registration: obligations.Deadline) -> str:
     """The forms a change of regime asks for, as a line of its own."""
-    return f"ZUS ZWUA and {registration.joins.form}" if registration.joins is not None else registration.what
+    if registration.joins is None:
+        return registration.what
+
+    return registration.joins.form if registration.resumes else f"ZUS ZWUA and {registration.joins.form}"
 
 
 def days_late(day: datetime.date, today: datetime.date) -> int:

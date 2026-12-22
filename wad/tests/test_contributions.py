@@ -833,3 +833,153 @@ class FundsAgeTests(ContributionTestCase):
         self._elects(pesel=WOMAN, business_started_on=datetime.date(2026, 1, 1), preferential_contributions=True)
 
         assert self._funds(2026, 4).note == contributions.BELOW_MINIMUM_WAGE
+
+
+class SuspensionTests(ContributionTestCase):
+    """The business suspended: what is owed on the days it did not run, and what ZUS is told."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._wages()
+        self._elects(business_started_on=datetime.date(2020, 1, 1))
+
+    def _suspend(self, suspended_on: datetime.date, resumed_on: datetime.date | None = None) -> None:
+        self.seller.suspensions.create(suspended_on=suspended_on, resumed_on=resumed_on)
+
+    def _regimes(self, year: int = 2026) -> list[Regime | None]:
+        return [contributions.regime_on(self.seller, month(year, number)) for number in range(1, 13)]
+
+    def _insured_days(self, number: int) -> int | None:
+        social = self._social(2026, number)
+        assert social is not None
+
+        return social.insured_days
+
+    def test_a_part_month_at_each_end_is_charged_by_its_days(self) -> None:
+        """biznes.gov.pl's example: suspended from 20 March and resumed on 20 June pays for "19 dni w
+        marcu (1-19 marca) i 11 dni w czerwcu (20-30 czerwca)", and nothing for April and May."""
+        self._suspend(datetime.date(2026, 3, 20), datetime.date(2026, 6, 20))
+
+        assert [self._insured_days(number) for number in (2, 3, 6, 7)] == [None, 19, 11, None]
+        march = self._social(2026, 3)
+        assert march is not None
+        assert march.base == (FULL_BASE * 19 / 31).quantize(D("0.01"), rounding=decimal.ROUND_HALF_UP)
+        assert march.funds > 0
+        may = self._social(2026, 5)
+        assert may is not None
+        assert (may.regime, may.total, may.base, may.not_charged) == (
+            Regime.SUSPENDED,
+            0,
+            0,
+            "None owed while suspended",
+        )
+
+    def test_whole_months_are_suspended_from_the_first_to_the_day_before_resuming(self) -> None:
+        self._suspend(datetime.date(2026, 7, 1), datetime.date(2026, 9, 1))
+
+        assert self._regimes() == [Regime.FULL] * 6 + [Regime.SUSPENDED] * 2 + [Regime.FULL] * 4
+
+    def test_one_day_run_insures_the_month(self) -> None:
+        self._suspend(datetime.date(2026, 7, 2), datetime.date(2026, 8, 31))
+
+        assert self._regimes() == [Regime.FULL] * 12
+        assert (self._insured_days(7), self._insured_days(8)) == (1, 1)
+
+    def test_two_in_one_month_leave_the_days_between(self) -> None:
+        self._suspend(datetime.date(2026, 4, 1), datetime.date(2026, 5, 10))
+        self._suspend(datetime.date(2026, 5, 20), datetime.date(2026, 7, 1))
+
+        assert self._insured_days(5) == 10
+        assert self._regimes()[3:7] == [Regime.SUSPENDED, Regime.FULL, Regime.SUSPENDED, Regime.FULL]
+
+    def test_one_that_follows_another_the_same_day_leaves_none_between(self) -> None:
+        self._suspend(datetime.date(2026, 4, 1), datetime.date(2026, 5, 10))
+        self._suspend(datetime.date(2026, 5, 10), datetime.date(2026, 7, 1))
+
+        assert self._regimes()[3:7] == [Regime.SUSPENDED] * 3 + [Regime.FULL]
+        assert contributions.resumed_after(self.seller, datetime.date(2026, 4, 3)) == datetime.date(2026, 7, 1)
+
+    def test_an_open_one_crosses_the_year_and_goes_on(self) -> None:
+        self._suspend(datetime.date(2026, 11, 1))
+
+        assert self._regimes()[9:] == [Regime.FULL, Regime.SUSPENDED, Regime.SUSPENDED]
+        assert self._regimes(2027) == [Regime.SUSPENDED] * 12
+        assert contributions.resumed_after(self.seller, datetime.date(2027, 5, 1)) is None
+
+    def test_neither_wages_nor_reliefs_are_needed(self) -> None:
+        self._elects(reliefs_chosen=False)
+        self._suspend(datetime.date(2025, 1, 1), datetime.date(2025, 3, 1))
+
+        social = self._social(2025, 2)
+        assert social is not None
+        assert social.total == 0
+        assert self._social(2025, 3) is None
+
+    def test_ulga_na_start_runs_on(self) -> None:
+        """Example 2 of ZUS's "Zasady podlegania ubezpieczeniom": ulga na start from 1 June 2024,
+        suspended from 1 July to 31 August, then "ulgi na start jeszcze przez 3 miesiące"."""
+        self._elects(business_started_on=datetime.date(2024, 6, 1), ulga_na_start=True, preferential_contributions=True)
+        self._suspend(datetime.date(2024, 7, 1), datetime.date(2024, 9, 1))
+
+        assert self._regimes(2024)[5:] == [
+            Regime.ULGA,
+            Regime.SUSPENDED,
+            Regime.SUSPENDED,
+            Regime.ULGA,
+            Regime.ULGA,
+            Regime.ULGA,
+            Regime.PREFERENTIAL,
+        ]
+        assert [(each.on, each.resumes) for each in contributions.changes(self.seller)][:1] == [
+            (month(2024, 12), False)
+        ]
+
+    def test_a_job_and_a_suspension_in_one_month_each_take_their_days(self) -> None:
+        """Suspended to 10 June, a job from 21 June: ten days insured here. Where the two leave none,
+        the days run beside the job owe the składka zdrowotna alone."""
+        self._elects(
+            insured_elsewhere="job",
+            insured_elsewhere_from=datetime.date(2026, 6, 21),
+            insured_elsewhere_until=datetime.date(2026, 9, 30),
+        )
+        self._suspend(datetime.date(2026, 4, 1), datetime.date(2026, 6, 11))
+        self._suspend(datetime.date(2026, 8, 1), datetime.date(2026, 9, 16))
+
+        assert self._insured_days(6) == 10
+        assert self._regimes()[6:10] == [Regime.HEALTH, Regime.SUSPENDED, Regime.HEALTH, Regime.FULL]
+
+    def test_resuming_as_before_changes_no_registration(self) -> None:
+        self._suspend(datetime.date(2026, 4, 1), datetime.date(2026, 6, 11))
+
+        assert contributions.changes(self.seller) == ()
+
+    def test_a_change_while_suspended_is_filed_as_the_business_resumes(self) -> None:
+        """ABC płatnika składek, p. 23: where the kod tytułu changed meanwhile, "musisz samodzielnie
+        zgłosić się". The 24 months end on 31 January 2026, in the suspension."""
+        self._elects(business_started_on=datetime.date(2024, 2, 1), preferential_contributions=True)
+        self._suspend(datetime.date(2026, 1, 10), datetime.date(2026, 3, 16))
+
+        [change] = contributions.changes(self.seller)
+        assert (change.on, change.leaves, change.joins, change.resumes) == (
+            datetime.date(2026, 3, 16),
+            Regime.PREFERENTIAL,
+            Regime.FULL,
+            True,
+        )
+        assert self._regimes()[:3] == [Regime.PREFERENTIAL, Regime.SUSPENDED, Regime.FULL]
+
+    def test_a_change_while_an_open_one_runs_is_none_yet(self) -> None:
+        self._elects(business_started_on=datetime.date(2024, 2, 1), preferential_contributions=True)
+        self._suspend(datetime.date(2026, 1, 10))
+
+        assert contributions.changes(self.seller) == ()
+
+    def test_the_sequence_names_them_last(self) -> None:
+        self._suspend(datetime.date(2026, 4, 1), datetime.date(2026, 6, 11))
+        self._suspend(datetime.date(2026, 11, 3))
+
+        assert contributions.sequence(self.seller) == (
+            "pełne składki from January 2020; suspended from 1 April 2026 to 10 June 2026; "
+            "suspended from 3 November 2026"
+        )

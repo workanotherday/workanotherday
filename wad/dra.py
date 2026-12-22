@@ -23,18 +23,17 @@ would arrive at.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import decimal
 from typing import TYPE_CHECKING, Final
 
 from lxml import etree
 
-from wad import VERSION, ewidencja, joining, obligations, schema
+from wad import VERSION, contributions, ewidencja, joining, obligations, schema
 from wad.feedback import listed
 from wad.models import GROSZ
 
 if TYPE_CHECKING:
-    import datetime
-
     from wad.contributions import Social
     from wad.models import Seller
     from wad.obligations import Bracket, Month
@@ -248,7 +247,8 @@ def settles(month: Month, seller: Seller) -> bool:
     """Whether the month's DRA carries an annual health settlement in blok XII.
 
     April's does, for the year before, where the business was insured in it. A business started
-    this year has no year before to settle, and its April DRA is an ordinary one.
+    this year, or suspended all of the year before, has no year before to settle, and its April DRA
+    is an ordinary one.
     """
     started = seller.business_started_on
 
@@ -257,6 +257,10 @@ def settles(month: Month, seller: Seller) -> bool:
         and month.year - 1 >= obligations.FIRST_SETTLED_YEAR
         and started is not None
         and started.year < month.year
+        and any(
+            not contributions.suspended_throughout(seller, datetime.date(month.year - 1, number, 1))
+            for number in range(started.month if started.year == month.year - 1 else 1, 13)
+        )
     )
 
 
@@ -279,7 +283,7 @@ def settlement(month: Month, seller: Seller, *, today: datetime.date) -> Settlem
         revenue=max(year.bracket_revenue, ZERO),
         base=year.health_year_base,
         contribution=year.health_settled,
-        declared=sum((each.health_declared for each in year.months if each.health_declared is not None), ZERO),
+        declared=sum((each.health_declared for each in year.insured if each.health_declared is not None), ZERO),
     )
 
 
@@ -325,7 +329,7 @@ def _health_missing(year: obligations.Schedule) -> str:
     if year.settled_bracket is None:
         return f"{obligations.NO_BASES.format(year=year.year)} Fill in April's DRA with ePłatnik's wizard."
 
-    unrecorded = [each for each in year.months if each.health_declared is None or each.health_estimated]
+    unrecorded = [each for each in year.insured if each.health_declared is None or each.health_estimated]
     if unrecorded:
         dras = "DRA" if len(unrecorded) == 1 else "DRAs"
         months = listed([f"{each.date:%B}" for each in unrecorded])

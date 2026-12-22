@@ -54,6 +54,7 @@ from wad.models import (
     PurchaseFile,
     RegisterEntry,
     Seller,
+    Suspension,
     TaxPayment,
     TaxReturn,
     TimeOff,
@@ -388,6 +389,7 @@ OWNED_BY: dict[type[Model], str] = {
     VatPayment: "seller__user",
     VatReturn: "seller__user",
     VatUeReturn: "seller__user",
+    Suspension: "seller__user",
     ZusRegistration: "seller__user",
 }
 
@@ -615,6 +617,7 @@ class IsolationTestCase(TestCase):
         self._paid_transfers(seller)
         ContributionDeclaration.objects.create(seller=seller, month=INVOICED, filed_on=PAID_ON)
         ContributionHoliday.objects.create(seller=seller, month=month(6))
+        Suspension.objects.create(seller=seller, suspended_on=month(7), resumed_on=month(9))
         ZusRegistration.objects.create(
             seller=seller,
             effective_on=month(7),

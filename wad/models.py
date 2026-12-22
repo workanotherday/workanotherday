@@ -385,6 +385,7 @@ class Seller(models.Model):
     contribution_payments: RelatedManager[ContributionPayment]
     contribution_holidays: RelatedManager[ContributionHoliday]
     contribution_declarations: RelatedManager[ContributionDeclaration]
+    suspensions: RelatedManager[Suspension]
     zus_registrations: RelatedManager[ZusRegistration]
     tax_payments: RelatedManager[TaxPayment]
     register_entries: RelatedManager[RegisterEntry]
@@ -788,6 +789,38 @@ class ContributionPayment(models.Model):
     def total(self) -> decimal.Decimal:
         """The whole transfer: what settles a month's DRA."""
         return self.social + self.funds + self.health
+
+
+class Suspension(models.Model):
+    """A period the business was suspended for in CEIDG (zawieszenie, art. 23 Prawo przedsiębiorców):
+    any number of them, each of any length from 30 days.
+
+    Kept apart from what else insures the payer (`Seller.insured_elsewhere`): that leaves the health
+    contribution and the DRA owed, while a month suspended whole owes neither.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="suspensions")
+
+    # The first suspended day, and the first day the business ran again, which is not a suspended
+    # one (art. 24 ust. 7). The second is empty while the business is suspended.
+    suspended_on = models.DateField()
+    resumed_on = models.DateField(null=True, blank=True)
+
+    created_at = models.DateTimeField(default=now_in_poland, editable=False)
+
+    class Meta:
+        ordering: ClassVar = ["suspended_on"]
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["seller", "suspended_on"], name="unique_suspension_per_day"),
+            models.CheckConstraint(
+                condition=models.Q(resumed_on__isnull=True) | models.Q(resumed_on__gt=models.F("suspended_on")),
+                name="suspension_ends_after_it_starts",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Suspended {self.suspended_on} to {self.resumed_on or 'now'}"
 
 
 class ContributionHoliday(models.Model):

@@ -443,6 +443,10 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
             {"month": declaration.month, "filed_on": declaration.filed_on, "health": declaration.health}
             for declaration in ContributionDeclaration.objects.filter(seller=seller)
         ],
+        "suspensions": [
+            {"suspended_on": suspension.suspended_on, "resumed_on": suspension.resumed_on}
+            for suspension in seller.suspensions.all()
+        ],
         "zus_registrations": [
             {
                 "effective_on": registration.effective_on,

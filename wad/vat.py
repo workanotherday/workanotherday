@@ -9,6 +9,8 @@ for a business in another member state). A foreign purchase is import of service
 Invoices are read as `wad.vatue` reads them for the VAT-UE, for any foreign buyer, and a month they
 are dated or valued apart from their przychód in is refused and filed elsewhere, as there.
 
+A month the business was suspended for whole, with nothing to state, has no JPK_V7M (`_idle`).
+
 The months are a chain: VAT deducted beyond what is due is carried over (P_62) into the next month
 (P_39), so a month waits for the one before it to be filed, and asks for a correction when that one's
 correction changes what it carries over.
@@ -28,7 +30,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from django.db import transaction
 from django.db.models import Exists, Q, Subquery
 
-from wad import jpk_v7m, purchases, submission, vatue
+from wad import contributions, jpk_v7m, purchases, submission, vatue
 from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
@@ -215,14 +217,9 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     if not seller.keeps_vat:
         return {number: Month(year, number) for number in numbers}
 
-    issued = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year)
-    bought: dict[int, list[Purchase]] = defaultdict(list)
-    for purchase in purchases.in_year(seller, year):
-        bought[purchase.tax_point.month].append(purchase)
-    elsewhere: dict[int, list[str]] = defaultdict(list)
-    for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
-        elsewhere[entry.revenue_date.month].append(entry.document)
+    issued, bought, elsewhere = _held(seller, year)
     carried = _carried_over(seller, year)
+    idle = _idle(seller, year)
 
     return {
         number: _month(
@@ -232,9 +229,51 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
             bought[number],
             elsewhere=elsewhere[number],
             carried=carried,
+            idle=idle,
         )
         for number in numbers
     }
+
+
+def _held(
+    seller: Seller, year: int
+) -> tuple[dict[int, list[Invoice]], defaultdict[int, list[Purchase]], defaultdict[int, list[str]]]:
+    """What a year holds to state, by month: the invoices, the purchases and the documents of the
+    invoices issued elsewhere."""
+    issued = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year)
+    bought: defaultdict[int, list[Purchase]] = defaultdict(list)
+    for purchase in purchases.in_year(seller, year):
+        bought[purchase.tax_point.month].append(purchase)
+    elsewhere: defaultdict[int, list[str]] = defaultdict(list)
+    for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
+        elsewhere[entry.revenue_date.month].append(entry.document)
+
+    return issued, bought, elsewhere
+
+
+def _idle(seller: Seller, year: int) -> frozenset[datetime.date]:
+    """The months kept here, to the end of `year`, that have no JPK_V7M, by their first: the business
+    was suspended on every day of them, and there is nothing to state nor a file kept.
+
+    Art. 99 ust. 7a of the VAT act asks for none "za okresy rozliczeniowe, których to zawieszenie
+    dotyczy", but ust. 7b still does for a month suspended in part, for one with import of services,
+    which every purchase kept here is, and for one with taxable activity to settle.
+    """
+    day = first_month(seller)
+    suspended: defaultdict[int, list[datetime.date]] = defaultdict(list)
+    while day.year <= year:
+        if contributions.suspended_throughout(seller, day):
+            suspended[day.year].append(day)
+        day = _next(day)
+
+    found: set[datetime.date] = set()
+    for each_year, days in suspended.items():
+        kept = set(seller.vat_returns.filter(year=each_year).values_list("month", flat=True))
+        for held in _held(seller, each_year):
+            kept |= {number for number, documents in held.items() if documents}
+        found |= {each for each in days if each.month not in kept}
+
+    return frozenset(found)
 
 
 def month(seller: Seller, year: int, number: int) -> Month:
@@ -330,13 +369,19 @@ def standings(
 ) -> dict[int, tuple[Month, Standing]]:
     """The year's months that have a JPK_V7M kept here, by number, up to the current one, each read
     and where it stands: all of them, or those of `numbers`. A month with a file kept for it is one
-    whatever the seller is now."""
+    whatever the seller is now. One the business was suspended for and has nothing to state is not
+    (`_idle`)."""
     documents: dict[int, list[VatReturn]] = defaultdict(list)
     for document in seller.vat_returns.filter(year=year).defer("upo"):
         documents[document.month].append(document)
 
     each_month = (datetime.date(year, number, 1) for number in numbers)
-    kept = [day.month for day in each_month if documents[day.month] or (day <= today and covers(seller, day))]
+    idle = _idle(seller, year) if seller.keeps_vat else frozenset()
+    kept = [
+        day.month
+        for day in each_month
+        if documents[day.month] or (day <= today and covers(seller, day) and day not in idle)
+    ]
 
     return {
         number: (
@@ -579,9 +624,10 @@ def _month(  # noqa: PLR0913
     *,
     elsewhere: list[str],
     carried: dict[datetime.date, int],
+    idle: frozenset[datetime.date],
 ) -> Month:
     """A month read off its invoices, its purchases, the invoices issued elsewhere in it and the VAT
-    carried over from the months before (`_carried_over`)."""
+    carried over from the months before (`_carried_over`), the ones with no file (`_idle`) passed over."""
     waits: list[str] = []
     refused: list[str] = []
     unconverted: list[str] = []
@@ -604,9 +650,10 @@ def _month(  # noqa: PLR0913
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
         waits.append(vatue.unconverted_wait("purchase", without_pln))
 
-    carried_in = _carry(seller, day, carried)
+    follows = _follows(seller, day, idle)
+    carried_in = _carry(seller, follows, carried)
     if carried_in is None:
-        waits.append(_carry_wait(seller, day))
+        waits.append(_carry_wait(seller, follows))
 
     refused += [vatue.issued_elsewhere_reason(document, FILE_ELSEWHERE) for document in elsewhere]
     if split := _split(seller, day):
@@ -637,9 +684,9 @@ def _refused(invoice: Invoice) -> str:
 
 
 def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:
-    """The VAT carried over from each month of the year and the one before it, by the month's first,
-    as its latest filed file states it."""
-    filed = VatReturn.objects.filter(seller=seller, year__in=(year - 1, year), state=VatReturn.State.FILED)
+    """The VAT carried over from each month of the year and the ones before it, by the month's first,
+    as its latest filed file states it. Every year before, as a suspension can leave years without one."""
+    filed = VatReturn.objects.filter(seller=seller, year__lte=year, state=VatReturn.State.FILED)
     stated = filed.order_by(*VatReturn.LATEST_FILED).values_list("year", "month", "carried_over")
 
     carried: dict[datetime.date, int] = {}
@@ -647,6 +694,16 @@ def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:
         carried.setdefault(datetime.date(stated_year, number, 1), amount)
 
     return carried
+
+
+def _follows(seller: Seller, day: datetime.date, idle: frozenset[datetime.date]) -> datetime.date:
+    """The first of the months with no file (`_idle`) that lead up to the month whose first day `day`
+    is, or that month itself where the one before it has one. What it takes over is what the month
+    takes over."""
+    while day > first_month(seller) and _before(day) in idle:
+        day = _before(day)
+
+    return day
 
 
 def _carry(seller: Seller, day: datetime.date, carried: dict[datetime.date, int]) -> int | None:
