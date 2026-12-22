@@ -33,7 +33,8 @@ file or pay.
 | ZUS ZWUA and ZUS ZUA, when a period of składki ends          | Within 7 days of the change               |
 | PIT-28 and JPK_EWP, and the PIT-28 payment                   | 30 April                                  |
 | The difference from the rozliczenie składki zdrowotnej       | 20 May                                    |
-| Claiming an overpaid składka zdrowotna                       | 1 June                                    |
+| Correcting a month's składka zdrowotna                       | 30 June of the next year                  |
+| Claiming an overpaid składka zdrowotna for 2026              | 1 June 2027                               |
 {{ addons taxes-dates }}
 
 A date on a Saturday, Sunday or public holiday moves to the next working day, except the RWS's{{ addons taxes-dates-kept }}.
@@ -107,9 +108,16 @@ Once your przychód passes a threshold, you pay the higher amount from that mont
 The April DRA
 [settles the year before](https://www.zus.pl/-/roczne-rozliczenie-sk%C5%82adki-zdrowotnej-dla-przedsi%C4%99biorc%C3%B3w-zwrot-nadp%C5%82aty):
 the year's składka is 9% of the year's podstawa. That is the months you were insured times the share of the average
-wage for the band of the year's przychód, rounded to the grosz. If you paid too little, the difference is due by 20 May. If you paid too much, eZUS prepares a refund claim (RZS-R). If you don't
-claim it by 1 June, the overpayment goes towards later składki. Even if your band never changed, the year can differ
-from what you paid by a few grosze.
+wage for the band of the year's przychód, rounded to the grosz. If you paid too little, the difference is due by
+20 May. Even if your band never changed, the year can differ from what you paid by a few grosze.
+
+If you paid too much:
+
+- For 2026, eZUS prepares a refund claim (RZS-R). If you don't send it by 1 June 2027, the overpayment goes towards later
+  składki.
+- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time and ZUS has your
+  bank account number (art. 1 pkt 25 of the [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise
+  the overpayment goes towards later składki.
 
 ## Wakacje składkowe {#wakacje}
 
@@ -174,6 +182,9 @@ Recording an invoice payment after you filed the DRA, or issuing a correction in
 zdrowotna. The month's page then shows the new figure. The rozliczenie składki zdrowotnej keeps using the figure your
 DRA declared until you change it. If the new figure is right, file a corrected DRA in ePłatnik's wizard, then enter its
 składka zdrowotna on the month's page and select **Save**.
+
+ZUS takes the correction until 30 June of the next year (art. 81 ust. 2y of the health act). For 2026, file it before you
+send the refund claim (RZS-R).
 
 ### When Weryfikuj objects {#dra-errors}
 

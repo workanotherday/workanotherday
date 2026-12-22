@@ -57,6 +57,15 @@ SECOND_THRESHOLD = decimal.Decimal(300_000)
 RETURN_OPENS = (2, 15)
 RETURN_DUE = (4, 30)
 
+# Art. 81 ust. 2y: the last day ZUS takes a changed health contribution for a month of the year before.
+CORRECTION_DUE = (6, 30)
+
+# The last year whose overpaid health contribution has to be claimed. Dz.U. 2026 poz. 1713 art. 1
+# pkt 25, in force from September 2027, has ZUS refund it unasked where the DRA was on time, ZUS has
+# a bank account to send it to, and it is over ten times the 16 zł a reminder costs (art. 81 ust.
+# 2m-2qa; Dz.U. 2021 poz. 67).
+LAST_CLAIMED_YEAR = 2026
+
 # The annual health settlement rides in the DRA for April, so it falls due on 20 May.
 SETTLEMENT_DUE = (5, PAYMENT_DAY)
 
@@ -405,6 +414,9 @@ class Month:
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
 
+    # Whether ZUS still takes another health contribution for the month in a corrected DRA (`CORRECTION_DUE`).
+    correctable: bool = True
+
     @property
     def base(self) -> decimal.Decimal:
         """The podstawa this month's ryczałt is worked out from: `taxable` to whole złote.
@@ -453,11 +465,13 @@ class Month:
     def health_differs(self) -> bool:
         """Whether a month kept here declared another health contribution on its DRA than the one
         worked out now, as an earlier payment recorded late or a corrected invoice moves the band:
-        a corrected DRA may be due. A month handled elsewhere declared another tool's figure."""
+        a corrected DRA may be due, until ZUS stops taking one. A month handled elsewhere declared
+        another tool's figure."""
         worked_out = self.health_worked_out
 
         return (
-            not self.handled_elsewhere
+            self.correctable
+            and not self.handled_elsewhere
             and self.health_declared is not None
             and worked_out is not None
             and self.health_declared != worked_out
@@ -832,8 +846,8 @@ class Schedule:
 
         The annual settlement charges the difference between the year at one band and the
         months paid at whichever band applied at the time: art. 81 ust. 2j takes off what the
-        monthly DRAs declared. A refund has to be claimed rather than arriving: the deadline for
-        that is 1 June.
+        monthly DRAs declared. A refund has to be claimed by 1 June, up to the year 2026's
+        (`refund_claimed`).
 
         Nothing for a year nobody could place in a band, or one with a month handled elsewhere
         whose DRA's figure is not entered (`health_reason`).
@@ -843,6 +857,11 @@ class Schedule:
             return None
 
         return self.health_settled - monthly
+
+    @property
+    def refund_claimed(self) -> bool:
+        """Whether an overpaid health contribution of the year has to be claimed (`LAST_CLAIMED_YEAR`)."""
+        return self.year <= LAST_CLAIMED_YEAR
 
     @property
     def settlement_due(self) -> bool:
@@ -1003,6 +1022,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
+                correctable=day <= datetime.date(year + 1, *CORRECTION_DUE),
             )
         )
 
@@ -1199,9 +1219,8 @@ def _deadlines(
             month_only=bool(settlement and settlement.month_only),
             on=working_day(datetime.date(year + 1, *SETTLEMENT_DUE), holidays),
             what=f"Rozliczenie składki zdrowotnej for {year}",
-            note=(
-                "Filed in the DRA for April. Any amount owed is due the same day. A refund must be claimed by 1 June."
-            ),
+            note="Filed in the DRA for April. Any amount owed is due the same day. "
+            + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
             amount=built.health_provision,
         ),
     )

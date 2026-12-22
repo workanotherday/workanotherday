@@ -82,7 +82,7 @@ month kept here does.
                             </div>
                             {% if month.is_declared %}
                             {% if month.health_differs %}
-                            <p class="notice">Now <span class="money">{{ month.health_worked_out|money }}</span>: 9% of <span class="money">{{ month.bracket.base|money }}</span>, przychód for the band <span class="money">{{ month.declared_revenue|money }}</span>. If that's right, file a corrected DRA and enter its składka zdrowotna.</p>
+                            <p class="notice">Now <span class="money">{{ month.health_worked_out|money }}</span>: 9% of <span class="money">{{ month.bracket.base|money }}</span>, przychód for the band <span class="money">{{ month.declared_revenue|money }}</span>. If that's right, file a corrected DRA by 30 June {{ month.year|add:1 }} and enter its składka zdrowotna.</p>
                             {% endif %}
                             <form method="post" action="{% url 'declaration_health' pk=seller.pk year=month.year month=month.month %}" class="flex flex-wrap items-end gap-3" novalidate>
                                 {% csrf_token %}

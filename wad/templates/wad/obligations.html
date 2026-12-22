@@ -470,7 +470,7 @@ in the guide, behind each card's mark.
                             <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
                         </form>
                         {% else %}
-                        <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> to pay.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> to claim back by 1 June.{% endif %}</div>
+                        <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> to pay.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> {% if schedule.refund_claimed %}to claim back by 1 June{% else %}overpaid{% endif %}.{% endif %}</div>
                         {% if settlement_deadline.amount > 0 %}
                         <span class="mt-3 flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="settlement-dialog"{% if not schedule.settlement_payable %} disabled{% endif %}>Record payment</button><span class="reason">From 1 January {{ year|add:1 }}.</span></span>
                         {% endif %}
