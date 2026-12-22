@@ -282,6 +282,22 @@ class OutdatedTests(TabTestCase):
 
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
 
+    def test_a_correction_not_sent_that_now_claims_back_over_10_000_says_why(self) -> None:
+        """Producing it again would be refused, so it isn't asked for."""
+        self._issued_in(3)
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        self._produce()
+        assert TaxReturn.objects.count() == 2
+        self._paid_ryczalt(3, "15000.00")
+
+        page = self._page().content.decode()
+
+        assert "A correction claiming back more than 10 000 zł needs written reasons." in page
+        assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in page
+        assert 'id="send-form"' not in page
+
 
 class PouczeniaTests(TabTestCase):
     def test_the_pouczenia_open_where_the_years_form_and_the_guide_give_them(self) -> None:
