@@ -225,9 +225,9 @@ def test_a_page_come_back_to_asks_before_it_is_left_again(setup: Page) -> None:
     assert asked == ["beforeunload", "beforeunload"]
 
 
-def test_a_wojewodztwo_chosen_for_the_business_address_is_kept_after_coming_back(setup: Page) -> None:
+def test_a_wojewodztwo_chosen_is_kept_after_coming_back_while_the_business_address_is_the_same(setup: Page) -> None:
     """The register of addresses settles no województwo for a town it does not know, so it is
-    chosen, and opening About you again leaves it, the business address being the same."""
+    chosen. Opening About you again leaves it, but for a business address changed before leaving."""
     setup.on("dialog", lambda dialog: dialog.accept())
 
     def to_about_you() -> None:
@@ -252,3 +252,11 @@ def test_a_wojewodztwo_chosen_for_the_business_address_is_kept_after_coming_back
     to_about_you()
 
     expect(setup.locator("#residence_voivodeship")).to_have_value("mazowieckie")
+
+    for _ in range(3):
+        _press(setup, "Back")
+    setup.locator("#address").fill("ul. Nieznana 5\n45-000 Inne Nieznane")
+    leave_and_come_back(setup)
+    to_about_you()
+
+    expect(setup.locator("#residence_voivodeship")).to_have_value("")

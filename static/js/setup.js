@@ -276,8 +276,13 @@
         field.dispatchEvent(new Event('change', { bubbles: true }));
     };
     // The address the three were last settled or chosen for: as the page opens, the business's,
-    // for which a form sent back holds them.
-    let takenFrom = address.value;
+    // for which a form sent back holds them. Kept in the browser's history too, for a page loaded
+    // again on coming back to it, whose fields may hold an address changed since.
+    let takenFrom = history.state ? history.state.takenFrom : address.value;
+    const takeFrom = value => {
+        takenFrom = value;
+        history.replaceState({ takenFrom }, '');
+    };
     let lookup = new AbortController();
     let placed = Promise.resolve();
     const takeHome = () => {
@@ -287,7 +292,7 @@
         const { signal } = lookup;
         const all = [...levels, ...homeParts];
         const off = () => {
-            takenFrom = null;
+            takeFrom(null);
             placed = Promise.resolve();
             showHome(all);
         };
@@ -321,7 +326,7 @@
         if (takenFrom !== address.value) {
             for (const id of levels) put(id, '');
         }
-        takenFrom = address.value;
+        takeFrom(address.value);
         put('residence_town', town);
         put('residence_street', street);
         put('residence_building', building);
@@ -806,8 +811,8 @@
     show(refused ? pageOf(refused) : pages()[0], { focus: false });
 
     // A page come back to: what the browser puts back in the fields (static/js/dropdown.js) decides
-    // what the page asks, and what its questions of Yes or No show. A page loaded again for it has
-    // read none of that yet: that something is entered, nor the address the home one was chosen for.
+    // what the page asks, and what its questions of Yes or No show. One holding anything but what
+    // it was drawn with has something entered.
     const changed = field => {
         if (field.type === 'checkbox') return field.checked !== field.defaultChecked;
         if (field.tagName !== 'SELECT') return field.value !== field.defaultValue;
@@ -815,11 +820,8 @@
         const drawn = [...field.options].findLast(option => option.defaultSelected) ?? field.options[0];
         return !drawn?.selected;
     };
-    window.addEventListener('pageshow', event => {
-        if (!event.persisted) {
-            takenFrom = address.value;
-            entered ||= [...form.elements].some(field => field.name && changed(field));
-        }
+    window.addEventListener('pageshow', () => {
+        entered ||= [...form.elements].some(field => field.name && changed(field));
         for (const choice of form.querySelectorAll('[data-answers]')) showAnswer(choice);
         form.querySelector('[data-ulga-question]').hidden = excluded.value !== 'no';
         sync();
