@@ -52,7 +52,8 @@ For a JDG on ryczałt, invoicing businesses abroad.
      [Joining mid-year](/guide/taxes/#joining), which the dashboard links to.
    - If you are an active VAT payer, set [VAT](/guide/taxes/#vat) on the seller's page.
 4. Each contract has its own **Ryczałt rate**, set by the [PKWiU of the service](/guide/taxes/#month-by-month). Setup
-   asks it for your first contract. Set it on any other contract before its first invoice. It starts at 12%.
+   asks it for your first contract. Set it on any other contract before its first invoice. It starts at 12%. If you turn
+   on **Enable taxes** after invoicing, check each contract's rate straight away: its earlier invoices are taxed at it.
 
 <div class="on-demo" markdown>
 

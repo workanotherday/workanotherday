@@ -375,7 +375,7 @@ class DraftsFollowPartiesTests(TestCase):
         # The due date its form posts unchanged.
         Invoice.objects.filter(pk=frozen.pk).update(xml=b"<frozen/>", xml_sha256="b" * 64, due_date=frozen.issue_date)
 
-        migration = importlib.import_module("wad.migrations.0006_buyer_is_business")
+        migration = importlib.import_module("wad.migrations.0007_buyer_is_business")
         migration.tax_numbers_say_business(apps, None)
         self.client.post(reverse("invoice_edit", kwargs={"pk": frozen.pk}), draft_form(frozen))
 

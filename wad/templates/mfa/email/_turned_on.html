@@ -1,0 +1,4 @@
+{% load sites %}{% comment %}
+The HTML version of _turned_on.txt, which says what it is.
+{% endcomment %}{% support_email as support %}{% if support and second_factors == 1 %}
+<p style="margin:0 0 16px 0;">If you still can't log in, write to {{ support }}.</p>{% endif %}

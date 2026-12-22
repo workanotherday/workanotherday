@@ -284,7 +284,7 @@ def records_pdf(contract: Contract, first: datetime.date, last: datetime.date) -
     record of the days worked for it. One file rather than one per invoice, because it is
     asked for and handed over as one.
     """
-    return _printed(records_html(contract, first, last), f"the records of {contract.name}")
+    return _printed(records_html(contract, first, last), f"the records of contract {contract.pk}")
 
 
 def invoice_pdf(record: Invoice) -> bytes:

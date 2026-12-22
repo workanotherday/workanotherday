@@ -13,6 +13,7 @@ from allauth.account.models import EmailAddress
 from allauth.account.utils import user_pk_to_url_str
 from cryptography.exceptions import InvalidTag
 from django.conf import settings
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 from django.core import mail
 from django.db import connection
@@ -22,6 +23,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from wad import keys
+from wad.accounts import ChangePasswordForm
 from wad.calendar_utils import today_in_poland
 from wad.fakes.ksef import token_digest
 from wad.models import Buyer, Invoice, Seller, UserKey
@@ -74,6 +76,14 @@ def _halves_open(kept: str, carried: str, user: User) -> bytes | None:
         request.COOKIES[keys.COOKIE_NAME] = carried
 
     return keys.data_key(request)
+
+
+def _change_password(old: str, new: str) -> None:
+    """Change the password as the form does, from another session."""
+    user = User.objects.get(email=EMAIL)
+    keys.rewrap(user, old, new)
+    user.set_password(new)
+    user.save()
 
 
 class SealingTests(TestCase):
@@ -245,6 +255,39 @@ class LoginTests(TestCase):
         seller.refresh_from_db()
         assert not seller.ksef_token_sealed
         assert keys.unlock(self.user, NEW_PASSWORD) != old_key
+
+    def test_a_password_changed_while_logging_in_is_refused(self) -> None:
+        """Between the check of the password and the opening of the key: the key and its tokens stay."""
+        seller = _seller(self.user)
+        old_key = seal_token(seller, TOKEN, keys.create(self.user, PASSWORD))
+        unlock = keys.unlock
+
+        def changed_first(user: User, password: str) -> bytes:
+            with mock.patch("wad.keys.unlock", unlock):
+                _change_password(PASSWORD, NEW_PASSWORD)
+            return unlock(user, password)
+
+        with mock.patch("wad.keys.unlock", changed_first):
+            response = self._log_in()
+
+        self.assertContains(response, "Wrong email or password.")
+        assert keys.SESSION_FIELD not in self.client.session
+        seller.refresh_from_db()
+        assert keys.unlock(self.user, NEW_PASSWORD) == old_key
+        assert keys.unseal(seller, old_key) == TOKEN
+
+    def test_a_password_hashed_again_while_logging_in_is_not_refused(self) -> None:
+        """The hash is another, of the same password."""
+        unlock = keys.unlock
+
+        def hashed_again(user: User, password: str) -> bytes:
+            User.objects.filter(pk=user.pk).update(password=make_password(password))
+            return unlock(user, password)
+
+        with mock.patch("wad.keys.unlock", hashed_again):
+            self._log_in()
+
+        assert UserKey.objects.filter(user=self.user).exists()
 
     def test_a_login_stopped_to_confirm_the_address_holds_no_key(self) -> None:
         EmailAddress.objects.update(verified=False)
@@ -448,6 +491,28 @@ class PasswordChangeTests(TokenUseTestCase):
         self.seller.refresh_from_db()
         assert keys.unlock(self.user, NEW_PASSWORD) == old_key
         assert keys.unseal(self.seller, old_key) == TOKEN
+
+    def test_a_password_changed_in_the_meantime_is_not_changed_again(self) -> None:
+        """Between the check of the old password and the save: the first change stands, with the tokens."""
+        old_key = keys.unlock(self.user, PASSWORD)
+        save = ChangePasswordForm.save
+
+        def changed_first(form: ChangePasswordForm) -> None:
+            _change_password(PASSWORD, NEW_PASSWORD)
+            save(form)
+
+        with mock.patch.object(ChangePasswordForm, "save", changed_first):
+            response = self.client.post(
+                reverse("account_change_password"),
+                {"oldpassword": PASSWORD, "password1": "a-third-long-and-unusual-passphrase"},
+            )
+
+        self.assertContains(response, "Not saved: your password was changed a moment ago.")
+        assert User.objects.get(pk=self.user.pk).check_password(NEW_PASSWORD)
+        self.seller.refresh_from_db()
+        assert keys.unlock(self.user, NEW_PASSWORD) == old_key
+        assert keys.unseal(self.seller, old_key) == TOKEN
+        assert not mail.outbox
 
     def test_the_session_goes_on_sending(self) -> None:
         self.client.post(

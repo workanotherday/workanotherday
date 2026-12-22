@@ -2238,7 +2238,7 @@ TOOLS: tuple[Tool, ...] = (
             "produced here states revenue, ryczalt due and the balance (to pay, or negative where "
             "overpaid). A PIT-28 recorded as filed elsewhere states none of them and no purpose. "
             "may_have_arrived is true for a PIT-28 or a VAT-UE a send may have delivered without an "
-            "answer coming back: it is not deleted, and sending it again gets its UPO. A VAT-UE is "
+            "answer coming back: sending it again gets its UPO. A VAT-UE is "
             "for a month, its purpose first for a VAT-UE and correction for a VAT-UEK; its rows "
             "are the month's buyers by country and VAT number with their totals in whole zloty, "
             "as they stood after it, and are null for a return filed elsewhere after which the "

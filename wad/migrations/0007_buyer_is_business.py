@@ -18,7 +18,7 @@ def tax_numbers_say_business(apps: Apps, _schema_editor: object) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("wad", "0005_holiday_kind"),
+        ("wad", "0006_count_return_sends"),
     ]
 
     operations = [

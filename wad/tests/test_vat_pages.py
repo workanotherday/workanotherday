@@ -1186,6 +1186,37 @@ class SendTests(PageTestCase):
         assert self._reload().is_in_flight
         assert len(self.gateway.requests) == sent
 
+    def test_a_file_whose_upload_was_lost_goes_back_to_unsent(self) -> None:
+        with gateway.unreachable("store"), self.assertLogs("wad.jpk_gateway.sending", "WARNING"):
+            self._send()
+        VatReturn.objects.filter(pk=self.document.pk).update(
+            sent_at=submission.before_now(submission.SESSION_LAPSES + MINUTE)
+        )
+
+        assert not self._ask().json()["in_flight"]
+        assert (self._reload().state, self._reload().error) == (VatReturn.State.PRODUCED, VatReturn.LAPSED)
+
+    def test_a_file_held_a_day_is_settled_by_hand(self) -> None:
+        """Marked as not sent, then, sent again and held again, recorded as filed."""
+        for fields, state in (
+            ({"unrecord": "1"}, VatReturn.State.PRODUCED),
+            ({"filed_on": TODAY.isoformat(), "upo": "<Potwierdzenie/>"}, VatReturn.State.FILED),
+        ):
+            self.gateway.answer_next(Outcome.PROCESS)
+            self._send()
+            VatReturn.objects.filter(pk=self.document.pk).update(
+                sent_at=submission.before_now(submission.LONG_WAIT + MINUTE)
+            )
+            reference = self._reload().reference_number
+            assert reference in self._page()
+
+            self.client.post(
+                reverse("vat_record", kwargs={"pk": self.seller.pk, "year": 2026, "month": NOVEMBER}),
+                {"vat_return": self.document.pk, "after": self.document.pk, "reference": reference, **fields},
+            )
+
+            assert self._reload().state == state
+
     def test_sending_and_asking_are_posts(self) -> None:
         """Both change the file, which a prefetch must not."""
         for name in ("vat_return_send", "vat_return_status"):
