@@ -146,7 +146,8 @@ class FormTests(SetupTestCase):
         counts from the start of the year before the start date to that date, which
         static/js/setup.js writes in once there is one, as art. 18 ust. 1 Prawo przedsiębiorców and
         art. 18a ust. 2 pkt 2 ustawy o systemie ubezpieczeń społecznych count it. Both count only
-        what Polish social insurance covered, as ZUS has ruled."""
+        what Polish social insurance covered. ZUS says so of a business only in the EU, the EEA and
+        Switzerland, so one elsewhere is a question for ZUS."""
         response = self.client.get(reverse("setup"))
 
         self.assertContains(response, "Does either of these apply to you?")
@@ -159,7 +160,11 @@ class FormTests(SetupTestCase):
             "<span data-employment-window>Before your start date, in that year or the year before</span>, you were "
             "employed in Poland by a client you now do the same work for.",
         )
-        self.assertContains(response, "Abroad, under another country's social insurance, doesn't count.")
+        self.assertContains(
+            response,
+            "Abroad, under another country's social insurance, doesn't count. If you ran a business outside the EU, "
+            "the EEA and Switzerland, ask ZUS.",
+        )
         self.assertNotContains(response, 'name="ran_business"')
 
     def test_the_zus_step_says_a_job_or_a_pension_is_not_covered(self) -> None:
