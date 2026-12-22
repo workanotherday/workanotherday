@@ -501,25 +501,19 @@ class RefusalTests(GatewayTestCase):
 
         self._refused_as_outdated()
 
-    def test_a_file_is_refused_after_an_entry_no_file_can_state(self) -> None:
-        """A control character has no form in XML. The file can be deleted still, and producing it
-        again names the entry."""
-        self.seller.register_entries.create(
-            entered_on=datetime.date(YEAR, 2, 1),
-            revenue_date=datetime.date(YEAR, 2, 1),
-            document="FV/9",
-            amount=D("100.00"),
-            rate=D(12),
-            note="Pasted\x02note",
-        )
+    def test_a_hidden_character_holds_up_no_file(self) -> None:
+        """XML has no form for a control character, and the texts of an issued invoice can no longer
+        be changed, so the file is produced without it."""
+        invoice = Invoice.objects.get()
+        invoice.lines.update(description="Pasted\x02 service")
 
         self._refused_as_outdated()
 
         self.filing.delete()
-        create = reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR})
-        response = self.client.post(create, follow=True)
-        self.assertContains(response, "entry FV/9 contains a hidden character that JPK_EWP does not accept.")
-        assert not Filing.objects.exists()
+        self.client.post(reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR}))
+        self.filing = Filing.objects.get()
+        assert b"<jpk:K_10>Pasted service</jpk:K_10>" in bytes(self.filing.xml)
+        assert self._send().status_code == 200
 
     def test_a_file_in_flight_is_not_sent_a_second_time(self) -> None:
         """The claim is one conditional update, so two requests arriving together cannot both

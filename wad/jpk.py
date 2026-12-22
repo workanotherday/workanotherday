@@ -116,7 +116,6 @@ def states(xml: bytes, year: Year) -> bool:
         for row in root.iterfind(f"{{{NAMESPACE}}}EWPWiersz")
     ]
 
-    # Compared as text, since an entry changed since may hold what no XML can (`schema.UNWRITABLE`).
     return stated == [_fields(entry) for entry in year.entries]
 
 
@@ -161,12 +160,6 @@ def _refuse_unfilable(year: Year) -> None:
         rates = listed([f"{rate.normalize()}%" for rate in unexpressible])
         message = f"JPK_EWP does not accept revenue at {rates}."
         raise UnfilableError(message)
-
-    for entry in year.entries:
-        if any(schema.UNWRITABLE.search(text) for _, text in _fields(entry)):
-            document = schema.UNWRITABLE.sub("", entry.document)
-            message = f"Entry {document} contains a hidden character that JPK_EWP does not accept."
-            raise UnfilableError(message)
 
 
 def _element(parent: etree._Element, name: str, text: str, *, namespace: str = NAMESPACE) -> etree._Element:
@@ -219,29 +212,28 @@ def _row(root: etree._Element, entry: Entry) -> None:
 
 
 def _fields(entry: Entry) -> list[tuple[str, str]]:
-    """The columns of an entry's row and what each states, in the schema's order."""
-    fields = [
+    """The columns of an entry's row and what each states, in the schema's order.
+
+    A character no XML can hold is left out. An issued invoice may have one in its texts, which
+    can no longer be changed, and it shows on no page.
+    """
+    columns = [
         ("K_1", str(entry.position)),
         ("K_2", entry.entered_on.isoformat()),
         ("K_3", entry.revenue_date.isoformat()),
         ("K_4", entry.document),
+        ("K_5", entry.ksef_number),
+        ("K_6", entry.counterparty_country),
+        ("K_7", entry.counterparty_tax_id),
+        ("K_8", _amount(entry.amount)),
+        ("K_9", RATES[entry.rate]),
+        ("K_10", entry.note),
     ]
+    writable = [(name, schema.UNWRITABLE.sub("", text)) for name, text in columns]
 
-    # Optional, and each is left out entirely rather than written empty: the schema gives
-    # them no empty form, and an absent element is what "not stated" looks like.
-    if entry.ksef_number:
-        fields.append(("K_5", entry.ksef_number))
-    if entry.counterparty_country:
-        fields.append(("K_6", entry.counterparty_country))
-    if entry.counterparty_tax_id:
-        fields.append(("K_7", entry.counterparty_tax_id))
-
-    fields += [("K_8", _amount(entry.amount)), ("K_9", RATES[entry.rate])]
-
-    if entry.note:
-        fields.append(("K_10", entry.note))
-
-    return fields
+    # An optional column with nothing in it is left out entirely rather than written empty: the
+    # schema gives them no empty form, and an absent element is what "not stated" looks like.
+    return [(name, text) for name, text in writable if text]
 
 
 def _totals(root: etree._Element, year: Year) -> None:
