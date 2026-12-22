@@ -80,10 +80,10 @@ differ from the monthly ryczałt added up.
   out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
-  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. Then
-  [register insured family members again](https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html) on ZUS ZCNA. The
-  seller's page shows the dates. Once filed, enter the date under **ZUS registration** on the year's Overview and select
-  **Record filing**.
+  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. If the ZUS
+  ZWUA deregistered insured family members,
+  [register them again](https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html) on ZUS ZCNA. The seller's page shows the
+  dates. Once filed, enter the date under **ZUS registration** on the year's Overview and select **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
   The składka zdrowotna is due in full.
@@ -115,9 +115,9 @@ If you paid too much:
 
 - For 2026, eZUS prepares a refund claim (RZS-R). If you don't send it by 1 June 2027, the overpayment goes towards later
   składki.
-- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time, ZUS has your bank
-  account number and you owe ZUS nothing (art. 1 pkt 25 of the
-  [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise the overpayment goes towards what you owe
+- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time, ZUS has the number
+  of your active bank account and you have no arrears with ZUS (art. 1 pkt 25 of the
+  [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise the overpayment goes towards your arrears
   or later składki.
 
 ## Wakacje składkowe {#wakacje}
@@ -687,10 +687,12 @@ page.
 - FX differences on your own funds, when you sell currency you were paid in
   ([różnice kursowe od środków własnych](https://poradnikprzedsiebiorcy.pl/-roznice-kursowe-od-srodkow-wlasnych)). They
   are przychód all the same.
-- A job or a pension beside the business. With a job paying at least the minimum wage, an emerytura or a renta rodzinna,
-  you may owe only the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki
-  społeczne, so the składki come out too high and the ryczałt too low. With a renta z tytułu niezdolności do pracy, you
-  owe them (art. 9 ust. 4c).
+- A job or a pension beside the business. With a job paying at least the minimum wage, or with a pension, you may owe only
+  the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki społeczne, so the
+  składki come out too high, and the ryczałt too low if you record them as paid. A renta z tytułu niezdolności do pracy
+  from ZUS
+  [doesn't free you](https://www.zus.pl/pl/pracujacy/system-ubezpieczen-spolecznych-w-polsce/zbieg-tytulow-do-ubezpieczen-spolecznych)
+  from składki społeczne until you are entitled to an emerytura.
 - Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.

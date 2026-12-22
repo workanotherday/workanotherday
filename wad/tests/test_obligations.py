@@ -3840,6 +3840,14 @@ class FiledHealthTests(PageTestCase):
         self.assertNotContains(response, "file a corrected DRA")
         self.assertContains(response, f'value="{LOWER_AMOUNT}"')
 
+    def test_a_last_day_for_a_correction_on_a_day_off_moves_to_the_next_working_day(self) -> None:
+        """30 June 2029 is a Saturday. ZUS moved the term the same way in 2024."""
+        monday = datetime.date(2029, 7, 2)
+
+        for day, correct_by in ((monday, monday), (datetime.date(2029, 7, 3), None)):
+            months = obligations.schedule(self.seller, 2028, set(), today=day).months
+            assert {month.correct_by for month in months} == {correct_by}
+
     def test_a_month_whose_figure_agrees_says_nothing(self) -> None:
         ContributionDeclaration.objects.create(
             seller=self.seller,
@@ -4332,7 +4340,9 @@ class RegistrationTests(PageTestCase):
         assert registration.on == datetime.date(2027, 2, 8)
         assert registration.what == "ZUS ZWUA (05 40 00) and ZUS ZUA (05 70 00), both dated 1 February 2027"
         assert "ZUS does not switch your insurance by itself." in registration.note
-        assert "Then register insured family members again on ZUS ZCNA." in registration.note
+        assert (
+            "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA." in registration.note
+        )
 
     def test_a_term_ending_on_a_sunday_moves_to_the_monday(self) -> None:
         """Art. 57 § 4 KPA: 1 March 2026 plus seven days is Sunday the 8th."""

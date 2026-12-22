@@ -57,14 +57,19 @@ SECOND_THRESHOLD = decimal.Decimal(300_000)
 RETURN_OPENS = (2, 15)
 RETURN_DUE = (4, 30)
 
-# Art. 81 ust. 2y: the last day ZUS takes a changed health contribution for a month of the year before.
+# Art. 81 ust. 2y: the last day ZUS takes a changed health contribution for a month of the year before,
+# moved off a day off work as ZUS did in 2024, to 1 July.
 CORRECTION_DUE = (6, 30)
 
 # The last year whose overpaid health contribution has to be claimed. Dz.U. 2026 poz. 1713 art. 1
 # pkt 25, in force from September 2027, has ZUS refund it unasked where the DRA was on time, ZUS has
-# a bank account to send it to, nothing is owed to ZUS, and it is over ten times the 16 zł a reminder
-# costs (art. 81 ust. 2m-2qa; Dz.U. 2021 poz. 67).
+# an active bank account to send it to, the seller has no arrears with ZUS, and it is over ten times
+# the 16 zł a reminder costs (art. 81 ust. 2m-2qa; Dz.U. 2021 poz. 67).
 LAST_CLAIMED_YEAR = 2026
+
+# ZUS's help on taking the insured off, which a ZUS ZWUA does: family members taken off with them are
+# registered again (https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html).
+FAMILY_AGAIN = "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA."
 
 # The annual health settlement rides in the DRA for April, so it falls due on 20 May.
 SETTLEMENT_DUE = (5, PAYMENT_DAY)
@@ -414,8 +419,9 @@ class Month:
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
 
-    # Whether ZUS still takes another health contribution for the month in a corrected DRA (`CORRECTION_DUE`).
-    correctable: bool = True
+    # The last day ZUS takes another health contribution for the month in a corrected DRA
+    # (`CORRECTION_DUE`), or None once it has passed.
+    correct_by: datetime.date | None = None
 
     @property
     def base(self) -> decimal.Decimal:
@@ -470,7 +476,7 @@ class Month:
         worked_out = self.health_worked_out
 
         return (
-            self.correctable
+            self.correct_by is not None
             and not self.handled_elsewhere
             and self.health_declared is not None
             and worked_out is not None
@@ -948,6 +954,7 @@ def schedule(
     vat_ue = _vat_ue_deadlines(seller, year, holidays, day)
     vat = _vat_deadlines(seller, year, holidays, day)
     tax_return = filed_return(seller, year)
+    correct_by = working_day(datetime.date(year + 1, *CORRECTION_DUE), holidays)
 
     months = []
     cumulative = ZERO
@@ -1022,7 +1029,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
-                correctable=day <= datetime.date(year + 1, *CORRECTION_DUE),
+                correct_by=correct_by if day <= correct_by else None,
             )
         )
 
@@ -1327,9 +1334,6 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
 
     Moved off a Saturday or a day off work like every other date here: art. 57 § 4 KPA, which
     art. 123 ustawy o sus applies to ZUS, does so however the forms are sent.
-
-    The ZUS ZWUA takes insured family members off too, and ZUS's help says to register them again
-    after the ZUS ZUA: https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html
     """
     changes = registration_changes(seller, year)
     filed = filed_registrations(seller, changes)
@@ -1351,7 +1355,7 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
                 f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
                 "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                "tick it on the ZUA. Then register insured family members again on ZUS ZCNA."
+                f"tick it on the ZUA. {FAMILY_AGAIN}"
             ),
         )
         for change in changes

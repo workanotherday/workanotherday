@@ -223,7 +223,7 @@ in the guide, behind each card's mark.
             {% if schedule.holiday_application or holiday_taken %}
             <section>
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Wakacje składkowe</h2>
-                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before.{% endhint %}</div></div>
+                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before. You may not qualify if a client used to employ you.{% endhint %}</div></div>
                     <div class="px-5 py-4">
                         {% if holiday_taken %}
                         <p class="text-sm text-muted">Taken in <a href="{% url 'month' pk=seller.pk year=year month=holiday_taken.month.month %}" class="link">{{ holiday_taken.month|date:"F" }}</a>.</p>
@@ -245,7 +245,7 @@ in the guide, behind each card's mark.
             {% if schedule.registrations %}
             <section>
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>ZUS registration</h2>
-                    {% hint "hint-regime" about="About ZUS registration" guide=guide_taxes|add:"#contributions" %}ZUS does not switch your insurance by itself. File both forms within 7 days, then register insured family members again on ZUS ZCNA.{% endhint %}</div></div>
+                    {% hint "hint-regime" about="About ZUS registration" guide=guide_taxes|add:"#contributions" %}ZUS does not switch your insurance by itself. File both forms within 7 days. If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA.{% endhint %}</div></div>
                     <div class="divide-y divide-line">
                         {% comment %}
                         Recorded as filed from the day the change takes effect, as a month's DRA is on
