@@ -238,7 +238,7 @@ figures to state, and the card says why, as the Overview does.
 {% url 'tax_return_delete' pk=tax_return.pk as delete_return_url %}
 {% with year_text=year|stringformat:"s" %}
 {% with delete_title="Delete PIT-28 for "|add:year_text|add:"?" %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." action=delete_return_url confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text=produce_reason|yesno:"It has not been filed.,You can produce it again." action=delete_return_url confirm="Delete" %}
 {% endwith %}
 {% endwith %}
 {% endif %}

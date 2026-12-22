@@ -282,6 +282,17 @@ class OutdatedTests(TabTestCase):
 
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
 
+    def test_a_return_the_seller_lacks_a_detail_for_asks_for_it_and_not_to_delete_the_return(self) -> None:
+        """With the detail back, it can be sent as it is."""
+        self._issued_in(3)
+        self._produce()
+        Seller.objects.filter(pk=self.seller.pk).update(residence_postcode="")
+
+        page = self._page().content.decode()
+
+        assert '<p class="notice notice-error">Enter the seller&#x27;s postcode' in page
+        assert "Delete this return" not in page
+
     def test_a_correction_not_sent_that_now_claims_back_over_10_000_says_why(self) -> None:
         """Producing it again would be refused, so it isn't asked for. Once it is deleted, the one filed
         elsewhere is recorded with no balance, not the deleted one's."""
@@ -300,6 +311,7 @@ class OutdatedTests(TabTestCase):
         reason = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
         assert f"Delete this return. {reason}" in page
         assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in page
+        assert "You can produce it again." not in page
         assert 'id="send-form"' not in page
 
         self.client.post(reverse("tax_return_delete", kwargs={"pk": draft.pk}))

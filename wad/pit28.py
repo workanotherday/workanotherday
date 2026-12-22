@@ -162,6 +162,10 @@ class UnfilableError(Exception):
     """Raised when a year cannot be stated as a PIT-28 this application produces."""
 
 
+class ReasonsNeededError(UnfilableError):
+    """Raised for a correction that needs written reasons (`REASONS_ABOVE`), which is filed elsewhere."""
+
+
 class Figures(NamedTuple):
     """What a return states the year comes to, kept beside it so a list reads without parsing it.
 
@@ -311,7 +315,7 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
 
     if purpose == Purpose.CORRECTION and _overpaid(schedule) > REASONS_ABOVE:
         message = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
-        raise UnfilableError(message)
+        raise ReasonsNeededError(message)
 
     return form
 
