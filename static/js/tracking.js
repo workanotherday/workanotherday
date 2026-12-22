@@ -10,12 +10,12 @@
     const form = unit.closest('form');
     const value = document.getElementById('unit-value');
     const follow = () => {
+        for (const each of unit.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value.value));
         for (const each of form.querySelectorAll('[data-unit]')) each.hidden = each.dataset.unit !== value.value;
     };
     unit.addEventListener('click', event => {
         const button = event.target.closest('[data-value]');
         if (!button || button.disabled) return;
-        for (const each of unit.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each === button));
         value.value = button.dataset.value;
         follow();
     });
@@ -33,4 +33,8 @@
 
     follow();
     leaves();
+    window.addEventListener('pageshow', () => {
+        follow();
+        leaves();
+    });
 })();
