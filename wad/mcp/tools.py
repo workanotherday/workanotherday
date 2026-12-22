@@ -87,7 +87,7 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import User
 
-    from wad.models import Filing, InvoiceEmail, TaxReturn, VatReturn, VatUeReturn
+    from wad.models import Filing, InvoiceEmail, LoggedHours, TaxReturn, TimeOff, VatReturn, VatUeReturn
 
 
 class ToolError(Exception):
@@ -544,17 +544,18 @@ def list_time_off(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "working_hours_per_day": full_day,
-        "days": [
-            {
-                "date": entry.date,
-                "hours": entry.hours,
-                "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
-                "is_full_day": entry.hours >= full_day,
-            }
-            for entry in booked
-        ],
+        "days": [_day_off(entry, full_day) for entry in booked],
         "total_hours": sum(entry.hours for entry in booked),
         "total_days": decimal.Decimal(sum(entry.hours for entry in booked)) / decimal.Decimal(full_day),
+    }
+
+
+def _day_off(entry: TimeOff, full_day: int) -> dict:
+    return {
+        "date": entry.date,
+        "hours": entry.hours,
+        "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
+        "is_full_day": entry.hours >= full_day,
     }
 
 
@@ -575,9 +576,13 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "unit": contract.unit,
-        "days": [{"date": entry.date, "hours": entry.hours} for entry in logged],
+        "days": [_day_logged(entry) for entry in logged],
         "total_hours": sum((entry.hours for entry in logged), start=decimal.Decimal(0)),
     }
+
+
+def _day_logged(entry: LoggedHours) -> dict:
+    return {"date": entry.date, "hours": entry.hours}
 
 
 def book_time_off(user: User, arguments: dict) -> dict:
