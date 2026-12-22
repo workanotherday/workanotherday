@@ -106,7 +106,7 @@ class SendAuthorizationTests(KsefViewTestCase):
     def test_any_contract_owner_may_send(self) -> None:
         """The credential belongs to the contract, so ownership is the only requirement.
 
-        The buyer has no tax number here, so the request stops at the readiness check instead
+        Nothing says the buyer is a business here, so the request stops at the readiness check instead
         of reaching KSeF; a refusal rather than a 404 shows authorization was satisfied.
         """
         self.owner.is_staff = False
@@ -115,7 +115,7 @@ class SendAuthorizationTests(KsefViewTestCase):
         self.buyer.save()
         log_in(self.client, self.owner, self.data_key)
 
-        assert "no tax number" in self._not_sent(self._send())
+        assert self._not_sent(self._send()) == "Not sent: the buyer has no type."
 
     def test_a_contract_without_a_credential_refuses_to_send(self) -> None:
         self.seller.ksef_token_sealed = b""
@@ -124,13 +124,13 @@ class SendAuthorizationTests(KsefViewTestCase):
 
         assert self._not_sent(self._send()) == "Not sent: the seller has no KSeF token."
 
-    def test_a_buyer_without_a_tax_number_is_not_sent_to(self) -> None:
-        """A consumer is outside KSeF, so its invoice is issued by hand instead."""
+    def test_a_private_person_is_not_sent_to(self) -> None:
         self.buyer.tax_id = ""
+        self.buyer.is_business = False
         self.buyer.save()
         log_in(self.client, self.owner, self.data_key)
 
-        assert "no tax number" in self._not_sent(self._send())
+        assert self._not_sent(self._send()) == "Not sent: invoices to private persons can't be issued here."
 
     def test_work_done_outside_poland_refuses_to_send(self) -> None:
         """The obligation follows the seller, so a contract worked elsewhere is out of scope."""
@@ -334,11 +334,16 @@ class ContractFormTests(TestCase):
         assert "Send invoices to KSeF" not in form
         assert contract.issues_through_ksef
 
-    def test_a_buyer_without_a_tax_number_is_outside_ksef(self) -> None:
-        """A consumer, whose invoice is issued by hand."""
+    def test_only_a_private_person_is_outside_ksef(self) -> None:
+        """A buyer without a tax number may be a business, so it is not taken for a private person."""
         self._create(buyer=str(self.unidentified.pk))
+        contract = Contract.objects.get(name="FENNWERK")
 
-        assert not Contract.objects.get(name="FENNWERK").issues_through_ksef
+        assert contract.issues_through_ksef
+
+        contract.buyer.is_business = False
+
+        assert not contract.issues_through_ksef
 
     def test_a_seller_outside_poland_is_outside_ksef(self) -> None:
         abroad = Seller.objects.create(user=self.operator, name="Abroad", address="Straat 1", country="NL")

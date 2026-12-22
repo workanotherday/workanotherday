@@ -237,7 +237,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
 {% endif %}
 {% if not invoice.goes_to_ksef and invoice.state == "draft" and not issue.blocked %}
 {% url 'invoice_mark_issued' pk=invoice.pk as issue_url %}
-{% include "wad/_dialog.html" with dialog_id="issue-dialog" dialog_title="Mark "|add:invoice.number|add:" as issued?" content_template="wad/_confirm.html" text=issue_confirm_text action=issue_url confirm="Mark as issued" confirm_class="btn-primary" %}
+{% include "wad/_dialog.html" with dialog_id="issue-dialog" dialog_title="Mark "|add:invoice.number|add:" as issued?" content_template="wad/_confirm.html" text="You can't change or delete it afterwards." action=issue_url confirm="Mark as issued" confirm_class="btn-primary" %}
 {% endif %}
 {% if email.mark and not email.fix %}
 {% url 'invoice_deliver' pk=invoice.pk as deliver_url %}

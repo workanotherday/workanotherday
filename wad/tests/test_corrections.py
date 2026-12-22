@@ -17,8 +17,9 @@ from django.urls import reverse
 
 from wad import ewidencja
 from wad.drafting import MAX_LINES
+from wad.invoicing import refresh_drafts
 from wad.models import RYCZALT_RATE, Invoice, InvoiceLine
-from wad.tests.factories import store_invoice
+from wad.tests.factories import issue_outside_ksef, seal_token, store_invoice
 from wad.tests.http import NBP_API
 from wad.tests.pages import refused
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
@@ -34,8 +35,7 @@ class CorrectionTestCase(TaxpayerTestCase):
     def setUp(self) -> None:
         super().setUp()
 
-        # A buyer with no tax number, so its documents are issued outside KSeF, by the page's
-        # Mark as issued, which is the one way of issuing a test can take.
+        # A buyer with no tax number, as one invoiced outside KSeF before it was asked about has.
         self.buyer.tax_id = ""
         self.buyer.save()
 
@@ -65,9 +65,8 @@ class CorrectionTestCase(TaxpayerTestCase):
         return Invoice.objects.get(corrects=record)
 
     def _issue(self, record: Invoice) -> Invoice:
-        """Issue a document outside KSeF, which is what this contract does."""
-        self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
-        record.refresh_from_db()
+        """Issue a document outside KSeF, as this contract's are."""
+        issue_outside_ksef(record)
 
         return record
 
@@ -702,6 +701,64 @@ class PaymentTests(CorrectionTestCase):
         assert "record the payment against that invoice" in refused(
             response, to=reverse("invoice_detail", kwargs={"pk": correction.pk})
         )
+
+
+class BuyerWithoutANumberTests(CorrectionTestCase):
+    """A correction of an invoice issued outside KSeF before its buyer was asked about."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        seal_token(self.seller, "tok")
+
+    def _answered(self, *, business: bool) -> None:
+        """Say what the buyer is, as saving its form does."""
+        self.buyer.is_business = business
+        self.buyer.save()
+        refresh_drafts(self.buyer)
+
+    def _page(self, correction: Invoice) -> str:
+        return self.client.get(reverse("invoice_detail", kwargs={"pk": correction.pk})).content.decode()
+
+    def test_it_waits_for_the_answer_and_takes_it_when_given(self) -> None:
+        invoice = self._issued(3)
+        correction = self._correction_of(invoice)
+        waiting = self._page(correction)
+
+        self._answered(business=True)
+
+        assert "The buyer has no type." in waiting
+        assert 'data-opens="send-dialog"' not in waiting
+        assert 'data-opens="send-dialog"' in self._page(correction)
+        invoice.refresh_from_db()
+        assert invoice.buyer_is_business is None
+
+    def test_it_takes_an_answer_given_before_it_was_drawn_up(self) -> None:
+        """Without the VAT number a new invoice in the EU needs, as it restates the one issued."""
+        self.buyer.country = "DE"
+        self.buyer.save()
+        invoice = self._issued(3)
+        self._answered(business=True)
+
+        assert 'data-opens="send-dialog"' in self._page(self._correction_of(invoice))
+
+    def test_one_to_a_private_person_is_refused(self) -> None:
+        invoice = self._issued(3)
+        self._answered(business=False)
+
+        page = self._page(self._correction_of(invoice))
+
+        assert "Invoices to private persons can&#x27;t be issued here." in page
+        assert 'data-opens="send-dialog"' not in page
+
+    def test_it_keeps_what_the_corrected_invoice_says(self) -> None:
+        """Its buyer said to be something else since is still the party the invoice was issued to."""
+        self._answered(business=True)
+        correction = self._correction_of(self._issued(3))
+
+        self._answered(business=False)
+
+        correction.refresh_from_db()
+        assert correction.buyer_is_business is True
 
 
 class EditingTests(CorrectionTestCase):

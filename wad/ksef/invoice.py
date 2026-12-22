@@ -18,6 +18,10 @@ CURRENCY_PRECISION = decimal.Decimal("0.01")
 # not state.
 POLISH_BUYER_REFUSAL = "Invoices to buyers in Poland can't be issued here."
 
+# The same for a private person anywhere (`Contract.to_private_person`), whose sale is usually taxed
+# in Poland too (art. 28c of the VAT act).
+PRIVATE_BUYER_REFUSAL = "Invoices to private persons can't be issued here."
+
 
 class UnsupportedSaleError(Exception):
     """Raised for a sale this module cannot express as an invoice."""

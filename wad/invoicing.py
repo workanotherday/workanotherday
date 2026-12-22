@@ -10,7 +10,18 @@ from django.db.models import prefetch_related_objects
 
 from wad import addons, nbp
 from wad.calendar_utils import today_in_poland
-from wad.ksef.invoice import Buyer, Correction, Invoice, InvoiceLine, Payment, Seller
+from wad.countries import EU_COUNTRY_CODES
+from wad.ksef.invoice import (
+    POLISH_BUYER_REFUSAL,
+    PRIVATE_BUYER_REFUSAL,
+    Buyer,
+    Correction,
+    Invoice,
+    InvoiceLine,
+    Payment,
+    Seller,
+    UnsupportedSaleError,
+)
 from wad.models import POLAND, RegisterEntry
 from wad.models import Buyer as BuyerRecord
 from wad.models import Invoice as InvoiceRecord
@@ -105,7 +116,16 @@ def number_taken(user: User, number: str, *, invoice: InvoiceRecord | None = Non
     return invoices.exists() or RegisterEntry.objects.filter(seller__user=user, document=number).exists()
 
 
-def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, str]:
+def sale_refusal(sale: Contract | InvoiceRecord) -> str:
+    """Why no invoice of this contract, or this one, can be issued here whatever is added to it.
+    Empty when it can be."""
+    if sale.domestic:
+        return POLISH_BUYER_REFUSAL
+
+    return PRIVATE_BUYER_REFUSAL if sale.to_private_person else ""
+
+
+def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, object]:
     """Copy the parties onto the invoice as they stand right now."""
     return _seller_snapshot(seller) | _buyer_snapshot(buyer)
 
@@ -136,20 +156,30 @@ def missing_sentence(missing: Sequence[Missing], unpriced: str = "") -> str:
     return " ".join([*sentences, unpriced] if unpriced else sentences)
 
 
-def missing_for_issue(parties: dict[str, str], token: bytes) -> list[Missing]:
+def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: bool = False) -> list[Missing]:
     """What an invoice still needs before it can be issued. Empty when it needs nothing.
 
     Asked of the parties as `party_snapshot` copies them onto an invoice. An invoice states both
-    parties' addresses, and a Polish seller's NIP; one going to KSeF, from a Polish seller to a
-    buyer with a tax number, is sent with the seller's token. Each is named, being something its
-    owner can go and add.
+    parties' addresses, and a Polish seller's NIP. A Polish seller's goes to KSeF with the seller's
+    token, unless its buyer is a private person, so a buyer abroad without a tax number has to be
+    said to be one or a business. A business in the EU is identified by its VAT number, and one
+    elsewhere may have none. Each is named, being something its owner can go and add.
+
+    A correction is not held to the VAT number: it restates the buyer of the invoice it corrects,
+    which may have been issued without one.
     """
     polish = parties["seller_country"] == POLAND
+    business = parties["buyer_is_business"]
+    unidentified = polish and parties["buyer_country"] != POLAND and not parties["buyer_tax_id"]
+    in_eu = parties["buyer_country"] in EU_COUNTRY_CODES
+    to_ksef = polish and (bool(parties["buyer_tax_id"]) or business is not False)
     needed = (
         (Missing("seller", "address"), not parties["seller_address"]),
         (Missing("buyer", "address"), not parties["buyer_address"]),
         (Missing("seller", "NIP"), polish and not parties["seller_nip"]),
-        (Missing("seller", "KSeF token"), polish and bool(parties["buyer_tax_id"]) and not token),
+        (Missing("seller", "KSeF token"), to_ksef and not token),
+        (Missing("buyer", "type"), unidentified and business is None),
+        (Missing("buyer", "VAT number"), unidentified and business is True and in_eu and not correction),
     )
 
     return [detail for detail, missing in needed if missing]
@@ -171,11 +201,20 @@ def invoice_missing(record: InvoiceRecord) -> list[Missing]:
     copies it onto its drafts (`refresh_drafts`), so a detail added to one reaches them as it is
     saved.
     """
-    copied = ("seller_address", "buyer_address", "seller_country", "seller_nip", "buyer_tax_id")
+    copied = (
+        "seller_address",
+        "buyer_address",
+        "seller_country",
+        "seller_nip",
+        "buyer_country",
+        "buyer_tax_id",
+        "buyer_is_business",
+    )
 
     return missing_for_issue(
         {field: getattr(record, field) for field in copied},
         bytes(record.seller.ksef_token_sealed) if record.seller else b"",
+        correction=record.is_correction,
     )
 
 
@@ -228,7 +267,7 @@ def unpriced_lines(record: InvoiceRecord) -> str:
     return f"The lines {', '.join(named[:-1])} and {named[-1]} have a price of 0."
 
 
-def _seller_snapshot(seller: SellerRecord) -> dict[str, str]:
+def _seller_snapshot(seller: SellerRecord) -> dict[str, object]:
     return {
         "seller_name": seller.name,
         "seller_address": seller.address,
@@ -238,14 +277,24 @@ def _seller_snapshot(seller: SellerRecord) -> dict[str, str]:
     }
 
 
-def _buyer_snapshot(buyer: BuyerRecord) -> dict[str, str]:
+def _buyer_snapshot(buyer: BuyerRecord) -> dict[str, object]:
     return {
         "buyer_name": buyer.name,
         "buyer_address": buyer.address,
         "buyer_country": buyer.country,
         "buyer_tax_id": buyer.tax_id,
         "buyer_tax_ids": buyer.tax_ids,
+        "buyer_is_business": buyer.business,
     }
+
+
+def restated_business(corrected: InvoiceRecord) -> bool | None:
+    """Whether a correction of `corrected` bills a business: what that invoice says, or what its
+    buyer says now where the invoice was issued without a tax number before that was asked."""
+    if corrected.buyer_tax_id or corrected.buyer_is_business is not None or corrected.buyer is None:
+        return corrected.buyer_is_business
+
+    return corrected.buyer.business
 
 
 def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
@@ -259,7 +308,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     A draft whose FA(3) bytes are frozen keeps its copy, as does everything past a draft. Its
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
     draft again is what discards them and copies the parties afresh. A correction keeps the
-    parties of the document it corrects, which is what it restates.
+    parties of the document it corrects, which is what it restates. Only whether the buyer is a
+    business follows the buyer, where that document doesn't say (`restated_business`).
 
     The copy is written by one UPDATE conditional on there being no bytes, so a freeze cannot
     store bytes for a copy this has replaced: landing first, it leaves the freeze rendering to
@@ -268,10 +318,14 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     Gives back the drafts whose seller moved country, whose revenue is to be converted again
     once the caller's transaction is over, that asking NBP.
     """
-    drafts = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT, corrects__isnull=True, xml_sha256="")
+    unfrozen = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT, xml_sha256="")
+    drafts = unfrozen.filter(corrects__isnull=True)
 
     if isinstance(party, BuyerRecord):
         drafts.filter(buyer=party).update(**_buyer_snapshot(party))
+        unfrozen.filter(
+            buyer=party, buyer_tax_id="", corrects__isnull=False, corrects__buyer_is_business__isnull=True
+        ).update(buyer_is_business=party.business)
         return []
 
     drafts = drafts.filter(seller=party)
@@ -654,7 +708,14 @@ def _correction(record: InvoiceRecord) -> Correction | None:
 
 
 def to_domain(record: InvoiceRecord) -> Invoice:
-    """Describe a stored invoice the way the FA(3) serializer expects it."""
+    """Describe a stored invoice the way the FA(3) serializer expects it.
+
+    Raises UnsupportedSaleError for one to a private person, whose sale is outside KSeF and usually
+    taxed in Poland.
+    """
+    if record.to_private_person:
+        raise UnsupportedSaleError(PRIVATE_BUYER_REFUSAL)
+
     return Invoice(
         number=record.number,
         issue_date=record.issue_date,

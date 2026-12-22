@@ -24,7 +24,7 @@ from django.urls import reverse
 from wad import keys
 from wad.calendar_utils import today_in_poland
 from wad.drafting import draw_up
-from wad.invoicing import formatted_iban
+from wad.invoicing import formatted_iban, restate_payment
 from wad.models import Buyer, Contract, Invoice, Seller
 
 if TYPE_CHECKING:
@@ -209,6 +209,14 @@ def store_invoice(
         fields["number"] = number
 
     return draw_up(contract, month, fields, lines if lines is not None else LINES)
+
+
+def issue_outside_ksef(record: Invoice) -> None:
+    """Have a draft of a Polish seller stand as issued without KSeF, as one issued to a buyer without
+    a tax number does from before such a buyer was asked about. Its page issues none that way now."""
+    Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.ISSUED)
+    record.refresh_from_db()
+    restate_payment(record)
 
 
 def store_correction(corrected: Invoice, pln: str, *, cause: str, issued_on: datetime.date) -> Invoice:

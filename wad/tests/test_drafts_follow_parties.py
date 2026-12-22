@@ -27,6 +27,7 @@ from wad.tests.factories import (
     make_buyer,
     make_contract,
     make_seller,
+    seal_token,
     store_invoice,
 )
 from wad.tests.http import NBP_API
@@ -76,7 +77,13 @@ class DraftsFollowPartiesTests(TestCase):
 
     def _save_buyer(self, buyer: Buyer, **overrides: str) -> None:
         """Submit the buyer's form as it stands, with what a test changes."""
-        form = {"name": buyer.name, "address": buyer.address, "country": buyer.country, "tax_id": buyer.tax_id}
+        form = {
+            "name": buyer.name,
+            "address": buyer.address,
+            "country": buyer.country,
+            "type": "business",
+            "tax_id": buyer.tax_id,
+        }
 
         response = self.client.post(reverse("buyer_edit", kwargs={"pk": buyer.pk}), {**form, **overrides})
 
@@ -108,17 +115,18 @@ class DraftsFollowPartiesTests(TestCase):
         assert record.buyer_address == NEW_ADDRESS
 
     def test_a_seller_s_nip_added_unblocks_its_draft(self) -> None:
-        """A Polish seller's invoice to a consumer, issued by hand, states the seller's NIP."""
-        record = self._draft(make_seller(self.user, "PL"), make_buyer(self.user))
-        blocked = self._issue(record)
+        seller = make_seller(self.user, "PL")
+        seal_token(seller, "tok")
+        buyer = make_buyer(self.user)
+        buyer.tax_id = "CHE-123.456.789"
+        buyer.save()
+        record = self._draft(seller, buyer)
+        blocked = self._detail(record)
 
-        self._save_seller(record.seller, nip=NIP)  # ty: ignore[invalid-argument-type]
+        self._save_seller(seller, nip=NIP)
 
-        assert (
-            refused(blocked, to=reverse("invoice_detail", kwargs={"pk": record.pk}), field="issue")
-            == "Not issued: the seller has no NIP."
-        )
-        assert self._issue(record).status_code == 302
+        assert "The seller has no NIP." in blocked
+        assert 'data-opens="send-dialog"' in self._detail(record)
         record.refresh_from_db()
         assert record.seller_nip == NIP
 
