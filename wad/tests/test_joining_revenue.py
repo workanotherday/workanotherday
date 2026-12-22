@@ -1731,7 +1731,10 @@ class CountedTwiceTests(RevenueTestCase):
     def _twice(self) -> list[tuple[str, tuple[str, ...]]]:
         found = ewidencja.counted_twice(joining.earlier_rows(self.seller))
 
-        return [(each.entry.document, each.others) for each in found]
+        return [
+            (each.entry.document, tuple(document for documents, _ in each.others for document in documents))
+            for each in found
+        ]
 
     def test_a_total_beside_its_invoices_is_noticed_on_the_check(self) -> None:
         total = self._entry(document=f"March {YEAR}", amount=D("70000.00"))
@@ -1836,7 +1839,7 @@ class CountedTwiceTests(RevenueTestCase):
 
         assert self._twice() == []
 
-    def test_each_invoice_of_the_number_is_noticed_by_itself(self) -> None:
+    def test_each_invoice_of_the_number_is_noticed_with_its_own_amount(self) -> None:
         """A number written with no letters may be that of either series: of its buyer's alone, or of
         both where neither names one."""
         self._entry(document="3/2026", buyer_country="DE", buyer_tax_id="123456789")
@@ -1845,7 +1848,37 @@ class CountedTwiceTests(RevenueTestCase):
         assert self._twice() == [("3/2026", ("A/3/2026",))]
 
         RegisterEntry.objects.filter(pk=other.pk).update(buyer_tax_id="")
-        assert self._twice() == [("3/2026", ("A/3/2026",)), ("3/2026", ("FV/3/2026",))]
+        assert self._twice() == [("3/2026", ("A/3/2026", "FV/3/2026"))]
+        self.assertContains(
+            self._check(),
+            '<span class="figures">A/3/2026</span> (<span class="money">70\u2009000.00</span>), '
+            '<span class="figures">FV/3/2026</span> (<span class="money">70\u2009000.00</span>)</li>',
+        )
+
+    def test_one_that_may_be_either_of_two_buyers_is_noticed_with_both(self) -> None:
+        self._entry(document="FV 3/2026", buyer_country="DE", buyer_tax_id="123456789")
+        self._entry(document="FV/03/2026")
+        self._entry(ksef_number=KSEF_NUMBER, buyer_country="DE", buyer_tax_id="987654321")
+
+        assert self._twice() == [("FV 3/2026", ("FV/03/2026", "FV/3/2026"))]
+
+    def test_an_invoice_is_found_behind_many_of_other_series(self) -> None:
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            self._entry(document=f"{letter}/3/2026", amount=D("100.00"), ksef_number=f"{KSEF_NUMBER[:-1]}{letter}")
+        self._entry(document="3/2026")
+        self._entry(ksef_number=KSEF_NUMBER)
+
+        assert self._twice() == [("3/2026", ("FV/3/2026",))]
+
+    def test_a_total_and_an_invoice_entered_again_are_both_noticed(self) -> None:
+        self._entry(document=f"March {YEAR}", amount=D("140000.00"))
+        self._entry(document="FV 3/2026")
+        self._entry(ksef_number=KSEF_NUMBER)
+
+        assert self._twice() == [
+            ("FV 3/2026", ("FV/3/2026",)),
+            (f"March {YEAR}", ("FV 3/2026", "FV/3/2026")),
+        ]
 
     def test_an_invoice_of_another_amount_is_not(self) -> None:
         self._entry(document=f"March {YEAR}")
@@ -1927,6 +1960,9 @@ class CountedTwiceTests(RevenueTestCase):
 
         assert close.call_count <= len(rows) * ewidencja.MOST_ALIKE
 
+        (found,) = ewidencja.counted_twice([dataclasses.replace(row, counterparty_tax_id="") for row in rows])
+        assert len(found.others) < ewidencja.MOST_ALIKE
+
     def test_a_month_of_thousands_is_looked_through(self) -> None:
         """All of one price."""
         row = self.ROW
@@ -1935,7 +1971,8 @@ class CountedTwiceTests(RevenueTestCase):
 
         (found,) = ewidencja.counted_twice([*rows, total])
 
-        assert (found.entry.document, len(found.others)) == (f"March {YEAR}", 5000)
+        ((documents, amount),) = found.others
+        assert (found.entry.document, len(documents), amount) == (f"March {YEAR}", 5000, D("245000.00"))
 
     def test_an_invoice_at_two_rates_is_not(self) -> None:
         self._entry(rate=D("8.5"))

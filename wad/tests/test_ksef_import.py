@@ -1624,7 +1624,7 @@ class CountedTwiceTests(ImportTestCase):
 
     def _twice(self) -> list[tuple[str, tuple[str, ...]]]:
         return [
-            (each.entry.document, each.others)
+            (each.entry.document, tuple(document for documents, _ in each.others for document in documents))
             for each in ewidencja.counted_twice(ewidencja.register(self.seller, YEAR).entries)
         ]
 

@@ -24,6 +24,7 @@ drawn up, that being the only thing that can tell them apart.
 
 from __future__ import annotations
 
+import bisect
 import collections
 import dataclasses
 import decimal
@@ -413,9 +414,9 @@ class CountedTwice:
     # The entry, the first of its rows where its document has one at each rate, and what they come to.
     entry: Entry
     amount: decimal.Decimal
-    # The documents it may count again, and what they come to.
-    others: tuple[str, ...]
-    others_amount: decimal.Decimal
+    # What it may count again, each with what it comes to: a month's other documents together, or each
+    # invoice by itself.
+    others: tuple[tuple[tuple[str, ...], decimal.Decimal], ...]
 
 
 # How near two amounts are to be the same revenue, as a share of the greater: one may have been converted
@@ -424,14 +425,14 @@ CLOSE = decimal.Decimal("0.01")
 
 DIGITS = re.compile(r"\d+")
 
-# How many documents of a month under one number an entry is compared with. Nobody writes a number in
-# more ways, and comparing every entry with every other would take a month of thousands too long.
+# How many documents of its number and amount an entry is compared with. Nobody writes a number in more
+# ways, and comparing every entry with every other would take a month of thousands too long.
 MOST_ALIKE = 20
 
 
 def counted_twice(entries: Iterable[Entry]) -> tuple[CountedTwice, ...]:
     """The entries that may count a month's revenue a second time, such as a month's total typed in
-    beside the invoices KSeF holds for it, in the order of the register.
+    beside the invoices KSeF holds for it, month by month.
 
     One is an entry typed in or uploaded with no KSeF number, which would make it an invoice of its
     own, in one of two cases:
@@ -463,45 +464,87 @@ type Document = tuple[str, bool]
 def _counted_twice_in(documents: dict[Document, list[Entry]]) -> list[CountedTwice]:
     """`counted_twice` for one month's rows by their document."""
     amounts = {document: sum((row.amount for row in rows), decimal.Decimal(0)) for document, rows in documents.items()}
-    everything = sum(amounts.values(), decimal.Decimal(0))
-    numbers = {document: _number(document[0]) for document in documents}
-    # The documents of each number: by its figures, then its letters.
-    numbered: dict[tuple[int, ...], dict[str, list[Document]]] = collections.defaultdict(dict)
-    for document, (letters, figures) in numbers.items():
-        numbered[figures].setdefault(letters, []).append(document)
+    again = _under_one_number(documents, amounts)
 
     found = []
     said: set[Document] = set()
     for document, rows in documents.items():
-        if document in said or any(row.ksef_number or row.entry_id is None for row in rows):
+        if document in said or not _typed(rows):
             continue
 
-        entry, amount = rows[0], amounts[document]
-        letters, figures = numbers[document]
-        alike = numbered[figures]
-        # One written with no letters, 3/2026, is the same number as FV/3/2026 and A/3/2026 alike.
-        series = (alike[letters], alike.get("", [])) if letters else alike.values()
-        again = [
-            other
-            for other in itertools.islice(itertools.chain.from_iterable(series), MOST_ALIKE)
-            if other != document and _close(amount, amounts[other]) and not _other_buyer(entry, documents[other][0])
-        ]
-        found.extend(CountedTwice(entry, amount, (other[0],), amounts[other]) for other in again)
-        # Two typed in, neither with a KSeF number, are said once.
-        said.update(again)
+        # With all that are again one of these, so that each is said once and none is left out.
+        group = [document]
+        said.add(document)
+        for each in group:
+            new = [other for other in again[each] if other not in said]
+            said.update(new)
+            group.extend(new)
 
+        if len(group) > 1:
+            others = tuple(((other[0],), amounts[other]) for other in group[1:])
+            found.append(CountedTwice(rows[0], amounts[document], others))
+
+    everything = sum(amounts.values(), decimal.Decimal(0))
+    for document, rows in documents.items():
+        entry, rest = rows[0], everything - amounts[document]
+        letters, figures = _number(document[0])
         named_as_total = set(figures) <= {entry.revenue_date.year}
-        if again or not named_as_total or not _close(amount, everything - amount):
+        if again[document] or not _typed(rows) or not named_as_total or not _close(amounts[document], rest):
             continue
 
         others = [other for other in documents if other != document]
         # One of the same letters is of its series: Consulting beside Consulting 2.
-        if not any(letters == numbers[other][0] or _other_buyer(entry, documents[other][0]) for other in others):
+        if not any(letters == _number(other[0])[0] or _other_buyer(entry, documents[other][0]) for other in others):
             named = tuple(dict.fromkeys(number for number, _ in others))
-            found.append(CountedTwice(entry, amount, named, everything - amount))
-            said.update(others)
+            found.append(CountedTwice(entry, amounts[document], ((named, rest),)))
+            break
 
     return found
+
+
+def _under_one_number(
+    documents: dict[Document, list[Entry]], amounts: dict[Document, decimal.Decimal]
+) -> dict[Document, list[Document]]:
+    """The documents each of a month's may be again: of its number, amount and buyer, one of the two
+    typed in."""
+    numbers = {document: _number(document[0]) for document in documents}
+    # The documents of each number by their amounts: of its figures with its letters, and with any.
+    numbered: dict[tuple[tuple[int, ...], str | None], list[Document]] = collections.defaultdict(list)
+    for document in sorted(documents, key=amounts.__getitem__):
+        letters, figures = numbers[document]
+        numbered[figures, letters].append(document)
+        numbered[figures, None].append(document)
+
+    again = {}
+    for document, rows in documents.items():
+        letters, figures = numbers[document]
+        # One written with no letters, 3/2026, is the same number as FV/3/2026 and A/3/2026 alike.
+        series = (letters, "") if letters else (None,)
+        near = [other for each in series for other in _near(numbered.get((figures, each), []), amounts, document)]
+        again[document] = [
+            other
+            for other in near
+            if other != document
+            and (_typed(rows) or _typed(documents[other]))
+            and not _other_buyer(rows[0], documents[other][0])
+        ]
+
+    return again
+
+
+def _near(ordered: list[Document], amounts: dict[Document, decimal.Decimal], document: Document) -> Iterable[Document]:
+    """The first `MOST_ALIKE` of the documents `ordered` by amount that are close to this one's."""
+    amount = amounts[document]
+    lowest = min(amount * (1 - CLOSE), amount / (1 - CLOSE))
+    start = bisect.bisect_left(ordered, lowest, key=amounts.__getitem__)
+
+    return itertools.takewhile(lambda other: _close(amount, amounts[other]), ordered[start : start + MOST_ALIKE])
+
+
+def _typed(rows: list[Entry]) -> bool:
+    """Whether a document was typed in or uploaded with no KSeF number, which would make it an
+    invoice of its own."""
+    return not any(row.ksef_number or row.entry_id is None for row in rows)
 
 
 def _number(document: str) -> tuple[str, tuple[int, ...]]:
