@@ -12,7 +12,9 @@ from django.conf import settings
 from ksef2 import (
     Client,
     Environment,
+    ExceptionCode,
     FormSchema,
+    KSeFApiError,
     KSeFException,
     KSeFPermissionDeniedError,
     KSeFTransportError,
@@ -342,12 +344,20 @@ def fetch_missing_upo(record: Invoice, ksef_token: str) -> None:
         authenticated = _authenticate(client, record, _issuing_token(record, ksef_token))
         session = _resumed(authenticated, record)
 
-        reported = session.get_invoice_status(invoice_reference_number=record.invoice_reference)
-        if reported.status.code == DUPLICATE_CODE:
+        try:
+            upo = _downloaded_upo(session, record)
+        except KSeFApiError as error:
+            if error.exception_code != ExceptionCode.UPO_NOT_FOUND:
+                raise
+
+            reported = session.get_invoice_status(invoice_reference_number=record.invoice_reference)
+            if reported.status.code != DUPLICATE_CODE:
+                raise
+
             submission.record_no_upo(record)
             return
 
-        submission.record_upo(record, _downloaded_upo(session, record))
+    submission.record_upo(record, upo)
 
 
 def _listed(session: OnlineSessionClient, record: Invoice) -> SessionInvoiceStatusResponse | None:
