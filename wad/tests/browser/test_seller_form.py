@@ -103,3 +103,77 @@ def test_the_job_or_pension_chosen_stays_within_a_phone_s_width(logged_in: Page)
         box = field.bounding_box()
         assert box is not None
         assert box["x"] + box["width"] <= 390
+
+
+def test_suspensions_are_added_removed_and_saved(form: Page, seller: Seller) -> None:
+    """A row each, whose fields keep apart from those of every row before, and the last bin takes all off."""
+    box = form.get_by_label("Suspended in CEIDG")
+    first, resumed = form.get_by_label("Suspended from"), form.get_by_label("Resumed on")
+    add, bins = form.get_by_role("button", name="Add suspension"), form.get_by_role("button", name="Remove suspension")
+    save = form.get_by_role("button", name="Save")
+    expect(first).to_be_hidden()
+
+    box.check()
+    first.fill("2025-08-10")
+    resumed.fill("2025-08-20")
+    add.click()
+    expect(first).to_have_count(2)
+    expect(first.nth(1)).to_be_focused()
+    first.nth(1).fill("2025-11-01")
+    save.click()
+
+    refused = form.locator("#resumed_on-1")
+    expect(refused).to_have_accessible_description(
+        "Enter 9 September 2025 or later: a suspension lasts at least 30 days."
+    )
+    refused.fill("2025-09-20")
+    bins.nth(1).click()
+    add.click()
+    expect(first.nth(1)).to_have_id("suspended_on-3")
+    first.nth(1).fill("2025-12-01")
+    save.click()
+
+    expect(form.get_by_text("Seller saved.")).to_be_visible()
+    days = seller.suspensions.values_list("suspended_on", "resumed_on")
+    assert list(days) == [
+        (datetime.date(2025, 8, 10), datetime.date(2025, 9, 20)),
+        (datetime.date(2025, 12, 1), None),
+    ]
+
+    bins.nth(1).click()
+    bins.click()
+    expect(box).not_to_be_checked()
+    expect(first).to_be_hidden()
+    save.click()
+
+    expect(form.get_by_text("Seller saved.")).to_be_visible()
+    assert not seller.suspensions.exists()
+
+
+def test_a_suspension_taken_off_takes_its_refusal_with_it(form: Page) -> None:
+    form.get_by_label("Suspended in CEIDG").check()
+    form.get_by_role("button", name="Save").click()
+    refusal = form.locator("[data-suspensions]").get_by_text("Enter the first suspended day.")
+    expect(refusal).to_be_visible()
+
+    form.get_by_role("button", name="Remove suspension").click()
+    form.get_by_label("Suspended in CEIDG").check()
+
+    expect(form.get_by_label("Suspended from")).to_be_visible()
+    expect(refusal).to_have_count(0)
+
+
+def test_a_suspension_stays_within_a_phone_s_width(form: Page) -> None:
+    """The days stand one over the other, the bin beside the first."""
+    form.set_viewport_size({"width": 390, "height": 844})
+    form.get_by_label("Suspended in CEIDG").check()
+
+    first, resumed = form.get_by_label("Suspended from").bounding_box(), form.get_by_label("Resumed on").bounding_box()
+    removes = form.get_by_role("button", name="Remove suspension").bounding_box()
+    assert first is not None
+    assert resumed is not None
+    assert removes is not None
+    assert resumed["x"] == first["x"]
+    assert resumed["y"] > first["y"]
+    assert first["x"] + first["width"] < removes["x"]
+    assert removes["x"] + removes["width"] <= 390

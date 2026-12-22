@@ -70,15 +70,15 @@
     }
 
     // The suspensions of the business, a row each. A row's fields are numbered past every row there has
-    // been, so none takes the id of another's message. The bin on the only row empties it and unticks the
-    // box over the rows instead, which is what sends none.
+    // been, so none takes the id of another's message. The bin on the only row leaves an empty one and
+    // unticks the box over the rows, which is what sends none.
     const suspended = byId('suspended');
     if (suspended) {
         const rows = suspended.form.querySelector('[data-suspension-rows]');
         const template = suspended.form.querySelector('[data-suspension-template]');
         let last = rows.children.length;
 
-        suspended.form.querySelector('[data-adds-suspension]').addEventListener('click', () => {
+        const addRow = () => {
             const row = template.content.firstElementChild.cloneNode(true);
             last += 1;
             for (const field of row.querySelectorAll('input')) {
@@ -86,17 +86,19 @@
                 field.parentElement.querySelector('label').htmlFor = field.id;
             }
             rows.append(row);
-            row.querySelector('input').focus();
+            return row;
+        };
+
+        suspended.form.querySelector('[data-adds-suspension]').addEventListener('click', () => {
+            addRow().querySelector('input').focus();
         });
 
         rows.addEventListener('click', event => {
             const row = event.target.closest('[data-removes-suspension]')?.closest('[data-suspension]');
             if (!row) return;
-            if (rows.children.length > 1) {
-                row.remove();
-                return;
-            }
-            for (const field of row.querySelectorAll('input')) field.value = '';
+            row.remove();
+            if (rows.children.length > 0) return;
+            addRow();
             suspended.checked = false;
             suspended.dispatchEvent(new Event('change', { bubbles: true }));
             suspended.focus();

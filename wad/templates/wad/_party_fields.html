@@ -424,14 +424,14 @@ takes them all off (`suspensions.store`).
 <div class="flex flex-col gap-5">
     <div>
         <div class="flex items-center gap-1.5">
-            <label class="choice"><input type="checkbox" id="suspended" class="check"{% if suspended %} checked{% endif %}{% invalid "suspended" %}>Suspended in CEIDG, now or before</label>
+            <label class="choice"><input type="checkbox" id="suspended" class="check"{% if suspended %} checked{% endif %}{% invalid "suspended" %}><span>Suspended in CEIDG, now or before</span></label>
             {% url 'guide_chapter' 'taxes' as guide_taxes %}
             {% hint "hint-suspended" about="About suspension" guide=guide_taxes|add:"#suspension" %}You owe no składki and file no DRA for a month your business was suspended all of.{% endhint %}
         </div>
         {% field_error "suspended" %}
     </div>
     <div data-suspensions class="flex flex-col gap-5"{% if not suspended %} hidden{% endif %}>
-        <div data-suspension-rows class="flex flex-col gap-5">
+        <div data-suspension-rows class="flex flex-col gap-8 md:gap-5">
             {% for row in suspensions %}{% include "wad/_suspension.html" %}{% endfor %}
         </div>
         <p class="field-note">Resumed on is your first day back. Leave it empty while suspended.</p>
