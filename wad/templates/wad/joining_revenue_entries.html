@@ -15,9 +15,8 @@ the dialog open on its fields in error, and no box at the page's head, as for an
 An entry imported or typed in takes the year's contracts' one rate, shown as text with the menu
 for another folded under it, open where another was chosen, closing it putting the contracts'
 rate back (static/js/joining-revenue.js), or the menu of a contract's rates where there is no one
-rate. Contracts at several rates are noticed at the top, before anything comes in. Why an upload
-or an import was refused is said under its button; a token that can only send, or one KSeF
-refuses, beside the field replacing it.
+rate. Why an upload or an import was refused is said under its button; a token that can only send,
+or one KSeF refuses, beside the field replacing it.
 
 Under any way in, every entry brought over, the earliest first, each opening its entry in a new
 tab, where the day one in another currency was paid is recorded, from which the register works
@@ -29,8 +28,6 @@ twice are noticed above both (_counted_twice.html).
 {% block info %}<p>Bring over your register entries for {{ period }}.</p><p>{% if way == "app" %}In your app, create a JPK_EWP for {{ earliest|date:"j F" }} to {{ until|date:"j F Y" }} and upload it below.{% elif way == "ksef" %}Check the ryczałt rate below, then import the invoices you issued in KSeF.{% else %}Add each row of your register as an entry.{% endif %}</p>{% endblock %}
 
 {% block fields %}
-{% if contracts.several_rates %}<p class="notice">Your contracts for {{ seller.taxes_from.year }} have different ryczałt rates. If a contract's rate is wrong, change it. Otherwise, file your PIT-28 in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with two rates.</p>{% endif %}
-
 {% partialdef rate %}
 {% if offered_percent %}
 <div>

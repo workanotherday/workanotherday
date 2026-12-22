@@ -669,10 +669,8 @@ class RateTests(WaysInTestCase):
         self.assertContains(response, '<option value="12.00" selected>12% · IT services</option>', html=True)
         self.assertContains(response, "Choose the rate your contract will have.")
 
-    def test_contracts_at_several_rates_choose_nothing_and_say_so(self) -> None:
-        """The notice opens the way in, whichever it is, before anything comes in."""
+    def test_contracts_at_several_rates_choose_nothing(self) -> None:
         self._contract("8.5", start=month(9), end=month(12))
-        notice = f"Your contracts for {YEAR} have different ryczałt rates."
 
         response = self._way_in("?from=ksef")
 
@@ -680,8 +678,6 @@ class RateTests(WaysInTestCase):
         self.assertNotContains(response, "selected>12%")
         self.assertNotContains(response, "selected>8.5%")
         self.assertNotContains(response, "Choose the rate your contract will have.")
-        self.assertContains(response, notice)
-        self.assertContains(self._way_in("?from=app"), notice)
         assert entries.year_contracts(self.seller).rate is None
 
     def test_a_rate_carried_back_opens_the_menu_at_it(self) -> None:
@@ -1371,11 +1367,7 @@ class MismatchTests(RevenueTestCase):
         response = self._check()
 
         self.assertContains(response, f"Your entries for March and May {YEAR} are at 8.5%. Your contract is at 12%.")
-        self.assertContains(
-            response,
-            "If your contract's rate is wrong, change it. Otherwise, file your PIT-28 in e-Urząd Skarbowy: "
-            "Work Another Day doesn't produce it for a year with two rates.",
-        )
+        self.assertContains(response, "If one of them is wrong, change it.")
 
     def test_a_typed_entry_is_noticed(self) -> None:
         self.client.post(
@@ -1400,13 +1392,13 @@ class MismatchTests(RevenueTestCase):
         self.assertContains(
             response, f"Your entries for March {YEAR} are at 12%. Your entries for May {YEAR} are at 8.5%."
         )
-        self.assertContains(response, "If an entry's rate is wrong, change it.")
+        self.assertContains(response, "If one of them is wrong, change it.")
 
     def test_entries_at_the_contracts_rate_are_not_noticed(self) -> None:
         self._entry()
 
         assert joining.rate_mismatch(self.seller) is None
-        self.assertNotContains(self._check(), "a year with two rates")
+        self.assertNotContains(self._check(), "If one of them is wrong")
 
     def test_entries_at_one_rate_without_a_contract_are_not_noticed(self) -> None:
         self.contract.delete()
@@ -1429,7 +1421,6 @@ class MismatchTests(RevenueTestCase):
         response = self._check()
 
         self.assertContains(response, "Your contracts are at 12% and 15%.")
-        self.assertContains(response, "If a contract's rate is wrong, change it.")
 
 
 class ImportMismatchTests(ImportTestCase):

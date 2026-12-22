@@ -1101,19 +1101,13 @@ def entries_brought_over(seller: Seller) -> QuerySet[RegisterEntry]:
 
 @dataclass(frozen=True)
 class RateMismatch:
-    """The rates the entries of the months handled elsewhere hold that the year can't be worked out
-    with, each with the months holding it: those other than the year's contracts' rates, or every
-    rate where there is no contract and the entries hold more than one."""
+    """The rates the entries of the months handled elsewhere hold that may be wrong, each with the
+    months holding it: those other than the year's contracts' rates, or every rate where there is
+    no contract and the entries hold more than one."""
 
     contract_rates: tuple[RyczaltRate, ...]
     several_contracts: bool
     rates: tuple[tuple[RyczaltRate, tuple[datetime.date, ...]], ...]
-
-    @property
-    def several_rates(self) -> bool:
-        """Whether the year is at several rates, which have no PIT-28 here, whatever its revenue:
-        not where they are 8.5% and the 8.5% that rises."""
-        return len({each.rate for each in (*self.contract_rates, *(rate for rate, _ in self.rates))}) > 1
 
     @property
     def held(self) -> tuple[tuple[str, str], ...]:
@@ -1128,9 +1122,8 @@ class RateMismatch:
 
 def rate_mismatch(seller: Seller) -> RateMismatch | None:
     """Where the entries of the months handled elsewhere, however they came in, leave the year at
-    two rates, which the PIT-28 is not produced for here (`pit28.refusal`):
-    the rates and the months holding them. Nothing where they don't. So are 8.5% and the 8.5% that
-    rises, one of which is likely wrong."""
+    two rates, one of which may be wrong: the rates and the months holding them. Nothing where they
+    don't. 8.5% and the 8.5% that rises are two here."""
     held: dict[RyczaltRate, set[datetime.date]] = collections.defaultdict(set)
     for entry in earlier_entries(seller):
         held[entry.taxed_at].add(entry.revenue_date.replace(day=1))

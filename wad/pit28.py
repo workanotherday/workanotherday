@@ -5,8 +5,8 @@ holds) and checked against the published schema before it is kept, for the reaso
 checked before it is sent: a return refused at filing time is refused near the deadline.
 
 The return this produces is the one this application keeps the figures for: revenue from a
-business on the taxpayer's own name, at one rate, less the social contributions and half the
-health contribution paid in the year. Everything else the form can carry - reliefs and the
+business on the taxpayer's own name, at one rate or several, less the social contributions and half
+the health contribution paid in the year. Everything else the form can carry - reliefs and the
 attachments that claim them, revenue through a partnership, rental or agricultural revenue, the
 adjustments of part H for unpaid invoices and purchases, quarterly payment, a refund account -
 is left out, and a year this shape cannot state is refused rather than rendered short.
@@ -34,8 +34,12 @@ from wad.feedback import listed
 from wad.models import GROSZ
 
 if TYPE_CHECKING:
+    from wad.ewidencja import YearShare
     from wad.models import Seller
     from wad.obligations import Schedule
+
+    # The year at each rate it has revenue at, beside the rate's positions.
+    type Columns = list[tuple[Positions, YearShare]]
 
 ZERO: Final = decimal.Decimal(0)
 HUNDRED: Final = decimal.Decimal(100)
@@ -128,7 +132,8 @@ class Positions(NamedTuple):
 
 
 # Art. 12 ust. 1 sets the rates, and these are the ones the form has a column of business revenue
-# for. There is no 2% among them: that rate is for agricultural products, row 4 of part D.
+# for, in the form's order. There is no 2% among them: that rate is for agricultural products, row 4
+# of part D.
 RATES: Final = {
     decimal.Decimal(3): Positions("P_26", "P_52", "P_76", "P_109", "P_121", "P_132", "P_173", "P_197", "P_212"),
     decimal.Decimal("5.5"): Positions("P_27", "P_53", "P_77", "P_110", "P_122", "P_133", "P_174", "P_198", "P_213"),
@@ -183,8 +188,8 @@ class Figures(NamedTuple):
 def render(schedule: Schedule, *, purpose: str = Purpose.FIRST, opp: Opp | None = None) -> bytes:
     """Render a year as its PIT-28.
 
-    Raises UnfilableError when the year cannot be stated: no form for it, more than one rate,
-    revenue below nothing, no months of business, a taxpayer the form cannot be filled in for, or a
+    Raises UnfilableError when the year cannot be stated: no form for it, revenue below nothing, in
+    all or at one rate, no months of business, a taxpayer the form cannot be filled in for, or a
     correction that needs written reasons.
     """
     form = _refuse_unfilable(schedule, purpose)
@@ -344,20 +349,29 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
 def _refuse_figures(schedule: Schedule) -> None:
     """Say which of the year's figures the form cannot state, whoever the taxpayer is."""
     year = schedule.year
+    register = schedule.register
 
-    # Each rate has columns of its own on the form, and only one rate's are written here.
-    if schedule.mixed_rates:
-        message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
-        raise UnfilableError(message)
-
-    if schedule.rate is not None and schedule.rate not in RATES:
-        rate = schedule.rate.normalize()
-        message = f"PIT-28 has no column for przychód at {rate}%. Check the ryczałt rate on the contract."
+    unknown = next((rate for rate in register.rates if rate not in RATES), None)
+    if unknown is not None:
+        message = (
+            f"PIT-28 has no column for przychód at {unknown.normalize()}%. Check the ryczałt rate on the contract."
+        )
         raise UnfilableError(message)
 
     # Every amount the form takes is at least nothing.
-    if schedule.register.revenue < 0:
+    if register.revenue < 0:
         message = f"Przychód for {year} is negative. Check the year's invoices and corrections in the Register."
+        raise UnfilableError(message)
+
+    # An FX loss on an invoice of the year before, say, at a rate the year bills nothing at. Art. 12
+    # ust. 3 taxes each activity at its own rate, and nothing found says whether the loss may lower
+    # the revenue at another, so the year is refused rather than stated without it.
+    below = next((rate for rate in register.rates if register.revenue_at(rate) < 0), None)
+    if below is not None:
+        message = (
+            f"Przychód at {below.normalize()}% for {year} is negative. Check it in the Register. If it is right, "
+            "file your PIT-28 in e-Urząd Skarbowy."
+        )
         raise UnfilableError(message)
 
 
@@ -480,76 +494,74 @@ def _positions(root: etree._Element, form: Form, schedule: Schedule, *, purpose:
     if purpose == Purpose.CORRECTION:
         positions.text("P_7", "1")
 
-    deducted = _revenue(positions, schedule)
-    due = _ryczalt_due(positions, schedule, deducted)
+    columns = _columns(schedule)
+    _revenue(positions, schedule, columns)
+    due = _ryczalt_due(positions, schedule, columns)
     _settlement(positions, schedule)
     _opp_request(positions, due, opp)
 
 
-def _revenue(positions: _Positions, schedule: Schedule) -> decimal.Decimal:
-    """Parts D to J: the revenue, what comes off it and what is left, which this returns.
+def _revenue(positions: _Positions, schedule: Schedule, columns: Columns) -> None:
+    """Parts D to J: the revenue, what comes off it and what is left, in all and at each rate.
 
-    A year with no rate billed nothing, so it writes no rate's column, only the totals.
+    A year with no revenue writes no rate's column, only the totals.
     """
     register = schedule.register
-    at = _columns(schedule)
     revenue = register.revenue
 
     # D. Revenue, on the taxpayer's own name (row 1) and in all (row 5), and each rate's share.
-    if at is not None:
-        positions.amount(at.own, revenue)
+    for at, share in columns:
+        positions.amount(at.own, share.revenue)
     positions.amount("P_35", revenue, required=True)
-    if at is not None:
-        positions.amount(at.total, revenue)
+    for at, share in columns:
+        positions.amount(at.total, share.revenue)
     positions.amount("P_63", revenue, required=True)
-    if at is not None and revenue:
-        positions.amount(at.share, HUNDRED)
+    for at, share in columns:
+        positions.amount(at.share, share.percent)
 
     # E. The social contributions paid, which together may not exceed the revenue, and half the
     # health contribution paid, under art. 11 ust. 1 and 1a.
     social = min(register.social_paid, revenue)
-    health = register.health_deduction
     positions.amount("P_98", social)
     positions.amount("P_100", revenue - social, required=True)
     positions.amount("P_104", social)
-    positions.amount("P_105", health)
-    positions.amount("P_107", health)
+    positions.amount("P_105", register.health_deduction)
+    positions.amount("P_107", register.health_deduction)
 
-    # F. The deductions apportioned to the rate, which takes all of them, the health one no more
-    # than what the social one leaves of the revenue.
-    health_at = min(health, revenue - social)
-    if at is not None:
-        positions.amount(at.social, social)
-        positions.amount(at.health, health_at)
+    # F. The deductions apportioned to the rates under art. 11 ust. 3, neither more than the rate's
+    # revenue leaves: the social one by the shares of part D (F.1), the health one by the revenue
+    # itself (F.2).
+    for at, share in columns:
+        positions.amount(at.social, share.social)
+    for at, share in columns:
+        positions.amount(at.health, share.health)
 
     # G, I and J. Revenue after the deductions, unchanged by part H, which this does not use.
-    deducted = revenue - social - health_at
-    if at is not None:
-        positions.amount(at.deducted, deducted)
+    deducted = sum((share.taxable for _, share in columns), ZERO)
+    for at, share in columns:
+        positions.amount(at.deducted, share.taxable)
     positions.amount("P_144", deducted, required=True)
-    if at is not None:
-        positions.amount(at.adjusted, deducted)
+    for at, share in columns:
+        positions.amount(at.adjusted, share.taxable)
     positions.amount("P_183", deducted, required=True)
 
-    return deducted
 
-
-def _ryczalt_due(positions: _Positions, schedule: Schedule, deducted: decimal.Decimal) -> decimal.Decimal:
-    """Parts K to O: the base, the ryczałt on it, and the ryczałt due, which this returns, having
-    checked it against the Overview's."""
-    at = _columns(schedule)
-
-    # K and L. The base in whole złote, and the rate applied to it.
-    base = whole_zlote(deducted)
-    ryczalt = _ryczalt(base, schedule.rate)
-    if at is not None:
-        positions.whole(at.base, base)
-        positions.amount(at.tax, ryczalt)
+def _ryczalt_due(positions: _Positions, schedule: Schedule, columns: Columns) -> decimal.Decimal:
+    """Parts K to O: each rate's base, the ryczałt on it, and the ryczałt due, which this returns,
+    having checked it against the Overview's."""
+    # K and L. Each base in whole złote, and the rate applied to it, in grosze.
+    for at, share in columns:
+        positions.whole(at.base, whole_zlote(share.taxable))
+    ryczalt = ZERO
+    for at, share in columns:
+        ryczalt_at = _ryczalt(whole_zlote(share.taxable), share.rate)
+        positions.amount(at.tax, ryczalt_at)
+        ryczalt += ryczalt_at
     positions.amount("P_224", ryczalt, required=True)
     positions.amount("P_228", ryczalt, required=True)
     positions.amount("P_230", ryczalt, required=True)
 
-    # N. The ryczałt due, which has to be the Overview's.
+    # N. The ryczałt due, the rates' together in whole złote, which has to be the Overview's.
     due = whole_zlote(ryczalt)
     if due != schedule.annual_tax:
         message = f"PIT-28 for {schedule.year} states {due}, the Overview {schedule.annual_tax}."
@@ -593,19 +605,17 @@ def _opp_request(positions: _Positions, due: decimal.Decimal, opp: Opp | None) -
         positions.text("P_256", "1")
 
 
-def _columns(schedule: Schedule) -> Positions | None:
-    """The positions of the year's rate, or nothing for a year with no rate, which billed nothing.
-
-    A rate the form has no column for is refused before anything is rendered.
+def _columns(schedule: Schedule) -> Columns:
+    """The positions of each rate the year has revenue at, with what the year states at it, in the
+    form's order. A rate the form has no column for is refused before anything is rendered.
     """
-    return None if schedule.rate is None else RATES[schedule.rate]
+    shares = {share.rate: share for share in schedule.register.by_rate}
+
+    return [(at, shares[rate]) for rate, at in RATES.items() if rate in shares]
 
 
-def _ryczalt(base: decimal.Decimal, rate: decimal.Decimal | None) -> decimal.Decimal:
+def _ryczalt(base: decimal.Decimal, rate: decimal.Decimal) -> decimal.Decimal:
     """The rate applied to the base, in grosze, which is how part L states it (P_211 to P_222)."""
-    if rate is None:
-        return ZERO
-
     return (base * rate / HUNDRED).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
 
 

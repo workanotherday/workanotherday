@@ -868,7 +868,7 @@ class CorrectionDueTests(ReturnTestCase):
         assert self._deadline().corrects == str(self.filed.pk)
 
     def test_both_corrections_of_a_year_at_several_rates_are_asked_for(self) -> None:
-        """The PIT-28's says how much more to pay and is filed elsewhere. The JPK_EWP's has no amount."""
+        """The PIT-28's says how much more to pay. The JPK_EWP's has no amount."""
         with today_is(AFTER_IT):
             self.client.post(self._url("tax_return_create"), {"pouczenia": "on"})
             produced = str(TaxReturn.objects.get().pk)
@@ -883,7 +883,7 @@ class CorrectionDueTests(ReturnTestCase):
         # 12.5% of June's 20 000 over the limit and 8.5% of the rest of it.
         (tax_return,) = [each for each in self._schedule().deadlines if each.kind is obligations.DeadlineKind.RETURN]
         assert (tax_return.corrects, tax_return.amount) == (produced, D(11000))
-        assert "File a correction in e-Urząd Skarbowy" in tax_return.note
+        assert "Produce a correction on the year's PIT-28 tab" in tax_return.note
         assert self._deadline().corrects == str(self.filed.pk)
         assert "Produce a correction on the year's JPK_EWP tab" in self._deadline().note
         overview = self._overview()
