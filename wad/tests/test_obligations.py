@@ -1254,13 +1254,24 @@ class ObligationTests(ScheduleTestCase):
         assert skladki.amount is None
         assert skladki.reason == f"No contribution bases for {YEAR} yet."
 
-    def test_a_month_the_business_started_part_way_through_says_why_it_is_refused(self) -> None:
-        """Art. 18 ust. 9 charges it on part of a base, and the reduction is not worked out."""
+    def test_a_month_the_business_started_part_way_through_is_owed_and_deducted(self) -> None:
+        """From 15 March, 17 of 31 days: 904.74 insurances and 75.94 FP + FS on 3 099.48, and the
+        whole 498.35 of health. Paid in April, the insurances and half the health come off."""
         self.seller.business_started_on = datetime.date(YEAR, 3, 15)
         self.seller.save()
+        self._issued(4)
 
-        assert "started mid-month" in self._obligations(3)[obligations.Kind.SKLADKI].reason
-        assert self._obligations(4)[obligations.Kind.SKLADKI].reason == ""
+        skladki = self._obligations(3)[obligations.Kind.SKLADKI]
+        assert (skladki.amount, skladki.reason) == (D("1479.03"), "")
+
+        self.client.post(
+            reverse("payments_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3, "kind": "skladki"}),
+            {"paid_on": datetime.date(YEAR, 4, 20).isoformat()},
+        )
+
+        paid = ContributionPayment.objects.get(seller=self.seller, covers=datetime.date(YEAR, 3, 1))
+        assert (paid.social, paid.funds, paid.health) == (D("904.74"), D("75.94"), LOWER_AMOUNT)
+        assert self._schedule().months[1].deductible == D("904.74") + D("249.18")
 
 
 class NextDueTests(ScheduleTestCase):
@@ -3282,6 +3293,21 @@ class PaymentRecordTests(PageTestCase):
         self.assertContains(response, f'Transfer the remaining <span class="money">{money(owed - D(4500))}</span>.')
         self.assertNotContains(response, "Overpaid by")
 
+    def test_a_payment_with_fp_and_fs_no_longer_owed_is_overpaid_by_them(self) -> None:
+        """Recorded before the PESEL was entered, which says a woman past 55. The payment keeps its
+        split, so the deduction leaves FP and FS out as before."""
+        self._record(3, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 4, 18))
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        response = self._month_page(3)
+
+        self.assertContains(response, f'Overpaid by <span class="money">{money(FUNDS)}</span>.')
+        self.assertContains(response, "not owed from age 55")
+        paid = ContributionPayment.objects.get(seller=self.seller)
+        assert (paid.social, paid.funds, paid.health) == (INSURANCES, FUNDS, LOWER_AMOUNT)
+        assert self._schedule().months[3].deductible == INSURANCES + D("249.18")
+
     def test_a_contribution_recorded_later_but_paid_earlier_shows_the_ryczalt_it_moved(self) -> None:
         """Entered out of order: April's ryczałt first, then March's składki, which went in
         April. Art. 11 deducts that contribution from April, so April now owes less than the
@@ -3757,6 +3783,21 @@ class DeclarationTests(PageTestCase):
         )
         self.assertContains(response, ">Mark as not filed</button>")
         self.assertNotContains(response, f'action="{self._record_url(3)}"')
+
+    def test_the_month_the_business_started_part_way_through_has_its_file(self) -> None:
+        """A DRA of one insurance title goes alone, on the base of the days insured."""
+        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
+        self.seller.pesel = "85031401237"
+        self.seller.regon = "123456785"
+        self.seller.short_name = "Sarniecki Software"
+        self.seller.save()
+
+        response = self._month_page(3)
+
+        self.assertContains(response, "Download KEDU file")
+        self.assertContains(response, f'Podstawa <span class="money text-ink">{money(D("3099.48"))}</span>')
+        self.assertContains(response, "pełne składki, 17 days insured")
+        self.assertNotContains(self._month_page(4), "days insured")
 
     def test_a_wakacje_month_is_filled_in_by_hand(self) -> None:
         """Its DRA goes with two ZUS RCA, which the file does not carry: the step says so in

@@ -35,7 +35,7 @@ from wad.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping, Sequence
 
 ZERO = decimal.Decimal(0)
 
@@ -93,10 +93,6 @@ NO_RELIEFS = "Choose your ZUS reliefs on the seller's page."
 # Missing wages and missing health bases alike: both are entered on the year's contribution
 # bases page.
 NO_BASES = "No contribution bases for {year} yet."
-# Art. 18 ust. 9 charges a month the business started part way through on part of a base, which
-# is not worked out here. The calendar feed and the reminder emails give the cause alone.
-STARTED_MID_MONTH = "The business started mid-month."
-PART_MONTH = f"{STARTED_MID_MONTH} Fill in the DRA with ePłatnik's wizard."
 # A month before the first month in Work Another Day, whose DRA was filed elsewhere: the health
 # contribution is the one that DRA declared, which only its owner can enter.
 UNDECLARED = "Enter the składka zdrowotna from the month's DRA."
@@ -1657,17 +1653,13 @@ def dra_reason(
     if owed is not None:
         return "" if bases else NO_BASES.format(year=first.year)
 
-    started = seller.business_started_on
-    if started is None:
+    if seller.business_started_on is None:
         return NO_START_DATE
 
     if not seller.reliefs_chosen:
         return NO_RELIEFS
 
-    if not wages:
-        return NO_BASES.format(year=first.year)
-
-    return PART_MONTH if (started.year, started.month) == (first.year, first.month) else ""
+    return "" if wages else NO_BASES.format(year=first.year)
 
 
 def _contributions_settled(
@@ -1798,9 +1790,36 @@ def resplit(seller: Seller, covers: datetime.date, owed: contributions.Social, h
     contribution its DRA declared, each payment keeping its total, which is what the bank
     transferred. A DRA figure entered or imported after the payment was recorded does this, as ZUS
     divides a payment by the last DRA it holds for the month."""
-    for payment in ContributionPayment.objects.filter(seller=seller, covers=covers):
-        payment.social, payment.funds, payment.health = split_paid(payment.total, owed, health)
+    payments = list(ContributionPayment.objects.filter(seller=seller, covers=covers))
+    declared = declared_social(payments, owed, health)
+    for payment in payments:
+        payment.social, payment.funds, payment.health = split_paid(payment.total, declared, health)
         payment.save(update_fields=["social", "funds", "health"])
+
+
+def declared_social(
+    payments: Sequence[ContributionPayment], owed: contributions.Social, health: decimal.Decimal
+) -> contributions.Social:
+    """A month's social contributions as its DRA declared them, read off the payments recorded for
+    the month.
+
+    A DRA may have declared FP and FS a payer past their age did not owe
+    (`contributions.Social.funds_past_age`): left out, their share of a payment would be deducted.
+    It is taken to have where the month was paid the whole DRA with them, or a payment was recorded
+    with a share of them and the month was not paid the whole DRA without them.
+    """
+    paid = sum((payment.total for payment in payments), ZERO)
+    whole = owed.total + health
+    recorded = any(payment.funds for payment in payments)
+    if paid == whole + owed.funds_past_age or (recorded and paid != whole):
+        return _with_funds_past_age(owed)
+
+    return owed
+
+
+def _with_funds_past_age(owed: contributions.Social) -> contributions.Social:
+    """The month's social contributions with the FP and FS its payer's age leaves off."""
+    return dataclasses.replace(owed, funds=owed.funds + owed.funds_past_age, funds_past_age=ZERO)
 
 
 def split_paid(
@@ -1813,7 +1832,13 @@ def split_paid(
     each (rozporządzenie of 21 September 2017, Dz.U. 2022 poz. 1771), so a transfer of the whole
     DRA comes out as its three figures, and one of less or more in the same proportions. The
     health part takes what rounding leaves, so the three add up to what was paid.
+
+    A transfer of the whole DRA with FP and FS their payer's age leaves off is divided with them,
+    its DRA having declared them. For payments already recorded, `declared_social` says so.
     """
+    if paid == owed.total + owed.funds_past_age + health:
+        owed = _with_funds_past_age(owed)
+
     whole = owed.total + health
     if not whole:
         return ZERO, ZERO, paid
@@ -1855,11 +1880,14 @@ def health_paid(
 
     A DRA declares a band's amount, and only a payment of the whole DRA tells which one, so a
     month paid in full before all of its przychód is entered still takes the band it declared,
-    and a payment short or over takes none of its own making.
+    and a payment short or over takes none of its own making. The DRA may also have declared the FP
+    and FS its payer's age leaves off (`declared_social`).
     """
+    amounts = {band.amount for band in brackets}
     rest = paid - owed.total
-    if any(rest == band.amount for band in brackets):
-        return rest
+    for health in (rest, rest - owed.funds_past_age):
+        if health in amounts:
+            return health
 
     return worked_out
 
