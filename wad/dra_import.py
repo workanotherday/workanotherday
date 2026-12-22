@@ -20,6 +20,10 @@ What is read of each DRA:
 - the payer's NIP (blok II), which has to be the seller's where it is given;
 - the total to transfer (blok IX, p2);
 - the ryczałt składka zdrowotna (blok XI, p17), on a DRA declaring ryczałt (p12);
+- on such a DRA, the przychód its band was read off (p13): the sum from 1 January to the end of the
+  month, as ZUS's guide to the DRA says of the field, less the social contributions paid by then
+  (art. 81 ust. 2g ustawy o świadczeniach). It is not read where the payer chose the year before's
+  przychód instead (ust. 2h, p14), which p15 states and the guide leaves p13 empty beside;
 - on April's DRA, the year before's settlement (blok XII): its year (p1) and the total to pay on it
   (p26 in 5.5 and 5.6, p28 in 5.7, after 5.7 added a field to each form of taxation), which ZUS's
   guide to the DRA says is added to blok IX too;
@@ -39,7 +43,7 @@ from django.db import transaction
 from django.db.models import F
 from lxml import etree
 
-from wad import contributions, dra, obligations, schema, turns
+from wad import contributions, dra, joining, obligations, schema, turns
 from wad.calendar_utils import today_in_poland
 from wad.models import ContributionDeclaration, ContributionPayment, Seller
 
@@ -79,6 +83,9 @@ class Filed:
     # The ryczałt składka zdrowotna, or nothing on a DRA declaring another form of taxation or
     # leaving the figure out.
     health: decimal.Decimal | None
+    # The przychód since 1 January the DRA states for its band, or nothing where it states none or
+    # the band is set by the year before's.
+    revenue: decimal.Decimal | None
     dated: datetime.date | None
     # What the payer is to transfer, or nothing where the DRA leaves it out.
     total: decimal.Decimal | None
@@ -135,7 +142,8 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
     recorded but whose social contributions can't be worked out keeps its figure, there being
     nothing to divide them again with, and is named. A month kept here records and
     corrects its DRA on its page, and is left out. Only the first month's year has months handled
-    elsewhere.
+    elsewhere. Earlier revenue's check is taken back where a DRA declared another przychód than its
+    entries come to, which the check passed did not show.
 
     Raises ImportRefusedError saying what is wrong with the file, recording nothing.
     """
@@ -158,6 +166,8 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
         _check_payer(seller, read)
         year = seller.taxes_from.year if seller.taxes_from else 0
 
+        checked = bool(seller.joining_revenue_checked)
+        gaps = joining.revenue_gaps(seller) if checked else set()
         months = _elsewhere(seller)
         december = _december_before(seller)
         for each in _latest(read):
@@ -172,11 +182,16 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
                 taken.append(each)
                 if each.health is None:
                     no_health.append(each.month)
+                    _keep_revenue(seller, each)
                 elif month.social is None and month.health_declared != each.health and month.contributions_paid_on:
                     unsplit.append(each.month)
+                    _keep_revenue(seller, each)
                 else:
                     _record(seller, month, each, each.health)
                     recorded += 1
+
+        if checked and joining.revenue_gaps(seller) - gaps:
+            joining.check_revenue(seller, "")
 
     if not taken:
         message = "No DRA in the file is for a month before your first month in Work Another Day."
@@ -241,6 +256,8 @@ def _filed(document: etree._Element, namespace: str) -> Filed:
         return (document.findtext(path, default="", namespaces={"k": namespace}) or "").strip()
 
     ryczalt = text("k:XI/k:p12") in ("true", "1")
+    by_year_before = text("k:XI/k:p14") in ("true", "1")
+    revenue = text("k:XI/k:p13")
     health = text("k:XI/k:p17")
     total = text("k:IX/k:p2")
     month = _month(text("k:I/k:p2/k:p2"))
@@ -250,6 +267,7 @@ def _filed(document: etree._Element, namespace: str) -> Filed:
         number=int(text("k:I/k:p2/k:p1")),
         nip=text("k:II/k:p1"),
         health=decimal.Decimal(health) if ryczalt and health else None,
+        revenue=decimal.Decimal(revenue) if ryczalt and revenue and not by_year_before else None,
         # The day ZUS received it where it states one, whether or not that can be kept.
         dated=_day(text("k:I/k:p3") or text("k:XIII/k:p1")),
         total=decimal.Decimal(total) if total else None,
@@ -343,13 +361,27 @@ def _record(seller: Seller, month: obligations.Month, filed: Filed, health: deci
     declaration, _ = ContributionDeclaration.objects.get_or_create(seller=seller, month=month.date)
     declaration.health = health
     declaration.worked_out = False
+    declaration.revenue = filed.revenue
     if declaration.filed_on is None and filed.dated and month.declarable_from <= filed.dated <= today_in_poland():
         declaration.filed_on = filed.dated
 
-    declaration.save(update_fields=["health", "worked_out", "filed_on"])
+    declaration.save(update_fields=["health", "worked_out", "revenue", "filed_on"])
 
     if month.social is not None and month.health_declared != health:
         obligations.resplit(seller, month.date, month.social, health)
+
+
+def _keep_revenue(seller: Seller, filed: Filed) -> None:
+    """Keep the przychód a DRA stated where its składka zdrowotna is not taken: the DRA read is the
+    one that stands. One stating none only clears an earlier one's, and the record with it where it
+    held nothing else."""
+    declarations = ContributionDeclaration.objects
+    if filed.revenue is None:
+        kept = declarations.filter(seller=seller, month=filed.month)
+        kept.update(revenue=None)
+        kept.filter(health=None, filed_on=None).delete()
+    else:
+        declarations.update_or_create(seller=seller, month=filed.month, defaults={"revenue": filed.revenue})
 
 
 def _resplit_december(seller: Seller, december: datetime.date, health: decimal.Decimal) -> bool:

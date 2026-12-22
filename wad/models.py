@@ -866,6 +866,11 @@ class ContributionDeclaration(models.Model):
     # month's page, rather than entered or imported from the DRA. It is what the payment was
     # divided by, so it is taken off with the month's last payment.
     worked_out = models.BooleanField(default=False)
+    # The przychód from 1 January to the end of the month that the DRA stated (blok XI, p13), less
+    # the social contributions paid by then, kept with the figure an import took. Empty where no DRA
+    # was imported, where it stated none or set the band by the year before's przychód, and on a DRA
+    # imported before this was kept.
+    revenue = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
 

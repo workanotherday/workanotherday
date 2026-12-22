@@ -2812,6 +2812,7 @@ def ewidencja_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> Htt
         {
             "seller": seller,
             "register": register,
+            "counted_twice": ewidencja.counted_twice(register.entries),
             "unconverted": ewidencja.unconverted(incomplete, year),
             "today": today_in_poland(),
             "adds_entries": entries.typed_in(seller, year),
@@ -6118,7 +6119,7 @@ def declaration_record(request: AuthenticatedHttpRequest, pk: str, year: int, mo
     # and its figure is that DRA's: the one filed now declares its own. Written only while it
     # still has no day, so of two presses racing each other the first stands.
     ContributionDeclaration.objects.filter(pk=declaration.pk, filed_on__isnull=True).update(
-        filed_on=filed_on, health=health, worked_out=False
+        filed_on=filed_on, health=health, worked_out=False, revenue=None
     )
 
     return redirect("month", pk=seller.pk, year=year, month=month)
@@ -6169,6 +6170,9 @@ def declaration_health(request: AuthenticatedHttpRequest, pk: str, year: int, mo
         ContributionDeclaration.objects.update_or_create(
             seller=seller, month=declares.date, defaults={"health": health, "worked_out": False}
         )
+        if declares.health_declared != health:
+            # Another DRA's figure than the one imported, whose przychód goes with it.
+            seller.contribution_declarations.filter(month=declares.date).update(revenue=None)
         if resplits and declares.social is not None:
             obligations.resplit(seller, declares.date, declares.social, health)
 
@@ -6292,11 +6296,13 @@ def declaration_remove(request: AuthenticatedHttpRequest, pk: str, year: int, mo
                 obligations.resplit(seller, declares.date, declares.social, figure)
             declaration.health = figure
             declaration.worked_out = True
-            declaration.save(update_fields=["health", "worked_out"])
+            declaration.revenue = None
+            declaration.save(update_fields=["health", "worked_out", "revenue"])
         elif declaration is not None:
             if declares.handled_elsewhere and declaration.filed_on is not None:
                 declaration.health = None
-                declaration.save(update_fields=["health"])
+                declaration.revenue = None
+                declaration.save(update_fields=["health", "revenue"])
             else:
                 declaration.delete()
 
@@ -7354,12 +7360,13 @@ def joining_revenue_check(request: AuthenticatedHttpRequest, pk: str) -> HttpRes
     # saved meanwhile is in both what the page shows and its digest, or in neither.
     with transaction.atomic():
         seller = _revenue_joiner(request, pk)
-        revision = joining.revenue_revision(seller)
+        register = joining.earlier_rows(seller)
+        revision = joining.revenue_revision(seller, register)
         passed = request.method == "POST" and request.POST.get("revision") == revision
         if passed:
             joining.check_revenue(seller, revision)
         else:
-            shown = _revenue_check_figures(seller, revision)
+            shown = _revenue_check_figures(seller, register, revision)
 
     if passed:
         return redirect(joining.progress(seller).after("joining_revenue"), pk=seller.pk)
@@ -7670,6 +7677,7 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
         "way": way,
         "brought_over": brought_over,
         "unpaid": _unpaid(seller),
+        "counted_twice": ewidencja.counted_twice(joining.earlier_rows(seller)),
         "no_buyer_tax_id": without_tax_id.exists(),
         "period": joining.earlier_period(seller),
         "earliest": entries.earliest(seller),
@@ -7707,20 +7715,25 @@ def _revenue_joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:
     return seller
 
 
-def _revenue_check_figures(seller: Seller, revision: str) -> dict[str, object]:
-    """What the check of Earlier revenue shows of the entries, read with their digest (`revision`)
+def _revenue_check_figures(seller: Seller, register: list[ewidencja.Entry], revision: str) -> dict[str, object]:
+    """What the check of Earlier revenue shows of the entries (`register`), read with their digest (`revision`)
     under the caller's write lock: each month handled elsewhere with its entries, any entries at a
-    rate the year can't be worked out with, the foreign-currency invoices with no payment date, and
-    those months as one period. The list of steps beside it, with Back opening the way in of the
-    answer saved, or the question where it brings no entries in, is drawn after the lock."""
-    months = joining.earlier_revenue(seller)
+    rate the year can't be worked out with or that may count revenue twice, whether any month's DRA
+    is known and the first whose DRA declared another przychód, the foreign-currency invoices with
+    no payment date, and those months as one period. The list of steps beside it, with Back opening
+    the way in of the answer saved, or the question where it brings no entries in, is drawn after
+    the lock."""
+    months = joining.earlier_revenue(seller, register)
 
     return {
         "months": months,
         "revision": revision,
         "mismatch": joining.rate_mismatch(seller),
+        "counted_twice": ewidencja.counted_twice(register),
         "period": joining.earlier_period(seller),
         "has_entries": any(each.count for each in months),
+        "declares": any(each.declared is not None for each in months),
+        "gap": next((each for each in months if each.gap), None),
         "unpaid": _unpaid(seller),
     }
 
@@ -7747,6 +7760,8 @@ def joining_dras(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     if isinstance(imported, str):
         return render(request, "wad/joining_dras.html", {**_joining_step(seller, "joining_dras"), "refusal": imported})
 
+    # As the import left it: it may have taken Earlier revenue's check back.
+    seller = imported.seller
     Seller.objects.filter(pk=seller.pk).update(joining_dras_checked=True)
     seller.joining_dras_checked = True
 

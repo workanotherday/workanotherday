@@ -8,7 +8,8 @@ one row an entry, newest first, each keeping its Lp., the sum at the foot. Where
 from, what is missing from them and the VAT record it doubles as are in the guide. An entry kept
 elsewhere before the first month in Work Another Day opens its form, and the year of the first
 month offers to add one, to upload the JPK_EWP the other tool produced, or to import the invoices
-KSeF holds, which needs the seller's KSeF token. The newest row of each month carries the month's
+KSeF holds, which needs the seller's KSeF token. Entries that may count a month's revenue twice are
+noticed at the top (_counted_twice.html). The newest row of each month carries the month's
 id (month-03), which Joining mid-year's Earlier revenue links each month to.
 {% endcomment %}
 {% block body %}
@@ -16,6 +17,7 @@ id (month-03), which Joining mid-year's Earlier revenue links each month to.
 <div class="page py-6 md:py-8">
     {% include "wad/_tax_year_heading.html" %}
     {% include "wad/_notices.html" with class="mt-6" %}
+    {% include "wad/_counted_twice.html" with class="mt-6" %}
 
     {% comment %}
     What is left after the page has filled in everything it could: an issued invoice with no PLN

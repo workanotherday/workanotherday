@@ -22,7 +22,7 @@ from django.db import models
 from wad import contributions, entries, ewidencja, obligations, parties, ppe_import
 from wad.calendar_utils import today_in_poland
 from wad.feedback import listed
-from wad.models import ContributionPayment, RegisterEntry
+from wad.models import ContributionPayment, RegisterEntry, SocialContributionYear
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -205,17 +205,18 @@ CHECKED_COLUMNS = (
 )
 
 
-def revenue_revision(seller: Seller) -> str:
+def revenue_revision(seller: Seller, register: list[ewidencja.Entry] | None = None) -> str:
     """A digest of what Earlier revenue's check is of: the start date, the first month, the answer
     to where the register was kept, and the columns of every entry dated in the months handled
     elsewhere (`CHECKED_COLUMNS`), and of every row the register has there of an invoice issued
-    here. Posted with the check and stored once it is passed, so an entry
-    added, changed or deleted since, other months, or another answer, leave the step not done until
-    it is passed again."""
+    here (`register`, `earlier_rows` unless the caller has read them already). Posted with the
+    check and stored once it is passed, so an entry added, changed or deleted since, other months,
+    or another answer, leave the step not done until it is passed again. An import of a DRA that
+    declared another przychód takes the check back itself (`dra_import.import_dras`)."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
     issued = [
         (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
-        for row in _earlier_rows(seller)
+        for row in (earlier_rows(seller) if register is None else register)
         if row.invoice_id is not None
     ]
     # Added only where there are any, so a check passed before they were part of it stays passed.
@@ -950,28 +951,102 @@ def earlier_period(seller: Seller) -> str:
 @dataclass(frozen=True)
 class EarlierMonth:
     """A month handled elsewhere as Earlier revenue lists it: how many rows the register holds of
-    it, and the przychód they come to."""
+    it, the przychód they come to, that of the year so far, and beside it what the month's DRA
+    declared, where one was imported."""
 
     month: datetime.date
     count: int
     revenue: decimal.Decimal
+    so_far: decimal.Decimal
+    # The przychód from 1 January to the end of the month the DRA stated, or nothing where none is
+    # known (`ContributionDeclaration.revenue`).
+    declared: decimal.Decimal | None
+    # Whether the two differ by more than the składki społeczne taken off the declared one explain:
+    # MORE entered than declared, or LESS. Empty where they agree, or can't be told apart.
+    gap: str
 
 
-def earlier_revenue(seller: Seller) -> tuple[EarlierMonth, ...]:
+MORE = "more"
+LESS = "less"
+
+# How much a DRA's przychód may be off the register's and still agree with it, in PLN: tools round in
+# their own way.
+ROUNDING = decimal.Decimal(1)
+
+
+def earlier_revenue(seller: Seller, register: list[ewidencja.Entry] | None = None) -> tuple[EarlierMonth, ...]:
     """Each month handled elsewhere with its rows' count and przychód as the register and the
     Overview hold them, an invoice issued here for it among them, every month listed, so one with
-    nothing entered shows, as Earlier revenue's check shows them."""
+    nothing entered shows, as Earlier revenue's check shows them, beside what its DRA declared.
+    From the register's rows in those months (`register`), read unless the caller has them."""
     counts: dict[datetime.date, int] = collections.Counter()
     revenues: dict[datetime.date, decimal.Decimal] = collections.defaultdict(decimal.Decimal)
-    for row in _earlier_rows(seller):
+    for row in earlier_rows(seller) if register is None else register:
         month = row.revenue_date.replace(day=1)
         counts[month] += 1
         revenues[month] += row.amount
 
-    return tuple(EarlierMonth(month, counts[month], revenues[month]) for month in earlier_months(seller))
+    months = earlier_months(seller)
+    declared = dict(
+        seller.contribution_declarations.filter(month__in=months, revenue__isnull=False).values_list("month", "revenue")
+    )
+    deductible = _deductible(seller, months) if declared else {}
+
+    so_far = obligations.ZERO
+    built = []
+    for month in months:
+        so_far += revenues[month]
+        gap = _gap(so_far, declared.get(month), deductible.get(month))
+        built.append(EarlierMonth(month, counts[month], revenues[month], so_far, declared.get(month), gap))
+
+    return tuple(built)
 
 
-def _earlier_rows(seller: Seller) -> list[ewidencja.Entry]:
+def revenue_gaps(seller: Seller) -> set[tuple[datetime.date, decimal.Decimal | None]]:
+    """The months whose DRA declared another przychód than the entries come to, each with what it
+    declared."""
+    return {(each.month, each.declared) for each in earlier_revenue(seller) if each.gap}
+
+
+def _gap(entered: decimal.Decimal, declared: decimal.Decimal | None, deductible: decimal.Decimal | None) -> str:
+    """Whether a year's przychód so far as entered is MORE or LESS than its DRA declared, or neither.
+
+    The DRA states it less the social contributions paid by then (art. 81 ust. 2g ustawy o
+    świadczeniach), and never below nothing. How much its payer took off isn't known here: they may
+    not have entered their składki yet, and may have taken off none. So any figure from the przychód
+    entered down to that less the most they can have paid (`deductible`) agrees with it. Where that
+    isn't known, only a DRA declaring more than was entered differs for certain."""
+    if declared is None:
+        return ""
+
+    if declared > max(entered, obligations.ZERO) + ROUNDING:
+        return LESS
+
+    return MORE if deductible is not None and declared < entered - deductible - ROUNDING else ""
+
+
+def _deductible(seller: Seller, months: tuple[datetime.date, ...]) -> dict[datetime.date, decimal.Decimal]:
+    """The most a DRA of each month can have taken off the year's przychód for the social
+    contributions paid by the month's end: what is recorded as paid, or the full składki społeczne
+    with chorobowe for one month more than the business has run in the year, whichever is higher, as
+    December's are paid in January and a month's own may be paid within it. Full whatever its reliefs,
+    which may not be chosen yet. Nothing where the year's wages are not entered."""
+    wages = SocialContributionYear.objects.filter(year=months[0].year).first()
+    if wages is None:
+        return {}
+
+    full = contributions.announced_bases(wages, contributions.ACCIDENT_RATE)[-1]
+    monthly = full.pension + full.disability + full.accident + full.sickness
+    payments = seller.contribution_payments.filter(paid_on__year=months[0].year)
+    paid = [(payment.paid_on.replace(day=1), payment.social) for payment in payments]
+
+    return {
+        month: max(monthly * count, sum((social for day, social in paid if day <= month), obligations.ZERO))
+        for count, month in enumerate(months, start=2)
+    }
+
+
+def earlier_rows(seller: Seller) -> list[ewidencja.Entry]:
     """The register's rows dated in the months handled elsewhere: the entries brought over, the FX
     differences worked out from the payments recorded on them, and the invoices issued here."""
     months = earlier_months(seller)
@@ -1011,7 +1086,7 @@ def brought_over(seller: Seller, held: RyczaltPaid | None) -> BroughtOver:
     nothing where that step is left out."""
     count = revenue = None
     if entries.takes_documents(seller):
-        rows = [row for row in _earlier_rows(seller) if row.invoice_id is None]
+        rows = [row for row in earlier_rows(seller) if row.invoice_id is None]
         count = len(rows)
         revenue = sum((row.amount for row in rows), obligations.ZERO)
 
@@ -1174,6 +1249,7 @@ SOCIAL_DIFFERS = (
 )
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
+REVENUE_DIFFERS = "Your entries come to {gap} than the DRA's przychód. Check Earlier revenue."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
 NOT_PAID = "No payment recorded. Check {step}."
 
@@ -1184,6 +1260,8 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
 
     - the składka zdrowotna, against the one the month's band gives (December of the year before,
       whose revenue is not kept here, is left out);
+    - the przychód from 1 January, only where the entries come to more or less than it (`_gap`), as
+      the składki społeczne taken off it leave the two apart in any case;
     - the social contributions, the DRA's own total less its health, against those worked out (none
       for a December of the year before its Overview recorded under wakacje składkowe);
     - the total, against the składki recorded as paid for the month;
@@ -1201,6 +1279,7 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
     months = {month.date: month for month in schedule.months if month.handled_elsewhere}
     december = datetime.date(kept_from.year - 1, obligations.DECEMBER, 1)
     payments = list(seller.contribution_payments.all())
+    revenues = {each.month: each for each in earlier_revenue(seller)}
 
     rows: list[Difference] = []
     for each in imported.read:
@@ -1213,6 +1292,10 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
                 health = month.health_worked_out
                 reason = BAND_DIFFERS if health is not None else obligations.NO_BASES.format(year=month.year)
                 rows.append(_difference(each.month, "Składka zdrowotna", each.health, health, reason))
+            entered = revenues[each.month]
+            if entered.gap and entered.declared is not None:
+                reason = REVENUE_DIFFERS.format(gap=entered.gap)
+                rows.append(_difference(each.month, "Przychód so far", entered.declared, entered.so_far, reason))
         elif each.month == december:
             step, where = f"Paid for {december.year}", f"the {december.year} Overview"
             ours_social, social_missing = _december_social(seller, december)
