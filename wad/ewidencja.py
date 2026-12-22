@@ -24,9 +24,11 @@ drawn up, that being the only thing that can tell them apart.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import decimal
 import enum
+import re
 from typing import TYPE_CHECKING
 
 from django.db.models import Q
@@ -400,6 +402,101 @@ def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
         for entry in seller.register_entries.filter(paid_on__year=year)
         if entry.exchange_difference not in (None, decimal.Decimal(0))
     ]
+
+
+@dataclasses.dataclass(frozen=True)
+class CountedTwice:
+    """An entry of a month that may be the revenue of other entries of it: their total, or the same
+    invoice under another number."""
+
+    # The entry, the first of its rows where its document has one at each rate, and what they come to.
+    entry: Entry
+    amount: decimal.Decimal
+    # The documents it may count again, and what they come to.
+    others: tuple[str, ...]
+    others_amount: decimal.Decimal
+
+
+# How near two amounts are to count as the same revenue, as a share of the greater: one may have been
+# converted to PLN at another day's rate than the other.
+CLOSE = decimal.Decimal("0.01")
+
+# The most documents a month may hold to be looked through (`counted_twice`): each is compared with
+# every other, and a year may hold thousands (`entries.MOST_ENTRIES`).
+MOST_COMPARED = 100
+
+DIGITS = re.compile(r"\d+")
+
+
+def counted_twice(entries: Iterable[Entry]) -> tuple[CountedTwice, ...]:
+    """The entries that may count a month's revenue a second time, such as a month's total typed in
+    beside the invoices KSeF holds for it, in the order of the register.
+
+    One is an entry carried over with no KSeF number, which comes to the same as all the month's
+    other documents together, or as one of them. A KSeF number makes it an invoice of its own, and
+    so does a number of the same series as one of the others: FV/2/2026 beside FV/1/2026 is a second
+    invoice, whatever its amount. Two invoices of the same amount to buyers of different tax numbers
+    are two as well. So an ordinary month of several invoices raises nothing, and a total with some
+    of its invoices missing is not found, nor anything in a month of over `MOST_COMPARED` documents.
+    """
+    months: dict[tuple[int, int], dict[str, list[Entry]]] = collections.defaultdict(dict)
+    for entry in entries:
+        if entry.kind is not EntryKind.DIFFERENCE:
+            month = months[entry.revenue_date.year, entry.revenue_date.month]
+            month.setdefault(entry.document, []).append(entry)
+
+    found = []
+    for documents in months.values():
+        if len(documents) > MOST_COMPARED:
+            continue
+
+        amounts = {document: _total(rows) for document, rows in documents.items()}
+        paired: set[str] = set()
+        for document, rows in documents.items():
+            if document in paired or any(row.ksef_number or row.entry_id is None for row in rows):
+                continue
+
+            others = tuple(other for other in documents if other != document)
+            for matched in (others, *((other,) for other in others)):
+                together = sum((amounts[other] for other in matched), decimal.Decimal(0))
+                if not matched or not _close(amounts[document], together):
+                    continue
+                if any(_one_series(document, other) for other in matched):
+                    continue
+                if len(matched) == 1 and _other_buyer(rows[0], documents[matched[0]][0]):
+                    continue
+
+                found.append(CountedTwice(rows[0], amounts[document], matched, together))
+                # Two typed in, neither with a KSeF number, are said once.
+                paired.update(matched if len(matched) == 1 else ())
+                break
+
+    return tuple(found)
+
+
+def _total(rows: Iterable[Entry]) -> decimal.Decimal:
+    return sum((row.amount for row in rows), decimal.Decimal(0))
+
+
+def _close(amount: decimal.Decimal, other: decimal.Decimal) -> bool:
+    """Whether two amounts may be the same revenue, one of them converted at another day's rate."""
+    return bool(amount) and abs(amount - other) <= max(abs(amount), abs(other)) * CLOSE
+
+
+def _one_series(document: str, other: str) -> bool:
+    """Whether two numbers are of different invoices of one series, written alike but for their
+    figures. FV/3/2026 and FV/03/2026 are the same number."""
+    written = [DIGITS.sub("#", "".join(each.casefold().split())) for each in (document, other)]
+    figures = [[int(figure) for figure in DIGITS.findall(each)] for each in (document, other)]
+
+    return written[0] == written[1] and figures[0] != figures[1]
+
+
+def _other_buyer(entry: Entry, other: Entry) -> bool:
+    """Whether two entries name buyers of different tax numbers."""
+    numbers = {entry.counterparty_tax_id, other.counterparty_tax_id}
+
+    return "" not in numbers and len(numbers) > 1
 
 
 def incomplete(seller: Seller) -> list[Invoice]:

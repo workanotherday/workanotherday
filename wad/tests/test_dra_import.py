@@ -312,6 +312,53 @@ class ImportTests(EarlierTestCase):
             dra_import.import_dras(self.seller, kedu(dra(7), dra(8)))
 
 
+class RevenueTests(EarlierTestCase):
+    """The przychód a DRA states since 1 January (blok XI, p13), kept with its figure."""
+
+    def _kept(self, number: int = 3) -> D | None:
+        return ContributionDeclaration.objects.get(month=datetime.date(YEAR, number, 1)).revenue
+
+    def test_it_is_kept_from_every_version(self) -> None:
+        for version in NAMESPACES:
+            with self.subTest(version=version):
+                dra_import.import_dras(self.seller, kedu(dra(3, revenue="66423.42"), version=version))
+
+                assert self._kept() == D("66423.42")
+                ContributionDeclaration.objects.all().delete()
+
+    def test_the_latest_correction_stands(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        dra_import.import_dras(
+            self.seller, kedu(dra(3, revenue="60000.00", number="02"), dra(3, revenue="90000.00", number="01"))
+        )
+
+        assert self._kept() == D("60000.00")
+
+    def test_a_band_set_by_the_year_before_states_none(self) -> None:
+        """p14 ticked: p15 is the year before's przychód, and p13 is left empty, or states a sum the
+        band does not follow."""
+        dra_import.import_dras(self.seller, kedu(dra(3, year_before="250000.00")))
+        assert self._kept() is None
+
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="0.00", year_before="250000.00")))
+        assert self._kept() is None
+
+    def test_another_form_of_taxation_states_none(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        dra_import.import_dras(self.seller, kedu(dra(3, ryczalt=False, number="02")))
+
+        assert self._kept() is None
+
+    def test_another_figure_entered_by_hand_drops_it(self) -> None:
+        """It is another DRA's. The same figure again keeps it."""
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        self._declare(3)
+        assert self._kept() == D("90000.00")
+
+        self._declare(3, "498.35")
+        assert self._kept() is None
+
+
 class TotalAndSettlementTests(EarlierTestCase):
     """The total to transfer (blok IX, p2) and April's settlement of the year before (blok XII),
     read for Check DRAs to compare."""

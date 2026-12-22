@@ -22,7 +22,16 @@ from ksef2.raw import spec
 from wad import entries, ewidencja, joining, keys, views
 from wad.fakes.ksef import Ksef, Outcome
 from wad.ksef import reading
-from wad.models import Buyer, Contract, Filing, RegisterEntry, Seller
+from wad.models import (
+    Buyer,
+    Contract,
+    ContributionDeclaration,
+    ContributionPayment,
+    Filing,
+    RegisterEntry,
+    Seller,
+    SocialContributionYear,
+)
 from wad.tests.factories import make_contract, make_seller, seal_token
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, last_day, month
@@ -1704,3 +1713,213 @@ class WizardPaymentTests(ImportTestCase):
         response = self.client.get(f"{self._url('joining_revenue_entries')}?from=typed")
 
         self.assertContains(response, f'<td class="py-2.5 pl-4">10 Apr {YEAR}</td>', html=True)
+
+
+class CountedTwiceTests(RevenueTestCase):
+    """An entry that may count a month's revenue again: its total, or an invoice under another
+    number. It is noticed, never refused, and only where no KSeF number makes it an invoice of its
+    own."""
+
+    def _twice(self) -> list[tuple[str, tuple[str, ...]]]:
+        return [(each.entry.document, each.others) for each in joining.counted_twice(self.seller)]
+
+    def test_a_total_beside_its_invoices_is_noticed_on_the_check(self) -> None:
+        total = self._entry(document="March 2026", amount=D("70000.00"))
+        self._entry(document="FV/1/2026", amount=D("40000.00"))
+        self._entry(document="FV/2/2026", amount=D("30000.00"))
+
+        response = self._check()
+
+        edit = reverse("register_entry_edit", kwargs={"pk": total.pk})
+        self.assertContains(
+            response,
+            f'<li>March: <a href="{edit}" class="link figures">March 2026</a> (<span class="money">70\u2009000.00'
+            '</span>) and FV/1/2026, FV/2/2026 (<span class="money">70\u2009000.00</span>)</li>',
+            html=True,
+        )
+
+    def test_adding_an_invoice_to_a_month_holding_its_total_is_noticed(self) -> None:
+        """Added all the same: which of them is wrong only the seller can say. The step's page the
+        entry comes back to says so, and so does the register."""
+        self._entry(document="March 2026")
+
+        response = self.client.post(
+            self._url("joining_entry"),
+            {"revenue_date": f"{YEAR}-03-31", "document": "FV/3/2026", "amount": "70000.00", "rate": "12"},
+            follow=True,
+        )
+
+        self.assertContains(response, "Entry FV/3/2026 added.")
+        self.assertContains(response, "Revenue that may be counted twice:")
+        assert self._twice() == [("FV/3/2026", ("March 2026",))]
+        self.assertContains(self._register_page(), "Revenue that may be counted twice:")
+
+    def test_an_invoice_under_a_slightly_different_number_is_noticed(self) -> None:
+        """Converted at another day's rate, it comes to a little less."""
+        self._entry(document="FV 3/2026", amount=D("69500.00"))
+        self._entry(ksef_number=KSEF_NUMBER)
+
+        assert self._twice() == [("FV 3/2026", ("FV/3/2026",))]
+
+    def test_the_same_number_written_with_a_zero_is_noticed(self) -> None:
+        self._entry(document="FV/03/2026")
+        self._entry(ksef_number=KSEF_NUMBER)
+
+        assert self._twice() == [("FV/03/2026", ("FV/3/2026",))]
+
+    def test_an_ordinary_month_of_several_invoices_is_not(self) -> None:
+        """Of the same amount, or one coming to the others together: they are of one series."""
+        self._entry(document="FV/3/2026", amount=D("5000.00"))
+        self._entry(document="FV/4/2026", amount=D("5000.00"))
+        self._entry(document="FV/5/2026", amount=D("10000.00"))
+
+        assert self._twice() == []
+
+    def test_an_invoice_of_another_amount_is_not(self) -> None:
+        self._entry(document="March 2026")
+        self._entry(document="FV/3/2026", amount=D("60000.00"))
+
+        assert self._twice() == []
+
+    def test_an_entry_with_its_ksef_number_is_not(self) -> None:
+        self._entry(document="A/3", ksef_number=KSEF_NUMBER)
+        self._entry(document="FV/3/2026", ksef_number=KSEF_NUMBER.replace("20260", "20261", 1))
+
+        assert self._twice() == []
+
+    def test_invoices_of_the_same_amount_to_two_buyers_are_not(self) -> None:
+        self._entry(document="A/3", buyer_country="DE", buyer_tax_id="123456789")
+        self._entry(document="FV/3/2026", buyer_country="DE", buyer_tax_id="987654321")
+
+        assert self._twice() == []
+
+    def test_a_month_of_too_many_documents_is_not_looked_through(self) -> None:
+        self._entry(document="March 2026")
+        self._entry()
+        assert self._twice() != []
+
+        with mock.patch.object(ewidencja, "MOST_COMPARED", 1):
+            assert self._twice() == []
+
+    def test_an_invoice_at_two_rates_is_not(self) -> None:
+        self._entry(rate=D("8.5"))
+        self._entry()
+
+        assert self._twice() == []
+
+    def test_other_months_and_fx_differences_are_not(self) -> None:
+        self._entry()
+        self._entry(document="April 2026", revenue_date=datetime.date(YEAR, 4, 30))
+        self._entry(document="FV/9/2025", kind=RegisterEntry.Kind.DIFFERENCE)
+
+        assert self._twice() == []
+
+
+class DeclaredTests(RevenueTestCase):
+    """The przychód the DRAs declared beside the entries. A DRA states it from 1 January to the
+    end of its month, less the social contributions paid, which are not known here for certain."""
+
+    def _declared(self, **declared: str) -> None:
+        for name, revenue in declared.items():
+            ContributionDeclaration.objects.update_or_create(
+                seller=self.seller, month=month(int(name[1:])), defaults={"health": D("830.58"), "revenue": D(revenue)}
+            )
+
+    def _gaps(self) -> list[tuple[int, str]]:
+        return [(each.month.month, each.gap) for each in joining.earlier_revenue(self.seller) if each.gap]
+
+    def test_it_stands_beside_the_years_przychod_so_far(self) -> None:
+        self._entry(document="FV/1/2026", revenue_date=month(1), amount=D("20000.00"))
+        self._entry()
+        self._declared(m1="18211.71", m3="84634.13")
+
+        response = self._check()
+
+        months = response.context["months"]
+        assert [(each.so_far, each.declared) for each in months[:4]] == [
+            (D("20000.00"), D("18211.71")),
+            (D("20000.00"), None),
+            (D("90000.00"), D("84634.13")),
+            (D("90000.00"), None),
+        ]
+        assert self._gaps() == []
+        self.assertContains(response, "In your DRA")
+        self.assertContains(response, "84\u2009634.13")
+        self.assertNotContains(response, ">Gap<")
+
+    def test_a_month_with_no_dra_known_says_nothing(self) -> None:
+        self._entry()
+
+        self.assertNotContains(self._check(), "In your DRA")
+
+    def test_a_declared_figure_with_no_contributions_taken_off_agrees(self) -> None:
+        self._entry()
+        self._declared(m3="70000.00")
+
+        assert self._gaps() == []
+
+    def test_a_month_counted_twice_is_marked_from_there_on(self) -> None:
+        self._entry(document="March 2026")
+        self._entry()
+        self._declared(m1="0.00", m3="66423.42", m4="64635.13")
+
+        response = self._check()
+
+        assert self._gaps() == [(3, "more"), (4, "more")]
+        self.assertContains(
+            response,
+            f"From January to March {YEAR}, your entries come to more than your DRA declared. "
+            "Check that nothing is entered twice.",
+        )
+        self.assertContains(response, ">Gap<", count=2)
+
+    def test_a_missing_invoice_is_marked(self) -> None:
+        """The table shows though the register holds nothing."""
+        self._declared(m1="18211.71")
+
+        response = self._check()
+
+        assert self._gaps() == [(1, "less")]
+        self.assertContains(
+            response,
+            f"For January {YEAR}, your entries come to less than your DRA declared. Check that nothing is missing.",
+        )
+        self.assertContains(response, "18\u2009211.71")
+
+    def test_contributions_recorded_above_the_usual_explain_a_lower_figure(self) -> None:
+        """A base higher than the full one, which a payer may declare."""
+        self._entry()
+        self._declared(m3="55000.00")
+        assert self._gaps() == [(3, "more")]
+
+        for number in (1, 2, 3):
+            ContributionPayment.objects.create(
+                seller=self.seller, paid_on=datetime.date(YEAR, number, 20), covers=None, social=D("5000.00")
+            )
+
+        assert self._gaps() == []
+
+    def test_a_year_without_its_wages_marks_nothing(self) -> None:
+        """What the contributions come to isn't known."""
+        SocialContributionYear.objects.filter(year=YEAR).delete()
+        self._entry()
+        self._declared(m3="1.00")
+
+        assert self._gaps() == []
+
+    def test_a_dra_imported_after_the_check_opens_the_step_again(self) -> None:
+        """Only where it declared another przychód. Passed again, it stays done."""
+        self._entry()
+        joining.check_revenue(self.seller, joining.revenue_revision(self.seller))
+        self._declared(m3="66423.42")
+        assert self._done()
+
+        self._declared(m3="20000.00")
+        assert not self._done()
+
+        self.client.post(self._url(), {"revision": self._check().context["revision"]})
+        assert self._done()
+
+    def _done(self) -> bool:
+        seller = Seller.objects.get(pk=self.seller.pk)
+        return next(step for step in joining.progress(seller).steps if step.url_name == "joining_revenue").done

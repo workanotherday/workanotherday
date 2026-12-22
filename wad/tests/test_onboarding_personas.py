@@ -588,6 +588,11 @@ class JourneyTestCase(TestCase):
 
         assert response.status_code == 200
         assert "refusal" not in response.context, response.context["refusal"]
+        # What the entries come to agrees with what each DRA filed declared, and none counts twice.
+        months = joining.earlier_revenue(seller)
+        assert any(each.declared is not None for each in months)
+        assert not [each for each in months if each.gap]
+        assert joining.counted_twice(seller) == ()
         self._continue_on(response, seller, "joining_dras", then)
 
         return response.context["differences"]

@@ -5,9 +5,11 @@
 The joining mid-year wizard's check of Earlier revenue (views.joining_revenue_check): each month
 handled elsewhere with how many entries the register holds of it and their przychód, a month with entries linking
 to them in the register. The links for bringing in entries open Earlier revenue with that way in
-chosen. Entries leaving the year at two rates, the contracts' and another, are noticed first
-(`joining.rate_mismatch`), then foreign-currency invoices with no payment
-date, whose FX difference the register can't work out yet. Continue is sent with the digest of the
+chosen. Where a DRA was imported, the year's przychód so far stands beside what the DRA declared of
+it, with a Gap chip where the two differ by more than składki społeczne explain. Entries leaving the
+year at two rates, the contracts' and another, are noticed first (`joining.rate_mismatch`), then
+revenue that may be counted twice, the first month whose DRA differs (`gap`), and foreign-currency
+invoices with no payment date, whose FX difference the register can't work out yet. Continue is sent with the digest of the
 entries and the months the page is about (`revision`).
 {% endcomment %}
 {% block info %}<p>Check your entries for {{ period }}.</p><p>{% if has_entries %}Compare each month with the register you kept before.{% else %}If you had revenue then, add it first.{% endif %}</p>{% endblock %}
@@ -22,10 +24,14 @@ entries and the months the page is about (`revision`).
     <p class="mt-1">With two rates in a year, Work Another Day can't work out your ryczałt or PIT-28. {% if mismatch.several_contracts %}If a contract's rate is wrong, change it.{% elif mismatch.contract_rates %}If your contract's rate is wrong, change it.{% else %}If an entry's rate is wrong, change it.{% endif %} Otherwise, file your PIT-28 in e-Urząd Skarbowy.</p>
 </div>
 {% endif %}
+{% include "wad/_counted_twice.html" %}
+{% if gap %}
+<p class="notice">{% if gap.month.month == 1 %}For{% else %}From January to{% endif %} {{ gap.month|date:"F Y" }}, your entries come to {{ gap.gap }} than your DRA declared. Check {% if gap.gap == "more" %}that nothing is entered twice{% else %}that nothing is missing{% endif %}.</p>
+{% endif %}
 {% if unpaid %}
 <p class="notice">{{ unpaid }} foreign-currency invoice{{ unpaid|pluralize }} {{ unpaid|pluralize:"has,have" }} no payment date. <a href="{{ revenue }}" class="link">Enter payment dates</a>.</p>
 {% endif %}
-{% if has_entries %}
+{% if has_entries or gap %}
 <div class="overflow-x-auto">
     <table class="w-full border-collapse text-sm">
         <caption class="sr-only">Entries by month</caption>
@@ -33,7 +39,11 @@ entries and the months the page is about (`revision`).
             <tr class="border-b border-line">
                 <th class="label text-left py-3 pr-4">Month</th>
                 <th class="label text-right py-3 px-4">Entries</th>
-                <th class="label text-right py-3 pl-4">Przychód</th>
+                <th class="label text-right py-3 pl-4{% if declares %} pr-4{% endif %}">Przychód</th>
+                {% if declares %}
+                <th class="label text-right py-3 px-4">From 1 January</th>
+                <th class="label text-right py-3 pl-4">In your DRA</th>
+                {% endif %}
             </tr>
         </thead>
         <tbody>
@@ -41,12 +51,17 @@ entries and the months the page is about (`revision`).
             <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
                 <td class="py-2.5 pr-4">{% if each.count %}<a href="{{ register }}#month-{{ each.month|date:'m' }}" class="link">{{ each.month|date:"F" }}</a>{% else %}{{ each.month|date:"F" }}{% endif %}</td>
                 <td class="py-2.5 px-4 text-right figures">{{ each.count }}</td>
-                <td class="py-2.5 pl-4 text-right money">{{ each.revenue|money }}</td>
+                <td class="py-2.5 pl-4{% if declares %} pr-4{% endif %} text-right money">{{ each.revenue|money }}</td>
+                {% if declares %}
+                <td class="py-2.5 px-4 text-right money">{{ each.so_far|money }}</td>
+                <td class="py-2.5 pl-4 text-right whitespace-nowrap">{% if each.declared is not None %}{% if each.gap %}<span class="chip chip-due mr-2">Gap</span>{% endif %}<span class="money">{{ each.declared|money }}</span>{% endif %}</td>
+                {% endif %}
             </tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+{% if declares %}<p class="text-sm text-muted">Your DRA's figure is from 1 January, less the składki społeczne you paid.</p>{% endif %}
 <p class="text-sm text-muted">Something missing? <a href="{{ revenue }}?from=ksef" class="link">Import from KSeF</a> or <a href="{{ revenue }}?from=typed" class="link">add an entry</a>.</p>
 {% else %}
 <div class="text-sm">
