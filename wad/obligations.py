@@ -1387,16 +1387,25 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
     if not pit28.changed_since(now, bytes(tax_return.xml)):
         return None
 
+    how = (
+        "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
+        "record it there."
+    )
+    if built.mixed_rates:
+        how = (
+            "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab: Work Another Day doesn't "
+            "produce it for a year at several rates."
+        )
+
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
         what=f"PIT-28 correction for {built.year}",
         note=(
-            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
-            "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. {how} "
             "The amount is how much more the correction leaves to pay, or, negative, how much less."
         ),
-        amount=None if now.balance is None else pit28.figures_of(now).balance - tax_return.balance,
+        amount=pit28.figures_of(now).balance - tax_return.balance,
         corrects=str(tax_return.pk),
     )
 

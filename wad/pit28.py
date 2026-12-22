@@ -287,10 +287,9 @@ def figures_of(schedule: Schedule) -> Figures:
     whole złote), which is the Overview's balance whenever the payments are.
     """
     register = schedule.register
-    ryczalt = whole_zlote(_ryczalt(register.base, schedule.rate))
     paid = whole_zlote(schedule.paid)
 
-    return Figures(revenue=register.revenue, ryczalt=ryczalt, balance=ryczalt - paid)
+    return Figures(revenue=register.revenue, ryczalt=register.tax, balance=register.tax - paid)
 
 
 def opp_amount(ryczalt: decimal.Decimal) -> decimal.Decimal:
@@ -328,17 +327,12 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
         message = f"PIT-28 for {year} can't be produced here. File it in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
-    # Each rate has columns of its own on the form, and only one rate's are written here.
-    if schedule.mixed_rates:
-        message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
-        raise UnfilableError(message)
+    _refuse_figures(schedule)
 
     missing = schedule.seller.missing_for_pit28
     if missing:
         message = f"Enter the seller's {listed(missing)}."
         raise UnfilableError(message)
-
-    _refuse_figures(schedule)
 
     if purpose == Purpose.CORRECTION and _overpaid(schedule) > REASONS_ABOVE:
         message = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."

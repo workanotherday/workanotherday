@@ -1138,13 +1138,17 @@ class CorrectionDueTests(TabTestCase):
         assert '<span class="money">120.00</span> overpaid.' in self._overview()
 
     def test_a_year_that_cannot_be_stated_any_longer_is_corrected_elsewhere(self) -> None:
-        """A second rate leaves the year no figure here, so the correction can only be recorded."""
+        """A correction of a year at several rates isn't produced here, so it can only be recorded."""
         invoice = self._issued_in(6, days="1")
         invoice.ryczalt_rate = D("8.5")
         invoice.save()
 
-        assert self._deadline().corrects
-        assert self._deadline().amount is None
+        deadline = self._deadline()
+        assert deadline.corrects
+        # The ryczałt at both rates, less the 4 000 paid and the 800 the filed return left.
+        assert deadline.amount == self._schedule().annual_tax - 4800 == D(340)
+        assert "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab" in deadline.note
+        assert "Produce" not in deadline.note
         tab = self._page().content.decode()
         assert 'data-opens="correction-dialog" disabled>' in tab
         assert "Filed elsewhere</summary>" in tab
@@ -1153,6 +1157,37 @@ class CorrectionDueTests(TabTestCase):
 
         assert TaxReturn.objects.count() == 2
         assert self._deadline().is_settled
+
+    def test_a_correction_produced_before_a_second_rate_is_deleted_and_filed_elsewhere(self) -> None:
+        self._issued_in(6, days="1")
+        self._produce(on=self.SINCE)
+        invoice = self._issued_in(7, days="1")
+        invoice.ryczalt_rate = D("8.5")
+        invoice.save()
+
+        assert "not filed. Delete it and file a correction in e-Urząd Skarbowy." in self._overview()
+
+    def test_a_year_at_several_rates_filed_elsewhere_needs_none(self) -> None:
+        """A return recorded by hand states no figure to compare. What it leaves to pay is worked out
+        here and typed when it is paid."""
+        TaxReturn.objects.all().delete()
+        invoice = self._issued_in(6, days="1")
+        invoice.ryczalt_rate = D("8.5")
+        invoice.save()
+        self._record({"filed_on": self.SINCE.isoformat()}, on=self.SINCE)
+        self._issued_in(7, days="1")
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        payment = self._deadline(obligations.DeadlineKind.RETURN_PAYMENT)
+        assert payment.asks_amount
+        assert payment.amount == self._schedule().annual_tax - 4000
+        assert "Settled in PIT-28." in self._month(6)
+
+        self._pay_return("1140.00")
+
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).is_settled
+        assert "The year changed" not in self._overview()
 
     def test_a_month_that_rose_goes_into_the_correction(self) -> None:
         self._issued_in(6, days="1")

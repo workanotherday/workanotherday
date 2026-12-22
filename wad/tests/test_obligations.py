@@ -3110,9 +3110,9 @@ class PaymentRecordTests(PageTestCase):
         )
 
     @today_is(datetime.date(YEAR + 1, 7, 1))
-    def test_a_ryczalt_at_two_rates_paid_before_the_filing_is_recorded_at_the_amount_typed(self) -> None:
-        """The fold asks for the amount too, there being no figure to record it at, and one refused
-        comes back in the fold, open."""
+    def test_a_ryczalt_at_two_rates_paid_before_the_filing_is_recorded_at_its_figure(self) -> None:
+        """The fold asks for the day alone, the month having a figure, and one refused comes back in the
+        fold, open."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -3126,18 +3126,16 @@ class PaymentRecordTests(PageTestCase):
 
         page = self._month_page(3)
         self.assertContains(page, '<details class="fold-line">')
-        self.assertContains(page, 'id="ryczalt_amount"')
+        self.assertNotContains(page, 'id="ryczalt_amount"')
 
-        self.client.post(record, {"paid_on": filed_on.isoformat(), "amount": "a"})
-        refused_page = self._month_page(3)
-        self.assertContains(refused_page, '<details class="fold-line" open>')
-        self.assertContains(refused_page, tax_payments.AMOUNT_REFUSED)
-        self.assertContains(refused_page, f'value="{filed_on.isoformat()}"')
+        self.client.post(record, {"paid_on": ""})
+        self.assertContains(self._month_page(3), '<details class="fold-line" open>')
 
-        self.client.post(record, {"paid_on": filed_on.isoformat(), "amount": "4321.50"})
+        self.client.post(record, {"paid_on": filed_on.isoformat()})
 
         payment = TaxPayment.objects.get()
-        assert (payment.covers, payment.paid_on, payment.amount) == (datetime.date(YEAR, 3, 1), filed_on, D("4321.50"))
+        assert (payment.covers, payment.paid_on) == (datetime.date(YEAR, 3, 1), filed_on)
+        assert payment.amount == self._schedule().months[2].tax
         self.assertContains(self._month_page(3), "Mark as unpaid")
 
     def test_december_lands_on_the_year_it_covers(self) -> None:
