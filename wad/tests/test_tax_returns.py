@@ -283,20 +283,30 @@ class OutdatedTests(TabTestCase):
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
 
     def test_a_correction_not_sent_that_now_claims_back_over_10_000_says_why(self) -> None:
-        """Producing it again would be refused, so it isn't asked for."""
+        """Producing it again would be refused, so it isn't asked for. Once it is deleted, the one filed
+        elsewhere is recorded with no balance, not the deleted one's."""
         self._issued_in(3)
         self._produce()
         first = TaxReturn.objects.get()
         self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
         self._produce()
-        assert TaxReturn.objects.count() == 2
+        draft = TaxReturn.objects.exclude(pk=first.pk).get()
+        # Of two made at the one frozen moment, neither is the newest.
+        TaxReturn.objects.filter(pk=first.pk).update(created_at=first.created_at - datetime.timedelta(days=1))
         self._paid_ryczalt(3, "15000.00")
 
         page = self._page().content.decode()
 
-        assert "A correction claiming back more than 10 000 zł needs written reasons." in page
+        reason = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"Delete this return. {reason}" in page
         assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in page
         assert 'id="send-form"' not in page
+
+        self.client.post(reverse("tax_return_delete", kwargs={"pk": draft.pk}))
+        self._record({"filed_on": "2027-03-02"})
+
+        recorded = TaxReturn.objects.exclude(pk=first.pk).get()
+        assert (recorded.filed_on, recorded.balance) == (datetime.date(2027, 3, 2), None)
 
 
 class PouczeniaTests(TabTestCase):

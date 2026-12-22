@@ -3732,7 +3732,8 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
 
 def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> str:
     """Why a return not yet filed should not be sent: it states other figures than the year now comes to,
-    or could not be produced now, for the reason given. Nothing where it can be sent.
+    or could not be produced now, for the reason given. Nothing where it can be sent. Either way it is to
+    be deleted: another return, recorded as filed against this one, would be taken to state its figures.
 
     A return can be produced on 1 January, before December's ryczałt is paid on the 20th, and an
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
@@ -3756,7 +3757,7 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     try:
         current = pit28.render(schedule, purpose=pit28.purpose_of(stored), opp=pit28.opp_of(stored))
     except pit28.UnfilableError as error:
-        return str(error)
+        return f"Delete this return. {error}"
 
     return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
