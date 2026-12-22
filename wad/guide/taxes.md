@@ -672,6 +672,10 @@ page.
 - FX differences on your own funds, when you sell currency you were paid in
   ([różnice kursowe od środków własnych](https://poradnikprzedsiebiorcy.pl/-roznice-kursowe-od-srodkow-wlasnych)). They
   are przychód all the same.
+- A job or a pension beside the business. With a job paying at least the minimum wage, or an emerytura or renta, you may
+  owe only the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki
+  społeczne, so the składki come out too high and the ryczałt too low.
+- Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP.
