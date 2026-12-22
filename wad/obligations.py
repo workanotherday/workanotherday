@@ -21,6 +21,8 @@ import decimal
 import enum
 from typing import TYPE_CHECKING
 
+from django.db.models import Q
+
 from wad import contributions, ewidencja, vatue
 from wad.calendar_utils import is_weekend, today_in_poland
 from wad.ewidencja import GROSZ, PERCENT
@@ -1248,7 +1250,7 @@ def _deadlines(
                 f"Filed from {opens:%-d %B %Y}. "
                 + (
                     "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
-                    if built.mixed_rates
+                    if files_elsewhere(built)
                     else "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, "
                     "where the przychód from the business is entered by hand."
                 )
@@ -1270,6 +1272,20 @@ def _deadlines(
             amount=built.health_provision,
         ),
     )
+
+
+def files_elsewhere(built: Schedule) -> bool:
+    """Whether the year's PIT-28 is filed in e-Urząd Skarbowy, none being produced here for a year at
+    several rates. Not while the Ministry has, or may have, one sent from here: that one is settled
+    first, sent again as it is where its answer was lost."""
+    if not built.mixed_rates:
+        return False
+
+    sent = built.seller.tax_returns.filter(year=built.year).filter(
+        Q(state=TaxReturn.State.SENDING) | Q(may_have_arrived=True)
+    )
+
+    return not sent.exclude(state=TaxReturn.State.FILED).exists()
 
 
 def filed_return(seller: Seller, year: int) -> TaxReturn | None:

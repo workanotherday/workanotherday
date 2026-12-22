@@ -2859,8 +2859,8 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
             if not errors:
                 for name, value in fields.items():
                     setattr(entry, name, value)
-                # What the next import or upload keeps of it (`RegisterEntry.changed`).
-                entry.changed = entry.source != RegisterEntry.Source.TYPED
+                # Kept by the next import from KSeF (`RegisterEntry.changed`).
+                entry.changed = entry.source == RegisterEntry.Source.KSEF
                 entry.save(force_update=True)
     except RegisterEntry.NotUpdated as error:
         raise Http404 from error
@@ -2997,12 +2997,17 @@ def _upload_entries(request: AuthenticatedHttpRequest, seller: Seller) -> str:
 
     if uploaded.rises:
         said.append(RISES_SAID)
+    if uploaded.stopped_rising:
+        said.append(STOPPED_RISING_SAID)
 
     return " ".join(said) + _dropped_sentence(uploaded.payments_dropped)
 
 
 # What an upload says where it took the file's 8.5% as the rate that rises (`entries.upload`).
 RISES_SAID = "Entries at 8.5% are taxed at 12.5% over 100 000 zł a year. If that's wrong, change their rate."
+
+# What it says where it took them as the other 8.5%, in place of entries at the rate that rises.
+STOPPED_RISING_SAID = "Entries at 8.5% stay at 8.5% over 100 000 zł a year. If that's wrong, change their rate."
 
 
 def _dropped_sentence(documents: tuple[str, ...]) -> str:
@@ -3806,7 +3811,8 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     if tax_return.may_have_arrived:
         return ""
 
-    if unconverted:
+    # A year at several rates is filed elsewhere whatever it comes to, as said below.
+    if unconverted and not schedule.mixed_rates:
         return OUTDATED_RETURN
 
     stored = bytes(tax_return.xml)
@@ -3815,7 +3821,7 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     except pit28.ReasonsNeededError as error:
         return f"Delete this return. {error}"
     except pit28.UnfilableError as error:
-        return str(error)
+        return f"Delete this return. {error}" if schedule.mixed_rates else str(error)
 
     return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
@@ -5638,9 +5644,10 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_payment": deadlines.get(obligations.DeadlineKind.RETURN_PAYMENT),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
-            # A year at several rates whose return is still to file: none can be produced here, and one
-            # produced while the year held a single rate no longer states it.
-            "files_elsewhere": schedule.mixed_rates and (tax_return is None or tax_return.is_sendable),
+            # Whether the year's return is still to file elsewhere. One produced while the year held a
+            # single rate no longer states it, and is to be deleted first (`_outdated`).
+            "files_elsewhere": obligations.files_elsewhere(schedule)
+            and (tax_return is None or not tax_return.is_filed),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": _return_corrected(seller, year),
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),

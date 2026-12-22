@@ -61,8 +61,8 @@ are for these services too, the ryczałt worked out here can be too low: work it
 
 For the months before your first month, choose the same rate for the entries you add. An uploaded JPK_EWP doesn't say
 which 8.5% it means: Work Another Day takes this one if the file has rows at 12.5%, and otherwise follows your contract
-or, if no contract is at 8.5%, the entries you already have for those months. Change an entry's rate if it is wrong: the
-next upload keeps your choice.
+or, if no contract is at 8.5%, the entries you already have for those months. If that is wrong, change the
+rate of those entries, and do it again after each upload.
 
 If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
 each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.

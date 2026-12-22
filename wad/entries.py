@@ -789,14 +789,15 @@ class Uploaded:
     """What an upload did: the entries it added, how many of the last upload's entries it removed
     for no row of the file being alike, how many rows of the file it left out for being dated
     outside the months kept elsewhere or being in the register already, the numbers of the
-    invoices whose payment date it could not keep (`_keep_payments`), and whether it added entries
-    at the 8.5% that rises (`_set_rises`)."""
+    invoices whose payment date it could not keep (`_keep_payments`), whether it added entries at
+    the 8.5% that rises (`_file_rises`), and whether it put the other 8.5% in place of that one."""
 
     added: int
     removed: int
     left_out: int
     payments_dropped: tuple[str, ...]
     rises: bool
+    stopped_rising: bool
 
 
 # What K_10 says on an FX difference, as this application notes one and as the other tools are
@@ -821,8 +822,9 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
     the register, and Earlier revenue's check of it (`joining.revenue_revision`), as they were.
 
     The file doesn't tell the 8.5% that rises over 100,000 zł a year from any other, so which its
-    rows are at is taken from the seller's records (`_set_rises`), and returned for the seller to
-    check.
+    rows are at is taken from the seller's records (`_file_rises`), and returned for the seller to
+    check. It is the same for every row, and is taken afresh by each upload: like any other change to
+    an uploaded entry, a rate changed on one since is replaced with the file's.
 
     Raises UploadError saying what is wrong with the file, or that it holds nothing new, leaving
     the register as it was.
@@ -860,7 +862,9 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
                 raise UploadError(message)
 
         previous = seller.register_entries.filter(source=RegisterEntry.Source.UPLOADED)
-        _set_rises(seller, rows, [row for _, row in kept], previous)
+        rises = _file_rises(seller, rows)
+        for _, row in kept:
+            row.rate_rises = rises and row.rate == RISING_RATE.rate
 
         replaced = _replaced_imports(seller, kept)
         _refuse_paid_differences(seller, kept, replaced)
@@ -871,7 +875,13 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
         if not added and not replaced and not removed_count:
             raise UploadError(nothing_new)
 
-        seller.register_entries.filter(pk__in=replaced).delete()
+        imports = seller.register_entries.filter(pk__in=replaced)
+        stopped_rising = (
+            not rises
+            and any(row.rate == RISING_RATE.rate for row in added)
+            and (removed | imports).filter(rate_rises=True).exists()
+        )
+        imports.delete()
         removed.delete()
         RegisterEntry.objects.bulk_create(added)
         if refusal := _most_entries_refusal(seller, kept_from.year):
@@ -883,24 +893,8 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
         left_out=len(rows) - len(added),
         payments_dropped=dropped,
         rises=any(row.rate_rises for row in added),
+        stopped_rising=stopped_rising,
     )
-
-
-def _set_rises(
-    seller: Seller, rows: list[RegisterEntry], kept: list[RegisterEntry], previous: QuerySet[RegisterEntry]
-) -> None:
-    """Say which of the file's rows to add (`kept`) are at the 8.5% that rises: as the seller left it
-    on the last upload's entry alike that was changed in its form since, and otherwise as the file and
-    the seller's records have it (`_file_rises`)."""
-    chosen = collections.defaultdict(list)
-    for entry in previous.filter(changed=True, rate=RISING_RATE.rate):
-        chosen[entry.document, entry.revenue_date, entry.amount].append(entry.rate_rises)
-
-    rises = _file_rises(seller, rows)
-    for row in kept:
-        if row.rate == RISING_RATE.rate:
-            left = chosen[row.document, row.revenue_date, row.amount]
-            row.rate_rises = left.pop() if left else rises
 
 
 def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
@@ -918,11 +912,11 @@ def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
 
 
 # The columns an uploaded entry is compared on with the file's row that would replace it: all but
-# who it is of, its identity, when it was saved and whether it was changed since.
+# who it is of, its identity and when it was saved.
 COMPARED_COLUMNS = tuple(
     field.attname
     for field in RegisterEntry._meta.concrete_fields  # noqa: SLF001
-    if field.name not in {"id", "seller", "created_at", "changed"}
+    if field.name not in {"id", "seller", "created_at"}
 )
 
 

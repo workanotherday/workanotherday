@@ -285,7 +285,7 @@ class ChoiceTests(TaxpayerTestCase):
 
     def test_the_form_says_that_this_years_invoices_at_plain_8_5_are_left_out_of_the_limit(self) -> None:
         """They keep the rate they were issued at, so the figures can come out too low."""
-        said = f"Invoices issued in {YEAR} at plain 8.5% don't count towards the 100 000 zł"
+        said = f"Invoices for {YEAR} at plain 8.5% don't count towards the 100 000 zł"
         url = reverse("contract_settings", kwargs={"pk": self.contract.pk})
         record = self._issued(3)
 
@@ -536,27 +536,45 @@ class EntryChoiceTests(EntriesTestCase):
 
         assert self._held() == [(f"2/{YEAR}", True)]
 
-    def test_the_file_uploaded_again_keeps_the_choice_made_on_an_entry(self) -> None:
-        """The file states neither 8.5%, so what it is taken for gives way to what the seller chose."""
-        self._contract_at(RISING_RATE)
-        february, april = entry("9000.00", RYCZALT_8_5, month=2), entry("7000.00", RYCZALT_8_5, month=4)
-        self._upload(self._file(february))
-        held = RegisterEntry.objects.get()
-        self.client.post(
-            reverse("register_entry_edit", kwargs={"pk": held.pk}),
-            {
-                "revenue_date": held.revenue_date.isoformat(),
-                "document": held.document,
-                "amount": "9000.00",
-                "rate": "8.50",
-            },
+    def test_the_file_uploaded_again_replaces_a_rate_changed_on_an_entry_and_says_so(self) -> None:
+        """As it replaces any other change to an uploaded entry."""
+        rises = "Entries at 8.5% are taxed at 12.5% over 100"
+        stays = "Entries at 8.5% stay at 8.5% over 100"
+        plain = RyczaltRate(RYCZALT_8_5)
+        xml = self._file(entry("9000.00", RYCZALT_8_5, month=2))
+
+        for contract, chosen, said, unsaid in ((RISING_RATE, "8.50", rises, stays), (plain, RISES, stays, rises)):
+            with self.subTest(chosen):
+                self._contract_at(contract)
+                self._upload(xml)
+                held = RegisterEntry.objects.get()
+                sent = {"revenue_date": held.revenue_date.isoformat(), "document": held.document, "amount": "9000.00"}
+                self.client.post(
+                    reverse("register_entry_edit", kwargs={"pk": held.pk}), {**sent, "note": "R&D", "rate": chosen}
+                )
+                assert self._held() == [(f"2/{YEAR}", not contract.rises)]
+
+                response = self._upload(xml)
+
+                self.assertContains(response, said)
+                self.assertNotContains(response, unsaid)
+                assert self._held() == [(f"2/{YEAR}", contract.rises)]
+                RegisterEntry.objects.all().delete()
+
+    def test_a_file_in_place_of_imported_entries_whose_rate_rises_says_that_its_own_does_not(self) -> None:
+        self._contract_at(RyczaltRate(RYCZALT_8_5))
+        self._entry(
+            document=f"2/{YEAR}",
+            revenue_date=last_day(2),
+            source=RegisterEntry.Source.KSEF,
+            rate=RYCZALT_8_5,
+            rate_rises=True,
         )
 
-        self._upload(self._file(february))
-        assert self._held() == [(f"2/{YEAR}", False)]
+        response = self._upload(self._file(entry("9000.00", RYCZALT_8_5, month=2)))
 
-        self._upload(self._file(february, april))
-        assert self._held() == [(f"2/{YEAR}", False), (f"4/{YEAR}", True)]
+        self.assertContains(response, "Entries at 8.5% stay at 8.5% over 100")
+        assert self._held() == [(f"2/{YEAR}", False)]
 
     def test_a_file_follows_the_entries_only_of_the_months_it_covers(self) -> None:
         """One of an invoice issued elsewhere since the first month says nothing of them."""

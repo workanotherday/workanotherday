@@ -15,7 +15,7 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 
-from wad import pit28, views
+from wad import obligations, pit28, views
 from wad.calendar_utils import POLAND_TZ
 from wad.models import Invoice, Seller, TaxReturn
 from wad.tests.clock import today_is
@@ -265,17 +265,45 @@ class SeveralRatesTests(TabTestCase):
                     not in page.content.decode()
                 )
 
-    def test_a_return_produced_while_the_year_had_one_rate_is_not_the_one_to_file(self) -> None:
+    def _produced_before(self, **fields: object) -> None:
+        """A return produced while the year had one rate."""
         TaxReturn.objects.create(
-            seller=self.seller, year=FORM_YEAR, xml=b"<Deklaracja/>", produced_at=datetime.datetime.now(datetime.UTC)
+            seller=self.seller,
+            year=FORM_YEAR,
+            xml=b"<Deklaracja/>",
+            produced_at=datetime.datetime.now(datetime.UTC),
+            **fields,
         )
+
+    def _return_note(self) -> str:
+        """What the calendar and an assistant are told of the return."""
+        schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=AFTER_IT)
+        return next(each.note for each in schedule.deadlines if each.kind == obligations.DeadlineKind.RETURN)
+
+    def test_a_return_produced_while_the_year_had_one_rate_is_deleted_first(self) -> None:
+        """The one filed elsewhere would otherwise be recorded against its file and its balance."""
+        self._produced_before()
 
         with today_is(AFTER_IT):
             page = self.client.get(self._url("obligations"))
 
-        self.assertContains(page, "File your PIT-28 in e-Urząd Skarbowy.")
+        self.assertContains(page, "not filed. Delete it and file your PIT-28 in e-Urząd Skarbowy.")
         self.assertContains(page, "View the file</a>")
         self.assertNotContains(page, "File it</a>")
+        self.assertContains(self._page(), f"Delete this return. {self.SAID}")
+        assert "File it in e-Urząd Skarbowy" in self._return_note()
+
+    def test_a_return_that_may_have_arrived_is_not_filed_a_second_time_elsewhere(self) -> None:
+        """Sent again as it is, it gets its UPO."""
+        self._produced_before(may_have_arrived=True)
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertNotContains(page, "file your PIT-28 in e-Urząd Skarbowy")
+        self.assertContains(page, "File it</a>")
+        self.assertContains(self._page(), 'id="send-form"')
+        assert "File it in e-Urząd Skarbowy" not in self._return_note()
 
 
 class ProduceGuardTests(TabTestCase):
