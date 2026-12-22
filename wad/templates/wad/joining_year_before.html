@@ -8,12 +8,14 @@ settled annually, each as the month paid and the amount, shown as recorded. A ro
 recorded offers the month it falls due in. A row holding several payments, or one made in December
 itself, shows them as recorded, without fields (`joining.PaidFor.editable`). The tick says December
 was paid in that December, or not paid, so the first month's year has nothing of it to deduct; it
-is offered while December holds no payment the step leaves as it is. The form posts a digest of
+is offered while December holds no payment the step leaves as it is. Either is left out where the
+business was suspended and owed none (`joining.asks_december`, `asks_settlement`). The form posts a digest of
 what it shows (`revision`).
 {% endcomment %}
-{% block info %}<p>Enter what you paid ZUS in {{ year|add:1 }} for {{ year }}.</p><p>Find them on your bank statement, or on the DRA for December.{% if settles_elsewhere %} If you paid no rozliczenie, leave its amount empty.{% endif %}</p>{% endblock %}
+{% block info %}<p>Enter what you paid ZUS in {{ year|add:1 }} for {{ year }}.</p><p>{% if asks_december %}Find them on your bank statement, or on the DRA for December.{% else %}Find it on your bank statement, or on the DRA for April {{ year|add:1 }}.{% endif %}{% if settles_elsewhere %} If you paid no rozliczenie, leave its amount empty.{% endif %}</p>{% endblock %}
 
 {% block fields %}
+{% if asks_december %}
 <div class="flex flex-col gap-5">
     <h3 class="label">Składki for December {{ year }}</h3>
     {% include "wad/joining_year_before.html#transfer" with row="december" shown=december %}
@@ -22,8 +24,9 @@ what it shows (`revision`).
     <label class="choice"><input type="checkbox" class="check" id="december_none" name="december_none" value="1"{% if none %} checked{% endif %}>Paid in December {{ year }}, or not at all</label>
     {% endif %}
 </div>
+{% endif %}
 {% if settles_elsewhere %}
-<div class="border-t border-line pt-5 flex flex-col gap-5">
+<div class="{% if asks_december %}border-t border-line pt-5 {% endif %}flex flex-col gap-5">
     <h3 class="label">Rozliczenie składki zdrowotnej for {{ year }}</h3>
     {% include "wad/joining_year_before.html#transfer" with row="settlement" shown=settlement %}
 </div>

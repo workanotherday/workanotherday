@@ -5678,10 +5678,10 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             # The year before the first month's year lists nothing, but its December's składki
             # and its settlement are paid in the year after, which deducts them, and are entered
             # here at what was paid.
-            "year_before": obligations.is_year_before(seller, year),
+            "asks_december": obligations.is_year_before(seller, year) and joining.asks_december(seller, year),
+            "settles_elsewhere": joining.asks_settlement(seller, year),
             # On the first month's year, the year before it where its payments are entered.
-            "earlier_year": year - 1 if obligations.is_year_before(seller, year - 1) else None,
-            "settles_elsewhere": _settles_elsewhere(seller, year),
+            "earlier_year": year - 1 if joining.year_before_asked(seller) == year - 1 else None,
             # Whether the year has months handled elsewhere, whose DRAs a KEDU file can bring in.
             "imports_dras": any(month.handled_elsewhere for month in schedule.months),
             # December's składki paid in the year after, which Paid in lists, and whether they
@@ -5827,7 +5827,7 @@ def _transfer_step(
     if obligation.is_settled:
         return "done"
 
-    none_owed = due.suspended and obligation.kind is obligations.Kind.SKLADKI
+    none_owed = due.suspended and (obligation.kind is obligations.Kind.SKLADKI or obligation.amount == 0)
     if not obligation.owed and not none_owed:
         if obligation.kind is obligations.Kind.RYCZALT or obligation.amount is not None:
             return "ryczalt_paid" if obligation.kind is obligations.Kind.RYCZALT and in_wizard else "elsewhere"
@@ -6883,7 +6883,7 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     typed = {"settled_on": str(request.POST.get("settled_on", "")).strip()}
 
     with transaction.atomic():
-        if _settles_elsewhere(seller, year):
+        if joining.asks_settlement(seller, year):
             typed["settled_amount"] = str(request.POST.get("amount", "")).strip()
             provision = None
         else:
@@ -6960,12 +6960,6 @@ def return_payment_remove(request: AuthenticatedHttpRequest, pk: str, year: int)
     return redirect("obligations", pk=seller.pk, year=year)
 
 
-def _settles_elsewhere(seller: Seller, year: int) -> bool:
-    """Whether a year's health settlement was worked out elsewhere and is entered at what was paid:
-    the year before the first month's, from the first year settled annually."""
-    return obligations.is_year_before(seller, year) and year >= obligations.FIRST_SETTLED_YEAR
-
-
 @require_POST
 def december_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Record the składki for December of the year before the first month's year, paid in the year
@@ -7034,12 +7028,16 @@ def december_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
 
 def _december_refusal(seller: Seller, year: int, *, holiday: bool) -> str:
     """Why December's składki are not recorded on the Overview of `year`, or nothing where they
-    are: a year that is not the one before the first month's, a December that could not be under
-    wakacje składkowe (`obligations.is_claimable`), or one with no social figure to divide by. With
-    the reliefs not chosen, neither of the last two is known, and the reason is that."""
+    are: a year that is not the one before the first month's, a December the business was suspended
+    all of (`joining.asks_december`), one that could not be under wakacje składkowe
+    (`obligations.is_claimable`), or one with no social figure to divide by. With the reliefs not
+    chosen, neither of the last two is known, and the reason is that."""
     december = datetime.date(year, obligations.DECEMBER, 1)
     if not obligations.is_year_before(seller, year):
         return "Not recorded: your business start date or first month changed. Reload the page."
+
+    if not joining.asks_december(seller, year):
+        return f"Not recorded: your business was suspended all of December {year}."
 
     if not seller.reliefs_chosen:
         return feedback.not_done("recorded", obligations.NO_RELIEFS)
@@ -7742,7 +7740,7 @@ def joining_year_before(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     the first month's year and its rozliczenie składki zdrowotnej, paid in the first month's year,
     which deducts them, each as the month paid and the amount. They are the records the year
     before's Overview keeps (`december_record`, `settlement_record`), shown as they stand. Not
-    found where the business did not run in the year before.
+    found where neither is asked for (`joining.year_before_asked`).
 
     Continue checks what was typed, works out what it changes (`_year_before_changes`), and writes
     it under the write lock, then opens the next step. A tick for December paid in that December,
@@ -7762,14 +7760,14 @@ def joining_year_before(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     # Read, compared and saved under the write lock.
     with transaction.atomic():
         seller = _owned(request, Seller, pk)
-        year = joining.year_before(seller) if joining.applies(seller) else None
+        year = joining.year_before_asked(seller) if joining.applies(seller) else None
         if year is not None:
             held = joining.paid_for(seller, year)
             # The tick is offered only beside a December row the step asks for, and stays as
-            # stored beside one it leaves as it is.
+            # stored without one and beside one it leaves as it is.
             no_december = (
                 bool(request.POST.get("december_none"))
-                if held.editable(held.december)
+                if held.asks_december and held.editable(held.december)
                 else seller.joining_no_december_payment
             )
             changes, errors = _year_before_changes(seller, held, request.POST, no_december=no_december)
@@ -7818,20 +7816,20 @@ def joining_year_before(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
 
 def _year_before_joiner(request: AuthenticatedHttpRequest, pk: str) -> tuple[Seller, int]:
     """The seller of this user's with that id, where the joining mid-year wizard asks it for Paid
-    for <year before>, and that year: its business ran in the year before the first month's."""
+    for <year before>, and that year (`joining.year_before_asked`)."""
     seller = _joiner(request, pk)
-    year = joining.year_before(seller)
+    year = joining.year_before_asked(seller)
     if year is None:
         raise Http404
 
     return seller, year
 
 
-def _year_before_rows(seller: Seller, held: joining.PaidFor) -> list[tuple[str, tuple[ContributionPayment, ...]]]:
+def _year_before_rows(held: joining.PaidFor) -> list[tuple[str, tuple[ContributionPayment, ...]]]:
     """Paid for <year before>'s rows, each with the payments it holds: December's, and the
-    rozliczenie's from the first year settled annually."""
-    rows = [("december", held.december)]
-    if _settles_elsewhere(seller, held.year):
+    rozliczenie's, where each is asked for."""
+    rows = [("december", held.december)] if held.asks_december else []
+    if held.asks_settlement:
         rows.append(("settlement", held.settlement))
 
     return rows
@@ -7851,7 +7849,7 @@ def _year_before_changes(
     paid, its day not known.
     """
     months = joining.paid_months(seller)
-    asked = [(row, payments) for row, payments in _year_before_rows(seller, held) if held.editable(payments)]
+    asked = [(row, payments) for row, payments in _year_before_rows(held) if held.editable(payments)]
 
     errors: dict[str, str] = {}
     typed = {row: _typed_transfer(post, row, months, errors) for row, _ in asked}
@@ -7959,7 +7957,8 @@ def _year_before_page(seller: Seller, held: joining.PaidFor) -> dict[str, object
         **_joining_step(seller, "joining_year_before"),
         "year": held.year,
         "months": months,
-        "settles_elsewhere": _settles_elsewhere(seller, held.year),
+        "asks_december": held.asks_december,
+        "settles_elsewhere": held.asks_settlement,
         "december": _shown_row(held, held.december, due=months[0]),
         "settlement": _shown_row(held, held.settlement, due=min(datetime.date(held.year + 1, 5, 1), months[-1])),
         "no_december": seller.joining_no_december_payment and not held.december,
@@ -8031,7 +8030,7 @@ def joining_zus_month(request: AuthenticatedHttpRequest, pk: str, month: int) ->
     applies goes back to the hub, or the dashboard where the wizard is gone.
     """
     seller = _owned(request, Seller, pk)
-    year = joining.earlier_year(seller) if joining.applies(seller) else None
+    year = joining.zus_year(seller) if joining.applies(seller) else None
     if year is None:
         return _zus_gone(request, seller)
 
@@ -8066,7 +8065,7 @@ def _save_zus(request: AuthenticatedHttpRequest, pk: str, *, answer: bool | None
     # Read, compared and saved under the write lock.
     with transaction.atomic():
         seller = _owned(request, Seller, pk)
-        year = joining.earlier_year(seller) if joining.applies(seller) else None
+        year = joining.zus_year(seller) if joining.applies(seller) else None
         if year is not None:
             held = joining.paid_to(seller, year)
             changes, errors = _zus_changes(seller, held, request.POST, answer=answer)
@@ -8114,9 +8113,9 @@ def _zus_gone(request: AuthenticatedHttpRequest, seller: Seller) -> HttpResponse
 
 def _zus_joiner(request: AuthenticatedHttpRequest, pk: str) -> tuple[Seller, int]:
     """The seller of this user's with that id, where the joining mid-year wizard asks it for Paid
-    to ZUS, and the year it asks about: its first month's year has months handled elsewhere."""
+    to ZUS, and the year it asks about (`joining.zus_year`)."""
     seller = _joiner(request, pk)
-    year = joining.earlier_year(seller)
+    year = joining.zus_year(seller)
     if year is None:
         raise Http404
 
@@ -8274,10 +8273,17 @@ def _zus_page(  # noqa: PLR0913
         **_joining_step(seller, "joining_zus"),
         # Continue posts here from a month's dialog drawn again at the dialog's address too.
         "action": reverse("joining_zus", kwargs={"pk": seller.pk}),
-        "period": joining.earlier_period(seller),
-        # The month whose składki may fall due only now, which No can clear, where it can.
+        "period": joining.period(tuple(each.month for each in held.months)),
+        # The month whose składki may fall due only now, which No can clear, where it can: the one
+        # before the first month, unless it was suspended.
         "unpaid_month": (
-            last.month if last and not held.reason and last.editable and last_amount is not None else None
+            last.month
+            if last
+            and last.month == joining.earlier_months(seller)[-1]
+            and not held.reason
+            and last.editable
+            and last_amount is not None
+            else None
         ),
         "answer": "" if answer is None else ("yes" if answer else "no"),
         "rows": rows,
@@ -8310,9 +8316,10 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     elsewhere, with the month it was due to be paid in, and the total paid for those of them with
     no payment recorded on their page, which is stored (`Seller.earlier_ryczalt_paid`) and counts
     towards the PIT-28's ryczałt paid (P_236). A month whose payment is recorded is shown as
-    recorded and left out of the total, which the year counts already. Not found for a first month
-    in January, which leaves no month handled elsewhere, nor while the first month's year holds
-    przychód at more than one rate, when the step is not needed.
+    recorded and left out of the total, which the year counts already, and one suspended whole with
+    no ryczałt is not listed. Not found where the wizard doesn't ask for it (`joining.ryczalt_asked`),
+    nor while the first month's year holds przychód at more than one rate, when the step is not
+    needed.
 
     Asked as Yes, paid as shown, which stores the total worked out, or No, which opens one Total
     paid field, filled in with the total stored or, before one is, the one worked out. The answer
@@ -8331,8 +8338,7 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # Read, compared and saved under the write lock.
     with transaction.atomic():
         seller = _owned(request, Seller, pk)
-        year = joining.earlier_year(seller) if joining.applies(seller) else None
-        held = joining.ryczalt_paid(seller, year) if year is not None else None
+        held = joining.ryczalt_asked(seller) if joining.applies(seller) else None
         if held is not None and not held.mixed_rates:
             total, errors = _ryczalt_total(held, request.POST)
             unchanged = (
@@ -8369,15 +8375,11 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 def _ryczalt_joiner(request: AuthenticatedHttpRequest, pk: str) -> tuple[Seller, joining.RyczaltPaid]:
     """The seller of this user's with that id, where the joining mid-year wizard asks it for
-    Ryczałt paid, and the step's months: it has months handled elsewhere, and their year holds
-    przychód at no more than one rate."""
+    Ryczałt paid, and the step's months (`joining.ryczalt_asked`), whose year holds przychód at no
+    more than one rate."""
     seller = _joiner(request, pk)
-    year = joining.earlier_year(seller)
-    if year is None:
-        raise Http404
-
-    held = joining.ryczalt_paid(seller, year)
-    if held.mixed_rates:
+    held = joining.ryczalt_asked(seller)
+    if held is None or held.mixed_rates:
         raise Http404
 
     return seller, held
@@ -8428,8 +8430,9 @@ def _ryczalt_page(seller: Seller, held: joining.RyczaltPaid, answer: str | None)
 
     return {
         **_joining_step(seller, "joining_ryczalt", progress=joining.progress(seller, held)),
-        "period": joining.earlier_period(seller),
+        "period": joining.period(tuple(month.date for month in held.rows)),
         "held": held,
+        "waiting": joining.named(tuple(month.date for month in held.waiting)) if held.waiting else "",
         "answer": answer,
         "total_paid": f"{held.total if stored is None else stored:.2f}",
         "revision": held.revision,
@@ -8473,8 +8476,7 @@ def _import_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
     statement = _read_statement(request)
     with transaction.atomic():
         seller = _owned(request, Seller, pk)
-        year = joining.earlier_year(seller) if joining.applies(seller) else None
-        held = joining.ryczalt_paid(seller, year) if year is not None else None
+        held = joining.ryczalt_asked(seller) if joining.applies(seller) else None
         checked: joining.TaxOffice | str | None = None
         if held is not None and not held.mixed_rates and not isinstance(statement, str):
             checked = _checked_statement(seller, held, statement)
@@ -8570,8 +8572,7 @@ def joining_done(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     (`joining.brought_over`), and what the first month's year has due next, its earliest month
     still open and its dates, moved off Poland's holidays as the Overview moves them."""
     seller = _joiner(request, pk)
-    kept_from = joining.earlier_year(seller)
-    held = joining.ryczalt_paid(seller, kept_from) if kept_from is not None else None
+    held = joining.ryczalt_asked(seller)
     progress = joining.progress(seller, held)
 
     today = today_in_poland()

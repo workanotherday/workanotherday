@@ -99,8 +99,12 @@ class Progress:
 
     def after(self, url_name: str) -> str:
         """The URL name of the page after the one named, which its Continue opens, passing over a
-        step not needed: the Done page's after the last step."""
+        step not needed: the Done page's after the last step. The hub's where what was saved leaves
+        the step itself out, as taking off a payment for a suspended time does."""
         names = self._pages()
+        if url_name not in names:
+            return HUB
+
         following = names[names.index(url_name) + 1 :]
 
         return following[0] if following else HUB
@@ -146,8 +150,11 @@ def earlier_revenue_due(seller: Seller) -> bool:
 def progress(seller: Seller, ryczalt: RyczaltPaid | None = None) -> Progress:
     """Each step of the wizard and its status, for a seller it applies to. Earlier revenue, Paid to
     ZUS, Check DRAs, Ryczałt paid and Check e-Urząd Skarbowy are left out for a first month in
-    January, which leaves no month of its year handled elsewhere, and Paid for <year before> where
-    the business did not run in the year before the first month's. Ryczałt paid and Check e-Urząd
+    January, which leaves no month of its year handled elsewhere. So are Paid to ZUS, and Ryczałt
+    paid with Check e-Urząd Skarbowy, where every such month was suspended and owed none
+    (`zus_year`, `ryczalt_asked`), and Paid for <year before> where
+    the business did not run in the year before the first month's, or owed nothing for it
+    (`year_before_asked`). Ryczałt paid and Check e-Urząd
     Skarbowy say how far they have come, and whether they are needed, from the first month's
     year's months (`ryczalt`), read from its schedule unless the caller has read them already, so
     the step's page and its list of steps agree on them."""
@@ -155,19 +162,18 @@ def progress(seller: Seller, ryczalt: RyczaltPaid | None = None) -> Progress:
     if entries.takes_documents(seller):
         steps.append(_revenue_step(seller))
 
-    year = year_before(seller)
+    year = year_before_asked(seller)
     if year is not None:
         steps.append(_year_before_step(seller, year))
 
-    kept_from = earlier_year(seller)
-    if kept_from is not None:
+    if zus_year(seller) is not None:
         steps.append(_zus_step(seller))
 
     if entries.takes_documents(seller):
         steps.append(Step("Check DRAs", "joining_dras", _status(saved=seller.joining_dras_checked), optional=True))
 
-    if kept_from is not None:
-        held = ryczalt or ryczalt_paid(seller, kept_from)
+    held = ryczalt or ryczalt_asked(seller)
+    if held is not None:
         steps.append(_ryczalt_step(seller, held))
         steps.append(_tax_office_step(seller, held))
 
@@ -292,7 +298,8 @@ DECEMBER_MISSING = (
 def _year_before_step(seller: Seller, year: int) -> Step:
     """Paid for <year before>: done once December's składki are recorded, or said to have been
     paid in that December or not at all, and in progress, with the hub's warning, once the step
-    is saved or the rozliczenie is recorded without them."""
+    is saved or the rozliczenie is recorded without them. Where December isn't asked for, it is
+    done once the step is saved or the rozliczenie is recorded."""
     name = f"Paid for {year}"
     payments = seller.contribution_payments.all()
     december = payments.filter(covers=datetime.date(year, obligations.DECEMBER, 1))
@@ -300,6 +307,9 @@ def _year_before_step(seller: Seller, year: int) -> Step:
         return Step(name, "joining_year_before", Status.DONE)
 
     if seller.joining_year_before_saved or payments.filter(settles_year=year).exists():
+        if not asks_december(seller, year):
+            return Step(name, "joining_year_before", Status.DONE)
+
         return Step(name, "joining_year_before", Status.IN_PROGRESS, warning=DECEMBER_MISSING)
 
     return Step(name, "joining_year_before", Status.NOT_STARTED)
@@ -316,6 +326,43 @@ def year_before(seller: Seller) -> int | None:
     return first.year - 1
 
 
+def asks_december(seller: Seller, year: int) -> bool:
+    """Whether December's składki of `year`, the year before the first month's, are asked for: not
+    where the business was suspended all that December, which owes none, unless a payment is recorded
+    for it."""
+    december = datetime.date(year, obligations.DECEMBER, 1)
+
+    return (
+        not contributions.suspended_throughout(seller, december)
+        or seller.contribution_payments.filter(covers=december).exists()
+    )
+
+
+def asks_settlement(seller: Seller, year: int) -> bool:
+    """Whether the rozliczenie składki zdrowotnej of `year` was worked out elsewhere and is asked for
+    at what was paid: the year before the first month's, from the first year settled annually. Not
+    where the business was suspended all that year, which leaves nothing to settle, unless a payment
+    is recorded for it."""
+    return (
+        obligations.is_year_before(seller, year)
+        and year >= obligations.FIRST_SETTLED_YEAR
+        and (
+            obligations.settles_year_before(seller, year + 1)
+            or seller.contribution_payments.filter(settles_year=year).exists()
+        )
+    )
+
+
+def year_before_asked(seller: Seller) -> int | None:
+    """The year Paid for <year before> asks about (`year_before`), or nothing where it has neither
+    December's składki nor the rozliczenie to ask for."""
+    year = year_before(seller)
+    if year is None or not (asks_december(seller, year) or asks_settlement(seller, year)):
+        return None
+
+    return year
+
+
 def paid_after(year: int) -> models.Q:
     """The payments made from January of the year after `year` on, which the year after deducts:
     of the year before's December's, those not made in that December itself."""
@@ -325,14 +372,17 @@ def paid_after(year: int) -> models.Q:
 @dataclass(frozen=True)
 class PaidFor:
     """What Paid for <year before> shows and saves: every payment recorded for the year before's
-    December, and for its rozliczenie składki zdrowotnej, newest first, and a digest of the
-    seller's dates, its tick and all of those payments (`revision`). The digest is posted with the
+    December, and for its rozliczenie składki zdrowotnej, newest first, whether each is asked for
+    (`asks_december`, `asks_settlement`), and a digest of the seller's dates, its tick, what is
+    asked for and all of those payments (`revision`). The digest is posted with the
     form, so a save sent from a page drawn before any of them changed is told apart from one of
     what is stored now."""
 
     year: int
     december: tuple[ContributionPayment, ...]
     settlement: tuple[ContributionPayment, ...]
+    asks_december: bool
+    asks_settlement: bool
     revision: str
 
     def editable(self, payments: tuple[ContributionPayment, ...]) -> bool:
@@ -353,12 +403,16 @@ def paid_for(seller: Seller, year: int) -> PaidFor:
             "-paid_on", "-created_at", "pk"
         )
     )
+    december_asked = asks_december(seller, year)
+    settlement_asked = asks_settlement(seller, year)
 
     shown = repr(
         (
             seller.business_started_on,
             seller.taxes_from,
             seller.joining_no_december_payment,
+            december_asked,
+            settlement_asked,
             [
                 (each.pk, each.paid_on, each.covers, each.settles_year, each.social, each.funds, each.health)
                 for each in payments
@@ -370,6 +424,8 @@ def paid_for(seller: Seller, year: int) -> PaidFor:
         year=year,
         december=tuple(each for each in payments if each.covers == december),
         settlement=tuple(each for each in payments if each.settles_year == year),
+        asks_december=december_asked,
+        asks_settlement=settlement_asked,
         revision=hashlib.sha256(shown.encode()).hexdigest(),
     )
 
@@ -378,12 +434,12 @@ def _zus_step(seller: Seller) -> Step:
     """Paid to ZUS: done once answered with every month handled elsewhere either holding its DRA's
     składka zdrowotna, which the answer records for a month paid, or left unpaid, which takes the
     one worked out here (`Schedule.undeclared` empty); in progress where answered and a paid
-    month has no figure since."""
+    month has no figure since. A month suspended whole is not asked about."""
     name = "Paid to ZUS"
     if seller.joining_zus_answer is None:
         return Step(name, "joining_zus", Status.NOT_STARTED)
 
-    months = earlier_months(seller)
+    months = insured_months(seller)
     declared = set(
         seller.contribution_declarations.filter(month__in=months, health__isnull=False).values_list("month", flat=True)
     )
@@ -481,10 +537,17 @@ def earlier_year(seller: Seller) -> int | None:
     return first.year
 
 
+def zus_year(seller: Seller) -> int | None:
+    """The year whose months Paid to ZUS asks about (`earlier_year`), or nothing where the business
+    was suspended all through each of them, which owes no składki."""
+    return earlier_year(seller) if insured_months(seller) else None
+
+
 def paid_to(seller: Seller, year: int) -> PaidTo:
-    """Paid to ZUS's months of `year` (`earlier_year`) and their digest."""
+    """Paid to ZUS's months of `year` (`zus_year`) and their digest. A month suspended whole owes no
+    składki and is left out, a payment recorded for it staying on its own page."""
     built = obligations.schedule(seller, year, set())
-    earlier = [month for month in built.months if month.handled_elsewhere]
+    earlier = [month for month in built.months if month.handled_elsewhere and not month.suspended]
     payments = list(
         seller.contribution_payments.filter(covers__in=[month.date for month in earlier]).order_by(
             "-paid_on", "-created_at", "pk"
@@ -807,6 +870,22 @@ class RyczaltPaid:
         return tuple(month for month in self.months if month.paid_on is None)
 
     @property
+    def rows(self) -> tuple[obligations.Month, ...]:
+        """The months the step lists: not one suspended whole that owes no ryczałt and holds no
+        payment. All of them where that leaves none, for the total stored before."""
+        listed_months = tuple(month for month in self.months if _owed_ryczalt(month))
+
+        return listed_months or self.months
+
+    @property
+    def waiting(self) -> tuple[obligations.Month, ...]:
+        """The months asked about, suspended whole, whose ryczałt is still to fall due, after the
+        business resumes: it may well not be paid yet."""
+        today = today_in_poland()
+
+        return tuple(month for month in self.asked if month.suspended and month.tax and month.due_on >= today)
+
+    @property
     def recorded(self) -> bool:
         """Whether any of the months has its payment recorded on its page."""
         return len(self.asked) < len(self.months)
@@ -819,6 +898,27 @@ class RyczaltPaid:
     def revision_for(self, stored: decimal.Decimal | None) -> str:
         """The digest `revision` is with `stored` as the total stored."""
         return _ryczalt_revision(self.figures, stored)
+
+
+def _owed_ryczalt(month: obligations.Month) -> bool:
+    """Whether a month may have had ryczałt to pay: any but one suspended whole with none worked out
+    and no payment recorded."""
+    return not month.suspended or bool(month.tax) or month.paid_on is not None
+
+
+def ryczalt_asked(seller: Seller) -> RyczaltPaid | None:
+    """Ryczałt paid's months, where the wizard asks for it: the first month's year has months handled
+    elsewhere (`earlier_year`), and one of them may have had ryczałt to pay (`_owed_ryczalt`), or a
+    total is stored for them already."""
+    year = earlier_year(seller)
+    if year is None:
+        return None
+
+    held = ryczalt_paid(seller, year)
+    if seller.earlier_ryczalt_paid is None and not any(_owed_ryczalt(month) for month in held.months):
+        return None
+
+    return held
 
 
 def ryczalt_paid(seller: Seller, year: int) -> RyczaltPaid:
@@ -935,9 +1035,19 @@ def earlier_months(seller: Seller) -> tuple[datetime.date, ...]:
     return tuple(datetime.date(first.year, number, 1) for number in range(opens.month, first.month))
 
 
+def insured_months(seller: Seller) -> tuple[datetime.date, ...]:
+    """The months handled elsewhere (`earlier_months`) that owed składki: not those the business was
+    suspended all through."""
+    return tuple(month for month in earlier_months(seller) if not contributions.suspended_throughout(seller, month))
+
+
 def earlier_period(seller: Seller) -> str:
-    """The months handled elsewhere as one period: June 2026, or January to June 2026."""
-    months = earlier_months(seller)
+    """The months handled elsewhere as one period (`period`)."""
+    return period(earlier_months(seller))
+
+
+def period(months: tuple[datetime.date, ...]) -> str:
+    """Months of one year as one period: June 2026, or January to June 2026."""
     if not months:
         return ""
 
@@ -1022,9 +1132,9 @@ def brought_over(seller: Seller, held: RyczaltPaid | None) -> BroughtOver:
             models.Q(covers=datetime.date(year, obligations.DECEMBER, 1)) | models.Q(settles_year=year)
         ) & paid_after(year)
 
-    contributions = None
-    if earlier_year(seller) is not None or year is not None:
-        contributions = tuple(seller.contribution_payments.filter(covered))
+    contributions = tuple(seller.contribution_payments.filter(covered))
+    if not contributions and zus_year(seller) is None and year_before_asked(seller) is None:
+        contributions = None
 
     ryczalt = None
     if held is not None:

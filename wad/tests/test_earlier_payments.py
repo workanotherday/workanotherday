@@ -67,6 +67,11 @@ MAY_AFTER = datetime.date(YEAR + 1, 5, 4)
 
 
 class EarlierTestCase(FirstMonthTestCase):
+    def _suspend(self, suspended_on: datetime.date, resumed_on: datetime.date | None) -> None:
+        """Suspend the business, on the seller read afresh."""
+        self.seller.suspensions.create(suspended_on=suspended_on, resumed_on=resumed_on)
+        self.seller.refresh_from_db()
+
     def _declare(self, month: int, health: str = str(DECLARED)):  # noqa: ANN202
         return self.client.post(
             reverse("declaration_health", kwargs={"pk": self.seller.pk, "year": YEAR, "month": month}),

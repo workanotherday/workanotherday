@@ -23,6 +23,7 @@ from django.urls import reverse
 from wad import export, joining, obligations, tax_payments, views
 from wad.models import RegisterEntry, Seller, TaxPayment
 from wad.templatetags.money import money
+from wad.tests.clock import today_is
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, month
 from wad.tests.test_earlier_payments import EarlierTestCase
@@ -577,3 +578,97 @@ class ExportTests(RyczaltTestCase):
             records = json.loads(archive.read("records.json"))
 
         assert records["sellers"][0]["earlier_ryczalt_paid"] == str(2 * MONTHLY)
+
+
+class SuspendedTests(RyczaltTestCase):
+    """The business suspended in the months handled elsewhere: March and May hold przychód."""
+
+    def _months(self) -> list[int]:
+        return [each.month for each in self._step().context["held"].rows]
+
+    def test_a_suspended_month_with_no_ryczalt_is_not_listed(self) -> None:
+        self._suspend(month(2), month(4))
+
+        assert self._months() == [1, 3, 4, 5, 6]
+
+    def test_a_suspended_month_with_ryczalt_shows_the_month_it_falls_due_in(self) -> None:
+        """Resumed on 1 May: March's is due by 20 June."""
+        self._suspend(month(2), month(5))
+
+        [march] = [each for each in self._step().context["held"].rows if each.month == 3]
+
+        assert march.tax == MONTHLY
+        assert march.due_on.replace(day=1) == month(6)
+
+    def test_ryczalt_still_to_fall_due_is_said_to_be_left_out_of_the_total(self) -> None:
+        self._suspend(month(5), month(8))
+
+        with today_is(datetime.date(YEAR, 7, 10)):
+            waiting = self._step()
+        with today_is(datetime.date(YEAR, 10, 10)):
+            due = self._step()
+
+        said = f"If you haven't paid for May {YEAR} yet, answer No and leave it out of the total."
+        self.assertContains(waiting, said, html=False)
+        self.assertNotContains(due, "answer No and leave")
+
+    def test_it_is_done_without_the_suspended_months(self) -> None:
+        self._suspend(month(2), month(4))
+
+        self._save(paid="yes")
+
+        self.seller.refresh_from_db()
+        assert self.seller.earlier_ryczalt_paid == 2 * MONTHLY
+        steps = {step.url_name: step for step in joining.progress(self.seller).steps}
+        assert steps["joining_ryczalt"].done
+
+    def test_a_suspension_of_a_month_without_ryczalt_keeps_the_answer(self) -> None:
+        self._save(paid="yes")
+
+        self._suspend(month(1), month(3))
+
+        steps = {step.url_name: step for step in joining.progress(self.seller).steps}
+        assert steps["joining_ryczalt"].done
+
+    def test_the_month_page_of_one_with_no_ryczalt_asks_for_no_payment(self) -> None:
+        self._suspend(month(2), month(4))
+
+        february, march = (
+            self.client.get(reverse("month", kwargs={"pk": self.seller.pk, "year": YEAR, "month": number}))
+            for number in (2, 3)
+        )
+
+        self.assertNotContains(february, self._url())
+        self.assertContains(march, self._url())
+
+
+class SuspendedThroughoutTests(EarlierTestCase):
+    """Every month handled elsewhere suspended, with no przychód."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._suspend(month(1), month(7))
+
+    def _url(self, name: str = "joining_ryczalt") -> str:
+        return reverse(name, kwargs={"pk": self.seller.pk})
+
+    def test_the_step_and_the_tax_offices_are_left_out(self) -> None:
+        names = {step.url_name for step in joining.progress(self.seller).steps}
+
+        assert not names & {"joining_ryczalt", "joining_tax_office"}
+        for name in ("joining_ryczalt", "joining_tax_office"):
+            assert self.client.get(self._url(name)).status_code == 404
+            saved = self.client.post(self._url(name), {"paid": "yes", "import": "1"})
+            self.assertRedirects(saved, self._url("joining"), fetch_redirect_response=False)
+
+    def test_a_total_stored_before_can_still_be_corrected(self) -> None:
+        self.seller.earlier_ryczalt_paid = MONTHLY
+        self.seller.save()
+
+        response = self.client.get(self._url())
+        assert len(response.context["held"].rows) == 6
+        self.client.post(self._url(), {"revision": response.context["revision"], "paid": "yes"})
+
+        self.seller.refresh_from_db()
+        assert self.seller.earlier_ryczalt_paid == 0

@@ -18,6 +18,7 @@ from wad import contributions, joining, obligations, tax_payments
 from wad.models import ContributionHoliday, ContributionPayment, SocialContributionYear
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
+from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, month
 from wad.tests.test_earlier_payments import YearBeforeTestCase
 from wad.tests.test_mcp import CallerMixin
@@ -849,3 +850,137 @@ class GrantTests(PaidForTestCase):
         (payment,) = ContributionPayment.objects.all()
         assert (payment.social, payment.funds, payment.health) == (0, 0, D("500.00"))
         assert ContributionHoliday.objects.get().with_december_payment
+
+
+class SuspendedTests(PaidForTestCase):
+    """The business suspended in the year before: a December suspended whole owes no składki, and a
+    year suspended whole no rozliczenie, so neither is asked for."""
+
+    def _suspend_december(self) -> None:
+        self._suspend(datetime.date(BEFORE, 12, 1), datetime.date(YEAR, 2, 1))
+
+    def _suspend_year(self) -> None:
+        self._suspend(datetime.date(BEFORE, 1, 1), datetime.date(YEAR, 2, 1))
+
+    def _overview(self):  # noqa: ANN202
+        return self.client.get(self._url("obligations"))
+
+    def test_a_december_suspended_whole_is_not_asked_for(self) -> None:
+        self._suspend_december()
+
+        response = self._step()
+
+        self.assertNotContains(response, f"Składki for December {BEFORE}")
+        self.assertNotContains(response, "december_none")
+        self.assertNotContains(response, "DRA for December")
+        self.assertContains(response, f"Rozliczenie składki zdrowotnej for {BEFORE}")
+
+    def test_the_step_is_done_once_saved_without_december(self) -> None:
+        self._suspend_december()
+        assert self._status() == joining.Status.NOT_STARTED
+
+        response = self._save(settlement_amount="")
+
+        assert response.status_code == 302
+        self.seller.refresh_from_db()
+        assert self.seller.joining_year_before_saved
+        assert self._status() == joining.Status.DONE
+
+    def test_the_step_is_done_once_the_rozliczenie_is_recorded(self) -> None:
+        self._suspend_december()
+
+        self._save(settlement_month=f"{YEAR}-05", settlement_amount="300.00")
+
+        assert ContributionPayment.objects.get().settles_year == BEFORE
+        assert self._status() == joining.Status.DONE
+
+    def test_the_tick_stays_as_stored_without_december(self) -> None:
+        self.seller.joining_no_december_payment = True
+        self.seller.save()
+        self._suspend_december()
+
+        self._save(settlement_amount="")
+
+        self.seller.refresh_from_db()
+        assert self.seller.joining_no_december_payment
+
+    def test_a_december_suspended_in_part_is_asked_for(self) -> None:
+        self._suspend(datetime.date(BEFORE, 12, 2), datetime.date(YEAR, 2, 1))
+
+        self.assertContains(self._step(), f"Składki for December {BEFORE}")
+        self.assertContains(self._overview(), "Składki for December")
+
+    def test_a_payment_recorded_for_it_is_still_shown(self) -> None:
+        self._save(december_month=f"{YEAR}-01", december_amount="2300.00")
+        self._suspend_december()
+
+        response = self._step()
+
+        assert response.context["december"]["amount"] == "2300.00"
+        assert self._status() == joining.Status.DONE
+        self.assertContains(self._overview(), "Składki for December")
+
+    def test_a_december_no_longer_suspended_is_asked_for(self) -> None:
+        self._suspend_december()
+        self._save(settlement_amount="")
+
+        self.seller.suspensions.all().delete()
+
+        assert self._status() == joining.Status.IN_PROGRESS
+
+    def test_a_suspension_recorded_meanwhile_refuses_the_save(self) -> None:
+        revision = self._revision()
+        self._suspend_december()
+
+        response = self.client.post(self._step_url(), {"revision": revision, "december_none": "1"})
+
+        self.assertContains(response, PAYMENTS_CHANGED)
+        self.seller.refresh_from_db()
+        assert not self.seller.joining_year_before_saved
+
+    def test_a_year_suspended_whole_leaves_the_step_out(self) -> None:
+        self._suspend_year()
+
+        self.assertNotContains(self._hub(), "Paid for")
+        assert self._step().status_code == 404
+        saved = self.client.post(self._step_url(), {"december_none": "1"})
+        self.assertRedirects(saved, self._step_url("joining"), fetch_redirect_response=False)
+
+    def test_a_rozliczenie_recorded_for_a_year_suspended_whole_is_still_shown(self) -> None:
+        self._save(december_none="1", settlement_month=f"{YEAR}-05", settlement_amount="300.00")
+        self._suspend_year()
+
+        response = self._step()
+
+        assert response.context["settlement"]["amount"] == "300.00"
+        self.assertNotContains(response, f"Składki for December {BEFORE}")
+
+    def test_a_rozliczenie_taken_off_a_year_suspended_whole_goes_to_the_hub(self) -> None:
+        """Nothing is left to ask for, so the step itself is gone."""
+        self._save(december_none="1", settlement_month=f"{YEAR}-05", settlement_amount="300.00")
+        self._suspend_year()
+
+        response = self._save(settlement_amount="")
+
+        self.assertRedirects(response, self._step_url("joining"), fetch_redirect_response=False)
+        assert not ContributionPayment.objects.exists()
+
+    def test_the_overview_asks_for_no_december(self) -> None:
+        self._suspend_december()
+
+        response = self._overview()
+
+        self.assertContains(response, f"Paid in {YEAR}")
+        self.assertNotContains(response, "Składki for December")
+        self.assertNotContains(response, "december-dialog")
+        assert refused(self._december(), to=self._url("obligations")) == (
+            f"Not recorded: your business was suspended all of December {BEFORE}."
+        )
+        assert not ContributionPayment.objects.exists()
+
+    def test_the_overview_asks_for_nothing_of_a_year_suspended_whole(self) -> None:
+        self._suspend_year()
+
+        self.assertNotContains(self._overview(), f"Paid in {YEAR}")
+        first = self.client.get(reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR}))
+        self.assertNotContains(first, f"ZUS payments for {BEFORE}")

@@ -1465,3 +1465,91 @@ class HealthCountingTests(PaidToTestCase):
 
         assert built.months[4].health_worked_out == LOWER_AMOUNT
         assert counted[month(5)] == MIDDLE_AMOUNT
+
+
+class SuspendedTests(PaidToTestCase):
+    """The business suspended in the months handled elsewhere: one suspended whole owes no składki,
+    so it is not asked about."""
+
+    def _months(self) -> list[int]:
+        return [row["month"].month for row in self._step().context["rows"]]
+
+    def test_a_month_suspended_whole_is_not_listed(self) -> None:
+        self._suspend(month(2), month(4))
+
+        assert self._months() == [1, 4, 5, 6]
+
+    def test_a_month_suspended_in_part_is_listed_with_what_it_owes(self) -> None:
+        self._suspend(datetime.date(YEAR, 2, 15), month(4))
+
+        assert self._months() == [1, 2, 4, 5, 6]
+        february = self._step().context["rows"][1]
+        assert february["amount"] < WHOLE
+
+    def test_yes_records_nothing_for_a_suspended_month_and_is_done(self) -> None:
+        self._suspend(month(2), month(4))
+
+        response = self._save("yes")
+
+        assert response.status_code == 302
+        assert self._payments(2) == self._payments(3) == []
+        assert set(self._figures()) == {1, 4, 5, 6}
+        assert self._status() == joining.Status.DONE
+
+    def test_a_payment_recorded_for_a_suspended_month_stays_and_does_not_hold_the_step_up(self) -> None:
+        ContributionPayment.objects.create(
+            seller=self.seller, covers=month(2), paid_on=datetime.date(YEAR, 3, 20), health=D("300.00")
+        )
+        self._suspend(month(2), month(4))
+
+        self._save("yes")
+
+        assert self._payments(2)[0].total == D("300.00")
+        assert self._status() == joining.Status.DONE
+
+    def test_the_last_month_suspended_is_not_named_as_perhaps_unpaid(self) -> None:
+        self._suspend(month(6), month(7))
+
+        response = self._step()
+
+        self.assertContains(response, f"Check what you paid ZUS for January to May {YEAR}.")
+        self.assertNotContains(response, "yet, answer No")
+
+    def test_a_suspended_month_is_not_changed_in_a_dialog(self) -> None:
+        self._suspend(month(2), month(4))
+        page = self._step("no")
+        fields = {"revision": page.context["revision"], "amount_02": "100.00", "month_02": f"{YEAR}-03"}
+
+        response = self.client.post(reverse("joining_zus_month", kwargs={"pk": self.seller.pk, "month": 2}), fields)
+
+        self.assertContains(response, FIGURES_CHANGED)
+
+    def test_a_suspension_recorded_meanwhile_refuses_the_save(self) -> None:
+        revision = self._revision("yes")
+        self._suspend(month(2), month(4))
+
+        response = self.client.post(self._step_url(), {"revision": revision, "paid": "yes"})
+
+        self.assertContains(response, FIGURES_CHANGED)
+        assert not ContributionPayment.objects.exists()
+
+    def test_with_every_month_suspended_the_step_is_left_out(self) -> None:
+        self._suspend(datetime.date(YEAR - 1, 6, 1), month(7))
+
+        names = [step.name for step in joining.progress(self.seller).steps]
+
+        assert names == ["First month", "Earlier revenue", f"Paid for {YEAR - 1}", "Check DRAs"]
+        assert self._step().status_code == 404
+        saved = self.client.post(self._step_url(), {"paid": "yes"})
+        self.assertRedirects(saved, self._step_url("joining"), fetch_redirect_response=False)
+
+    def test_every_step_with_every_month_suspended_can_be_done(self) -> None:
+        self._suspend(datetime.date(YEAR - 1, 1, 1), month(7))
+        self.seller.joining_first_month_confirmed = True
+        self.seller.joining_revenue_checked = joining.revenue_revision(self.seller)
+        self.seller.save()
+
+        assert joining.unfinished(self.seller) is None
+        response = self.client.get(self._step_url("joining_done"))
+        self.assertNotContains(response, "Składki paid")
+        self.assertNotContains(response, "Ryczałt paid")

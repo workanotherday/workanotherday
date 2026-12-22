@@ -35,13 +35,15 @@ in the guide, behind each card's mark.
     its rozliczenie składki zdrowotnej are paid in the year after, which deducts them: each is
     entered here at what was paid. December's waits for the reliefs to be chosen, its payment
     being divided by what they give its składki społeczne. December paid in December itself,
-    recorded while it was a month kept here, is that year's own, and is said to be so.
+    recorded while it was a month kept here, is that year's own, and is said to be so. Neither is
+    asked for where the business was suspended and nothing was owed.
     {% endcomment %}
-    {% if year_before %}
+    {% if asks_december or settles_elsewhere %}
     <section class="mt-8">
         <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Paid in {{ year|add:1 }}</h2>
             {% hint "hint-paid-after" about="About these payments" guide=guide_taxes|add:"#earlier-payments" %}They come off your przychód in {{ year|add:1 }}.{% endhint %}</div></div>
             <div class="divide-y divide-line">
+                {% if asks_december %}
                 <div class="px-5 py-4">
                     <span class="text-sm font-semibold">Składki for December</span>
                     <div class="mt-1 text-sm text-muted">{% if december_paid %}Paid <span class="money">{{ december_paid.total|money }}</span> {% paid_when december_paid.paid_on december_paid.month_only "j M Y" %}.{% elif december_paid_before %}Paid in December {{ year }}.{% else %}Not recorded.{% endif %}</div>
@@ -58,6 +60,7 @@ in the guide, behind each card's mark.
                     <button type="button" class="mt-3 btn btn-secondary" data-opens="december-dialog">Record payment</button>
                     {% endif %}
                 </div>
+                {% endif %}
                 {% if settles_elsewhere %}
                 <div class="px-5 py-4">
                     <span class="text-sm font-semibold">Rozliczenie składki zdrowotnej</span>
@@ -499,7 +502,7 @@ in the guide, behind each card's mark.
 {% if imports_dras %}
 {% include "wad/_dialog.html" with dialog_id="dras-dialog" dialog_title="Import DRAs" dialog_note="Records the składka zdrowotna from the DRAs for months before your first month." content_template="wad/_import_dras.html" %}
 {% endif %}
-{% if year_before and not december_paid and not december_paid_before %}
+{% if asks_december and not december_paid and not december_paid_before %}
 {% include "wad/_dialog.html" with dialog_id="december-dialog" dialog_title="Record December's składki" content_template="wad/_december_form.html" %}
 {% endif %}
 {% endblock %}

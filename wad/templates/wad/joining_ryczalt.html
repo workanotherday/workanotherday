@@ -7,10 +7,11 @@ month handled elsewhere, with the month it was due to be paid in, or the payment
 page, and the total of those with none. Did you pay them is a .segmented pair of links drawing the
 page again with the answer (`?paid=`), which a hidden field sends; No opens one Total paid field.
 A notice above the table says when the total was saved for other figures than it shows now.
-Where every month's payment is recorded there is nothing to ask. The form posts a digest of what it
+The ryczałt of a month suspended whole falls due after the business resumes, so it may still be to
+come (`waiting`), and a suspended month with none is not listed. Where every month's payment is recorded there is nothing to ask. The form posts a digest of what it
 shows (`revision`).
 {% endcomment %}
-{% block info %}<p>Check the ryczałt you paid for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if held.recorded %} Months whose payment is recorded on their page are left out of the total.{% endif %}</p>{% endblock %}
+{% block info %}<p>Check the ryczałt you paid for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if held.recorded %} Months whose payment is recorded on their page are left out of the total.{% endif %}{% if waiting %} If you haven't paid for {{ waiting }} yet, answer No and leave it out of the total.{% endif %}</p>{% endblock %}
 
 {% block fields %}
 {% url 'joining_ryczalt' seller.pk as step_url %}
@@ -26,7 +27,7 @@ shows (`revision`).
             </tr>
         </thead>
         <tbody>
-            {% for month in held.months %}
+            {% for month in held.rows %}
             <tr class="border-b border-line">
                 <td class="py-2.5 pr-4">{{ month.date|date:"F" }}</td>
                 <td class="py-2.5 px-4 text-right money">{{ month.tax|money }}</td>
