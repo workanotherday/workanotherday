@@ -1777,6 +1777,16 @@ class CountedTwiceTests(RevenueTestCase):
 
         assert self._twice() == [("FV/03/2026", ("FV/3/2026",))]
 
+    def test_a_space_parts_two_figures_of_a_number(self) -> None:
+        """As a slash does, so one typed inside a figure makes it another number."""
+        spaced = self._entry(document="FV 7 2026")
+        self._entry(document="FV/7/2026", ksef_number=KSEF_NUMBER)
+        assert self._twice() == [("FV 7 2026", ("FV/7/2026",))]
+
+        RegisterEntry.objects.filter(pk=spaced.pk).update(document="FV/12 34/2026")
+        RegisterEntry.objects.filter(ksef_number=KSEF_NUMBER).update(document="FV/1234/2026")
+        assert self._twice() == []
+
     def test_the_same_number_is_noticed_among_others_of_its_amount(self) -> None:
         """The same fee billed several times a month: only the one entered again is named."""
         self._entry(document="FV 3/2026")
