@@ -6374,8 +6374,9 @@ def _mail_invitation(email: str, link: str) -> bool:
 
     try:
         accounts.mail_invite(email, link)
-    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-    except OSError as error:
+    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails. Django refuses an
+    # address with a ValueError.
+    except (OSError, ValueError) as error:
         logger.error("An invitation email was not sent: %s", type(error).__name__)  # noqa: TRY400
         return False
 

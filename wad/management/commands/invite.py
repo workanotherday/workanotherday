@@ -58,7 +58,8 @@ class Command(BaseCommand):
 
         try:
             mail_invite(email, link)
-        except OSError as error:
+        # Django refuses an address with a ValueError.
+        except (OSError, ValueError) as error:
             self.stderr.write(f"Not emailed: {error}. Send the link yourself.")
         else:
             self.stdout.write("Emailed too.")

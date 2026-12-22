@@ -378,15 +378,19 @@ class InviteCommandTests(TestCase):
 
     def test_an_email_refused_leaves_the_link_printed(self) -> None:
         """It is kept nowhere else."""
-        out, err = StringIO(), StringIO()
-        refused = smtplib.SMTPRecipientsRefused({INVITED: (550, b"No such user")})
+        for refused in (
+            smtplib.SMTPRecipientsRefused({INVITED: (550, b"No such user")}),
+            ValueError(f"Invalid address '{INVITED}'"),
+        ):
+            with self.subTest(refused=type(refused).__name__):
+                out, err = StringIO(), StringIO()
 
-        with mock.patch("wad.management.commands.invite.mail_invite", side_effect=refused):
-            call_command("invite", INVITED, stdout=out, stderr=err)
+                with mock.patch("wad.management.commands.invite.mail_invite", side_effect=refused):
+                    call_command("invite", INVITED, stdout=out, stderr=err)
 
-        assert "/accounts/signup/?invite=" in out.getvalue()
-        assert "Emailed" not in out.getvalue()
-        assert "Not emailed" in err.getvalue()
+                assert "/accounts/signup/?invite=" in out.getvalue()
+                assert "Emailed" not in out.getvalue()
+                assert "Not emailed" in err.getvalue()
 
     def test_the_email_says_how_long_the_link_lasts(self) -> None:
         """In its text and in its HTML version, both from the invite's own lifetime."""
