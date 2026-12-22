@@ -1160,6 +1160,13 @@ class SuspensionTests(VatTestCase):
 
         assert [number for number in self._kept() if number < 11] == [5, 6, 7, 8, 10]
 
+    def test_no_invoice_is_missing_from_a_month_suspended_whole(self) -> None:
+        contract = self._contract(*AMERICAN, 6, end_date=last_day(7))
+        self._purchase("100.00", 7)
+
+        assert vat.uninvoiced(self.seller, self._month(7)) == []
+        assert vat.uninvoiced(self.seller, self._month(6)) == [contract]
+
     def test_a_file_kept_for_the_month_keeps_it(self) -> None:
         for number in (5, 6, 7):
             assert not self._elsewhere(number)

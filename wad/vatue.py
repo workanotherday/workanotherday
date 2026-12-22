@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from django.db.models import Q
 from lxml import etree
 
-from wad import schema, vies
+from wad import contributions, schema, vies
 from wad.countries import (
     EU_COUNTRY_CODES,
     bare_vat_number,
@@ -561,12 +561,17 @@ def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
     for it: a return produced before they are issued would leave a buyer out."""
     contracts = Contract.objects.filter(seller=seller, buyer__country__in=REPORTED).exclude(buyer__tax_id="")
 
-    return without_invoice(contracts, read.date, read.ends)
+    return without_invoice(seller, contracts, read.date, read.ends)
 
 
-def without_invoice(contracts: QuerySet[Contract], start: datetime.date, end: datetime.date) -> list[Contract]:
-    """Those of these contracts that ran in the month from `start` up to `end`, invoice here, and
-    have no invoice for it."""
+def without_invoice(
+    seller: Seller, contracts: QuerySet[Contract], start: datetime.date, end: datetime.date
+) -> list[Contract]:
+    """Those of the seller's contracts given that ran in the month from `start` up to `end`, invoice
+    here, and have no invoice for it. None in a month the business was suspended for all of."""
+    if contributions.suspended_throughout(seller, start):
+        return []
+
     ran = contracts.filter(invoicing_enabled=True, start_date__lt=end, end_date__gte=start)
 
     return [

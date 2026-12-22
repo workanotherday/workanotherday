@@ -412,6 +412,12 @@ class UninvoicedTests(VatUeTestCase):
         # The taxpayer's Swiss contract has no invoice for November either.
         assert vatue.uninvoiced(self.seller, vatue.Month(YEAR, NOVEMBER)) == []
 
+    def test_none_is_named_in_a_month_suspended_whole(self) -> None:
+        self._contract(*GERMAN)
+        self.seller.suspensions.create(suspended_on=datetime.date(YEAR, NOVEMBER, 1))
+
+        assert vatue.uninvoiced(self.seller, vatue.Month(YEAR, NOVEMBER)) == []
+
 
 class DocumentTests(VatUeTestCase):
     """The two forms as rendered, each checked against its schema."""
