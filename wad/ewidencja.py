@@ -38,7 +38,7 @@ from wad.nip import valid_nip
 if TYPE_CHECKING:
     import datetime
     import uuid
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from wad.models import Contract
 
@@ -164,7 +164,7 @@ class Entry:
 
     `document` is what the entry is based on, an invoice number: a difference has no document of
     its own, and naming the invoice it arose on is what identifies it. `position` is assigned when
-    the year is ordered, not by the source.
+    the year is ordered, not by the source (`_numbered`).
     An entry has one of two ids: `invoice_id` is the invoice issued here it is based on, and
     `entry_id` the `RegisterEntry` an entry carried over from elsewhere is, which is where it is
     changed.
@@ -328,6 +328,36 @@ def over_limit(entries: Iterable[Entry]) -> list[Entry]:
     return found
 
 
+def _numbered(entries: Iterable[Entry]) -> Iterator[Entry]:
+    """The year's entries with their Lp. (`Entry.position`).
+
+    An invoice at several rates is one entry of the register, whose rows, one per rate, repeat its
+    Lp. with everything else but the amount and the rate: the Ministry's answer 144,
+    https://podatki.gov.pl/podatki-firmowe/jednolity-plik-kontrolny/jpk_pd/pytania-i-odpowiedzi-jpk_pd.
+    So one split at `RISING_LIMIT`, here or by the tool used before, or typed in at two rates.
+    """
+    position = 0
+    before = None
+    rates: set[decimal.Decimal] = set()
+    for entry in entries:
+        repeated = (
+            entry.kind,
+            entry.entered_on,
+            entry.revenue_date,
+            entry.document,
+            entry.ksef_number,
+            entry.counterparty_country,
+            entry.counterparty_tax_id,
+            entry.note,
+        )
+        if repeated != before or entry.rate in rates:
+            position += 1
+            rates = set()
+        before = repeated
+        rates.add(entry.rate)
+        yield dataclasses.replace(entry, position=position)
+
+
 def register(seller: Seller, year: int) -> Year:
     """Build a seller's register for one year.
 
@@ -360,9 +390,7 @@ def register(seller: Seller, year: int) -> Year:
         ],
         key=lambda entry: (entry.revenue_date, entry.document),
     )
-    entries = tuple(
-        dataclasses.replace(entry, position=position) for position, entry in enumerate(over_limit(unnumbered), start=1)
-    )
+    entries = tuple(_numbered(over_limit(unnumbered)))
 
     payments = seller.contribution_payments.filter(paid_on__year=year)
 

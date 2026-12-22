@@ -2200,7 +2200,8 @@ TOOLS: tuple[Tool, ...] = (
         summary="A year of the ewidencja przychodów.",
         description=(
             "A year of the ewidencja przychodow: one entry per thing that gave rise to "
-            "revenue, in the order it arose, which is what JPK_EWP is produced from. Invoices "
+            "revenue, in the order it arose, which is what JPK_EWP is produced from. An invoice at "
+            "several rates has an entry per rate, all with the same position. Invoices "
             "and corrections, exchange differences on payment, and the entries kept elsewhere before the seller's "
             "first_month, typed in by the user (kind earlier, or difference with no invoice_id). "
             "Also names any issued invoice the register is short a row "

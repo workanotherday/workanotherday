@@ -55,9 +55,10 @@ For some services the rate is 8.5% up to 100 000 zł a year and 12.5% on what is
 - accommodation (PKWiU 55) or residential social care (PKWiU 87).
 
 They share one limit of 100 000 zł, counted before the składki come off. An invoice that crosses it has two rows in the
-register and the JPK_EWP, one at each rate. An invoice keeps the rate it was issued at, so a new choice on the contract
-applies to its drafts and later invoices. Invoices already issued at plain 8.5% don't count towards the limit. If they
-are for these services too, the ryczałt worked out here can be too low: work it out yourself.
+register and the JPK_EWP, one at each rate, under the same number (Lp.). An invoice keeps the rate it was
+issued at, so a new choice on the contract applies to its drafts and later invoices. Invoices already issued at plain
+8.5% don't count towards the limit. If they are for these services too, the ryczałt worked out here can be too low: work
+it out yourself.
 
 For the months before your first month, choose the same rate for the entries you add. An uploaded JPK_EWP doesn't say
 which 8.5% it means: Work Another Day takes this one if the file has rows at 12.5%, and otherwise follows your contract

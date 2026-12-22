@@ -4,6 +4,7 @@ art. 12 ust. 1 pkt 4 earn over 100 000 zl a year, from the choice on a contract 
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import decimal
 import json
@@ -446,6 +447,19 @@ class ChoiceTests(TaxpayerTestCase):
         ]
         assert len({(row["revenue_date"], row["ksef_number"]) for row in rows}) == 1
 
+    def test_only_the_amount_and_the_rate_tell_the_rows_of_one_invoice_apart(self) -> None:
+        """They repeat K_1 to K_7 and K_10, as the Ministry's answer 144 has it, and the next invoice
+        takes the next Lp."""
+        self._choose()
+        self._issued(3, days="30")
+        self._issued(4)
+
+        register = ewidencja.register(self.seller, YEAR)
+        first, second, _ = (dict(jpk._fields(each)) for each in register.entries)
+
+        assert [each.position for each in register.entries] == [1, 1, 2]
+        assert {name for name in first if first[name] != second[name]} == {"K_8", "K_9"}
+
     def test_the_register_and_the_month_list_both_rows(self) -> None:
         self._choose()
         self._issued(3, days="30")
@@ -508,6 +522,18 @@ class EntryChoiceTests(EntriesTestCase):
 
         self.assertContains(response, "Entries at 8.5% are taxed at 12.5% over 100")
         assert self._held() == [(f"2/{YEAR}", True), (f"3/{YEAR}", False)]
+
+    def test_an_invoice_another_tool_entered_at_two_rates_keeps_one_number(self) -> None:
+        """Two rows at one rate are two entries, though alike in all the rest."""
+        crossing = entry("9000.00", RYCZALT_8_5, month=2)
+        over = dataclasses.replace(crossing, amount=D("5000.00"), rate=RYCZALT_12_5)
+        self._upload(self._file(crossing, over, dataclasses.replace(over, amount=D("700.00"))))
+
+        numbered = [(each.position, each.rate) for each in ewidencja.register(self.seller, YEAR).entries]
+
+        assert len(numbered) == 3
+        assert {position for position, _ in numbered} == {1, 2}
+        assert len(set(numbered)) == 3
 
     def test_a_file_follows_the_contract(self) -> None:
         self._contract_at(RISING_RATE)
