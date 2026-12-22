@@ -1799,7 +1799,8 @@ def _settled(
 def take_off_worked_out(seller: Seller, covers: datetime.date) -> None:
     """Take off the health contribution worked out here for a month's payment
     (`ContributionDeclaration.worked_out`) once the month holds no payment: it was what the payment
-    was divided by, and no DRA declared it. The day its DRA was recorded as filed stays."""
+    was divided by, and no DRA declared it. The day its DRA was recorded as filed stays, and so does
+    the przychód an imported one stated."""
     if ContributionPayment.objects.filter(seller=seller, covers=covers).exists():
         return
 
@@ -1807,7 +1808,7 @@ def take_off_worked_out(seller: Seller, covers: datetime.date) -> None:
     if declaration is None:
         return
 
-    if declaration.filed_on is None:
+    if declaration.filed_on is None and declaration.revenue is None:
         declaration.delete()
     else:
         declaration.health = None

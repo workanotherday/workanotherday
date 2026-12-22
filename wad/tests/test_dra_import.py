@@ -349,6 +349,19 @@ class RevenueTests(EarlierTestCase):
 
         assert self._kept() is None
 
+    def test_it_is_kept_from_a_dra_leaving_out_its_health_contribution(self) -> None:
+        """Blok XI's p17 is optional. The month's figure stays unknown, and paying the month and
+        marking it unpaid again keeps the przychód."""
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+
+        declaration = ContributionDeclaration.objects.get()
+        assert (declaration.health, declaration.filed_on, declaration.revenue) == (None, None, D("90000.00"))
+
+        ContributionDeclaration.objects.update(health=DECLARED, worked_out=True)
+        obligations.take_off_worked_out(self.seller, declaration.month)
+        declaration.refresh_from_db()
+        assert (declaration.health, declaration.revenue) == (None, D("90000.00"))
+
     def test_another_figure_entered_by_hand_drops_it(self) -> None:
         """It is another DRA's. The same figure again keeps it."""
         dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))

@@ -43,7 +43,7 @@ from django.db import transaction
 from django.db.models import F
 from lxml import etree
 
-from wad import contributions, dra, obligations, schema, turns
+from wad import contributions, dra, joining, obligations, schema, turns
 from wad.calendar_utils import today_in_poland
 from wad.models import ContributionDeclaration, ContributionPayment, Seller
 
@@ -142,7 +142,8 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
     recorded but whose social contributions can't be worked out keeps its figure, there being
     nothing to divide them again with, and is named. A month kept here records and
     corrects its DRA on its page, and is left out. Only the first month's year has months handled
-    elsewhere.
+    elsewhere. Earlier revenue's check is taken back where a DRA declared another przychód than its
+    entries come to, which the check passed did not show.
 
     Raises ImportRefusedError saying what is wrong with the file, recording nothing.
     """
@@ -165,6 +166,8 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
         _check_payer(seller, read)
         year = seller.taxes_from.year if seller.taxes_from else 0
 
+        checked = bool(seller.joining_revenue_checked)
+        gaps = joining.revenue_gaps(seller) if checked else set()
         months = _elsewhere(seller)
         december = _december_before(seller)
         for each in _latest(read):
@@ -186,6 +189,9 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
                 else:
                     _record(seller, month, each, each.health)
                     recorded += 1
+
+        if checked and joining.revenue_gaps(seller) - gaps:
+            joining.check_revenue(seller, "")
 
     if not taken:
         message = "No DRA in the file is for a month before your first month in Work Another Day."
@@ -366,9 +372,13 @@ def _record(seller: Seller, month: obligations.Month, filed: Filed, health: deci
 
 
 def _keep_revenue(seller: Seller, filed: Filed) -> None:
-    """Keep the przychód a DRA stated where its składka zdrowotna is not taken, on the month's
-    declaration where it has one: the DRA read is the one that stands."""
-    ContributionDeclaration.objects.filter(seller=seller, month=filed.month).update(revenue=filed.revenue)
+    """Keep the przychód a DRA stated where its składka zdrowotna is not taken: the DRA read is the
+    one that stands. One stating none only clears an earlier one's."""
+    declarations = ContributionDeclaration.objects
+    if filed.revenue is None:
+        declarations.filter(seller=seller, month=filed.month).update(revenue=None)
+    else:
+        declarations.update_or_create(seller=seller, month=filed.month, defaults={"revenue": filed.revenue})
 
 
 def _resplit_december(seller: Seller, december: datetime.date, health: decimal.Decimal) -> bool:

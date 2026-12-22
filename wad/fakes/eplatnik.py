@@ -58,14 +58,16 @@ def dra(  # noqa: PLR0913
     of taxation, with its total to transfer (blok IX) and an annual settlement (blok XII,
     `settlement`) where given. The payer's `short_name` is the one registered with ZUS, which KEDU
     caps at 31 characters; a longer one is written as given, so a test can build a file the schema
-    refuses. `number` 01 is the month's first DRA, a later one a correction. It was filled in on
-    `filled_on`, the 28th of the month unless given, and ZUS received it on `received_on`."""
+    refuses. An empty `health` is left out, which the schema allows. `number` 01 is the month's
+    first DRA, a later one a correction. It was filled in on `filled_on`, the 28th of the month
+    unless given, and ZUS received it on `received_on`."""
     received = f"<p3>{received_on}</p3>" if received_on else ""
     due = f"<IX><p1>0.00</p1><p2>{total}</p2></IX>" if total else ""
     read_off = f"<p13>{revenue}</p13>" if revenue else ""
     read_off += f"<p14>true</p14><p15>{year_before}</p15>" if year_before else ""
+    declared = f"<p17>{health}</p17>" if health else ""
     taxation = (
-        f"<XI><p12>true</p12>{read_off}<p16>5537.18</p16><p17>{health}</p17></XI>"
+        f"<XI><p12>true</p12>{read_off}<p16>5537.18</p16>{declared}</XI>"
         if ryczalt
         else "<XI><p1>true</p1><p2>9000.00</p2><p3>9000.00</p3><p4>810.00</p4></XI>"
     )

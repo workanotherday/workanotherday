@@ -10,7 +10,7 @@ each time, so it stays until one of them is deleted or the entry takes its KSeF 
     <p>Revenue that may be counted twice:</p>
     <ul class="mt-1">
         {% for each in counted_twice %}
-        <li>{{ each.entry.revenue_date|date:"F" }}: <a href="{% url 'register_entry_edit' pk=each.entry.entry_id %}" class="link figures">{{ each.entry.document }}</a> (<span class="money">{{ each.amount|money }}</span>) and {{ each.others|join:", " }} (<span class="money">{{ each.others_amount|money }}</span>)</li>
+        <li>{{ each.entry.revenue_date|date:"F" }}: <a href="{% url 'register_entry_edit' pk=each.entry.entry_id %}" class="link figures">{{ each.entry.document }}</a> (<span class="money">{{ each.amount|money }}</span>) and <span class="figures">{{ each.others|join:", " }}</span> (<span class="money">{{ each.others_amount|money }}</span>)</li>
         {% endfor %}
     </ul>
     <p class="mt-1">If they are the same revenue, delete one. If not, leave both.</p>

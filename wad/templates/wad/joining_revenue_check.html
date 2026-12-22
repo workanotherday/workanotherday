@@ -31,7 +31,7 @@ entries and the months the page is about (`revision`).
 {% if unpaid %}
 <p class="notice">{{ unpaid }} foreign-currency invoice{{ unpaid|pluralize }} {{ unpaid|pluralize:"has,have" }} no payment date. <a href="{{ revenue }}" class="link">Enter payment dates</a>.</p>
 {% endif %}
-{% if has_entries or gap %}
+{% if has_entries or declares %}
 <div class="overflow-x-auto">
     <table class="w-full border-collapse text-sm">
         <caption class="sr-only">Entries by month</caption>

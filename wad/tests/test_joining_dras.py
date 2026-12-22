@@ -263,6 +263,16 @@ class DifferencesTests(DrasTestCase):
             "Składka zdrowotna"
         ]
 
+    def test_the_steps_beside_them_show_earlier_revenue_to_check_again(self) -> None:
+        self.seller.joining_revenue_checked = joining.revenue_revision(self.seller)
+        self.seller.save()
+
+        response = self._import(kedu(dra(3, revenue="50000.00")))
+
+        steps = {step.url_name: step.done for step in response.context["progress"].steps}
+        assert not steps["joining_revenue"]
+        assert steps["joining_dras"]
+
     def test_a_dra_without_fp_and_fs_names_the_pesel(self) -> None:
         """Past 55 or 60 none are owed, which only the PESEL says."""
         total = str(SOCIAL_TOTAL - FUNDS + LOWER_AMOUNT)

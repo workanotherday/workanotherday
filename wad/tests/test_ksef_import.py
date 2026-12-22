@@ -1630,7 +1630,7 @@ class CountedTwiceTests(ImportTestCase):
 
     def test_a_months_total_typed_in_is_noticed_beside_the_invoices_imported(self) -> None:
         """Both stay: which of them is wrong only the seller can say. The register keeps saying so."""
-        self._entry(document="March 2026", amount=D("9200.00"))
+        self._entry(document=f"March {YEAR}", amount=D("9200.00"))
         self._elsewhere("FV/1", 3)
         self._elsewhere("FV/2", 3, domestic=True)
 
@@ -1638,7 +1638,7 @@ class CountedTwiceTests(ImportTestCase):
 
         self.assertContains(response, "Added 2 entries.")
         assert self.seller.register_entries.count() == 3
-        assert self._twice() == [("March 2026", ("FV/1", "FV/2"))]
+        assert self._twice() == [(f"March {YEAR}", ("FV/1", "FV/2"))]
         self.assertContains(self._register_page(), "Revenue that may be counted twice")
 
     def test_an_invoice_typed_in_under_a_slightly_different_number_is_noticed(self) -> None:

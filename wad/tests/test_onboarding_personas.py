@@ -592,7 +592,7 @@ class JourneyTestCase(TestCase):
         months = joining.earlier_revenue(seller)
         assert any(each.declared is not None for each in months)
         assert not [each for each in months if each.gap]
-        assert joining.counted_twice(seller) == ()
+        assert ewidencja.counted_twice(joining.earlier_rows(seller)) == ()
         self._continue_on(response, seller, "joining_dras", then)
 
         return response.context["differences"]
