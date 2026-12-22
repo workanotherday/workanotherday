@@ -10,6 +10,7 @@ from django.db.models import prefetch_related_objects
 
 from wad import addons, nbp
 from wad.calendar_utils import today_in_poland
+from wad.ksef import fa3
 from wad.ksef.invoice import Buyer, Correction, Invoice, InvoiceLine, Payment, Seller
 from wad.models import POLAND, RegisterEntry
 from wad.models import Buyer as BuyerRecord
@@ -649,6 +650,7 @@ def _correction(record: InvoiceRecord) -> Correction | None:
         number=original.number,
         issue_date=original.issue_date,
         ksef_number=original.ksef_number,
+        seller_prefixed=bool(original.xml) and fa3.states_seller_prefix(bytes(original.xml)),
         before=_lines(record.corrects),
     )
 

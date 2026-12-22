@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from ksef2.fa3 import InvoiceBuilder, SaleCategory
 from lxml import etree
 
+from wad import schema
 from wad.countries import eu_vat_number
 from wad.ksef.invoice import TaxTreatment
 
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from ksef2._services.builders.fa3.body.standard import StandardBodyBuilder
     from ksef2._services.builders.fa3.sub.rows import RowsBuilder
 
-    from wad.ksef.invoice import Correction, Invoice, InvoiceLine, Payment
+    from wad.ksef.invoice import Correction, Invoice, InvoiceLine, Payment, Seller
 
     CorrectionBody = CorrectionBodyBuilder[InvoiceBuilder]
     Body = StandardBodyBuilder[InvoiceBuilder] | CorrectionBody
@@ -107,7 +108,7 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     # A correction is a body of its own in FA(3), differing from an invoice's in what it says
     # about the document it corrects and in nothing this function does to it afterwards.
     body: Body = (
-        _corrects(identified.correction(), invoice.correction)
+        _corrects(identified.correction(), invoice.correction, invoice.seller, treatment)
         if invoice.correction is not None
         else identified.standard()
     )
@@ -144,7 +145,8 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
 
 def states_seller_prefix(xml: bytes) -> bool:
     """Whether an invoice's FA(3) XML states PL before the seller's NIP."""
-    return etree.fromstring(xml).find(f"{{{NAMESPACE}}}Podmiot1/{{{NAMESPACE}}}PrefiksPodatnika") is not None
+    root = etree.fromstring(xml, schema.parser())
+    return root.find(f"{{{NAMESPACE}}}Podmiot1/{{{NAMESPACE}}}PrefiksPodatnika") is not None
 
 
 def _lines(
@@ -169,16 +171,31 @@ def _lines(
     return rows
 
 
-def _corrects(body: CorrectionBody, correction: Correction) -> CorrectionBody:
+def _corrects(body: CorrectionBody, correction: Correction, seller: Seller, treatment: TaxTreatment) -> CorrectionBody:
     """Name the invoice this document corrects, in the block FA(3) keeps for it.
 
     The corrected invoice is identified by its KSeF number where it has one, and otherwise by
     the flag saying it was issued outside KSeF - an invoice raised before this application was
     sending them, or one by a seller the system does not cover.
+
+    A correction names the seller as that invoice does, so the PL before the NIP is all it can
+    change. Where it adds it, the seller is also stated in full as that invoice stated it
+    (Podmiot1K), which the Ministry's FA(3) handbook asks for where the seller's details changed
+    even in part (2.13.8).
     """
+    context = body.correction()
+    if treatment is TaxTreatment.EU_SERVICES and not correction.seller_prefixed:
+        line_1, line_2 = _address_lines(seller.address)
+        context = context.corrected_seller(
+            name=seller.name,
+            tax_id=seller.nip,
+            country_code="PL",
+            address_line_1=line_1,
+            address_line_2=line_2,
+        )
+
     return (
-        body.correction()
-        .reason(correction.reason)
+        context.reason(correction.reason)
         .add_corrected_invoice(
             issue_date=correction.issue_date,
             invoice_number=correction.number,
