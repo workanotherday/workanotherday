@@ -1,15 +1,17 @@
 """A draft's form (static/js/invoice-form.js): its lines and their total, the due date following
-the issue date and the terms, and the IBAN written in fours."""
+the issue date and the terms, and the IBAN written in fours; and how it and a correction's form fit a phone."""
 
 from __future__ import annotations
 
 import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
+from wad.models import Invoice, TimeUnit
 from wad.tests.browser.conftest import choose
 from wad.tests.factories import make_contract, store_invoice
 
@@ -22,6 +24,17 @@ pytestmark = pytest.mark.browser
 # What the server writes money with between the thousands, a thin space: as an escape, since the
 # character itself is hard to tell from a space.
 GAP = "\u2009"
+
+ONE_LINE = [("Software development services", Decimal(18), Decimal("800.00"))]
+SEVERAL_LINES = [
+    *ONE_LINE,
+    (
+        "Development and maintenance of the warehouse management integration, on-call support included",
+        Decimal("17.5"),
+        Decimal("999999.99"),
+    ),
+    ("https://example.com/a-description-with-no-space-to-break-at/0123456789", Decimal(1), Decimal("350.00")),
+]
 
 
 @pytest.fixture
@@ -98,3 +111,59 @@ def test_the_iban_is_written_in_fours_once_left(form: Page) -> None:
     iban.fill("12 3456")
     iban.press("Tab")
     expect(iban).to_have_value("12 3456")
+
+
+def _assert_fits(page: Page, width: int) -> None:
+    """The page doesn't scroll sideways, and no field or button reaches past its card's padding."""
+    assert page.evaluate("document.scrollingElement.scrollWidth") == width
+
+    past_the_edge = page.locator("main form[method=post]").evaluate_all(
+        """forms => forms.flatMap(form => [...form.querySelectorAll("input, textarea, button, .field-addon")])
+            .filter(element => element.checkVisibility() && element.closest(".card"))
+            .filter(element => {
+                const card = element.closest(".card").getBoundingClientRect()
+                const { left, right } = element.getBoundingClientRect()
+                return left < card.left + 16 || right > card.right - 16
+            })
+            .map(element => element.id || element.name || element.textContent.trim())"""
+    )
+    assert past_the_edge == []
+
+
+@pytest.mark.parametrize("width", [360, 390])
+@pytest.mark.parametrize("lines", [ONE_LINE, SEVERAL_LINES], ids=["one line", "several lines"])
+@pytest.mark.parametrize("unit", [TimeUnit.DAY, TimeUnit.HOUR])
+def test_the_forms_fit_a_phone(
+    logged_in: Page, user: User, unit: TimeUnit, lines: list[tuple[str, Decimal, Decimal]], width: int
+) -> None:
+    """A draft's form, with a line added and with a field refused, and the form correcting the
+    invoice once it is issued."""
+    # From Poland, the only country whose invoices are put right by a correction.
+    contract = make_contract(
+        user,
+        seller_country="PL",
+        unit=unit,
+        start_date=datetime.date(2025, 1, 1),
+        end_date=datetime.date(2025, 12, 31),
+        max_working_days=200 if unit == TimeUnit.DAY else None,
+        max_hours_per_month=160 if unit == TimeUnit.HOUR else None,
+    )
+    invoice = store_invoice(contract, month=datetime.date(2025, 12, 1), currency="EUR", lines=lines)
+    # A Maltese IBAN, among the longest.
+    invoice.iban = "MT84MALT011000012345MTLCAST001S"
+    invoice.save()
+    logged_in.set_viewport_size({"width": width, "height": 844})
+
+    logged_in.goto(reverse("invoice_edit", kwargs={"pk": invoice.pk}))
+    _assert_fits(logged_in, width)
+
+    logged_in.get_by_role("button", name="Add line").click()
+    logged_in.get_by_role("button", name="Save").click()
+    expect(logged_in.locator("[data-error-summary]")).to_be_visible()
+    _assert_fits(logged_in, width)
+
+    invoice.state = Invoice.State.ISSUED
+    invoice.save()
+    logged_in.goto(reverse("invoice_correct", kwargs={"pk": invoice.pk}))
+    expect(logged_in.get_by_role("button", name="Save correction")).to_be_visible()
+    _assert_fits(logged_in, width)
