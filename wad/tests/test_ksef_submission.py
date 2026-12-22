@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import hashlib
 import itertools
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -178,6 +179,59 @@ class FreezeTests(InvoiceTestCase):
         claim_for_sending(record)
 
         assert record.xml_sha256 == digest
+
+    def _frozen_without_the_prefix(self) -> tuple[Invoice, bytes]:
+        """A draft to an EU buyer whose file was made before files stated PL before the NIP."""
+        record = self._draft()
+        Invoice.objects.filter(pk=record.pk).update(buyer_country="DE", buyer_tax_id="123456789")
+        record.refresh_from_db()
+        freeze(record)
+        earlier = bytes(record.xml).replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")  # ty: ignore[invalid-argument-type]
+        digest = hashlib.sha256(earlier).hexdigest()
+        Invoice.objects.filter(pk=record.pk).update(xml=earlier, xml_sha256=digest)
+        record.refresh_from_db()
+
+        return record, earlier
+
+    def test_a_draft_s_file_from_before_a_change_to_what_files_state_is_made_again(self) -> None:
+        record, _ = self._frozen_without_the_prefix()
+
+        freeze(record)
+        claim_for_sending(record)
+
+        stored = Invoice.objects.get(pk=record.pk)
+        assert stored.xml is not None
+        assert fa3.states_seller_prefix(bytes(stored.xml))
+        assert stored.xml_sha256 == hashlib.sha256(bytes(stored.xml)).hexdigest()
+
+    def test_an_invoice_past_a_draft_keeps_the_file_it_was_sent_with(self) -> None:
+        for state in (Invoice.State.SENDING, Invoice.State.ACCEPTED, Invoice.State.REJECTED):
+            with self.subTest(state=state):
+                Invoice.objects.all().delete()
+                record, earlier = self._frozen_without_the_prefix()
+                Invoice.objects.filter(pk=record.pk).update(state=state)
+                record.refresh_from_db()
+
+                freeze(record)
+
+                assert bytes(Invoice.objects.get(pk=record.pk).xml) == earlier  # ty: ignore[invalid-argument-type]
+
+    def test_a_correction_states_the_seller_as_the_corrected_invoice_s_file_does(self) -> None:
+        """An invoice sent without PL before the NIP is corrected by one that adds it."""
+        original, _ = self._frozen_without_the_prefix()
+        correction = store_invoice(self._contract("Other client"), month=PERIOD[0])
+        Invoice.objects.filter(pk=correction.pk).update(
+            corrects=original, correction_reason="Days corrected", buyer_country="DE", buyer_tax_id="123456789"
+        )
+        correction.refresh_from_db()
+
+        freeze(correction)
+        assert b"<Podmiot1K>" in bytes(correction.xml)  # ty: ignore[invalid-argument-type]
+
+        freeze(original)
+        correction = Invoice.objects.get(pk=correction.pk)
+        freeze(correction)
+        assert b"<Podmiot1K>" not in bytes(correction.xml)  # ty: ignore[invalid-argument-type]
 
     def test_a_line_saved_at_0_after_the_page_checked_it_is_refused(self) -> None:
         """Send and Test in KSeF demo refuse a line priced 0 before they freeze, and a second

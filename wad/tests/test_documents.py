@@ -254,6 +254,8 @@ class TaxNumberTests(DocumentTestCase):
 
         earlier = sent.replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")
         assert earlier != sent
+        # A draft's file is made again before it is sent.
+        assert "VAT ID PL5206611611" in self._printed(self._stated(xml=earlier))
         record = self._stated(xml=earlier, state=Invoice.State.ACCEPTED)
         printed = self._printed(record)
 

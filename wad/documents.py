@@ -96,10 +96,10 @@ def seller_tax_number(record: Invoice) -> str:
 def _seller_prefixed(record: Invoice) -> bool:
     """Whether the seller's NIP is stated with PL before it.
 
-    An invoice whose file is frozen states what the file does, one sent before the file stated
-    the prefix included. One still to be frozen states what its file will.
+    An invoice sent states what its file does, one sent before the file stated the prefix
+    included. A draft states what its file will.
     """
-    if record.xml:
+    if record.xml and record.state != Invoice.State.DRAFT:
         return fa3.states_seller_prefix(bytes(record.xml))
 
     return record.goes_to_ksef and not record.domestic and record.buyer_country in EU_COUNTRY_CODES

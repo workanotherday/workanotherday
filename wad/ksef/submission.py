@@ -27,11 +27,12 @@ def freeze(record: Invoice) -> None:
     fresh one per attempt would change the bytes, and with them the digest the
     verification code resolves to - which is how one invoice quietly becomes two.
 
-    Already-frozen invoices are left alone. Validation happens here because a rejected
+    Already-frozen invoices are left alone, except a draft whose bytes were made before the
+    application changed what a file states (`_frozen`). Validation happens here because a rejected
     invoice is not an issued one, and KSeF explains its rejections poorly.
 
     Other requests run meanwhile, on other threads. The bytes are stored only
-    where the invoice still has none and still renders to them, checked under the write lock
+    where the invoice still has none to keep and still renders to them, checked under the write lock
     the transaction takes: another request may have frozen it first, in which case its bytes
     are the ones kept, or edited it, in which case these describe an invoice that no longer
     exists.
@@ -39,7 +40,7 @@ def freeze(record: Invoice) -> None:
     Raises InvoiceStateError when the invoice changed while it was being frozen, or has a line
     priced 0, which it is not issued with.
     """
-    if record.xml:
+    if _frozen(record):
         return
 
     # In UTC, as the invoice states when it was made.
@@ -49,7 +50,7 @@ def freeze(record: Invoice) -> None:
 
     with transaction.atomic():
         current = Invoice.objects.get(pk=record.pk)
-        if not current.xml:
+        if not _frozen(current):
             # Asked of the lines the bytes are checked against, under the same lock: a line
             # saved at 0 since the page refused it would otherwise go out in both renders.
             unpriced = unpriced_lines(current)
@@ -67,6 +68,18 @@ def freeze(record: Invoice) -> None:
             )
 
     record.refresh_from_db()
+
+
+def _frozen(record: Invoice) -> bool:
+    """Whether the invoice has the bytes it is to be sent with.
+
+    A draft's are kept only while it still renders to them. KSeF holds nothing of a draft
+    (`release_claim`; a rehearsal goes to another KSeF), so replacing them issues nothing twice.
+    """
+    if not record.xml or record.frozen_at is None:
+        return False
+
+    return record.state != Invoice.State.DRAFT or fa3.render(to_domain(record), record.frozen_at) == bytes(record.xml)
 
 
 def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
