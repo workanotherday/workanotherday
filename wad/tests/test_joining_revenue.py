@@ -74,6 +74,21 @@ class CheckPageTests(RevenueTestCase):
             f'<a href="{revenue}?from=typed" class="link">add an entry</a>.',
         )
 
+    def test_an_invoice_issued_here_for_an_earlier_month_is_counted(self) -> None:
+        """As the register and the Overview count it. The Done page leaves it out of what was
+        brought over."""
+        self._entry()
+        issued = self._issued(5)
+
+        response = self._check()
+
+        months = {each.month: (each.count, each.revenue) for each in response.context["months"]}
+        assert months[month(3)] == (1, D("70000.00"))
+        assert months[month(5)] == (1, issued.revenue_pln)
+        self.seller.refresh_from_db()
+        brought = joining.brought_over(self.seller, None)
+        assert (brought.entries, brought.revenue) == (1, D("70000.00"))
+
     def test_an_fx_difference_from_the_first_month_on_is_not_listed(self) -> None:
         """It is dated in a month kept here, so the months handled elsewhere hold nothing."""
         self._entry(kind=RegisterEntry.Kind.DIFFERENCE, revenue_date=datetime.date(YEAR, 8, 5), amount=D("-20.00"))
@@ -321,6 +336,22 @@ class StepDoneTests(RevenueTestCase):
         self._entry()
 
         self.assertContains(self.client.post(self._url(), {"revision": drawn}), views.ENTRIES_CHANGED)
+        assert self._status() is joining.Status.IN_PROGRESS
+
+    def test_an_invoice_issued_here_since_asks_the_check_again(self) -> None:
+        """Issued after the check was drawn, it is refused; after it was passed, the step is in
+        progress until it is passed again."""
+        self._entry()
+        drawn = self._check().context["revision"]
+        self._issued(5)
+
+        self.assertContains(self.client.post(self._url(), {"revision": drawn}), views.ENTRIES_CHANGED)
+
+        self._continue()
+        assert self._status() is joining.Status.DONE
+
+        self._issued(4)
+
         assert self._status() is joining.Status.IN_PROGRESS
 
     def test_continue_from_a_check_drawn_for_other_months_is_refused(self) -> None:

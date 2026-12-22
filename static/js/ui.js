@@ -235,11 +235,31 @@
         }
     });
 
+    // On a page come back to, some browsers put back a hidden field too, whose group then shows it.
+    window.addEventListener('pageshow', () => {
+        for (const group of document.querySelectorAll('[data-sets]')) {
+            const { value } = byId(group.dataset.sets);
+            for (const each of group.querySelectorAll(':scope > [data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
+        }
+    });
+
+    // On a page come back to, a select holds what was chosen before leaving it. One that goes to
+    // its choice held the page left for, so it is put back on the page it is on.
+    window.addEventListener('pageshow', () => {
+        for (const select of document.querySelectorAll('[data-navigates]')) {
+            for (const option of select.options) option.selected = option.defaultSelected;
+            select.dispatchEvent(new Event('input'));
+        }
+    });
+
     // A dropdown whose last option adds what is not in it yet (data-add, such as Add seller), its
     // select naming that option's dialog in data-adds: choosing the option opens the dialog and
     // leaves the choice where it was, which is what stays chosen if the dialog is cancelled.
     for (const select of document.querySelectorAll('select[data-adds]')) {
         let chosen = select.value;
+        window.addEventListener('pageshow', () => {
+            chosen = select.value;
+        });
         select.addEventListener('change', () => {
             if (!select.selectedOptions[0]?.hasAttribute('data-add')) {
                 chosen = select.value;

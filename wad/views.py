@@ -8606,10 +8606,12 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
     # waits for the transaction to end.
     with transaction.atomic():
         # Under the write lock, as an entry or a purchase saved since the form was sent counts too.
-        errors = _stranding(request, party) if stored else {}
+        errors, form_data = _moved_dates(request.POST, party) if stored else ({}, request.POST)
+        if stored and not errors:
+            errors = _stranding(request, party)
         if errors:
             party.refresh_from_db()
-            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": request.POST})
+            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
@@ -8680,11 +8682,43 @@ def _ready_to_save(
     return None
 
 
+DATE_MOVED = "Changed since you opened this page. Check it and save again."
+
+
+def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
+    """The seller form's errors where its start date or first month changed since it was drawn, in
+    another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
+    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
+    for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
+    if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
+        return {}, post_data
+
+    stored = Seller.objects.get(pk=party.pk)
+    errors: dict[str, str] = {}
+    shown = post_data.copy()
+    for field, shown_under in (("business_started_on", "business_started_on"), ("first_month", "first_month_month")):
+        now = getattr(stored, field)
+        now_drawn = now.isoformat() if now else ""
+        if post_data.get(f"{field}_drawn", now_drawn) == now_drawn or getattr(party, field) == now:
+            continue
+
+        errors[shown_under] = DATE_MOVED
+        shown[f"{field}_drawn"] = now_drawn
+        if field == "business_started_on":
+            shown[field] = now_drawn
+        else:
+            shown["first_month_month"] = str(now.month) if now else ""
+            shown["first_month_year"] = str(now.year) if now else ""
+
+    return errors, shown
+
+
 def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict[str, str]:
     """The seller form's error where the start date and first month it was sent would leave an
-    entry kept elsewhere dated outside what its form takes (`entries.stranding`), or the VAT
-    registration and first month a purchase (`purchases.stranding`): it would still be
-    read, unseen, beside the invoices issued here. Nothing for a seller turning taxes off, whose
+    entry kept elsewhere dated outside what its form takes (`entries.stranding`), the start date a
+    payment or a DRA of a month before it (`tax_payments.stranding`), or the VAT registration and
+    first month a purchase (`purchases.stranding`): it would still be read, unseen, beside what is
+    kept here. Nothing for a seller turning taxes off, whose
     register is read nowhere, or for a buyer."""
     if not isinstance(party, Seller):
         return {}
@@ -8706,11 +8740,17 @@ def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict
 
     started_on = started if isinstance(started, datetime.date) else None
     stranding = entries.stranding(party, started=started_on, first=first)
-    if stranding is None:
-        return {}
+    if stranding is not None:
+        # Said under the field at fault: the start date, where an entry is dated before it.
+        return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
 
-    # Said under the field at fault: the start date, where an entry is dated before it.
-    return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
+    # Asked only as the start date changes or the taxes are turned on, the ways to leave a payment
+    # behind. A seller holding one from before this was refused can still save the rest of its form.
+    stored = Seller.objects.get(pk=party.pk)
+    unchanged = stored.keeps_taxes and stored.business_started_on == started_on
+    message = "" if started_on is None or unchanged else tax_payments.stranding(party, started=started_on)
+
+    return {"business_started_on": message} if message else {}
 
 
 @require_POST

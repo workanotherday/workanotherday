@@ -7,6 +7,8 @@ On /design/, Country holds four countries, the Netherlands chosen, and Add count
 
 from __future__ import annotations
 
+import datetime
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -204,3 +206,22 @@ def test_a_list_in_a_dialog_is_shown_whole_and_escape_closes_only_it(contract_fo
     expect(shown).to_be_hidden()
     expect(dialog).to_be_visible()
     expect(country).to_be_focused()
+
+
+def test_a_year_left_for_another_shows_its_own_after_back(logged_in: Page, user: User) -> None:
+    """The browser puts back the year chosen, which is the page left for, not this one."""
+    seller = make_seller(user, "PL")
+    seller.business_started_on = seller.first_month = datetime.date(2025, 1, 1)
+    seller.taxes_enabled = True
+    seller.save()
+    address = reverse("obligations", kwargs={"pk": seller.pk, "year": 2025})
+    logged_in.goto(address)
+
+    logged_in.get_by_role("button", name="Year 2025").click()
+    _options(logged_in, "Year").get_by_role("option", name="2026").click()
+    expect(logged_in.get_by_role("button", name="Year 2026")).to_be_visible()
+    logged_in.go_back()
+
+    expect(logged_in).to_have_url(re.compile(re.escape(address)))
+    expect(logged_in.get_by_role("button", name="Year 2025")).to_be_visible()
+    expect(logged_in.get_by_label("Year", exact=True).locator("option:checked")).to_have_text("2025")

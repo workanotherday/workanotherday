@@ -66,7 +66,8 @@ logger = logging.getLogger(__name__)
 
 # The issue dates one export covers. A day short of KSeF's 100, so a range crossing the end of
 # summer time, which is an hour longer in UTC than in dates, stays inside it. KSeF's production takes 20
-# exports an hour for a taxpayer, so about five imports of a whole year.
+# exports an hour for a taxpayer, so four imports of a whole year and the days before it
+# (`entries.IN_ADVANCE`).
 WINDOW = datetime.timedelta(days=99)
 
 # The largest package taken, in bytes: it is downloaded and unpacked in memory. One holds its invoices

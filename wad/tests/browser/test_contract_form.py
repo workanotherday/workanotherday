@@ -11,7 +11,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad.models import Buyer, Seller, TimeOff
-from wad.tests.browser.conftest import choose
+from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back
 from wad.tests.factories import PARTY_ADDRESS, make_contract
 
 if TYPE_CHECKING:
@@ -66,6 +66,17 @@ def test_the_85_rate_says_what_it_leaves_out(form: Page) -> None:
     choose(form, "ryczalt_rate", "8.5% · Other services")
 
     expect(note).to_be_visible()
+
+
+def test_the_choices_made_before_leaving_are_the_ones_shown_after_back(form: Page) -> None:
+    """The browser loads the page again and puts back what its fields held."""
+    choose(form, "currency", "EUR")
+
+    leave_and_come_back(form)
+
+    for field, chosen in (("seller", "Modrzewiak IT"), ("buyer", "Alderpine Systems"), ("currency", "EUR")):
+        expect(dropdown(form, field)).to_contain_text(chosen)
+    expect(form.get_by_role("heading", name="Time")).to_be_visible()
 
 
 def test_the_cap_says_the_days_off_it_leaves(form: Page) -> None:
