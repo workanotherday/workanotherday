@@ -116,11 +116,18 @@ def send[D: TaxDocument](record: D, *, revenue: decimal.Decimal, refusal: Callab
 
         try:
             uploaded = _upload(client, session, package.encrypted)
-            _finish(client, reference=str(session["ReferenceNumber"]), blobs=uploaded)
+
+            # Nor is the session closed for a claim released since: the file is unsent again.
+            held = submission.renew_claim(record)
+            if held:
+                _finish(client, reference=str(session["ReferenceNumber"]), blobs=uploaded)
         except (httpx.HTTPError, GatewayError, LookupError, ValueError) as error:
             said = _said(error, otherwise=LOST, stage="sending the document", record=record)
             submission.record_unresolved_failure(record, error=said)
             raise GatewayError(said) from error
+
+        if not held:
+            raise GatewayError(submission.lapsed(type(record)))
 
 
 def resolve(record: TaxDocument) -> bool:

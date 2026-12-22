@@ -38,7 +38,8 @@ LONG_WAIT = datetime.timedelta(days=1)
 
 # Longer than a session of the JPK gateway can still take the document it was opened for. The key that
 # lets the document into the gateway's storage lives for the session's `TimeoutInSec`, 15 minutes in the
-# specification's examples, and it is the send itself, over within minutes, that closes the session.
+# specification's examples, and it is the send itself, over within minutes, that closes the session. One
+# that stalled for this long is stopped before it does (`renew_claim`).
 SESSION_LAPSES = datetime.timedelta(hours=1)
 
 
@@ -225,6 +226,23 @@ def record_reference(record: TaxDocument, *, reference_number: str) -> bool:
     return True
 
 
+def renew_claim(record: TaxDocument) -> bool:
+    """Date the send again as it is about to hand the document over, and say whether it still may.
+
+    A JPK session left open for `SESSION_LAPSES` counts as broken off, and the file in it is unsent
+    again, to delete or send again. A send that stalled for so long after its upload must not close
+    the session after that, so it asks first; one still holding the file holds it for as long again.
+    """
+    now = now_in_poland()
+    if not _this_send(record).update(sent_at=now):
+        _reload(record)
+        return False
+
+    record.sent_at = now
+
+    return True
+
+
 def record_acceptance(
     record: TaxDocument, *, upo: str, filed_on: datetime.date | None = None, reference_number: str = ""
 ) -> None:
@@ -344,7 +362,7 @@ def record_unresolved_failure(record: TaxDocument, *, error: str) -> None:
 def _this_send(record: TaxDocument) -> QuerySet[TaxDocument]:
     """The document while it is still in the send this record was loaded in.
 
-    A send is told apart from a later one by when it was claimed. Getting a reference,
+    A send is told apart from a later one by when it was claimed, or renewed (renew_claim). Getting a reference,
     uploading and asking for a status each take a while, and meanwhile the document can be
     released or settled and sent again; what was learnt about the earlier send must not be
     written onto the later one.

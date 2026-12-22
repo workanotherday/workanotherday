@@ -30,7 +30,7 @@ from django.utils import timezone
 from lxml import etree
 
 from wad import ewidencja, jpk, submission
-from wad.calendar_utils import POLAND_TZ, today_in_poland
+from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.ewidencja import Entry, EntryKind, Year
 from wad.fakes.gateway import OPEN, RECEIVED, STORAGE, Gateway, Outcome
 from wad.jpk_gateway import metadata, payload
@@ -960,6 +960,51 @@ class RefusalTests(GatewayTestCase):
         assert filing.is_in_flight
         assert filing.sent_at == second.sent_at
         assert filing.error == ""
+
+    def test_a_send_released_after_its_upload_does_not_close_its_session(self) -> None:
+        """A send can stall between the upload and the close until its session counts as broken off.
+        The file is unsent again by then, and may be deleted or sent again, so it is not handed over."""
+        store = Gateway.store
+
+        def released_meanwhile(fake: Gateway, request: httpx.Request) -> httpx.Response:
+            stored = store(fake, request)
+            with now_is(now_in_poland() + submission.SESSION_LAPSES + MINUTE):
+                gateway_sending.resolve(self._reload())
+
+            return stored
+
+        with mock.patch.object(Gateway, "store", autospec=True, side_effect=released_meanwhile):
+            response = self._send()
+
+        assert response.status_code == 502
+        assert response.json()["error"] == submission.lapsed(Filing)
+        assert self._reload().is_sendable
+        assert not [request for request in self.gateway.requests if request.url.path.endswith("/FinishUpload")]
+
+    def test_a_send_closing_its_session_late_is_not_released_meanwhile(self) -> None:
+        """One that stalled but was not released holds the file for as long again to close the session."""
+        store, finish = Gateway.store, Gateway.finish
+        late = now_in_poland() + submission.SESSION_LAPSES + MINUTE
+
+        def stalled(fake: Gateway, request: httpx.Request) -> httpx.Response:
+            stored = store(fake, request)
+            self.enterContext(now_is(late))
+
+            return stored
+
+        def asked_meanwhile(fake: Gateway, request: httpx.Request) -> httpx.Response:
+            assert not gateway_sending.resolve(self._reload())
+
+            return finish(fake, request)
+
+        with (
+            mock.patch.object(Gateway, "store", autospec=True, side_effect=stalled),
+            mock.patch.object(Gateway, "finish", autospec=True, side_effect=asked_meanwhile),
+        ):
+            self._send()
+        self._ask()
+
+        assert self._reload().is_filed
 
     def test_an_answer_about_an_earlier_send_does_not_settle_the_next_one(self) -> None:
         """A tab that read the file while the first send was in flight asks after it once another
