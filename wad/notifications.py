@@ -7,7 +7,7 @@ until it is opened, and whether it was emailed.
 
 Every line is something this application tracks, records as settled, or lets the user file or
 record: a month's ryczałt, DRA and składki, a month's VAT-UE and the VAT-UEK a filed one needs,
-the PIT-28, the JPK_EWP of a year that owes one (`obligations.owes_jpk_ewp`), last year's
+the PIT-28, the JPK_EWP of a year that owes one (`obligations.lists_jpk_ewp`), last year's
 rozliczenie składki zdrowotnej, the ZUS forms a change of regime asks for, an invoice unpaid
 past its due date, the month's invoice not issued yet, and an invoice KSeF rejected. Staff are also
 told of a year's contribution bases not entered once they can be (`_bases`). The add-ons list lines

@@ -25,7 +25,7 @@ from wad import keys
 from wad.calendar_utils import today_in_poland
 from wad.drafting import draw_up
 from wad.invoicing import formatted_iban
-from wad.models import Buyer, Contract, Invoice, Seller
+from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 
 if TYPE_CHECKING:
     import datetime
@@ -182,6 +182,18 @@ def draft_form(record: Invoice, **changes: object) -> dict[str, object]:
     }
 
     return {**form, **changes}
+
+
+def enter_revenue(seller: Seller, day: datetime.date) -> RegisterEntry:
+    """An entry of 1 PLN in the seller's register, so its year has something to file."""
+    return RegisterEntry.objects.create(
+        seller=seller,
+        entered_on=day,
+        revenue_date=day,
+        document="FV/1",
+        amount=decimal.Decimal(1),
+        rate=decimal.Decimal(12),
+    )
 
 
 def store_invoice(

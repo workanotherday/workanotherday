@@ -40,7 +40,7 @@ from wad.models import (
     ZusRegistration,
 )
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, store_invoice
+from wad.tests.factories import enter_revenue, make_contract, store_invoice
 
 if TYPE_CHECKING:
     from wad.tests.http import Publisher
@@ -420,6 +420,7 @@ class YearDateTests(NotificationsTestCase):
         """Due on 2 May 2028: 30 April is a Sunday, and 1 May a holiday."""
         self._settle_year(2025)
         self._settle_year(2026)
+        enter_revenue(self.seller, datetime.date(2027, 3, 31))
         for day, name in ((datetime.date(2028, 5, 1), "Labour Day"), (datetime.date(2028, 5, 3), "Constitution Day")):
             Holiday.objects.create(country_code=POLAND, year=2028, date=day, name=name, fetched_at=timezone.now())
         today = datetime.date(2028, 4, 27)
