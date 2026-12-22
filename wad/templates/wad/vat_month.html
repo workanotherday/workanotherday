@@ -222,7 +222,10 @@ its correction: the next month takes over the excess it carries.
                     </table>
                     </div>
                     {% else %}
-                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
+                    <div class="px-5 py-4 text-sm text-muted">
+                        {% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}
+                        {% for buyer in month.unanswered %}<p class="mt-2"><a href="{% url 'buyer_edit' pk=buyer.pk %}" class="link">Edit <span data-unmarked>{{ buyer.name }}</span></a></p>{% endfor %}
+                    </div>
                     {% endif %}
                 </div>
             </section>

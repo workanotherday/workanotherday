@@ -429,6 +429,20 @@ class WaitTests(VatTestCase):
 
         self._produced()
 
+    def test_a_filed_month_with_an_invoice_whose_buyer_is_not_said_to_be_a_business(self) -> None:
+        """Its file lacks the invoice, so it is not settled while it waits, nor once answered."""
+        self._sale(AMERICAN, "100.00")
+        self._filed()
+        invoice = self._sale(UNNUMBERED, "50.00", name="Alderpine")
+
+        assert self._status() is vatue.Status.CORRECTION
+        assert self._month().waits == ("Choose whether Alderpine is a business or a private person.",)
+
+        Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)
+
+        assert self._status() is vatue.Status.CORRECTION
+        self._produced()
+
     def test_purchases_with_no_pln_amount(self) -> None:
         self._purchase(None, invoice_number="R-1")
 

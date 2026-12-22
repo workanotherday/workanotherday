@@ -290,6 +290,7 @@ class MonthPageTests(PageTestCase):
         page = self._page()
 
         assert page.count("Choose whether Alderpine is a business or a private person.") == 2
+        assert f'href="{reverse("buyer_edit", kwargs={"pk": invoice.buyer_id})}"' in page
         assert not offers(page, "Produce JPK_V7M")
 
         Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)

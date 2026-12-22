@@ -38,7 +38,7 @@ from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
 if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Sequence
 
-    from wad.models import Purchase
+    from wad.models import Buyer, Purchase
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
@@ -93,6 +93,9 @@ class Month:
     waits: tuple[str, ...] = ()
     elsewhere: tuple[str, ...] = ()
     unconfirmed: tuple[str, ...] = ()
+    # The buyers `waits` asks about: said to be neither a business nor a private person, and so left
+    # out with their issued invoices.
+    unanswered: tuple[Buyer, ...] = ()
 
     @property
     def date(self) -> datetime.date:
@@ -302,8 +305,9 @@ class Standing:
 
 def standing(read: Month, documents: Iterable[VatReturn], *, due_on: datetime.date, today: datetime.date) -> Standing:
     """Where the month's JPK_V7M stands: settled by its latest filed file, while the month is what that
-    states and nothing sends it elsewhere. One filed elsewhere is settled while the VAT carried over
-    from the month before is what it stated."""
+    states and nothing sends it elsewhere. An issued invoice that waits for what its buyer is moves it
+    whatever the answer, as the file lacks it. One filed elsewhere is settled while the VAT carried
+    over from the month before is what it stated."""
     filed = latest_filed(documents)
     if filed is None:
         if today < read.ends:
@@ -314,7 +318,7 @@ def standing(read: Month, documents: Iterable[VatReturn], *, due_on: datetime.da
         moved = read.carried_in is not None and read.carried_in != filed.carried_in
         status = vatue.Status.CORRECTION if moved else vatue.Status.FILED
     else:
-        moved = any(changed(read, filed)) or bool(read.elsewhere)
+        moved = any(changed(read, filed)) or bool(read.elsewhere) or bool(read.unanswered)
         status = vatue.Status.CORRECTION if moved else vatue.Status.FILED
 
     return Standing(status=status, due_on=due_on, filed=filed)
@@ -585,15 +589,15 @@ def _month(  # noqa: PLR0913
     waits: list[str] = []
     refused: list[str] = []
     unconverted: list[str] = []
-    unanswered: list[str] = []
+    unanswered: list[Buyer] = []
     stated: list[Invoice] = []
     for invoice in invoices:
         if waiting := vatue.waited_on(invoice):
             waits.append(waiting)
         elif reason := _refused(invoice):
             refused.append(reason)
-        elif question := _buyer_type_wait(invoice):
-            unanswered.append(question)
+        elif buyer := _unanswered_buyer(invoice):
+            unanswered.append(buyer)
         elif invoice.revenue_pln is None:
             unconverted.append(invoice.number)
         elif not invoice.is_correction or invoice.revenue_pln:
@@ -602,7 +606,8 @@ def _month(  # noqa: PLR0913
             # month already filed nothing to correct (art. 109 ust. 3e).
             stated.append(invoice)
 
-    waits += dict.fromkeys(unanswered)
+    asked = tuple(dict.fromkeys(unanswered))
+    waits += [f"Choose whether {buyer.name} is a business or a private person." for buyer in asked]
     if unconverted:
         waits.append(vatue.unconverted_wait("invoice", unconverted))
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
@@ -625,6 +630,7 @@ def _month(  # noqa: PLR0913
         waits=tuple(waits),
         elsewhere=tuple(refused),
         unconfirmed=vatue.unconfirmed(vatue.lines(stated), FILE_ELSEWHERE),
+        unanswered=asked,
     )
 
 
@@ -644,20 +650,20 @@ def _refused(invoice: Invoice) -> str:
         if business is False:
             return f"Invoice {invoice.number} is to a private person. {FILE_ELSEWHERE}"
 
-        # Linked to no buyer, it has none to ask about (`_buyer_type_wait`).
+        # Linked to no buyer, it has none to ask about (`_unanswered_buyer`).
         if business is None and invoice.buyer is None:
             return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
 
     return vatue.filed_elsewhere(invoice, FILE_ELSEWHERE)
 
 
-def _buyer_type_wait(invoice: Invoice) -> str:
-    """What the month asks about the buyer of an invoice without a tax number, issued before it was
-    asked whether such a buyer is a business, or nothing. Answered on the buyer."""
-    if invoice.buyer_tax_id or invoice.buyer is None or invoicing.restated_business(invoice) is not None:
-        return ""
+def _unanswered_buyer(invoice: Invoice) -> Buyer | None:
+    """The buyer the month asks about, of an invoice without a tax number issued before it was asked
+    whether such a buyer is a business, or nothing."""
+    if invoice.buyer_tax_id or invoicing.restated_business(invoice) is not None:
+        return None
 
-    return f"Choose whether {invoice.buyer.name} is a business or a private person."
+    return invoice.buyer
 
 
 def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:
