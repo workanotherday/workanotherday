@@ -1021,6 +1021,7 @@ SETUP_SUMMARY = (
             ("buyer-name", "Name"),
             ("buyer-country", "Country"),
             ("buyer-address", "Address"),
+            ("buyer-type", "Type"),
             ("buyer-tax_id", "Tax number"),
             ("buyer-email", "Email for invoices"),
         ),

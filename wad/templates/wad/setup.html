@@ -249,6 +249,7 @@ anything was (`data-entered` on a form sent back).
                     {% include "wad/_party_fields.html#name" with prefix="buyer-" %}
                     {% include "wad/_party_fields.html#country" with prefix="buyer-" is_seller=False selected_country="" %}
                     <div class="md:col-span-2">{% include "wad/_party_fields.html#address" with prefix="buyer-" is_seller=False %}</div>
+                    {% include "wad/_party_fields.html#type" with prefix="buyer-" %}
                     {% include "wad/_party_fields.html#tax-id" with prefix="buyer-" %}
                     {% include "wad/_party_fields.html#email" with prefix="buyer-" is_seller=False %}
                 </div>

@@ -648,7 +648,7 @@ class BuyerFormTests(TestCase):
         assert buyer.tax_id == "CHE-123.456.789"
 
     def test_a_buyer_needs_a_name_and_address(self) -> None:
-        response = self.client.post(reverse("buyer_create"), data={"country": "CH"})
+        response = self.client.post(reverse("buyer_create"), data={"country": "CH", "type": "business"})
 
         assert response.context["errors"] == {"name": "Enter a name."}
         assert not Buyer.objects.exists()
@@ -752,7 +752,12 @@ class AddressLayoutTests(TestCase):
     def test_a_buyer_address_keeps_its_rows_too(self) -> None:
         self.client.post(
             reverse("buyer_create"),
-            data={"name": "Example AG", "address": "Bahnhofstrasse 1\r\n8001 Zurich", "country": "CH"},
+            data={
+                "name": "Example AG",
+                "address": "Bahnhofstrasse 1\r\n8001 Zurich",
+                "country": "CH",
+                "type": "business",
+            },
         )
 
         assert Buyer.objects.get().address == "Bahnhofstrasse 1\n8001 Zurich"

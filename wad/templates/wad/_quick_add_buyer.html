@@ -19,6 +19,11 @@ typed into it. The fields are the buyer form's own names, checked as that form c
                 {% endfor %}
             </select>
         </div>
+        <div>
+            <div class="field-head"><span id="new-buyer-type-label">Type <span class="text-red-600" aria-hidden="true">*</span></span></div>
+            <input type="hidden" id="new-buyer-type-value" name="type" value="business">
+            <div id="new-buyer-type" class="segmented" role="group" aria-labelledby="new-buyer-type-label" data-sets="new-buyer-type-value" data-resets-to="business"><button type="button" data-value="business" aria-current="true">Business</button><button type="button" data-value="private" aria-current="false">Private person</button></div>
+        </div>
     </div>
     <div class="mt-5 flex flex-wrap justify-end gap-3">
         <button type="button" data-closes-dialog class="btn btn-secondary">Cancel</button>

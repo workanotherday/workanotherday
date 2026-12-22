@@ -175,6 +175,8 @@
         return field.value.trim();
     };
     const inHours = () => shown('unit') === 'hour';
+    // Whose tax number, typed before that was chosen, is hidden and not kept.
+    const privateBuyer = () => shown('buyer-type') === 'private';
     const ticked = id => !byId(id).disabled && byId(id).checked;
     // The parts given, parted by sep: a part holding nothing is left out.
     const joined = (sep, ...parts) => parts.filter(Boolean).join(sep);
@@ -204,6 +206,8 @@
         },
         chorobowe: () => (byId('chorobowe').disabled ? '' : shown('chorobowe') ? 'Yes' : 'No'),
         ksef_token: () => (byId('ksef_token').disabled ? '' : shown('ksef_token') ? 'Added' : 'Not added'),
+        'buyer-type': () => (privateBuyer() ? 'Private person' : 'Business'),
+        'buyer-tax_id': () => (privateBuyer() ? '' : shown('buyer-tax_id')),
         term: () => term(shown('start_date'), shown('end_date')),
         cap: () => {
             const cap = shown(inHours() ? 'max_hours_per_month' : 'max_working_days');

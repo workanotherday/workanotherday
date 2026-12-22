@@ -306,7 +306,7 @@ class SellerInvoicingOffTests(TestCase):
 
     def test_a_buyers_address_is_optional(self) -> None:
         """Only an invoice needs it, and one is not issued without it."""
-        response = self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH"})
+        response = self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "type": "business"})
 
         assert response.status_code == 302
         assert Buyer.objects.get().address == ""
@@ -1120,9 +1120,12 @@ class QuickAddTests(TestCase):
         seller = Seller.objects.get(user=self.user)
         assert (seller.invoicing_enabled, seller.taxes_enabled) == (False, False)
 
-    def test_a_buyer_needs_only_a_name_and_a_country(self) -> None:
-        response = self.client.post(reverse("buyer_quick_add"), {"name": "Muster AG", "country": "CH"})
+    def test_a_buyer_needs_only_a_name_a_country_and_a_type(self) -> None:
+        response = self.client.post(
+            reverse("buyer_quick_add"), {"name": "Muster AG", "country": "CH", "type": "business"}
+        )
 
         buyer = Buyer.objects.get(user=self.user)
         assert f'value="{buyer.pk}"' in response.json()["option"]
         assert buyer.address == ""
+        assert buyer.is_business is True

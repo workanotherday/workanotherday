@@ -168,7 +168,7 @@ class DrawingUpTests(CorrectionTestCase):
 
         response = self.client.post(
             reverse("buyer_edit", kwargs={"pk": self.buyer.pk}),
-            {"name": "Renamed AG", "address": "Paradeplatz 8, 8001 Zurich", "country": "CH"},
+            {"name": "Renamed AG", "address": "Paradeplatz 8, 8001 Zurich", "country": "CH", "type": "business"},
         )
 
         assert response.status_code == 302
