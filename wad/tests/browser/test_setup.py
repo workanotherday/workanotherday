@@ -204,13 +204,13 @@ def test_a_job_beside_the_business_is_asked_for_once_its_box_is_ticked(setup: Pa
     expect(setup.locator("#insured_elsewhere-error")).to_be_visible()
     expect(first).to_have_attribute("aria-invalid", "true")
 
-    choose(setup, "insured_elsewhere", "A job paying at least the minimum wage")
+    choose(setup, "insured_elsewhere", "A job (umowa o pracę) paying at least the minimum wage")
     first.fill("2025-03-01")
     _press(setup, "Continue")
     _press(setup, "Set up later")
 
     shown = setup.locator("[data-shows=insured_elsewhere]")
-    expect(shown).to_have_text("A job paying at least the minimum wage\nFrom 1 Mar 2025")
+    expect(shown).to_have_text("A job (umowa o pracę) paying at least the minimum wage\nFrom 1 Mar 2025")
 
     setup.locator("[data-summary=zus] [data-edits]").click()
     box.uncheck()

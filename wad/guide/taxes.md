@@ -95,10 +95,11 @@ differ from the monthly ryczałt added up.
 
 Your business owes only the składka zdrowotna while you have one of these (art. 9 of the social insurance act):
 
-- a job paying at least the minimum wage. The pay of two part-time jobs counts together (ust. 1 and 1a).
+- a job (umowa o pracę) paying at least the minimum wage. The pay of two part-time jobs counts together. If a job pays
+  less, your business owes składki społeczne too: leave the box below unticked (ust. 1 and 1a).
 - a right to an emerytura or a renta (ust. 5). A renta z tytułu niezdolności do pracy from ZUS
   [doesn't count](https://www.zus.pl/pl/pracujacy/system-ubezpieczen-spolecznych-w-polsce/zbieg-tytulow-do-ubezpieczen-spolecznych)
-  until you are entitled to an emerytura (ust. 4c).
+  until you are entitled to an emerytura (ust. 4c). A renta socjalna doesn't count.
 
 On the seller's page, tick **Also insured through a job or a pension**. Choose which it is, and enter its first day, and
 its last once you know it. If you have both a job and a pension, choose the pension.
@@ -107,9 +108,16 @@ its last once you know it. If you have both a job and a pension, choose the pens
 - Ulga na start and preferencyjne składki run on meanwhile.
 - When it starts, file ZUS ZWUA and then ZUS ZZA. When it ends, file ZUS ZWUA and then ZUS ZUA. The year's Overview shows
   the dates and codes.
+- During ulga na start, a job needs no forms. A pension needs ZUS ZWUA and then ZUS ZZA, both when it starts and when it
+  ends.
 - With a job, your kod tytułu stays the same. Its fifth digit is 1 with an emerytura and 2 with a renta.
-- An umowa zlecenia frees your business only in some cases (ust. 2a and 2c). Ask ZUS. If it does, choose the job.
+- An umowa zlecenia frees your business only in some cases, which can change from month to month (ust. 2a and 2c). Ask
+  ZUS.
 - If you change jobs without a break, keep the first job's first day.
+- If it covers months you have already filed, correct their DRAs in ePłatnik's wizard within 7 days (art. 47 ust. 3 and
+  3b). The składki społeczne you overpaid go towards later składki, unless you claim a refund (art. 24 ust. 6a). Work
+  Another Day keeps the payments as you recorded them. If ZUS refunds any, see the PIT-28 under
+  [Not covered](#not-covered).
 
 ## Składka zdrowotna {#health}
 
@@ -757,7 +765,9 @@ page.
   - not owing the składka zdrowotna when your pay or pension and your przychód are both low (art. 82 ust. 8 and 9b of the
     health act);
   - paying składki społeczne by choice;
-  - a renta z tytułu niezdolności do pracy, which has another kod tytułu.
+  - a renta z tytułu niezdolności do pracy, which has another kod tytułu, so don't import the DRA file;
+  - a second job or pension after a break, or a pension that starts while you have a job. Its dates replace the first's,
+    whose months are then worked out with składki społeczne.
 - Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP.

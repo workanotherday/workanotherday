@@ -31,8 +31,9 @@
 // (data-jdg-only), what keeping its taxes here asks (data-taxes) and which job or pension insures
 // the owner too (data-insured). A form the server refused comes back with the first page holding an
 // error open, and the box at its head lists only what is still wrong as the pages are gone
-// through. Invoicing turned off for a JDG says what it takes with it (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the
-// NIP's lookup static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
+// through. Invoicing turned off for a JDG says what it takes with it
+// (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
+// static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
 // static/js/taxpayer.js's.
 (() => {
     const form = document.getElementById('setup');

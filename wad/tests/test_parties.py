@@ -448,7 +448,9 @@ class InsuredElsewhereTests(SellerFormTestCase):
 
         page = self.client.get(reverse("seller_edit", args=[Seller.objects.get().pk]))
         self.assertContains(
-            page, '<option value="job" selected>A job paying at least the minimum wage</option>', html=True
+            page,
+            '<option value="job" selected>A job (umowa o pracę) paying at least the minimum wage</option>',
+            html=True,
         )
         self.assertContains(page, 'value="2025-03-01"')
         self.assertContains(page, 'value="2026-09-10"')
@@ -510,7 +512,9 @@ class InsuredElsewhereTests(SellerFormTestCase):
 
         self.assertContains(response, 'value="2026-09-10"')
         self.assertContains(
-            response, '<option value="job" selected>A job paying at least the minimum wage</option>', html=True
+            response,
+            '<option value="job" selected>A job (umowa o pracę) paying at least the minimum wage</option>',
+            html=True,
         )
 
 
