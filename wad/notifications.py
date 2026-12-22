@@ -44,7 +44,6 @@ from django.utils.text import capfirst
 from wad import (
     accounts,
     addons,
-    contributions,
     dashboard,
     ical,
     obligations,
@@ -505,8 +504,7 @@ def _rejected(user: User, *, several: bool) -> list[Notification]:
 def _unissued(user: User, today: datetime.date) -> list[Notification]:
     """Each contract whose month just over is worked and not issued, from the first day after the
     month, as its dashboard card says: not invoiced yet, or a draft. An ended contract's card is
-    about its last month, so that month is listed until it is issued. A month the business was
-    suspended for whole is not asked for, unless it has a draft. It leads to the calendar
+    about its last month, so that month is listed until it is issued. It leads to the calendar
     at the month, or to the draft."""
     month_over = (today.replace(day=1) - DAY).replace(day=1)
 
@@ -516,9 +514,6 @@ def _unissued(user: User, today: datetime.date) -> list[Notification]:
             continue
 
         contract = card.contract
-        if card.state == "not_started" and contributions.suspended_throughout(contract.seller, card.month):
-            continue
-
         page = (
             reverse("invoice_detail", kwargs={"pk": card.invoice.pk})
             if card.invoice is not None

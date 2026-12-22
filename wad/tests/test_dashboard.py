@@ -181,6 +181,40 @@ class BeforeIssuedTests(DashboardTestCase):
         assert self._card().state == "no_work"
         assert "All of October booked off." in self._page()
 
+    def _suspend(self, day: datetime.date) -> None:
+        self.seller.taxes_enabled = True
+        self.seller.business_started_on = self.seller.first_month = datetime.date(2026, 1, 1)
+        self.seller.save()
+        self.seller.suspensions.create(suspended_on=day)
+
+    def test_a_month_the_business_was_suspended_for_offers_no_invoice(self) -> None:
+        self._contract()
+        self._suspend(OCTOBER)
+
+        card = self._card()
+
+        assert (card.state, card.action) == ("suspended", None)
+        body = self._page()
+        assert "Business suspended all of October." in body
+        assert "Create invoice" not in body
+
+    def test_a_month_suspended_in_part_offers_its_invoice(self) -> None:
+        self._contract()
+        self._suspend(OCTOBER.replace(day=10))
+
+        assert self._card().state == "not_started"
+
+    def test_a_suspended_month_billing_a_buyer_in_poland_asks_for_no_register_entry(self) -> None:
+        self.buyer.country = "PL"
+        self.buyer.save()
+        self._contract()
+        self._suspend(datetime.date(2026, 11, 1))
+        assert self._label(self._card()) == "Add invoice to register"
+
+        self.seller.suspensions.update(suspended_on=OCTOBER)
+
+        assert self._card().state == "suspended"
+
     def test_a_draft_is_reviewed_and_issued(self) -> None:
         """A buyer with no tax number is outside KSeF, so the draft is issued rather than sent."""
         record = self._invoice(self._contract())

@@ -104,9 +104,9 @@ class Card:
     Day, or billing a buyer in Poland, `Contract.invoiced_elsewhere`), `domestic` (invoiced elsewhere
     for good: billing a buyer in Poland from a seller whose taxes are kept elsewhere), `registered` (billing a buyer in
     Poland, its invoice issued elsewhere in the register, `_registered`), `not_started` (worked and not
-    invoiced), `no_work`, `draft`, `sending`, `rejected`, `issued`, `late` and `paid`. `blocked` is
-    said apart, because a month blocked for a missing detail is still not started or a draft
-    underneath.
+    invoiced), `no_work`, `suspended` (the business was, all month, and there is no invoice), `draft`,
+    `sending`, `rejected`, `issued`, `late` and `paid`. `blocked` is said apart, because a month blocked
+    for a missing detail is still not started or a draft underneath.
     """
 
     contract: Contract
@@ -322,7 +322,12 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         # A month billing a buyer in Poland from a seller whose taxes are kept here is invoiced
         # elsewhere and added to the register, where its taxes read it (`entries.typed_in`).
         if contract.domestic and not contract.seller.handled_elsewhere(month):
-            card = replace(card, state="registered") if _registered(contract, month) else _add_to_register(card)
+            if _registered(contract, month):
+                card = replace(card, state="registered")
+            elif contributions.suspended_throughout(contract.seller, month):
+                card = replace(base, state="suspended")
+            else:
+                card = _add_to_register(card)
 
     # An ended contract also leaves once there is nothing more to do about its last month: paid,
     # or issued by a seller whose payments are not recorded here. Until that month is over the
@@ -334,11 +339,11 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
 
 
 def _settled(card: Card) -> bool:
-    """Whether nothing more is to be done about the card's month: paid, without work, or issued by a
-    seller whose payments are not recorded here."""
+    """Whether nothing more is to be done about the card's month: paid, without work, suspended whole,
+    or issued by a seller whose payments are not recorded here."""
     unpayable = card.invoice is not None and not card.invoice.converts_to_pln
 
-    return card.state in {"paid", "no_work"} or (card.state == "issued" and unpayable)
+    return card.state in {"paid", "no_work", "suspended"} or (card.state == "issued" and unpayable)
 
 
 def _worked(base: Card, state: str) -> Card:
@@ -429,6 +434,11 @@ def _not_invoiced(base: Card) -> Card:
     worked = worked_in(contract, month.year, month.month)
     if not worked:
         return replace(base, state="no_work")
+
+    # No work is allowed while suspended (art. 25 ust. 1 Prawo przedsiębiorców), so there is nothing
+    # to invoice, though the calendar keeps the days as working days.
+    if contributions.suspended_throughout(contract.seller, month):
+        return replace(base, state="suspended")
 
     missing = tuple(contract_missing(contract))
     create = Action(

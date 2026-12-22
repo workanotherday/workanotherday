@@ -22,6 +22,7 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
         {% elif card.state == "registered" %}<span class="chip chip-paid">In register</span>
         {% elif card.state == "not_started" %}<span class="chip chip-none">Not invoiced</span>
         {% elif card.state == "no_work" %}<span class="chip chip-quiet">No work</span>
+        {% elif card.state == "suspended" %}<span class="chip chip-quiet">Suspended</span>
         {% elif card.state == "draft" %}<span class="chip chip-draft">Draft</span>
         {% elif card.state == "sending" %}<span class="chip chip-sending">{% icon "loader-circle" class="h-3 w-3 animate-spin motion-reduce:animate-none" stroke_width=3 %}Sending</span>
         {% elif card.state == "rejected" %}<span class="chip chip-rejected">Rejected</span>
@@ -66,6 +67,8 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
             <div class="text-xs text-subtle mt-0.5">worked in {{ card.month|date:"F" }}{% if card.off %}, {{ card.off|floatformat:"-1" }} off{% endif %}</div>
             {% elif card.state == "no_work" %}
             <div class="text-xs text-subtle">{% if contract.tracked_in_hours %}No hours in {{ card.month|date:"F" }}.{% else %}All of {{ card.month|date:"F" }} booked off.{% endif %}</div>
+            {% elif card.state == "suspended" %}
+            <div class="text-xs text-subtle">Business suspended all of {{ card.month|date:"F" }}.</div>
             {% elif card.state == "starts" and card.first_year_days_off is not None %}
             <div class="text-xs text-subtle">{{ card.first_year_days_off }} days off for {{ contract.start_date|date:"Y" }}.</div>
             {% endif %}
