@@ -12,6 +12,6 @@ with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_ra
         <option value="{{ value }}" {% if value == selected_ryczalt_rate %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
-    <p class="field-note group-not-has-[option[value='8.50']:checked]:hidden!">Research and development (PKWiU 72) is taxed at 12.5% over 100 000 zł a year. That part isn't worked out here.</p>
+    <p class="field-note group-not-has-[option[value='8.50']:checked]:hidden!">Not worked out here: the 12.5% on research and development over 100 000 zł a year.</p>
     {% field_error "ryczalt_rate" %}
 </div>
