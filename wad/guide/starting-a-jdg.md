@@ -191,23 +191,27 @@ are in business.
 [Register](https://podatki.gov.pl/podatki-firmowe/vat/informacje-podstawowe) before the first of these (art. 97 ust. 3):
 
 - a service to a business in another EU country;
-- buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting. A
-  hotel or a restaurant abroad does not count.
+- buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting.
+  Services [taxed where they take place](#vat-purchases) do not count.
 
 You stay exempt from VAT. If all your clients are outside the EU and you buy no services from abroad, you don't need
 VAT-UE.
 
-The form is VAT-R, and [it is free](https://www.biznes.gov.pl/pl/portal/ou305). File it once your CEIDG entry shows your
-NIP.
+The form is VAT-R, and [it is free](https://www.biznes.gov.pl/pl/portal/ou305). You can file it with CEIDG-1, leaving
+the NIP empty (note 1 on [the form](https://eli.gov.pl/eli/DU/2026/1152)). If you file it later, wait until your CEIDG
+entry shows your NIP.
 
 ### Buying services from abroad {#vat-purchases}
 
 You owe Polish VAT on services you buy for the business from suppliers abroad, even if you are exempt (art. 17 ust. 1
-pkt 4). It is usually 23% of the price. You don't owe it on a hotel or a restaurant abroad.
+pkt 4). It is usually 23% of the price.
 
-File VAT-9M and pay the VAT by the 25th of the next month (art. 99 ust. 9 and
-art. 103 ust. 1). The [month a purchase counts in](/guide/taxes/#vat-purchases) does not depend on the date of its
-invoice. If you stated on VAT-R that you will buy goods from other EU countries, file VAT-8 instead.
+Some services are taxed where they take place, such as a hotel, a restaurant or an event you attend in person (art. 28b
+ust. 1 lists the exceptions). If that is abroad, you don't owe Polish VAT.
+
+File VAT-9M and pay the VAT by the 25th of the month after the one the purchase counts in (art. 99 ust. 9 and art. 103
+ust. 1). That is [not always the month of its invoice](/guide/taxes/#vat-purchases): API use in April, billed in May,
+counts in April. If you stated on VAT-R that you will buy goods from other EU countries, file VAT-8 instead.
 
 **In Work Another Day:** enter the date on the seller's page under **Registered for VAT-UE from**. Each month's
 [VAT-UE](/guide/taxes/#vat-ue) is then produced from your invoices. VAT-9M is
@@ -231,18 +235,19 @@ KSeF is the national e-invoicing system. You must issue your invoices to busines
 abroad included. See [Who must use it](/guide/ksef/#who).
 
 **In Work Another Day:** get a [KSeF token](/guide/ksef/#token) before your first invoice. Work Another Day then sends
-your invoices to KSeF for you.
+your invoices to KSeF for you. If KSeF stops accepting your token, generate a new one, or issue the invoice in
+[Aplikacja Podatnika KSeF](https://ap.ksef.mf.gov.pl/).
 
 ## The first month and the first year {#first-year}
 
 | When | What |
 | --- | --- |
 | Within 7 days of the start date | Register yourself with ZUS |
-| Before the first service to a business in another EU country, or the first purchase of a service such as software from abroad | File VAT-R for VAT-UE |
+| Before the first service to a business in another EU country, or the first purchase of a service such as software from abroad | File VAT-R for [VAT-UE](#vat-ue) |
 | Before the first invoice | Get a KSeF token |
 | By the 20th of the next month | File the [DRA](/guide/taxes/#dra), and [pay](/guide/taxes/#paying) the składki and the ryczałt |
 | By the 25th of the next month | File [VAT-UE](/guide/taxes/#vat-ue), if you had services to businesses in other EU countries |
-| By the 25th of the next month | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services such as software from abroad |
+| By the 25th of the month after the one the purchase counts in | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services such as software from abroad |
 | When ulga na start ends, within 7 days | File ZUS ZWUA and ZUS ZUA |
 | By 30 April of the next year | File [PIT-28](/guide/taxes/#pit-28) and, for 2027 and later years, [JPK_EWP](/guide/taxes/#jpk-ewp) |
 
