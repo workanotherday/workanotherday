@@ -11,11 +11,11 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad.tests.browser.conftest import choose, dropdown, option
+from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back, option
 from wad.tests.test_ceidg import CORRESPONDENCE_ADDRESS, KEY, NIP, OTHER_NIP, business_entry
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Locator, Page
+    from playwright.sync_api import Dialog, Locator, Page
     from pytest_django.fixtures import Settings
 
     from wad.tests.http import Publisher
@@ -257,3 +257,82 @@ def test_a_private_client_leaves_the_sellers_other_tax_numbers(setup: Page) -> N
     _press(setup, "Back")
 
     expect(numbers).to_be_visible()
+
+
+def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page) -> None:
+    """The browser puts the country back once the page has opened as Poland's: a business abroad is
+    asked no NIP, and goes on to Invoicing."""
+    setup.on("dialog", lambda dialog: dialog.accept())
+    choose(setup, "country", "Germany")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill("Hauptstrasse 1")
+
+    leave_and_come_back(setup)
+
+    expect(dropdown(setup, "country")).to_contain_text("Germany")
+    expect(setup.locator("#nip")).to_be_hidden()
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+    expect(setup.locator(".steps [data-step=taxes]")).to_be_hidden()
+
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Invoicing")).to_be_focused()
+
+
+def test_a_page_come_back_to_asks_before_it_is_left_again(setup: Page) -> None:
+    """What the browser puts back is still entered nowhere else. A page opened afresh is left at once."""
+    asked = []
+
+    def accept(dialog: Dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    setup.on("dialog", accept)
+    leave_and_come_back(setup)
+    assert asked == []
+
+    setup.locator("#name").fill("Modrzewiak IT")
+    leave_and_come_back(setup)
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+    assert asked == ["beforeunload"]
+
+    setup.goto(reverse("guide"))
+
+    assert asked == ["beforeunload", "beforeunload"]
+
+
+def test_a_wojewodztwo_chosen_is_kept_after_coming_back_while_the_business_address_is_the_same(setup: Page) -> None:
+    """The register of addresses settles no województwo for a town it does not know, so it is
+    chosen. Opening About you again leaves it, but for a business address changed before leaving."""
+    setup.on("dialog", lambda dialog: dialog.accept())
+
+    def to_about_you() -> None:
+        setup.locator("[data-jdg-question]").get_by_role("button", name="Yes", exact=True).click()
+        for _ in range(3):
+            _press(setup, "Continue")
+        expect(_heading(setup, "About you")).to_be_focused()
+
+    for field, value in {
+        "nip": NIP,
+        "name": "Modrzewiak IT",
+        "first_name": "Tomasz",
+        "last_name": "Modrzewiak",
+        "address": "ul. Nieznana 5\n00-522 Nieznane",
+        "business_started_on": "2021-03-01",
+    }.items():
+        setup.locator(f"#{field}").fill(value)
+    to_about_you()
+    choose(setup, "residence_voivodeship", "mazowieckie")
+
+    leave_and_come_back(setup)
+    to_about_you()
+
+    expect(setup.locator("#residence_voivodeship")).to_have_value("mazowieckie")
+
+    for _ in range(3):
+        _press(setup, "Back")
+    setup.locator("#address").fill("ul. Nieznana 5\n45-000 Inne Nieznane")
+    leave_and_come_back(setup)
+    to_about_you()
+
+    expect(setup.locator("#residence_voivodeship")).to_have_value("")

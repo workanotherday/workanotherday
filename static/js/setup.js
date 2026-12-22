@@ -280,8 +280,13 @@
         field.dispatchEvent(new Event('change', { bubbles: true }));
     };
     // The address the three were last settled or chosen for: as the page opens, the business's,
-    // for which a form sent back holds them.
-    let takenFrom = address.value;
+    // for which a form sent back holds them. Kept in the browser's history too, for a page loaded
+    // again on coming back to it, whose fields may hold an address changed since.
+    let takenFrom = history.state ? history.state.takenFrom : address.value;
+    const takeFrom = value => {
+        takenFrom = value;
+        history.replaceState({ takenFrom }, '');
+    };
     let lookup = new AbortController();
     let placed = Promise.resolve();
     const takeHome = () => {
@@ -291,7 +296,7 @@
         const { signal } = lookup;
         const all = [...levels, ...homeParts];
         const off = () => {
-            takenFrom = null;
+            takeFrom(null);
             placed = Promise.resolve();
             showHome(all);
         };
@@ -325,7 +330,7 @@
         if (takenFrom !== address.value) {
             for (const id of levels) put(id, '');
         }
-        takenFrom = address.value;
+        takeFrom(address.value);
         put('residence_town', town);
         put('residence_street', street);
         put('residence_building', building);
@@ -621,6 +626,11 @@
     // what the answer chosen means, and tells what follows from it with "change" on that field.
     // An answer takes away the question's "Choose Yes or No." at once, and gives back what the
     // question was described by (data-describes) in its place.
+    const showAnswer = choice => {
+        const { value } = byId(choice.dataset.answers);
+        for (const each of choice.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
+        for (const line of choice.parentElement.querySelectorAll('[data-means]')) line.hidden = line.dataset.means !== value;
+    };
     const answer = (choice, value) => {
         const field = byId(choice.dataset.answers);
         if (choice.getAttribute('aria-invalid') === 'true') {
@@ -629,9 +639,8 @@
             if (choice.dataset.describes) choice.setAttribute('aria-describedby', choice.dataset.describes);
             else choice.removeAttribute('aria-describedby');
         }
-        for (const each of choice.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
         field.value = value;
-        for (const line of choice.parentElement.querySelectorAll('[data-means]')) line.hidden = line.dataset.means !== value;
+        showAnswer(choice);
         field.dispatchEvent(new Event('change', { bubbles: true }));
     };
     for (const choice of form.querySelectorAll('[data-answers]')) {
@@ -804,4 +813,24 @@
     listReliefs();
     const refused = form.querySelector('[aria-invalid="true"]');
     show(refused ? pageOf(refused) : pages()[0], { focus: false });
+
+    // A page come back to: what the browser puts back in the fields (static/js/dropdown.js) decides
+    // what the page asks, and what its questions of Yes or No show. One holding anything but what
+    // it was drawn with has something entered.
+    const changed = field => {
+        if (field.type === 'checkbox') return field.checked !== field.defaultChecked;
+        if (field.tagName !== 'SELECT') return field.value !== field.defaultValue;
+
+        const drawn = [...field.options].findLast(option => option.defaultSelected) ?? field.options[0];
+        return !drawn?.selected;
+    };
+    window.addEventListener('pageshow', () => {
+        entered ||= [...form.elements].some(field => field.name && changed(field));
+        for (const choice of form.querySelectorAll('[data-answers]')) showAnswer(choice);
+        form.querySelector('[data-ulga-question]').hidden = excluded.value !== 'no';
+        sync();
+        joining();
+        listReliefs();
+        show(leftOut(current.dataset.step) ? pages()[0] : current, { focus: false });
+    });
 })();

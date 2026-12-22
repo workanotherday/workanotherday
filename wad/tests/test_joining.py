@@ -291,7 +291,7 @@ class SetAsideTests(SellerFormTestCase):
         self.seller.joining_register_kept = "typed"
         self.seller.joining_revenue_checked = "checked"
         self.seller.earlier_ryczalt_paid = D("1234.50")
-        self.seller.joining_ryczalt_checked = "ryczalt"
+        self.seller.joining_ryczalt_checked = joining.ryczalt_paid(self.seller, 2020).figures
         self.seller.joining_dras_checked = True
         self.seller.joining_tax_office_checked = "tax office"
         self.seller.vat_carried_in = 1250
@@ -397,6 +397,71 @@ class SetAsideTests(SellerFormTestCase):
         assert seller.first_month.month == 7  # ty: ignore[missing-union-attribute]
         assert not seller.joining_first_month_confirmed
         assert seller.joining_register_kept == ""
+
+
+class FormLeftOpenTests(SellerFormTestCase):
+    """The seller form left open while its start date or first month changes elsewhere, in another
+    tab or in Joining mid-year."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._post(reverse("seller_create"), first_month_month="7")
+        self.seller = Seller.objects.get()
+        self.url = reverse("seller_edit", kwargs={"pk": self.seller.pk})
+        self.drawn = {"business_started_on_drawn": "2020-01-01", "first_month_drawn": "2020-07-01"}
+
+    def _move(self, **dates: datetime.date) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(**dates)
+
+    def _stored(self) -> Seller:
+        self.seller.refresh_from_db()
+
+        return self.seller
+
+    def test_the_form_carries_the_dates_it_is_drawn_with(self) -> None:
+        response = self.client.get(self.url)
+
+        for name, value in self.drawn.items():
+            self.assertContains(response, f'<input type="hidden" name="{name}" value="{value}">', html=True)
+
+    def test_a_first_month_changed_since_is_not_undone(self) -> None:
+        """The form shows the new month, and saves it once sent again."""
+        self._move(first_month=datetime.date(2020, 9, 1))
+
+        response = self._post(self.url, first_month_month="7", name="Renamed", **self.drawn)
+
+        assert response.context["errors"] == {"first_month_month": views.DATE_MOVED}
+        self.assertContains(response, '<option value="9" selected>September</option>', html=True)
+        self.assertContains(response, '<input type="hidden" name="first_month_drawn" value="2020-09-01">', html=True)
+        self.assertContains(response, 'value="Renamed"')
+        assert self._stored().first_month == datetime.date(2020, 9, 1)
+
+        self._post(self.url, first_month_month="9", name="Renamed", **{**self.drawn, "first_month_drawn": "2020-09-01"})
+
+        assert (self._stored().name, self.seller.first_month) == ("Renamed", datetime.date(2020, 9, 1))
+
+    def test_a_start_date_changed_since_is_not_undone(self) -> None:
+        self._move(business_started_on=datetime.date(2020, 3, 5))
+
+        response = self._post(self.url, first_month_month="7", **self.drawn)
+
+        assert response.context["errors"] == {"business_started_on": views.DATE_MOVED}
+        assert response.context["form_data"]["business_started_on"] == "2020-03-05"
+        assert self._stored().business_started_on == datetime.date(2020, 3, 5)
+
+    def test_a_form_shown_again_with_an_error_still_carries_the_dates_it_was_drawn_with(self) -> None:
+        """Its first month is still the one sent, so saving it would undo the change unseen."""
+        self._move(first_month=datetime.date(2020, 9, 1))
+
+        response = self._post(self.url, first_month_month="7", name="", **self.drawn)
+
+        self.assertContains(response, '<input type="hidden" name="first_month_drawn" value="2020-07-01">', html=True)
+
+    def test_the_date_changed_in_the_form_is_saved(self) -> None:
+        self._post(self.url, first_month_month="8", **self.drawn)
+
+        assert self._stored().first_month == datetime.date(2020, 8, 1)
 
 
 class ProgressTests(JoiningTestCase):

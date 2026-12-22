@@ -18,6 +18,15 @@ established there. What is not built yet (the VAT exemption, the other tax forms
 
     <form method="post" id="party-form" class="mt-6 flex flex-col gap-8" novalidate>
         {% csrf_token %}
+        {% if is_seller and party %}
+        {% comment %}
+        The dates the form was drawn with, kept as they were on a form shown again with its errors, so
+        a form left open does not undo dates changed since (`views._moved_dates`). The dates' own fields
+        turn autocomplete off, or Back would put the older dates back beside the newer ones here.
+        {% endcomment %}
+        <input type="hidden" name="business_started_on_drawn" value="{% kept "business_started_on_drawn" party.business_started_on|date:'Y-m-d' %}">
+        <input type="hidden" name="first_month_drawn" value="{% kept "first_month_drawn" party.first_month|date:'Y-m-d' %}">
+        {% endif %}
         <section><div class="card"><div class="card-head"><h2>{% if is_seller %}Seller{% else %}Buyer{% endif %}</h2></div><div class="p-5 flex flex-col gap-5">
             <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
                 {% include "wad/_party_fields.html#name" %}
@@ -235,16 +244,19 @@ established there. What is not built yet (the VAT exemption, the other tax forms
 
     for (const control of [country, invoicing, taxes, vat]) control.addEventListener('change', sync);
     sync();
+    window.addEventListener('pageshow', sync);
 
     // The mikrorachunek is the account of the NIP it was drawn for, so another NIP typed hides it
     // until the save works out the new one.
     const nip = document.getElementById('nip');
     const mikrorachunek = document.getElementById('mikrorachunek');
-    nip.addEventListener('input', () => {
+    const showAccount = () => {
         const drawn = nip.value.trim() === mikrorachunek.dataset.nip;
         mikrorachunek.hidden = !drawn;
         document.getElementById('mikrorachunek-later').hidden = drawn;
-    });
+    };
+    nip.addEventListener('input', showAccount);
+    window.addEventListener('pageshow', showAccount);
 })();
 </script>
 {% endif %}

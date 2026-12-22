@@ -334,6 +334,66 @@ class ImportTests(ImportTestCase):
             "Not imported: nothing to add. This invoice could not be imported. Add it yourself: KOR/1.",
         )
 
+    def test_an_invoice_issued_the_year_before_for_january_is_added(self) -> None:
+        """January billed in advance, in December. December's own, and a correction issued then, are
+        of the year before: neither added, nor counted, nor listed to enter."""
+        december = datetime.date(YEAR - 1, 12, 15)
+        january = self._elsewhere("FV/12/2", 1, issued=december)
+        billed = (datetime.date(YEAR - 1, 12, 1), datetime.date(YEAR - 1, 12, 31))
+        issued_elsewhere(self.ksef, self.user.pk, invoice_xml("FV/12/1", issued=december, period=billed))
+        correction = invoice_xml("KOR/12", issued=december, period=None).replace(b">VAT<", b">KOR<")
+        issued_elsewhere(self.ksef, self.user.pk, correction)
+
+        response = self._import()
+
+        self.assertContains(response, "Added 1 entry.")
+        self.assertNotContains(response, "Left out")
+        self.assertNotContains(response, "KOR/12")
+        entry = RegisterEntry.objects.get()
+        assert (entry.ksef_number, entry.entered_on, entry.revenue_date) == (
+            january,
+            december,
+            datetime.date(YEAR, 1, 31),
+        )
+
+    def test_a_correction_issued_the_year_before_for_january_is_listed(self) -> None:
+        """The invoice it corrects is added at its own amount, so the correction is left to enter."""
+        december = datetime.date(YEAR - 1, 12, 15)
+        self._elsewhere("FV/12/2", 1, issued=december)
+        january = (datetime.date(YEAR, 1, 1), datetime.date(YEAR, 1, 31))
+        xml = invoice_xml("KOR/12", issued=december, period=january).replace(b">VAT<", b">KOR<")
+        issued_elsewhere(self.ksef, self.user.pk, xml)
+
+        self.assertContains(
+            self._import(), "Added 1 entry. This invoice could not be imported. Add it yourself: KOR/12."
+        )
+
+    def test_an_invoice_issued_the_year_before_for_a_month_kept_here_is_not_counted(self) -> None:
+        december = datetime.date(YEAR - 1, 12, 15)
+        quarter = (datetime.date(YEAR, 7, 1), datetime.date(YEAR, 9, 30))
+        issued_elsewhere(self.ksef, self.user.pk, invoice_xml("FV/12", issued=december, period=quarter))
+
+        self.assertContains(self._import(), "Not imported: KSeF has no invoices you issued from 1 January")
+
+    def test_an_unreadable_invoice_is_listed_only_from_the_first_day_on(self) -> None:
+        """Only its KSeF number says when it was issued: one of the year before is not to be added."""
+        before, since = (f"{self.seller.nip}-{day}-0A1B2C3D4E5F-7A" for day in (f"{YEAR - 1}1231", f"{YEAR}0101"))
+        unread = [reading.Sale(ksef_number=before), reading.Sale(ksef_number=since)]
+
+        with mock.patch("wad.ksef.reading.sales", return_value=unread):
+            response = self._import()
+
+        self.assertContains(response, f"Add it yourself: {since}.")
+
+    def test_only_invoices_of_the_year_before_are_none(self) -> None:
+        billed = (datetime.date(YEAR - 1, 12, 1), datetime.date(YEAR - 1, 12, 31))
+        xml = invoice_xml("FV/12", issued=datetime.date(YEAR - 1, 12, 31), period=billed)
+        issued_elsewhere(self.ksef, self.user.pk, xml)
+
+        self.assertContains(
+            self._import(), f"Not imported: KSeF has no invoices you issued from 1 January to 31 July {YEAR}."
+        )
+
     def test_a_refusal_counts_what_it_left_out_apart_from_what_to_add(self) -> None:
         self._elsewhere("FV/7", 7, issued=datetime.date(YEAR, 7, 20))
         xml = invoice_xml("KOR/1", issued=datetime.date(YEAR, 3, 10), period=None)
