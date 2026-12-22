@@ -238,3 +238,22 @@ def test_a_vat_number_refused_does_not_hold_up_a_private_client(setup: Page) -> 
 
     expect(_heading(setup, "Your client")).to_be_hidden()
     expect(setup.locator("[data-error-summary]")).to_be_hidden()
+
+
+def test_a_private_client_leaves_the_sellers_other_tax_numbers(setup: Page) -> None:
+    """The seller's field has the same name as a buyer's, which Private person hides."""
+    choose(setup, "country", "Germany")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill("Hauptstrasse 1\n10115 Berlin")
+    numbers = setup.locator("#tax_ids")
+    numbers.fill("USt-IdNr: DE123456789")
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    expect(_heading(setup, "Your client")).to_be_focused()
+
+    _press(setup, "Private person")
+    _press(setup, "Back")
+    _press(setup, "Back")
+
+    expect(numbers).to_be_visible()
