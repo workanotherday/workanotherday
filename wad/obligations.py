@@ -201,7 +201,7 @@ class Deadline:
 
     `opens_on` is the first day it can be done, on a re-registration: the day the change of
     regime takes effect, which its term runs from. `leaves` is the regime it ends and `joins` the
-    one it starts.
+    one it starts, `leaves_code` and `joins_code` the kod tytułu ubezpieczenia of each.
     """
 
     on: datetime.date
@@ -214,6 +214,8 @@ class Deadline:
     opens_on: datetime.date | None = None
     leaves: contributions.Regime | None = None
     joins: contributions.Regime | None = None
+    leaves_code: str = ""
+    joins_code: str = ""
     # A month's VAT-UE or JPK_V7M filed, the month having changed since: the id of the filed document
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
     # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. Empty where
@@ -1375,6 +1377,8 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
             opens_on=change.on,
             leaves=change.leaves,
             joins=change.joins,
+            leaves_code=change.leaves_code,
+            joins_code=change.joins_code,
             settled_as="filed" if change in filed else "",
             settled_on=filed.get(change),
             what=(
@@ -1430,19 +1434,19 @@ def filed_registrations(
     seller: Seller, changes: Iterable[contributions.Change]
 ) -> dict[contributions.Change, datetime.date]:
     """The day each of `changes` was recorded as filed, for those that were: forms recorded for the
-    same day between other regimes are another change's."""
-    wanted = {(change.on, str(change.leaves), str(change.joins)): change for change in changes}
+    same day between other regimes, or under another kod tytułu, are another change's."""
+    wanted = {change.named: change for change in changes}
     if not wanted:
         return {}
 
-    recorded = seller.zus_registrations.filter(effective_on__in={on for on, _, _ in wanted}).values_list(
-        "effective_on", "leaves", "joins", "filed_on"
+    recorded = seller.zus_registrations.filter(effective_on__in={change.on for change in wanted.values()}).values_list(
+        "effective_on", "leaves", "joins", "leaves_code", "joins_code", "filed_on"
     )
 
     return {
-        wanted[(on, leaves, joins)]: filed_on
-        for on, leaves, joins, filed_on in recorded
-        if (on, leaves, joins) in wanted
+        wanted[(on.isoformat(), *titles)]: filed_on
+        for on, *titles, filed_on in recorded
+        if (on.isoformat(), *titles) in wanted
     }
 
 

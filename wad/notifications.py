@@ -352,8 +352,8 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
     """The year's PIT-28 and JPK_EWP, what the filed PIT-28 leaves to pay, last year's health
     settlement where it is a payment, each from
     `dashboard.LEAD` before its date until it is settled; and the re-registrations from the day the change
-    takes effect until they are recorded as filed, keyed by the regimes they move between as well as the day,
-    so a change made another one by a start date or reliefs entered differently is new again."""
+    takes effect until they are recorded as filed, keyed by the regimes they move between and their
+    codes as well as the day, so a change made another one by what the seller's page says is new again."""
     pk = schedule.seller.pk
     page = reverse("obligations", kwargs={"pk": pk, "year": schedule.year})
     settlement = dashboard.last_years_settlement(schedule, today)
@@ -382,7 +382,7 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
 
     found.extend(
         Notification(
-            key=f"{Kind.REGISTRATION}:{pk}:{registration.opens_on.isoformat()}-{registration.leaves}-{registration.joins}:"
+            key=f"{Kind.REGISTRATION}:{pk}:{_change_key(registration, registration.opens_on)}:"
             f"{Stage.LATE if today > registration.on else Stage.SOON}",
             kind=Kind.REGISTRATION,
             title=dashboard.registration_forms(registration),
@@ -397,6 +397,14 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
     )
 
     return found
+
+
+def _change_key(registration: obligations.Deadline, opens_on: datetime.date) -> str:
+    """What a change's line is stored under, its codes without their spaces: with them the longest
+    is over `models.NOTIFICATION_KEY_LENGTH`."""
+    codes = f"{registration.leaves_code}-{registration.joins_code}".replace(" ", "")
+
+    return f"{opens_on.isoformat()}-{registration.leaves}-{registration.joins}-{codes}"
 
 
 def _registration_note(registration: obligations.Deadline, opens_on: datetime.date) -> str:

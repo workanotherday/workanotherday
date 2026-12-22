@@ -7132,6 +7132,8 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
         effective_on=change.on,
         leaves=str(change.leaves),
         joins=str(change.joins),
+        leaves_code=change.leaves_code,
+        joins_code=change.joins_code,
         defaults={"filed_on": filed_on},
     )
 
@@ -7142,7 +7144,7 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
 def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Take a change's ZUS forms off as filed again, where they were recorded by mistake.
 
-    The change as the page showed it, by its day and its regimes, so forms recorded for another
+    The change as the page showed it, by its day, its regimes and their codes, so forms recorded for another
     change that day stay.
     """
     seller = taxpayer(request, pk)
@@ -7150,7 +7152,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
     change = _posted_change(request, obligations.registration_changes(seller, year))
     if change is not None:
         seller.zus_registrations.filter(
-            effective_on=change.on, leaves=str(change.leaves), joins=str(change.joins)
+            effective_on=change.on,
+            leaves=str(change.leaves),
+            joins=str(change.joins),
+            leaves_code=change.leaves_code,
+            joins_code=change.joins_code,
         ).delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
@@ -7159,17 +7165,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
 def _posted_change(
     request: AuthenticatedHttpRequest, changes: tuple[contributions.Change, ...]
 ) -> contributions.Change | None:
-    """The one of `changes` a form names by its day and its regimes, or nothing where none is."""
-    posted = (
-        str(request.POST.get("effective_on", "")),
-        str(request.POST.get("leaves", "")),
-        str(request.POST.get("joins", "")),
-    )
+    """The one of `changes` a form names by its day, its regimes and their codes, or nothing where none is."""
+    names = ("effective_on", "leaves", "joins", "leaves_code", "joins_code")
+    posted = tuple(str(request.POST.get(name, "")) for name in names)
 
-    return next(
-        (change for change in changes if (change.on.isoformat(), str(change.leaves), str(change.joins)) == posted),
-        None,
-    )
+    return next((change for change in changes if change.named == posted), None)
 
 
 def _joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:

@@ -442,6 +442,11 @@ class Change:
     leaves_code: str
     joins_code: str
 
+    @property
+    def named(self) -> tuple[str, ...]:
+        """What tells it from any other change, as its forms are recorded and posted."""
+        return (self.on.isoformat(), str(self.leaves), str(self.joins), self.leaves_code, self.joins_code)
+
 
 def changes(seller: Seller) -> tuple[Change, ...]:
     """Every day the elections, a job or a pension move the taxpayer from one title to the next,

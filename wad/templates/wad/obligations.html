@@ -265,6 +265,8 @@ in the guide, behind each card's mark.
                                 <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
                                 <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
                                 <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <input type="hidden" name="leaves_code" value="{{ deadline.leaves_code }}">
+                                <input type="hidden" name="joins_code" value="{{ deadline.joins_code }}">
                                 <button type="submit" class="btn btn-secondary">Mark as not filed</button>
                             </form>
                             {% elif today >= deadline.opens_on %}
@@ -274,6 +276,8 @@ in the guide, behind each card's mark.
                                 <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
                                 <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
                                 <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <input type="hidden" name="leaves_code" value="{{ deadline.leaves_code }}">
+                                <input type="hidden" name="joins_code" value="{{ deadline.joins_code }}">
                                 {% with day=deadline.opens_on|date:'Y-m-d' %}{% with field="registration_filed_on-"|add:day %}
                                 <div>
                                     <label for="{{ field }}" class="form-label">Filed on</label>

@@ -4153,7 +4153,13 @@ class InsuredElsewhereTests(PageTestCase):
     def test_each_change_is_recorded_apart(self) -> None:
         """Two in one year, so each has a field of its own for a refused date to come back to."""
         url = reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR})
-        ended = {"effective_on": f"{YEAR}-09-11", "leaves": "health", "joins": "full"}
+        ended = {
+            "effective_on": f"{YEAR}-09-11",
+            "leaves": "health",
+            "joins": "full",
+            "leaves_code": "05 10 00",
+            "joins_code": "05 10 00",
+        }
 
         response = self.client.post(url, {**ended, "filed_on": f"{YEAR}-09-01"})
 
@@ -4168,6 +4174,50 @@ class InsuredElsewhereTests(PageTestCase):
 
         first, second = obligations.schedule(self.seller, YEAR, set()).registrations
         assert (first.is_settled, second.is_settled) == (False, True)
+
+    def test_forms_filed_under_another_code_do_not_settle_the_change(self) -> None:
+        """The job corrected to an emerytura from the same day: still to the składka zdrowotna
+        alone, but under a kod tytułu the ZUS ZZA recorded did not name."""
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        change = {"effective_on": f"{YEAR}-04-01", "leaves": "full", "joins": "health"}
+        codes = {"leaves_code": started.leaves_code, "joins_code": started.joins_code}
+        self.client.post(
+            reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR}),
+            {**change, **codes, "filed_on": f"{YEAR}-04-03"},
+        )
+        assert obligations.schedule(self.seller, YEAR, set()).registrations[0].is_settled
+
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        assert (started.joins_code, started.is_settled) == ("05 10 10", False)
+
+    def test_what_was_paid_and_filed_before_the_job_was_entered_stays(self) -> None:
+        """Składki społeczne paid for months a job entered later covers are deducted as they were,
+        the year's figures being those of its payments, and the months stay filed and paid."""
+        with_job = (self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until)
+        self.seller.insured_elsewhere = ""
+        self.seller.insured_elsewhere_from = self.seller.insured_elsewhere_until = None
+        self.seller.save()
+        self.client.post(
+            reverse("declaration_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 6}),
+            {"filed_on": f"{YEAR}-07-10", "health": str(LOWER_AMOUNT)},
+        )
+        self._record(6, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 7, 15))
+        before = obligations.schedule(self.seller, YEAR, set())
+
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until = with_job
+        self.seller.save()
+
+        after = obligations.schedule(self.seller, YEAR, set())
+        assert ContributionPayment.objects.get().social > 0
+        assert after.tax == before.tax
+        assert after.deadlines == before.deadlines
+        june = self._month(6)
+        assert june.is_declared
+        assert all(due.is_settled for due in june.obligations if due.kind is obligations.Kind.SKLADKI)
 
     def test_wakacje_skladkowe_need_skladki_spoleczne(self) -> None:
         """Art. 17a ust. 1 pkt 4: owed in the month before the application, so in September for
@@ -4568,7 +4618,13 @@ class DeclarationFileTests(PageTestCase):
 # The day the taxpayer in `RegistrationTests` moves from ulga na start to preferencyjne składki,
 # and that change as the year's page shows it to the forms recording it.
 CHANGE = datetime.date(YEAR, 3, 1)
-SHOWN = {"effective_on": CHANGE.isoformat(), "leaves": "ulga", "joins": "preferential"}
+SHOWN = {
+    "effective_on": CHANGE.isoformat(),
+    "leaves": "ulga",
+    "joins": "preferential",
+    "leaves_code": "05 40 00",
+    "joins_code": "05 70 00",
+}
 
 # What recording forms for a change the year no longer carries says.
 CHANGED = "Not recorded: the forms due have changed. Check them and record again."
@@ -4724,9 +4780,9 @@ class RegistrationTests(PageTestCase):
         self._record_filing(datetime.date(YEAR, 3, 5))
         self.seller.preferential_contributions = False
         self.seller.save()
-        self._record_filing(datetime.date(YEAR, 3, 6), joins="full")
+        self._record_filing(datetime.date(YEAR, 3, 6), joins="full", joins_code="05 10 00")
 
-        self._remove_filing(joins="full")
+        self._remove_filing(joins="full", joins_code="05 10 00")
 
         assert list(ZusRegistration.objects.values_list("leaves", "joins")) == [("ulga", "preferential")]
 
@@ -4757,6 +4813,8 @@ class RegistrationTests(PageTestCase):
             effective_on=datetime.date(YEAR, 1, 1),
             leaves="preferential",
             joins="full",
+            leaves_code="05 70 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(YEAR, 1, 5),
         )
         assert obligations.schedule(self.seller, YEAR - 1, set()).registrations[0].is_settled

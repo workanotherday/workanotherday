@@ -448,6 +448,8 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
                 "effective_on": registration.effective_on,
                 "leaves": registration.leaves,
                 "joins": registration.joins,
+                "leaves_code": registration.leaves_code,
+                "joins_code": registration.joins_code,
                 "filed_on": registration.filed_on,
             }
             for registration in seller.zus_registrations.all()

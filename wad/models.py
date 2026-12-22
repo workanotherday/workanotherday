@@ -357,12 +357,13 @@ class InsuredElsewhere(models.TextChoices):
 
     A job whose base is the minimum wage or more, art. 9 ust. 1 and 1a, two part-time ones counted
     together. A right to an emerytura or a renta, art. 9 ust. 5, but for a renta z tytułu
-    niezdolności do pracy, under which ust. 4c keeps the social contributions due.
+    niezdolności do pracy, under which ust. 4c keeps the social contributions due, and a renta
+    socjalna, which is no renta here (example 30 of ZUS's guide for sole traders).
     """
 
-    JOB = "job", "A job paying at least the minimum wage"
+    JOB = "job", "A job (umowa o pracę) paying at least the minimum wage"
     EMERYTURA = "emerytura", "An emerytura"
-    RENTA = "renta", "A renta, except z tytułu niezdolności do pracy"
+    RENTA = "renta", "A renta, except z tytułu niezdolności do pracy or socjalna"
 
 
 class Seller(models.Model):
@@ -879,12 +880,12 @@ class ContributionDeclaration(models.Model):
 class ZusRegistration(models.Model):
     """The ZUS ZWUA, with ZUS ZUA or ZUS ZZA, a change of regime or of kod tytułu ubezpieczenia asks
     for, recorded as filed: the change, by the day it takes effect and the regimes it moves from and
-    to, and the day the forms went.
+    to, with the kod tytułu of each, and the day the forms went.
 
-    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes as
-    well as the day: a start date or reliefs entered differently after the forms went can change the
-    regime left or the one joined that same day, which takes forms under another kod tytułu
-    ubezpieczenia, and the forms recorded no longer stand for that change.
+    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes and
+    both codes as well as the day: a start date, reliefs, or a job or a pension entered differently
+    after the forms went can change what is left or joined that same day, which takes other forms,
+    and those recorded no longer stand for that change.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -895,6 +896,9 @@ class ZusRegistration(models.Model):
     # The regimes the change moves from and to, as `contributions.Regime` names them.
     leaves = models.CharField(max_length=20)
     joins = models.CharField(max_length=20)
+    # The kod tytułu ubezpieczenia of the ZUS ZWUA, and of the ZUS ZUA or ZUS ZZA.
+    leaves_code = models.CharField(max_length=8)
+    joins_code = models.CharField(max_length=8)
     filed_on = models.DateField()
 
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
@@ -903,7 +907,8 @@ class ZusRegistration(models.Model):
         ordering: ClassVar = ["-effective_on"]
         constraints: ClassVar = [
             models.UniqueConstraint(
-                fields=["seller", "effective_on", "leaves", "joins"], name="unique_registration_per_change"
+                fields=["seller", "effective_on", "leaves", "joins", "leaves_code", "joins_code"],
+                name="unique_registration_per_change",
             ),
         ]
 

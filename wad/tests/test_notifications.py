@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import importlib
 import re
 from typing import TYPE_CHECKING
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
@@ -19,6 +21,7 @@ from django.utils import timezone
 
 from wad import dashboard, notifications, obligations, tax_payments
 from wad.models import (
+    NOTIFICATION_KEY_LENGTH,
     POLAND,
     RYCZALT_RATE,
     Buyer,
@@ -477,8 +480,8 @@ class YearDateTests(NotificationsTestCase):
         self.seller.business_started_on = datetime.date(2026, 1, 1)
         self.seller.ulga_na_start = True
         self.seller.save()
-        key = f"registration:{self.seller.pk}:2026-07-01-ulga-full:soon"
-        late = f"registration:{self.seller.pk}:2026-07-01-ulga-full:late"
+        key = f"registration:{self.seller.pk}:2026-07-01-ulga-full-054000-051000:soon"
+        late = f"registration:{self.seller.pk}:2026-07-01-ulga-full-054000-051000:late"
 
         assert key not in self._keys(datetime.date(2026, 6, 30))
 
@@ -495,9 +498,46 @@ class YearDateTests(NotificationsTestCase):
             effective_on=datetime.date(2026, 7, 1),
             leaves="ulga",
             joins="full",
+            leaves_code="05 40 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(2026, 9, 30),
         )
         assert not [key for key in self._keys(datetime.date(2026, 9, 30)) if key.startswith("registration:")]
+
+    def test_the_migration_names_the_codes_of_the_forms_recorded_and_the_lines_seen(self) -> None:
+        """Those stored before the codes were kept, when each regime had one, so that the forms
+        still count as filed and a line seen or emailed is not new."""
+        self.seller.business_started_on = datetime.date(2026, 1, 1)
+        self.seller.ulga_na_start = True
+        self.seller.save()
+        today = datetime.date(2026, 7, 2)
+        seen = f"registration:{self.seller.pk}:2026-07-01-ulga-full:soon"
+        state = NotificationState.objects.create(user=self.user, key=seen)
+        filed = ZusRegistration.objects.create(
+            seller=self.seller, effective_on=datetime.date(2026, 7, 1), leaves="ulga", joins="full", filed_on=today
+        )
+
+        importlib.import_module("wad.migrations.0007_seller_insured_elsewhere").name_the_codes(apps, None)
+
+        filed.refresh_from_db()
+        assert (filed.leaves_code, filed.joins_code) == ("05 40 00", "05 10 00")
+        assert not [key for key in self._keys(today) if key.startswith("registration:")]
+        filed.delete()
+        state.refresh_from_db()
+        assert state.key in self._keys(today)
+
+    def test_the_longest_change_s_key_can_be_stored(self) -> None:
+        """Off preferencyjne składki to a job and back are the longest names of regimes."""
+        self.seller.business_started_on = datetime.date(2025, 12, 1)
+        self.seller.preferential_contributions = True
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(2026, 6, 15)
+        self.seller.save()
+
+        (key,) = [key for key in self._keys(datetime.date(2026, 7, 2)) if key.startswith("registration:")]
+
+        assert "-preferential-health-057000-057000:" in key
+        assert len(key) <= NOTIFICATION_KEY_LENGTH
 
     def test_a_change_to_another_regime_on_the_same_day_is_a_new_line(self) -> None:
         """Preferencyjne składki elected after the line was seen: the change on 1 July now takes a
@@ -505,13 +545,15 @@ class YearDateTests(NotificationsTestCase):
         self.seller.business_started_on = datetime.date(2026, 1, 1)
         self.seller.ulga_na_start = True
         self.seller.save()
-        assert f"registration:{self.seller.pk}:2026-07-01-ulga-full:soon" in self._keys(datetime.date(2026, 7, 2))
+        assert f"registration:{self.seller.pk}:2026-07-01-ulga-full-054000-051000:soon" in self._keys(
+            datetime.date(2026, 7, 2)
+        )
 
         self.seller.preferential_contributions = True
         self.seller.save()
 
         registrations = [key for key in self._keys(datetime.date(2026, 7, 2)) if key.startswith("registration:")]
-        assert registrations == [f"registration:{self.seller.pk}:2026-07-01-ulga-preferential:soon"]
+        assert registrations == [f"registration:{self.seller.pk}:2026-07-01-ulga-preferential-054000-057000:soon"]
 
 
 class InvoiceTests(NotificationsTestCase):
@@ -1098,6 +1140,8 @@ class TaxesDueTests(NotificationsTestCase):
             effective_on=datetime.date(2026, 7, 1),
             leaves="ulga",
             joins="full",
+            leaves_code="05 40 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(2026, 7, 6),
         )
         assert "ZUS ZWUA and ZUS ZUA" not in self._dates(datetime.date(2026, 10, 30))
@@ -1126,6 +1170,8 @@ class TaxesDueTests(NotificationsTestCase):
             effective_on=datetime.date(2026, 7, 1),
             leaves="ulga",
             joins="full",
+            leaves_code="05 40 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(2026, 7, 6),
         )
         assert "ZUS ZWUA and ZUS ZUA" not in self._dates(datetime.date(2028, 3, 1))
