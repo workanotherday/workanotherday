@@ -16,8 +16,10 @@ from django.db import models
 from wad import nrb
 from wad.calendar_utils import now_in_poland
 from wad.countries import EU_COUNTRY_CODES
+from wad.regions import region_name
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
     from django_stubs_ext.db.models.manager import RelatedManager
 
 # An API token is in GitHub's classic format: the prefix, random base62 characters, and their CRC32
@@ -41,8 +43,10 @@ POLAND = "PL"
 RYCZALT_RATE: Final = decimal.Decimal("12.00")
 
 # The statutory rates a contract can be taxed at, highest first, as the form offers them: those
-# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py), and the 12.5% that only
-# rental income over 100,000 zł is taxed at, which no contract billed by the day is.
+# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py), and the 12.5% of pkt 4. That
+# one taxes the part over 100,000 zł a year of rental income and of a few services, research and
+# development (PKWiU 72) the one of them likeliest billed by the day. A contract for one of them
+# takes 8.5%, which is right up to that amount only: the form and the guide say so.
 #
 # Each with the kind of service it is for, as the form names it, from art. 12 ust. 1 of the
 # consolidated text (Dz.U. 2025 poz. 843, https://eli.gov.pl/eli/DU/2025/843), which no amendment
@@ -57,7 +61,7 @@ RYCZALT_RATE: Final = decimal.Decimal("12.00")
 # - 12%, pkt 2b: software, IT consulting and the management of IT systems (parts of PKWiU 58.2
 #   and 62).
 # - 10%, pkt 3: buying and selling property on one's own account (PKWiU 68.10.1).
-# - 8.5%, pkt 5 lit. a: any service no other rate covers.
+# - 8.5%, pkt 5 lit. a: any service no other rate covers. Also pkt 4, up to 100,000 zł a year.
 # - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and road haulage.
 # - 3%, pkt 7 lit. b: trade, beside catering.
 RYCZALT_RATES: Final = {
@@ -1363,13 +1367,19 @@ class EdeklaracjeDocument(RecordableDocument):
     seller: Seller
 
     # Whether a send of this return lost its answer after the return went out, so the Ministry
-    # may hold it with nothing here to say so. Such a return is not deleted: its bytes may be
-    # the return filed for the period, and sending them again collects its UPO (an identical
-    # document is answered with the original's). Cleared by a refusal of the return sent again,
-    # which an identical return the Ministry had accepted would not get, but not by a refusal of
-    # its authorisation, the kwota typed again making it another document; a refusal because a
-    # return for the period is filed (411) tells the reader to check which before deleting.
+    # may hold it with nothing here to say so. Its bytes may be the return filed for the period, so
+    # it is deleted only once the reader confirms that e-Urząd Skarbowy doesn't show it, and sending
+    # them again collects its UPO (an identical document is answered with the original's). Cleared
+    # by a refusal of the return sent again, which an identical return the Ministry had accepted
+    # would not get, but not by a refusal of its authorisation, the kwota typed again making it
+    # another document; a refusal because a return for the period is filed (411) tells the reader
+    # to check which before deleting.
     may_have_arrived = models.BooleanField(default=False)
+
+    # How many times the return was claimed for sending. Unlike `sent_at`, a lost answer doesn't clear
+    # it, so a page confirming that e-Urząd Skarbowy doesn't show the return names the send it was
+    # drawn after, and a later one is not deleted by it.
+    sends = models.PositiveIntegerField(default=0)
 
     class Meta:
         abstract = True
@@ -1539,7 +1549,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
 class HealthContributionYear(models.Model):
     """The three monthly bases a year's health contribution is worked out from.
 
-    Art. 81 ust. 2e of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
+    Art. 81 ust. 2f of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
     or 180 percent of the average wage, according to revenue accumulated from the start of
     the year. The percentages and the two revenue thresholds are in the act; the wage they
     are taken from is announced every January, so these three figures change annually.
@@ -1552,7 +1562,7 @@ class HealthContributionYear(models.Model):
     National figures, so one row per year for the whole instance rather than one per seller.
     """
 
-    # The percentages of the wage art. 81 ust. 2e sets the bases at, in the order revenue reaches
+    # The percentages of the wage art. 81 ust. 2f sets the bases at, in the order revenue reaches
     # them.
     SHARES: ClassVar = (60, 100, 180)
 
@@ -1736,7 +1746,7 @@ class Contract(models.Model):
     # the contract's unit applies, and the other is kept empty.
     max_hours_per_month = models.PositiveIntegerField(null=True, blank=True)
     # A day's work: what a half or a full day off takes off in days, and what Fill weekdays
-    # logs on each weekday in hours.
+    # logs on each weekday in hours. Fixed once a day off is booked (`day_length_lock_reason`).
     working_hours_per_day = models.PositiveIntegerField(default=8)
     start_date = models.DateField()
     end_date = models.DateField()
@@ -1769,8 +1779,10 @@ class Contract(models.Model):
     # the engagement settles once; each invoice keeps its own copy of it.
     ryczalt_rate = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
 
-    # Whether the services billed are consulting or management ones (PKWiU 62.02.1, 62.02.2, 62.03),
-    # which an active VAT payer's JPK_V7M marks GTU_12 on each sale. Programming is not.
+    # Whether the services billed are ones an active VAT payer's JPK_V7M marks GTU_12 on each sale:
+    # consulting, management, legal, marketing and others, by their PKWiU (par. 10 ust. 3 pkt 2 lit. b
+    # of the JPK_VAT regulation, Dz.U. 2021 poz. 1179; the guide's VAT section lists them).
+    # Programming is not one.
     gtu_12 = models.BooleanField(default=False)
 
     # What the covering message says when an invoice for this contract is mailed to the buyer.
@@ -1798,6 +1810,26 @@ class Contract(models.Model):
         return self.unit == TimeUnit.HOUR
 
     @property
+    def time_off_in_term(self) -> QuerySet[TimeOff]:
+        """The days off booked inside the term. A term edited inward leaves those outside it behind,
+        which no page shows and nothing counts."""
+        return self.time_off.filter(date__range=(self.start_date, self.end_date))
+
+    @property
+    def logged_hours_in_term(self) -> QuerySet[LoggedHours]:
+        """The hours logged inside the term, as `time_off_in_term` gives the days off."""
+        return self.logged_hours.filter(date__range=(self.start_date, self.end_date))
+
+    @property
+    def day_length_lock_reason(self) -> str:
+        """What fixes the hours in a working day, as the form says it. Empty while nothing does.
+
+        A day off is stored in hours, so another length of day would change how much of a day each
+        one booked takes off, and the days invoiced with it.
+        """
+        return "Days off are booked on this contract." if self.time_off_in_term.exists() else ""
+
+    @property
     def has_records(self) -> bool:
         """Whether anything is recorded in its unit, which fixes the unit.
 
@@ -1810,9 +1842,9 @@ class Contract(models.Model):
     @property
     def unit_lock_reason(self) -> str:
         """What is recorded that fixes the unit, as the form says it under the greyed choice. Empty while nothing is."""
-        if self.time_off.exists():
-            return "Days off are booked on this contract."
-        if self.logged_hours.exists():
+        if self.day_length_lock_reason:
+            return self.day_length_lock_reason
+        if self.logged_hours_in_term.exists():
             return "Hours are logged on this contract."
         if self.invoices.exists():
             return "This contract has invoices."
@@ -2417,11 +2449,24 @@ class PaymentReminder(InvoiceEmail):
 
 
 class Holiday(models.Model):
+    """A holiday the holiday API lists for a country (`wad.services`), one a date."""
+
+    class Kind(models.TextChoices):
+        NATIONWIDE = "nationwide", "Nationwide"
+        # A public holiday, of `regions` alone.
+        REGIONAL = "regional", "Regional"
+        # Listed, but no public holiday anywhere: a day off for schools, banks or public offices, one
+        # employers may give, or one only observed.
+        NOT_PUBLIC = "not_public", "Not a public holiday"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     country_code = models.CharField(max_length=2)
     year = models.PositiveIntegerField()
     date = models.DateField()
     name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.NATIONWIDE)
+    # The regions a regional holiday is one in, as the API codes them (ISO 3166-2, "DE-BY").
+    regions = models.JSONField(default=list, blank=True)
     fetched_at = models.DateTimeField()
 
     class Meta:
@@ -2434,6 +2479,25 @@ class Holiday(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.country_code} {self.date})"
+
+    @property
+    def is_nationwide(self) -> bool:
+        """Whether it is a public holiday of the whole country, the only kind booked or skipped in bulk."""
+        return self.kind == self.Kind.NATIONWIDE
+
+    @property
+    def label(self) -> str:
+        """What keeps it from being a public holiday of the whole country, with the regions it is one in."""
+        if self.is_nationwide:
+            return ""
+
+        label = str(self.Kind(self.kind).label)
+        return f"{label}: {', '.join(sorted(map(region_name, self.regions)))}" if self.regions else label
+
+    @property
+    def labelled_name(self) -> str:
+        """Its name as a calendar's day says it, without the regions, which can be dozens."""
+        return self.name if self.is_nationwide else f"{self.name} ({self.Kind(self.kind).label.lower()})"
 
 
 class NbpRate(models.Model):

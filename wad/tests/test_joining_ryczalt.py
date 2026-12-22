@@ -464,6 +464,38 @@ class ChangedTests(RyczaltTestCase):
         assert self._status() is joining.Status.IN_PROGRESS
 
 
+class FirstMonthMovedTests(RyczaltTestCase):
+    """The first month moved earlier and back: the total comes back with it, unless a month it
+    stands for changed meanwhile."""
+
+    def _move(self, number: int) -> None:
+        self.client.post(self._url("joining_first_month"), {"first_month": f"{month(number):%Y-%m}"})
+
+    def test_the_total_comes_back_with_the_first_month(self) -> None:
+        self._save(paid="yes")
+
+        self._move(4)
+        assert self._stored() is None
+        self._move(7)
+
+        assert self._stored() == 2 * MONTHLY
+        assert self._status() is joining.Status.DONE
+
+    def test_a_payment_recorded_meanwhile_drops_the_total(self) -> None:
+        """May's payment, recorded on its page while it was kept here, is in the total too: the step
+        asks for the total again, of March alone."""
+        self._save(paid="yes")
+
+        self._move(4)
+        self._paid_on_page(5, str(MONTHLY))
+        self._move(7)
+
+        assert self._stored() is None
+        assert self._status() is joining.Status.NOT_STARTED
+        assert self._schedule().paid == MONTHLY
+        assert self._step().context["held"].total == MONTHLY
+
+
 class MonthPageTests(RyczaltTestCase):
     def test_taking_off_a_ryczalt_payment_recorded_before_asks_the_step_again(self) -> None:
         """March was left out of the total while it held a payment: with the payment gone, the

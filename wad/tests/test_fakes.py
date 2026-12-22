@@ -995,14 +995,14 @@ class FakeGatewayTests(FakeGatewayTestCase):
         assert status["Code"] == fake_gateway.UNKNOWN
         assert status["Description"] == "Nieprawidłowy numer referencyjny"
 
-    def test_a_session_not_closed_is_open_and_nothing_was_handed_over(self) -> None:
+    def test_a_session_not_closed_has_received_its_part_and_nothing_was_handed_over(self) -> None:
         package = payload.package(JPK_EWP, name=DOCUMENT_NAME)
 
         with httpx.Client(transport=self.gateway.transport()) as client:
             session = gateway_sending._open_session(client, self._init(package))
             gateway_sending._upload(client, session, package.encrypted)
 
-        assert self._status(session["ReferenceNumber"])["Code"] == fake_gateway.OPEN
+        assert self._status(session["ReferenceNumber"])["Code"] == fake_gateway.RECEIVED
         assert self.gateway.documents() == []
 
     def test_storage_keeps_a_part_only_with_its_md5_and_where_a_session_said(self) -> None:

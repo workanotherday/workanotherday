@@ -573,6 +573,18 @@ class InvitationTests(AdminTestCase):
         assert logged.output == ["ERROR:wad.views:An invitation email was not sent: SMTPRecipientsRefused"]
         self.assertContains(response, f"Email to {INVITED} not sent. Send the link another way.")
 
+    def test_an_address_django_refuses_still_shows_the_link(self) -> None:
+        refusal = ValueError(f"Invalid address '{INVITED}'")
+
+        with (
+            mock.patch("django.core.mail.backends.locmem.EmailBackend.send_messages", side_effect=refusal),
+            self.assertLogs("wad.views", "ERROR") as logged,
+        ):
+            response = self.client.post(reverse("admin_invite"), {"email": INVITED})
+
+        assert logged.output == ["ERROR:wad.views:An invitation email was not sent: ValueError"]
+        self._assert_link_shown_once(response)
+
     @override_settings(MAIL_CONFIGURED=False, DEBUG=False)
     def test_an_instance_with_no_mail_server_sends_nothing(self) -> None:
         """Its mail would only print the link to the server's output, so the link is shown to be

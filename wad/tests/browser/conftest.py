@@ -211,6 +211,13 @@ def choose(page: Page, field: str, name: str) -> None:
     option(page, name).click()
 
 
+def leave_and_come_back(page: Page) -> None:
+    """Leave the page and come back through the browser's history. Chromium is launched without its
+    cache of pages left, so it loads the page again and puts back what its fields held."""
+    page.goto(reverse("guide"))
+    page.go_back()
+
+
 def scrolled_to(target: Locator, block: str = "nearest") -> Locator:
     """`target`, scrolled into view (`block` as `scrollIntoView` takes it: "end" for the foot of what
     scrolls), once the page has been told it scrolled.

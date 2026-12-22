@@ -30,6 +30,8 @@ from wad.calendar_utils import (
 from wad.countries import country_name
 from wad.models import POLAND, Invoice, InvoiceLine
 from wad.templatetags.money import GAP
+from wad.templatetags.wad_filters import short_date
+from wad.timekeeping import outside_term
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -203,6 +205,26 @@ def booked_off(contract: Contract, time_off: list, first: datetime.date, last: d
     return hours / (contract.working_hours_per_day or 8)
 
 
+def deleted_outside_term(contract: Contract) -> str:
+    """What changing the unit or the length of day deletes (`timekeeping.deletes_outside_term`), as
+    the form says it before saving. Empty where nothing is outside the term."""
+    records = list(outside_term(contract).order_by("date"))
+    if not records:
+        return ""
+
+    hours = sum(record.hours for record in records)
+    if contract.tracked_in_hours:
+        what = f"{figure(hours)} {_plural(hours, 'hour', 'hours')} logged"
+    else:
+        days = hours / (contract.working_hours_per_day or 8)
+        what = f"{figure(days)} {_plural(days, 'day', 'days')} off"
+
+    first, last = records[0].date, records[-1].date
+    when = f"on {short_date(first)}" if first == last else f"between {short_date(first)} and {short_date(last)}"
+
+    return f"This change deletes {what} outside the contract's dates, {when}."
+
+
 def days_months(
     contract: Contract, year: int, time_off: list, holidays: tuple[list[Holiday], list[Holiday]], today: datetime.date
 ) -> list[dict[str, object]]:
@@ -223,8 +245,8 @@ def days_month(
     """One month in days from its first day: its weeks of days, and the days booked off in it, or
     greyed where the term misses it."""
     booked = {entry.date: entry.hours for entry in time_off}
-    home = {holiday.date: holiday.name for holiday in holidays[0]}
-    client = {holiday.date: holiday.name for holiday in holidays[1]}
+    home = {holiday.date: holiday.labelled_name for holiday in holidays[0]}
+    client = {holiday.date: holiday.labelled_name for holiday in holidays[1]}
 
     last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
     outside = last < contract.start_date or first > contract.end_date
@@ -250,7 +272,7 @@ def holiday_choices(
     contract: Contract, year: int, holidays: tuple[list[Holiday], list[Holiday]]
 ) -> list[tuple[str, str, str]]:
     """What Book off and Clear days off can take, each with the weekdays it covers: those of the year's term
-    no invoice bills once sent or issued."""
+    no invoice bills once sent or issued. Only public holidays of a whole country are taken."""
     bookable = bookable_in(contract, year)
     some_invoiced = len(bookable) < get_weekdays_in_range(*_term_in(contract, year))
     which = " outside invoiced months" if some_invoiced else ""
@@ -259,14 +281,14 @@ def holiday_choices(
         count = len(dates & bookable)
         return f"{count} weekday{'' if count == 1 else 's'} in {year}{which}"
 
-    home = {holiday.date for holiday in holidays[0]}
-    client = {holiday.date for holiday in holidays[1]}
+    home = {holiday.date for holiday in holidays[0] if holiday.is_nationwide}
+    client = {holiday.date for holiday in holidays[1] if holiday.is_nationwide}
 
     return [
-        ("home", f"Holidays in {country_name(contract.home_country)}", weekdays(home)),
-        ("client", f"Holidays in {country_name(contract.client_country)}", weekdays(client)),
-        ("overlap", "Holidays in both", weekdays(home & client)),
-        ("union", "Holidays in either", weekdays(home | client)),
+        ("home", f"Nationwide holidays in {country_name(contract.home_country)}", weekdays(home)),
+        ("client", f"Nationwide holidays in {country_name(contract.client_country)}", weekdays(client)),
+        ("overlap", "Nationwide holidays in both", weekdays(home & client)),
+        ("union", "Nationwide holidays in either", weekdays(home | client)),
     ]
 
 
@@ -390,8 +412,8 @@ def hours_weeks(
     today: datetime.date,
 ) -> list[dict[str, object]]:
     """The month in hours, a week a row: each day's box, and the week's total, none for a week still to come."""
-    home = {holiday.date: holiday.name for holiday in holidays[0]}
-    client = {holiday.date: holiday.name for holiday in holidays[1]}
+    home = {holiday.date: holiday.labelled_name for holiday in holidays[0]}
+    client = {holiday.date: holiday.labelled_name for holiday in holidays[1]}
 
     rows: list[dict[str, object]] = []
     for week in get_month_calendar(month.year, month.month):

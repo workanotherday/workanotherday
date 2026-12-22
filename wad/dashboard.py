@@ -800,7 +800,7 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
     filed = set(seller.filings.filter(filed_on__isnull=False).values_list("year", flat=True))
 
     def done(year: int) -> bool:
-        filings_done = year in returned and (year in filed or not obligations.owes_jpk_ewp(seller, year))
+        filings_done = year in returned and (year in filed or not obligations.lists_jpk_ewp(seller, year, today))
         return (
             filings_done
             and _months_recorded(seller, year, kept_from)

@@ -130,12 +130,13 @@ class Year:
 
     @property
     def rates(self) -> tuple[decimal.Decimal, ...]:
-        """Every rate the year's entries were taxed at.
+        """Every rate the year's revenue was taxed at. A correction that moves no amount has none to
+        tax, so its rate, the corrected invoice's, does not count.
 
         PIT-28 splits revenue by rate, so a year is only a single figure when it holds a
         single rate. Ordered highest first, as the return lists them.
         """
-        return tuple(sorted({entry.rate for entry in self.entries}, reverse=True))
+        return tuple(sorted({entry.rate for entry in self.entries if entry.amount}, reverse=True))
 
     def revenue_at(self, rate: decimal.Decimal) -> decimal.Decimal:
         """The year's revenue taxed at one rate."""
@@ -234,7 +235,7 @@ def register(seller: Seller, year: int) -> Year:
             *_invoice_entries(invoices, year),
             *_difference_entries(invoices, year),
             *_carried_entries(seller, year),
-            *carried_difference_entries(seller, year),
+            *_carried_difference_entries(seller, year),
         ],
         key=lambda entry: (entry.revenue_date, entry.document),
     )
@@ -380,7 +381,7 @@ def _carried_entries(seller: Seller, year: int) -> list[Entry]:
     ]
 
 
-def carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
+def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
     """One entry per exchange difference realised in the year on an entry in another currency,
     worked out from the payment recorded on it as an invoice issued here
     has its own (`_difference_entries`), and linking to the entry where the payment is changed."""
@@ -408,18 +409,22 @@ def incomplete(seller: Seller) -> list[Invoice]:
     know about at all: `years` reads the years off the rates. Anything that fills these in has to
     be able to find them before there is a year to look under.
     """
-    # Only those without a rate or a PLN figure can be short a row (`_short_a_row`).
+    # Only those without a rate or a PLN figure can be short a row (`gaps`).
     issued = (
         Invoice.objects.filter(seller=seller, state__in=Invoice.ISSUED_STATES)
-        .filter(Q(ryczalt_rate__isnull=True) | Q(revenue_pln__isnull=True))
+        .filter(
+            Q(ryczalt_rate__isnull=True)
+            | Q(revenue_pln__isnull=True)
+            | Q(paid_on__isnull=False, payment_pln__isnull=True)
+        )
         .select_related("contract__seller")
     )
 
-    return [invoice for invoice in issued.order_by("period_end", "number") if _short_a_row(invoice)]
+    return [invoice for invoice in issued.order_by("period_end", "number") if gaps(invoice)]
 
 
 def unconverted(invoices: Iterable[Invoice], year: int) -> list[Invoice]:
-    """The ones of those whose revenue arose in one year and are still short a row.
+    """The ones of those one year's register is still short a row for (`gaps`).
 
     Each is named rather than counted, because the register is only complete once every one of
     them has been dealt with.
@@ -428,31 +433,45 @@ def unconverted(invoices: Iterable[Invoice], year: int) -> list[Invoice]:
     what it could asks what is left of the invoices it filled. Whether one is still short is
     asked again for that reason.
     """
-    return [invoice for invoice in invoices if invoice.revenue_date.year == year and _short_a_row(invoice)]
+    return [invoice for invoice in invoices if any(day.year == year for day in gaps(invoice))]
 
 
-def _short_a_row(invoice: Invoice) -> bool:
-    """Whether the register is missing this invoice, and opening it would fill it in.
+def gaps(invoice: Invoice) -> tuple[datetime.date, ...]:
+    """The days the register is short a row on for this invoice, where opening it would fill it in.
 
-    Two ways that happens. An invoice stating no rate at all was stored before its contract
+    On its revenue date, two ways. An invoice stating no rate at all was stored before its contract
     said anything about ryczałt, and belongs in the register only once the contract can supply
     one; without that it is not ryczałt revenue and there is nothing missing. An invoice with a
     rate but no PLN figure is one NBP could not be reached for.
-    """
-    if invoice.ryczalt_rate is None:
-        return invoice.contract.taxed_at is not None
 
-    return invoice.revenue_pln is None
+    On the day it was paid, whose exchange difference cannot be stated while NBP could not be
+    reached for the payment, nor while the revenue it is measured against is missing, a
+    correction's included.
+    """
+    if invoice.ryczalt_rate is None and invoice.contract.taxed_at is None:
+        return ()
+
+    unbooked = invoice.ryczalt_rate is None or invoice.revenue_pln is None
+    # A payment is recorded on the invoice at the head of the chain.
+    paid_on = invoice.original.paid_on
+    undetermined = unbooked or (not invoice.is_correction and invoice.payment_pln is None)
+
+    days = [invoice.revenue_date] if unbooked else []
+    if paid_on is not None and undetermined:
+        days.append(paid_on)
+
+    return tuple(days)
 
 
 def years(seller: Seller) -> list[int]:
     """The years this seller has revenue in, most recent first.
 
     A year earns its place two ways: an invoice whose revenue arose in it, or a difference on
-    the receivable realised in it. Neither implies the other - the last invoice of an
-    engagement, paid after New Year, puts revenue into a year no invoice period touches, and
-    that year still owes a register and a file. An entry carried over from elsewhere puts its
-    own year in, and the year it was paid in where its difference is worked out here.
+    the receivable realised in it, one still to be worked out (`gaps`) included. Neither implies
+    the other - the last invoice of an engagement, paid after New Year, puts revenue into a year no
+    invoice period touches, and that year still owes a register and a file. An entry carried over
+    from elsewhere puts its own year in, and the year it was paid in where its difference is worked
+    out here.
     """
     invoices = Invoice.objects.filter(
         seller=seller,
@@ -463,7 +482,7 @@ def years(seller: Seller) -> list[int]:
     found: set[int] = set()
     for invoice in invoices:
         found.add(invoice.revenue_date.year)
-        if invoice.paid_on is not None and invoice.exchange_difference not in (None, decimal.Decimal(0)):
+        if invoice.paid_on is not None and invoice.exchange_difference != 0:
             found.add(invoice.paid_on.year)
 
     found.update(date.year for date in seller.register_entries.values_list("revenue_date", flat=True))

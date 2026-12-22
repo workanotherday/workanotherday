@@ -106,6 +106,7 @@ from wad.invoicing import (
     Missing,
     NumberTakenError,
     PaymentDateError,
+    convert_payment,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -113,6 +114,7 @@ from wad.invoicing import (
     next_number,
     record_revenue,
     record_ryczalt_rate,
+    refresh_draft_rates,
     refresh_drafts,
     restate_payment,
     settle,
@@ -200,17 +202,18 @@ from wad.services import (
     get_overlapping_holidays,
     holiday_feed,
     holiday_year_refused,
+    holidays_as_in,
     holidays_in_year,
 )
 from wad.submission import (
     DOCUMENTS,
     EDEKLARACJE_DOCUMENTS,
-    LONG_WAIT,
     FilingStateError,
-    before_now,
     is_correction,
+    record_long_wait,
     release_lapsed_claims,
     reread,
+    waited_long,
 )
 from wad.tax_offices import TAX_OFFICES, VOIVODESHIPS
 from wad.templatetags.money import money
@@ -247,8 +250,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WORKING_HOURS = 8
 
-# The most hours a month can hold, which a monthly cap above would never be reached by.
+# The most hours a month can hold, and the most days a year can: a cap above would never be reached.
 HOURS_IN_A_MONTH = HOURS_IN_A_DAY * 31
+DAYS_IN_A_YEAR = 366
 
 # The most months one records PDF covers: a three-year contract, about 40 invoices. The
 # document is rendered whole in the worker, and about 130 invoices in one need more than
@@ -264,7 +268,9 @@ class HolidayComparisonEntry(TypedDict):
     date_str: str
     date: datetime.date
     home_name: str
+    home_label: str
     client_name: str
+    client_label: str
     is_overlap: bool
     is_weekend: bool
     is_booked: bool
@@ -1304,7 +1310,13 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
 
     if request.method == "POST":
         seller, buyer = _contract_parties(request)
-        errors = _validate_contract_form(request.POST, contract, seller, buyer)
+        # Checked and saved under the database's write lock, taken as a transaction starts, so an
+        # assistant books no day off between the two in a length of day about to change.
+        with transaction.atomic():
+            contract.refresh_from_db()
+            errors = _validate_contract_form(request.POST, contract, seller, buyer)
+            if not errors:
+                _save_contract_form(request, contract, seller, buyer)
         if errors:
             return render(
                 request,
@@ -1317,18 +1329,6 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
                 },
             )
 
-        contract.name = request.POST["name"]
-        fields = (
-            _contract_dates(request.POST)
-            | _contract_time_fields(request, contract)
-            | _contract_party_fields(request, seller, buyer)
-            | _contract_rate_fields(request, seller)
-            | _contract_tax_fields(request, seller)
-            | _contract_message_fields(request, seller)
-        )
-        for field, value in fields.items():
-            setattr(contract, field, value)
-        contract.save()
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -1339,6 +1339,30 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         "wad/contract_form.html",
         {**context, **_contract_form_options(request, contract, submitted=False)},
     )
+
+
+def _save_contract_form(
+    request: AuthenticatedHttpRequest, contract: Contract, seller: Seller | None, buyer: Buyer | None
+) -> None:
+    """Save a contract as its form was submitted, with what that deletes outside its term
+    (`timekeeping.deletes_outside_term`). Validated before this is reached."""
+    unit = _submitted_unit(request.POST, contract)
+    if timekeeping.deletes_outside_term(contract, unit, int(_submitted_working_hours(request.POST, contract))):
+        timekeeping.outside_term(contract).delete()
+
+    contract.name = request.POST["name"]
+    fields = (
+        _contract_dates(request.POST)
+        | _contract_time_fields(request, contract)
+        | _contract_party_fields(request, seller, buyer)
+        | _contract_rate_fields(request, seller)
+        | _contract_tax_fields(request, seller)
+        | _contract_message_fields(request, seller)
+    )
+    for field, value in fields.items():
+        setattr(contract, field, value)
+    contract.save()
+    refresh_draft_rates(contract)
 
 
 @require_POST
@@ -1436,7 +1460,7 @@ def _contract_time_fields(request: AuthenticatedHttpRequest, contract: Contract 
         "unit": unit,
         "max_working_days": _optional_count(request.POST, "max_working_days") if in_days else None,
         "max_hours_per_month": None if in_days else _optional_count(request.POST, "max_hours_per_month"),
-        "working_hours_per_day": _working_hours(request.POST),
+        "working_hours_per_day": int(_submitted_working_hours(request.POST, contract)),
     }
 
 
@@ -1460,13 +1484,20 @@ def _optional_count(post_data: QueryDict, field: str) -> int | None:
     return int(count) if count else None
 
 
-def _working_hours(post_data: QueryDict) -> int:
-    """What a full working day means for a contract. Validated before this is reached."""
-    return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
+def _submitted_working_hours(post_data: QueryDict, contract: Contract | None) -> str:
+    """The hours in a working day a contract form states.
+
+    A form that sends none, the field greyed once a day off is booked, keeps the contract's, and a
+    new contract starts at the default.
+    """
+    kept = contract.working_hours_per_day if contract is not None else DEFAULT_WORKING_HOURS
+
+    return str(post_data.get("working_hours_per_day") or kept)
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
-    """The dates among these days of a year that a bulk book or clear covers.
+    """The dates among these days of a year that a bulk book or clear covers: public holidays of a
+    whole country, as one region's may be a working day for the client.
 
     Only the countries the mode names are asked for, and only for the year as the calendar reads it
     (`holidays_in_year`), a fetch where it is not cached. Raises Http404 for a mode with no meaning,
@@ -1477,7 +1508,11 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        return {h.date for h in holidays_in_year(contract, country, year).holidays if h.date in days}
+        return {
+            holiday.date
+            for holiday in holidays_in_year(contract, country, year).holidays
+            if holiday.is_nationwide and holiday.date in days
+        }
 
     match mode:
         case "home":
@@ -1539,7 +1574,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
 
-    time_off_entries = list(contract.time_off.all())
+    time_off_entries = list(contract.time_off_in_term)
     ics_content = export_time_off(contract, time_off_entries)
 
     # Quoted and encoded by Django, because a contract name may hold the very characters
@@ -1584,8 +1619,8 @@ def log_hours(request: AuthenticatedHttpRequest, pk: str, date: str) -> HttpResp
 def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
     """Log a working day's hours on each weekday of a month that has none logged, up to today.
 
-    A holiday of either country is passed over, as a day nobody expects worked, and a day
-    already logged keeps what it holds. Days still to come are left for when they are worked.
+    A public holiday of the whole of either country is passed over, as a day nobody expects
+    worked, and a day already logged keeps what it holds. Days still to come are left for when they are worked.
 
     Nothing is filled while a country's holidays for the year cannot be had at all, nor for December
     or January those of the year beside it, whose list can hold a day of the month: filled in without
@@ -1607,7 +1642,7 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         if missing:
             error = f"Holidays for {country_name(country)} {min(missing)} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
-        off |= {holiday.date for holiday in found.holidays}
+        off |= {holiday.date for holiday in found.holidays if holiday.is_nationwide}
 
     logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
@@ -1634,7 +1669,7 @@ def clear_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: in
         return refused
 
     _term_days(contract, year, month)
-    contract.logged_hours.filter(date__year=year, date__month=month).delete()
+    contract.logged_hours_in_term.filter(date__year=year, date__month=month).delete()
 
     return JsonResponse({"month": _logged_month(contract, year, month)})
 
@@ -1722,7 +1757,12 @@ def _holiday_names(contract: Contract, dates: list[datetime.date]) -> tuple[dict
     """Each country's holiday names for the given dates, looked up in one query each, under the code
     its holidays are kept by (`holiday_feed`)."""
     return tuple(
-        {h.date: h.name for h in Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)}
+        {
+            holiday.date: holiday.labelled_name
+            for holiday in holidays_as_in(
+                country, Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)
+            )
+        }
         for country in (contract.home_country, contract.client_country)
     )
 
@@ -2044,6 +2084,10 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+class NotCorrectableError(Exception):
+    """Raised when an invoice can't be corrected, saying why (`_correctable`)."""
+
+
 def _correctable(record: Invoice) -> str:
     """Why this document cannot be corrected. Empty when it can.
 
@@ -2198,16 +2242,19 @@ def _corrected_lines(payload: QueryDict) -> list[CorrectedLine]:
         raise InvoiceInputError(message)
 
     withdrawn = _withdrawn(payload)
+    errors: dict[str, str] = {}
     lines = [
         CorrectedLine(
             position=int(position),
             description=description.strip(),
-            quantity=drafting.submitted_number(quantity, "Quantity", maximum=drafting.MAX_QUANTITY),
-            unit_net_price=drafting.submitted_number(price, "Price", maximum=drafting.MAX_UNIT_PRICE),
+            quantity=drafting.submitted_amount(quantity, f"line-{position}-quantity", drafting.QUANTITY, errors),
+            unit_net_price=drafting.submitted_amount(price, f"line-{position}-price", drafting.PRICE, errors),
         )
         for position, description, quantity, price in zip(positions, descriptions, quantities, prices, strict=True)
         if int(position) not in withdrawn
     ]
+    if errors:
+        raise InvoiceInputError(next(iter(errors.values())))
 
     if any(not line.description for line in lines):
         message = "Every line needs a description."
@@ -2324,20 +2371,33 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     XML goes with it where anything changed: what it holds is a document nobody has now agreed to.
     Unchanged, it is kept, as `drafting.save` keeps an invoice's.
 
-    Written inside a transaction because a correction that changes nothing is only discovered
-    to change nothing once its lines are stored, that being where the difference is worked out.
-    What the refusal has to leave behind is nothing at all: a number spent on a document nobody
-    drew up would be a gap in the series with no document to explain it.
+    A change to any line is a correction, one that leaves the total as it was included: art. 106j
+    ust. 1 pkt 5 of the VAT act asks for one for a mistake in any item of the invoice.
 
-    Raises InvoiceInputError for anything a correction cannot mean.
+    Whether the invoice can still be corrected is asked again, and the number taken, inside the
+    transaction, which takes the write lock as it begins: two submitted at once cannot both find
+    the invoice uncorrected or read the same number as the next.
+
+    Raises InvoiceInputError for anything a correction cannot mean, and NotCorrectableError where
+    the invoice was corrected meanwhile.
     """
-    fields = _correction_fields(corrected, _correction_reason(payload), _correction_cause(payload))
+    reason, cause = _correction_reason(payload), _correction_cause(payload)
     # An invoice stored with more lines than one is saved with can still be corrected.
     if len(payload.getlist("position")) > max(drafting.MAX_LINES, corrected.lines.count()):
         raise InvoiceInputError(drafting.TOO_MANY_LINES)
     lines = _corrected_lines(payload)
+    if set(lines) == {
+        CorrectedLine(line.position, line.description, line.quantity, line.unit_net_price)
+        for line in corrected.lines.all()
+    }:
+        message = "Nothing changed. Change or withdraw a line."
+        raise InvoiceInputError(message)
 
     with transaction.atomic():
+        if editing is None and (refusal := _correctable(corrected)):
+            raise NotCorrectableError(refusal)
+
+        fields = _correction_fields(corrected, reason, cause)
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.
@@ -2369,10 +2429,6 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
         # document came to.
         record_revenue(record)
 
-        if record.difference == 0:
-            message = "Nothing changed. Change or withdraw a line."
-            raise InvoiceInputError(message)
-
     return record
 
 
@@ -2389,6 +2445,8 @@ def invoice_correct(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     try:
         record = _store_correction(corrected, request.POST)
+    except NotCorrectableError as error:
+        return feedback.refuse(request, feedback.not_done("corrected", error), "invoice_detail", pk=corrected.pk)
     except (InvoiceInputError, UnsupportedSaleError) as error:
         return _correction_form(request, corrected, errors=[str(error)])
 
@@ -3106,7 +3164,9 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
     waiting = seller.filings.filter(year=year, state=Filing.State.SENDING).first()
     filing = waiting or (filings[0] if filings else None)
 
-    produce_reason = _produce_reason(seller, year, register, ewidencja.unconverted(incomplete, year))
+    unconverted = ewidencja.unconverted(incomplete, year)
+    produce_reason = _produce_reason(seller, year, register, unconverted)
+    outdated = filing is not None and _filing_outdated(filing, register, unconverted)
 
     # The day the return and the file fall due, moved off a weekend or a holiday as every date is.
     holidays, stale = get_holidays_for_years(POLAND, [year + 1])
@@ -3122,11 +3182,14 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             "register": register,
             "filing": filing,
             "purpose": _purpose(filing) if filing else "",
+            "outdated": OUTDATED_FILING if outdated else "",
             # The gateway's acceptance is the one a file cannot be taken back from here; a filing
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": filing is not None and filing.is_filed and not filing.is_accepted,
             "earlier": [(each, _purpose(each)) for each in filings if each != filing],
             "upo_title": f"UPO for JPK_EWP {year}",
+            # A file the gateway has held this long may be settled by hand.
+            "waited_long": filing is not None and waited_long(filing),
             "produce_reason": produce_reason,
             "due_on": due_on,
             "holidays_stale": stale,
@@ -3157,14 +3220,14 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
     if refusal:
         return refusal
 
-    # An issued invoice with no PLN figure is a row the register is short, and a file produced
-    # without it would state a smaller year than the one that happened - silently, since the
-    # file validates either way.
+    # An issued invoice, or its payment, with no PLN figure is a row the register is short, and a
+    # file produced without it would state another year than the one that happened - silently,
+    # since the file validates either way.
     if unconverted:
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
     if not register.entries:
-        return f"No invoices in the register for {year}."
+        return f"No invoices in the register for {year}, so there is no file to produce."
 
     missing = seller.missing_for_jpk
     if missing:
@@ -3429,7 +3492,32 @@ def filing_send(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """
     filing = _taxpayers_filing(request, pk)
 
-    return _send_document(request, filing, lambda revenue: gateway.send(filing, revenue=revenue))
+    return _send_document(
+        request, filing, lambda revenue: gateway.send(filing, revenue=revenue, refusal=_filing_outdated_refusal)
+    )
+
+
+_YEAR_MOVED = "The year's figures changed after you produced this {noun}. Delete it and produce it again."
+OUTDATED_FILING = _YEAR_MOVED.format(noun="file")
+OUTDATED_RETURN = _YEAR_MOVED.format(noun="return")
+
+
+def _filing_outdated(filing: Filing, register: ewidencja.Year, unconverted: list[Invoice]) -> bool:
+    """Whether a file not yet filed states other entries than the register now holds, or the register
+    is short one that has no PLN figure yet (`unconverted`), as `_outdated` asks of a return."""
+    if not filing.is_sendable:
+        return False
+
+    return bool(unconverted) or not jpk.states(bytes(filing.xml), register)
+
+
+def _filing_outdated_refusal(filing: Filing) -> str:
+    """What stops a file from being sent because the register moved since it was produced, or
+    nothing, read under the lock that claims the send (`gateway.send`)."""
+    register = ewidencja.register(filing.seller, filing.year)
+    unconverted = ewidencja.unconverted(ewidencja.incomplete(filing.seller), filing.year)
+
+    return OUTDATED_FILING if _filing_outdated(filing, register, unconverted) else ""
 
 
 @require_POST
@@ -3447,12 +3535,6 @@ def filing_status(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     filing = _taxpayers_filing(request, pk)
 
     return _ask_after(filing, lambda: gateway.resolve(filing))
-
-
-def _waited_long(document: EdeklaracjeDocument) -> bool:
-    """Whether the gateway has held a document for longer than any send should take to settle
-    (`LONG_WAIT`), which is when the reader may settle it by hand from what the Ministry shows."""
-    return document.is_in_flight and document.sent_at is not None and document.sent_at < before_now(LONG_WAIT)
 
 
 def _awaiting_reference(document: Sendable) -> bool:
@@ -3502,62 +3584,65 @@ def filing_record(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     The Ministry's own client can send it too, and a UPO that came back from there is the same
     proof of filing. Refused while the gateway is holding the document: what it made of that
-    submission is not this to say. Refused too once the gateway has accepted it: the date and the
-    UPO are the Ministry's, and a file put back to unfiled could be sent again, or leave the next
-    file a first filing.
+    submission is not this to say; but one it has held for longer than `submission.LONG_WAIT` may be
+    recorded as filed or as not sent, as `tax_return_record` records a PIT-28. Refused too once the
+    gateway has accepted it: the date and the UPO are the Ministry's, and a file put back to unfiled
+    could be sent again, or leave the next file a first filing.
     """
     filing = _taxpayers_filing(request, pk)
-    if filing.is_in_flight:
-        return feedback.refuse(request, IN_FLIGHT_FILING, "filing_list", pk=filing.seller.pk, year=filing.year)
+    page: dict[str, Any] = {"pk": filing.seller.pk, "year": filing.year}
+
+    # The long-wait form names the send it was drawn for by its reference.
+    sent = str(request.POST.get("reference", "")).strip()
+    if filing.is_in_flight and not (sent and waited_long(filing)):
+        return feedback.refuse(request, IN_FLIGHT_FILING, "filing_list", **page)
 
     if filing.is_accepted:
-        return feedback.refuse(request, ACCEPTED_FILING, "filing_list", pk=filing.seller.pk, year=filing.year)
+        return feedback.refuse(request, ACCEPTED_FILING, "filing_list", **page)
 
+    # No date takes the filing off again, but from the long-wait form, where only Mark as not sent
+    # does (`unrecord`): its Record filing with the date cleared must not.
     typed = {"filed_on": str(request.POST.get("filed_on", "")).strip()}
-    try:
-        filed_on = _optional_date(typed["filed_on"])
-    except ValueError:
-        return feedback.refuse(
-            request,
-            "Enter a valid date.",
-            "filing_list",
-            pk=filing.seller.pk,
-            year=filing.year,
-            field="filed_on",
-            typed=typed,
-        )
+    filed_on = None
+    if typed["filed_on"] or (sent and request.POST.get("unrecord") is None):
+        filed_on, refusal = _filing_date(typed["filed_on"], _produced_on(filing))
+        if refusal:
+            return feedback.refuse(request, refusal, "filing_list", **page, field="filed_on", typed=typed)
 
-    if filed_on and not _produced_on(filing) <= filed_on <= today_in_poland():
-        return feedback.refuse(
-            request,
-            f"Enter a date from {_produced_on(filing):%-d %B %Y} to today.",
-            "filing_list",
-            pk=filing.seller.pk,
-            year=filing.year,
-            field="filed_on",
-            typed=typed,
-        )
+    upo = str(request.POST.get("upo", "")).strip()[:MAX_UPO_LENGTH]
+    refusal = _record_filing(filing, sent=sent, filed_on=filed_on, upo=upo)
+    if refusal:
+        return feedback.refuse(request, refusal, "filing_list", **page)
 
-    # Conditional on the state, so a send that claimed the file since the check above, or the
-    # gateway's acceptance of it, is not overwritten: a file marked unsent while the gateway holds
-    # it could be sent a second time.
+    return redirect("filing_list", **page)
+
+
+def _record_filing(filing: Filing, *, sent: str, filed_on: datetime.date | None, upo: str) -> str:
+    """Record a file as filed elsewhere, or as not filed after all, or say why not. One the gateway has
+    held for longer than `submission.LONG_WAIT` is settled only by the form drawn for that send, which
+    names it by its reference (`sent`)."""
+    if sent:
+        if record_long_wait(filing, sent=sent, filed_on=filed_on, upo=upo):
+            return ""
+
+        return f"Not recorded: {filing.title} has changed since you opened this page. Check it and try again."
+
+    # Conditional on the state, so a send that claimed the file since it was read, or the gateway's
+    # acceptance of it, is not overwritten: a file marked unsent while the gateway holds it could be
+    # sent a second time.
     recorded = (
         Filing.objects.filter(pk=filing.pk)
         .exclude(state=Filing.State.SENDING)
         .exclude(Filing.accepted())
-        .update(
-            filed_on=filed_on,
-            upo=str(request.POST.get("upo", "")).strip()[:MAX_UPO_LENGTH],
-            state=Filing.State.FILED if filed_on else Filing.State.PRODUCED,
-        )
+        .update(filed_on=filed_on, upo=upo, state=Filing.State.FILED if filed_on else Filing.State.PRODUCED)
     )
-    if not recorded:
-        # Sent, accepted or deleted meanwhile, from another tab.
-        now = Filing.objects.filter(pk=filing.pk).first()
-        refusal = DELETED_FILING if now is None else ACCEPTED_FILING if now.is_accepted else IN_FLIGHT_FILING
-        return feedback.refuse(request, refusal, "filing_list", pk=filing.seller.pk, year=filing.year)
+    if recorded:
+        return ""
 
-    return redirect("filing_list", pk=filing.seller.pk, year=filing.year)
+    # Sent, accepted or deleted meanwhile, from another tab.
+    now = Filing.objects.filter(pk=filing.pk).first()
+
+    return DELETED_FILING if now is None else ACCEPTED_FILING if now.is_accepted else IN_FLIGHT_FILING
 
 
 @require_POST
@@ -3577,19 +3662,46 @@ def filing_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     return redirect("filing_list", **page)  # ty: ignore[no-matching-overload]
 
 
-def _discard_file(file: Filing | VatReturn) -> str:
+def _discard_file(file: TaxDocument, noun: str = "file", **holds: object) -> str:
     """Delete a file produced by mistake, or say why not, the whole sentence: one filed or with the
-    Ministry is kept."""
+    Ministry is kept. `holds` is what else must still be so of it."""
     if file.is_filed:
-        return "Not deleted: this file has been filed."
+        return f"Not deleted: this {noun} has been filed."
 
     if file.is_in_flight:
-        return "Not deleted: the Ministry is still processing this file."
+        return f"Not deleted: the Ministry is still processing this {noun}."
 
     # Conditional on the state, so a file sent or filed since the checks above is kept.
-    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES).delete()
+    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES, **holds).delete()
 
-    return "" if deleted else "Not deleted: this file has been sent."
+    return "" if deleted else f"Not deleted: this {noun} has been sent."
+
+
+MAY_HAVE_ARRIVED = "Tick the box to confirm e-Urząd Skarbowy doesn't show this return."
+SENT_AGAIN = "Not deleted: this return was sent again. Check e-Urząd Skarbowy again."
+
+
+def _delete_return(
+    request: AuthenticatedHttpRequest, document: EdeklaracjeDocument, to: str, page: dict[str, Any]
+) -> HttpResponse:
+    """Discard a return as `_discard_file` does, and go back to the page `to` and `page` name.
+
+    One a send may have delivered (`EdeklaracjeDocument.may_have_arrived`) may be the return filed
+    for its period, so it goes only once the reader confirms that it is not, on a page drawn since the
+    last send (`EdeklaracjeDocument.sends`).
+    """
+    if document.is_sendable and document.may_have_arrived:
+        if request.POST.get("confirmed") is None:
+            return feedback.refuse(request, MAY_HAVE_ARRIVED, to, **page, field="confirmed")
+
+        if request.POST.get("sends") != str(document.sends):
+            return feedback.refuse(request, SENT_AGAIN, to, **page, field="confirmed")
+
+    # Only as it was read: a send since then may have lost its answer.
+    if refusal := _discard_file(document, "return", sends=document.sends):
+        return feedback.refuse(request, refusal, to, **page)
+
+    return redirect(to, **page)
 
 
 @require_GET
@@ -3614,7 +3726,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
     tax_return = waiting or (returns[0] if returns else None)
 
     produce_reason = _return_reason(seller, schedule, unconverted)
-    outdated = tax_return is not None and _outdated(tax_return, schedule, unconverted)
+    outdated = _outdated(tax_return, schedule, unconverted) if tax_return is not None else ""
     figures = None if pit28.refusal(schedule) else pit28.figures_of(schedule)
 
     return render(
@@ -3626,7 +3738,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             "tax_return": tax_return,
             # A return whose figures the year no longer has is not offered for sending, nor one
             # refused because a return for the year is filed, which can only be refused again.
-            "outdated": OUTDATED_RETURN if outdated else "",
+            "outdated": outdated,
             "refused_as_filed": tax_return is not None and edeklaracje.refused_as_filed(tax_return),
             "purpose": _return_purpose(tax_return) if tax_return else "",
             # The gateway's acceptance is the one a return cannot be taken back from here; one
@@ -3661,52 +3773,54 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
                 seller, tax_return if tax_return and (tax_return.is_sendable or tax_return.is_in_flight) else None, year
             ),
             # A return the gateway has held this long may be settled by hand.
-            "waited_long": tax_return is not None and _waited_long(tax_return),
+            "waited_long": tax_return is not None and waited_long(tax_return),
             **_tax_year_header(request, seller, year, "tax_return_list"),
         },
     )
 
 
-OUTDATED_RETURN = "The year's figures changed after you produced this return. Delete it and produce it again."
-
-
-def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> bool:
-    """Whether a return not yet filed states other figures than the year now comes to.
+def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> str:
+    """Why a return not yet filed should not be sent: it states other figures than the year now comes to,
+    or could not be produced now, for the reason given. Nothing where it can be sent. One to
+    file elsewhere is to be deleted first: the other, recorded as filed against it, would be taken to
+    state its figures.
 
     A return can be produced on 1 January, before December's ryczałt is paid on the 20th, and an
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
     it would state the year as it stood on the day it was produced. Every position is compared,
     not the year's totals alone: revenue moved from one month to another changes part Q and
-    no total. An invoice issued since with no PLN figure (`unconverted`) is revenue the return
-    cannot yet state, and a year that can no longer be stated is not the one it states either.
+    no total. An invoice issued or paid since with no PLN figure (`unconverted`) is revenue the
+    return cannot yet state.
     """
     if not tax_return.is_sendable or tax_return.is_recorded_by_hand:
-        return False
+        return ""
 
     # One that may already be with the Ministry goes again as it is, to get its UPO: what it
     # stated, filed, is put right by a correction.
     if tax_return.may_have_arrived:
-        return False
+        return ""
 
     if unconverted:
-        return True
+        return OUTDATED_RETURN
 
     stored = bytes(tax_return.xml)
     try:
         current = pit28.render(schedule, purpose=pit28.purpose_of(stored), opp=pit28.opp_of(stored))
-    except pit28.UnfilableError:
-        return True
+    except pit28.ReasonsNeededError as error:
+        return f"Delete this return. {error}"
+    except pit28.UnfilableError as error:
+        return str(error)
 
-    return pit28.positions_of(current) != pit28.positions_of(stored)
+    return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
 
 def _outdated_refusal(tax_return: TaxReturn) -> str:
-    """What stops a return from being sent because the year moved since it was produced, or
-    nothing. Read without the holidays, which move dates and no figure, and without asking NBP
-    anything, as `edeklaracje.send` reads it under the lock that claims the send."""
+    """What stops a return from being sent (`_outdated`), or nothing. Read without the holidays, which
+    move dates and no figure, and without asking NBP anything, as `edeklaracje.send` reads it under
+    the lock that claims the send."""
     schedule, unconverted = _return_year(tax_return.seller, tax_return.year, set(), fill=False)
 
-    return OUTDATED_RETURN if _outdated(tax_return, schedule, unconverted) else ""
+    return _outdated(tax_return, schedule, unconverted)
 
 
 def _return_holidays(year: int) -> tuple[set[datetime.date], bool]:
@@ -3721,7 +3835,7 @@ def _return_year(
     seller: Seller, year: int, holidays: set[datetime.date], *, fill: bool = True
 ) -> tuple[obligations.Schedule, list[Invoice]]:
     """The year as its return would be produced from it, and the issued invoices still without a
-    PLN figure.
+    PLN figure for their revenue or their payment.
 
     Gaps that can still be filled are filled first, as `_fill_filing_gaps` fills them for a file:
     the rate comes off the contract and the figure off a rate NBP has already published, so
@@ -3774,7 +3888,10 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
         numbers = feedback.listed([invoice.number for invoice in unconverted])
         return f"No PLN amount yet for invoice{pluralize(unconverted)} {numbers}."
 
-    return pit28.refusal(schedule)
+    # The year's next return corrects the one filed, here or by hand.
+    filed = obligations.filed_return(seller, year)
+
+    return pit28.refusal(schedule, purpose=pit28.Purpose.CORRECTION if filed else pit28.Purpose.FIRST)
 
 
 # A KRS number is ten digits.
@@ -3965,39 +4082,12 @@ def tax_return_download(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     return response
 
 
-MAY_HAVE_ARRIVED = "Not deleted: the return may have reached the Ministry. Send it again to get the UPO."
-
-
 @require_POST
 def tax_return_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `filing_delete` discards a file: never one filed
-    or with the Ministry, and never one a send may have delivered (`TaxReturn.may_have_arrived`),
-    whose bytes may be the return filed for the year."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     tax_return = _taxpayers_return(request, pk)
-    page = {"pk": tax_return.seller.pk, "year": tax_return.year}
 
-    if tax_return.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    if tax_return.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "tax_return_list",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if tax_return.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = TaxReturn.objects.filter(
-        pk=tax_return.pk, state__in=TaxReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("tax_return_list", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, tax_return, "tax_return_list", {"pk": tax_return.seller.pk, **tax_return.period})
 
 
 @require_POST
@@ -4064,7 +4154,7 @@ def tax_return_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     # return in flight.
     sent = str(request.POST.get("reference", "")).strip()
     if tax_return is not None and (
-        (tax_return.is_in_flight and not (sent and _waited_long(tax_return))) or tax_return.is_accepted
+        (tax_return.is_in_flight and not (sent and waited_long(tax_return))) or tax_return.is_accepted
     ):
         refusal = IN_FLIGHT_RETURN if tax_return.is_in_flight else ACCEPTED_RETURN
         return feedback.refuse(request, refusal, "tax_return_list", **page)
@@ -4174,7 +4264,7 @@ def _record_return(
             )
 
         if sent:
-            if not _record_long_wait(tax_return, sent=sent, filed_on=filed_on, upo=upo):
+            if not record_long_wait(tax_return, sent=sent, filed_on=filed_on, upo=upo):
                 return (
                     f"Not recorded: PIT-28 for {tax_return.year} has changed since you opened this page. "
                     "Check it and try again."
@@ -4200,36 +4290,6 @@ def _record_return(
 
     # Claimed for sending, or accepted, before the lock was taken.
     return ACCEPTED_RETURN if TaxReturn.objects.get(pk=tax_return.pk).is_accepted else IN_FLIGHT_RETURN
-
-
-def _record_long_wait(document: EdeklaracjeDocument, *, sent: str, filed_on: datetime.date | None, upo: str) -> bool:
-    """Settle by hand a return the gateway has held for longer than `LONG_WAIT`: filed, as e-Urząd
-    Skarbowy shows it, or not sent, to send again. Only the send the form was drawn for, which it
-    names by its reference (`sent`), and only while it is still held. Says whether it was settled.
-
-    What the gateway may still answer for the send is no longer asked about: the record is the
-    reader's now, as a return sent elsewhere is.
-    """
-    model = type(document)
-
-    return bool(
-        model.objects.filter(
-            pk=document.pk,
-            state=model.State.SENDING,
-            reference_number=sent,
-            sent_at__lt=before_now(LONG_WAIT),
-        ).update(
-            filed_on=filed_on,
-            upo=upo,
-            state=model.State.FILED if filed_on else model.State.PRODUCED,
-            reference_number="",
-            sent_at=None,
-            error="",
-            # The gateway gave it a reference, so it has the return: one marked as not sent goes
-            # again to learn what became of it, rather than being deleted.
-            may_have_arrived=filed_on is None,
-        )
-    )
 
 
 # What a seller registers for before the first service to an EU business, at biznes.gov.pl.
@@ -4548,7 +4608,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
 
     # A PLN figure that NBP has already published a rate for is filled in on the way, as the
     # register's page fills it, so a month is not refused for a gap nobody has to decide on.
-    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year)
+    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year, payments=False)
 
     release_lapsed_claims(VatUeReturn, seller.pk, year=year, month=month)
     read = vatue.month(seller, year, month)
@@ -4589,8 +4649,8 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
             ),
             # Shown beside Produce, which a return leaving out a buyer would be false data without.
             "uninvoiced": vatue.uninvoiced(seller, read) if not produce_reason else [],
-            # A month with rows owed a registration before its first service.
-            "unregistered": bool(read.rows) and (registered_from is None or registered_from >= read.ends),
+            # A month with a sale to an EU business owed a registration before its first service.
+            "unregistered": read.sold and (registered_from is None or registered_from >= read.ends),
             "registration_url": VAT_UE_REGISTRATION_URL,
             "vies_url": VIES_URL,
             # Not offered again once refused because a return for the month is filed, which a send
@@ -4599,7 +4659,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
             # The year the authorising figure comes from, two before the one the return is sent in.
             "authorising_year": today.year - 2,
             # A return the gateway has held this long may be settled by hand.
-            "waited_long": document is not None and _waited_long(document),
+            "waited_long": document is not None and waited_long(document),
             "earliest_filed_on": _month_earliest_filed_on(document, standing.filed, read),
             # A return filed elsewhere is recorded once the month is over, while one is owed, none
             # produced here stands unfiled, and no invoice is still to be issued, deleted or given a
@@ -4659,12 +4719,13 @@ def _hand_label(document: VatUeReturn | VatReturn, documents: Sequence[VatUeRetu
 
 def _vat_ue_outdated(document: VatUeReturn, read: vatue.Month) -> bool:
     """Whether a document not yet filed no longer states what the month needs: its rows are not
-    the month's now, or an invoice without a row has come to send the month elsewhere, or it corrects
-    a filed document another has superseded since, or it is a first return and one is filed since."""
+    the month's now, or an invoice without a row or VIES's answer has come to send the month
+    elsewhere, or it corrects a filed document another has superseded since, or it is a first
+    return and one is filed since."""
     if not document.is_sendable or document.is_recorded_by_hand or document.may_have_arrived:
         return False
 
-    if vatue.kept(document.rows) != read.rows or read.elsewhere:
+    if vatue.kept(document.rows) != read.rows or read.goes_elsewhere:
         return True
 
     if is_correction(document):
@@ -4678,7 +4739,7 @@ def _vat_ue_outdated_notice(document: VatUeReturn, read: vatue.Month) -> str:
     if not _vat_ue_outdated(document, read):
         return ""
 
-    return OUTDATED_VAT_UE_ELSEWHERE if read.elsewhere else OUTDATED_VAT_UE
+    return OUTDATED_VAT_UE_ELSEWHERE if read.goes_elsewhere else OUTDATED_VAT_UE
 
 
 def _vat_ue_reason(seller: Seller, read: vatue.Month, documents: list[VatUeReturn]) -> str:
@@ -4740,7 +4801,7 @@ def vat_ue_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: 
     # No answer does not stop the return: VIES and the member states' registers are down for hours at a
     # time, and the 25th does not move for them.
     if not _vat_ue_reason(seller, read, documents):
-        vatue.recheck(read)
+        vatue.recheck(read.lines)
 
     complete = request.POST.get("complete") is not None
     refusal = _store_vat_ue(
@@ -4839,33 +4900,10 @@ def vat_ue_download(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 @require_POST
 def vat_ue_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `tax_return_delete` discards a PIT-28: never one
-    filed or with the Ministry, and never one a send may have delivered."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     document = _taxpayers_vat_ue(request, pk)
-    page = {"pk": document.seller.pk, "year": document.year, "month": document.month}
 
-    if document.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    if document.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "vat_ue_month",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if document.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = VatUeReturn.objects.filter(
-        pk=document.pk, state__in=VatUeReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("vat_ue_month", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, document, "vat_ue_month", {"pk": document.seller.pk, **document.period})
 
 
 @require_POST
@@ -4933,7 +4971,7 @@ def vat_ue_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: 
     # return in flight.
     sent = str(request.POST.get("reference", "")).strip()
     if document is not None and (
-        (document.is_in_flight and not (sent and _waited_long(document))) or document.is_accepted
+        (document.is_in_flight and not (sent and waited_long(document))) or document.is_accepted
     ):
         refusal = IN_FLIGHT_RETURN if document.is_in_flight else ACCEPTED_RETURN
         return feedback.refuse(request, refusal, "vat_ue_month", **page)
@@ -5091,7 +5129,7 @@ def _record_vat_ue(
             return _vat_ue_changed(vatue.Month(document.year, document.month))
 
         if sent:
-            if not _record_long_wait(document, sent=sent, filed_on=filed_on, upo=upo):
+            if not record_long_wait(document, sent=sent, filed_on=filed_on, upo=upo):
                 return _vat_ue_changed(vatue.Month(document.year, document.month))
             return ""
 
@@ -5211,6 +5249,8 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             "document": document,
             "form_name": _vat_form(document) if document else "",
             "outdated": _vat_outdated_notice(document, read, filed) if document else "",
+            # A file the gateway has held this long may be settled by hand.
+            "waited_long": document is not None and waited_long(document),
             # The year the authorising figure comes from, two before the one the file is sent in.
             "authorising_year": today.year - 2,
             "produce_reason": produce_reason,
@@ -5218,13 +5258,18 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             # without.
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
+            "lines": vatue.lines(read.invoices),
+            "vies_url": VIES_URL,
             "asks_carry": vat.asks_carry(seller, read),
             "before": read.date - datetime.timedelta(days=1),
             "carry_moved": carry_moved,
             # Filing elsewhere is what is left to do, and not producing: not before the month is over,
             # nor before the VAT it takes over is known, which Produce asks for.
             "files_elsewhere": (
-                today >= read.ends and read.carried_in is not None and (bool(read.elsewhere) or carry_moved)
+                today >= read.ends
+                and read.carried_in is not None
+                and not standing.is_settled
+                and (bool(read.goes_elsewhere) or carry_moved)
             ),
             # What the dialog deleting a record made by hand sends.
             "unrecords": {"vat_return": document.pk, "after": document.pk, "unrecord": 1} if document else {},
@@ -5259,7 +5304,7 @@ def _fill_vat_gaps(seller: Seller, year: int, month: int) -> None:
     """Convert the month's invoices and purchases without a PLN amount, where NBP has a rate by now.
     Asks NBP, so never inside a transaction."""
     sold = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year).get(month, [])
-    fill_gaps([invoice for invoice in sold if invoice.is_issued], year)
+    fill_gaps([invoice for invoice in sold if invoice.is_issued], year, payments=False)
     purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.tax_point.month == month])
 
 
@@ -5273,12 +5318,14 @@ def _vat_form(document: VatReturn) -> str:
 
 def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, str, int]]:
     """The declaration's fields, each with its words and its amount: as recorded for a month filed
-    elsewhere, otherwise as the month stands, and none while something stands in the way."""
+    elsewhere, otherwise as the month stands, and none while something stands in the way. What VIES
+    says of a buyer since does not take a filed month's away."""
     if filed is not None and filed.is_recorded_by_hand:
         recorded = {"P_39": filed.carried_in, "P_51": filed.to_pay, "P_62": filed.carried_over}
         stated = {field: amount for field, amount in recorded.items() if amount or field == "P_51"}
     else:
-        stated = {} if read.refusals else read.declaration
+        in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
+        stated = {} if in_the_way else read.declaration
 
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
@@ -5293,7 +5340,7 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
     if not document.is_sendable or document.is_recorded_by_hand:
         return ""
 
-    if read.elsewhere:
+    if read.goes_elsewhere:
         return OUTDATED_VAT_ELSEWHERE
 
     superseded = document.based_on_id != (filed.pk if filed else None)
@@ -5306,12 +5353,19 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
 
 @require_POST
 def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
-    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`)."""
+    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`).
+
+    The VAT number of each buyer in the EU is checked in VIES again first, as `vat_ue_create` does."""
     seller = _vat_payer(request, pk)
     _month_exists(month)
     page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
 
     release_lapsed_claims(VatReturn, seller.pk)
+    documents = list(seller.vat_returns.filter(year=year, month=month))
+    read = vat.month(seller, year, month)
+    if not vat.refusal(seller, read, documents):
+        vatue.recheck(vatue.lines(read.invoices))
+
     try:
         refusal = vat.produce(
             seller,
@@ -5378,8 +5432,9 @@ def vat_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     """Record by hand that a month's JPK_V7M was filed elsewhere, and the UPO that came back.
 
     Naming a file produced here (`vat_return`) records that one, or with `unrecord` takes the record
-    off it. Naming none records a file filed elsewhere, the month's first or a correction, with the
-    VAT carried in, to pay and carried over it stated.
+    off it, or marks as not sent one the gateway has held for longer than `submission.LONG_WAIT`, whose
+    send the form names (`reference`). Naming none records a file filed elsewhere, the month's first
+    or a correction, with the VAT carried in, to pay and carried over it stated.
     """
     seller = _vat_payer(request, pk)
     _month_exists(month)
@@ -5418,7 +5473,8 @@ def vat_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             **amounts,
         )
     else:
-        refusal = vat.record_filed(document, drawn_beside=drawn_beside, filed_on=filed_on, upo=upo)
+        sent = str(request.POST.get("reference", "")).strip()
+        refusal = vat.record_filed(document, drawn_beside=drawn_beside, sent=sent, filed_on=filed_on, upo=upo)
 
     if refusal:
         return feedback.refuse(request, refusal, "vat_month", **page)
@@ -5545,6 +5601,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     """
     seller = taxpayer(request, pk)
 
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
+
     today = today_in_poland()
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
@@ -5632,6 +5691,9 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     month they cover.
     """
     seller = taxpayer(request, pk)
+
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
 
     today = today_in_poland()
     schedule, due, stale = _scheduled_month(seller, year, month, today)
@@ -6372,8 +6434,9 @@ def _mail_invitation(email: str, link: str) -> bool:
 
     try:
         accounts.mail_invite(email, link)
-    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-    except OSError as error:
+    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails. Django refuses an
+    # address with a ValueError.
+    except (OSError, ValueError) as error:
         logger.error("An invitation email was not sent: %s", type(error).__name__)  # noqa: TRY400
         return False
 
@@ -8543,10 +8606,12 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
     # waits for the transaction to end.
     with transaction.atomic():
         # Under the write lock, as an entry or a purchase saved since the form was sent counts too.
-        errors = _stranding(request, party) if stored else {}
+        errors, form_data = _moved_dates(request.POST, party) if stored else ({}, request.POST)
+        if stored and not errors:
+            errors = _stranding(request, party)
         if errors:
             party.refresh_from_db()
-            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": request.POST})
+            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
@@ -8617,11 +8682,43 @@ def _ready_to_save(
     return None
 
 
+DATE_MOVED = "Changed since you opened this page. Check it and save again."
+
+
+def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
+    """The seller form's errors where its start date or first month changed since it was drawn, in
+    another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
+    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
+    for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
+    if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
+        return {}, post_data
+
+    stored = Seller.objects.get(pk=party.pk)
+    errors: dict[str, str] = {}
+    shown = post_data.copy()
+    for field, shown_under in (("business_started_on", "business_started_on"), ("first_month", "first_month_month")):
+        now = getattr(stored, field)
+        now_drawn = now.isoformat() if now else ""
+        if post_data.get(f"{field}_drawn", now_drawn) == now_drawn or getattr(party, field) == now:
+            continue
+
+        errors[shown_under] = DATE_MOVED
+        shown[f"{field}_drawn"] = now_drawn
+        if field == "business_started_on":
+            shown[field] = now_drawn
+        else:
+            shown["first_month_month"] = str(now.month) if now else ""
+            shown["first_month_year"] = str(now.year) if now else ""
+
+    return errors, shown
+
+
 def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict[str, str]:
     """The seller form's error where the start date and first month it was sent would leave an
-    entry kept elsewhere dated outside what its form takes (`entries.stranding`), or the VAT
-    registration and first month a purchase (`purchases.stranding`): it would still be
-    read, unseen, beside the invoices issued here. Nothing for a seller turning taxes off, whose
+    entry kept elsewhere dated outside what its form takes (`entries.stranding`), the start date a
+    payment or a DRA of a month before it (`tax_payments.stranding`), or the VAT registration and
+    first month a purchase (`purchases.stranding`): it would still be read, unseen, beside what is
+    kept here. Nothing for a seller turning taxes off, whose
     register is read nowhere, or for a buyer."""
     if not isinstance(party, Seller):
         return {}
@@ -8643,11 +8740,17 @@ def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict
 
     started_on = started if isinstance(started, datetime.date) else None
     stranding = entries.stranding(party, started=started_on, first=first)
-    if stranding is None:
-        return {}
+    if stranding is not None:
+        # Said under the field at fault: the start date, where an entry is dated before it.
+        return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
 
-    # Said under the field at fault: the start date, where an entry is dated before it.
-    return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
+    # Asked only as the start date changes or the taxes are turned on, the ways to leave a payment
+    # behind. A seller holding one from before this was refused can still save the rest of its form.
+    stored = Seller.objects.get(pk=party.pk)
+    unchanged = stored.keeps_taxes and stored.business_started_on == started_on
+    message = "" if started_on is None or unchanged else tax_payments.stranding(party, started=started_on)
+
+    return {"business_started_on": message} if message else {}
 
 
 @require_POST
@@ -9230,6 +9333,8 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # it is missing: one already frozen stays frozen, which is the whole point of freezing it.
     if record.converts_to_pln and record.revenue_pln is None:
         record_revenue(record)
+    if record.is_paid and record.payment_pln is None:
+        convert_payment(record)
 
     # And the rate, for an invoice stored before its contract was on ryczalt. Both are what
     # the register needs of an invoice, and this is the only screen either can be filled in
@@ -9891,19 +9996,23 @@ def _holiday_comparison_rows(
     booked_dates: set[str],
 ) -> list[HolidayComparisonEntry]:
     """The two countries' holidays laid side by side, a row per date either one marks."""
-    home_dates = {h.date.isoformat(): h.name for h in holidays.home}
-    client_dates = {h.date.isoformat(): h.name for h in holidays.client}
+    home_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.home}
+    client_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.client}
     overlapping = {d.isoformat() for d in get_overlapping_holidays(holidays.home, holidays.client)}
 
     rows: list[HolidayComparisonEntry] = []
     for date_str in sorted(set(home_dates) | set(client_dates)):
         date = datetime.date.fromisoformat(date_str)
+        home_name, home_label = home_dates.get(date_str, ("", ""))
+        client_name, client_label = client_dates.get(date_str, ("", ""))
         rows.append(
             {
                 "date_str": date_str,
                 "date": date,
-                "home_name": home_dates.get(date_str, ""),
-                "client_name": client_dates.get(date_str, ""),
+                "home_name": home_name,
+                "home_label": home_label,
+                "client_name": client_name,
+                "client_label": client_label,
                 "is_overlap": date_str in overlapping and not is_weekend(date),
                 "is_weekend": is_weekend(date),
                 "is_booked": date_str in booked_dates,
@@ -9970,11 +10079,21 @@ def _validate_contract_form(
     # A day of no hours divides into every statistic the calendar shows, so a contract
     # that got one would be created and then be unopenable for good.
     try:
-        hours = int(str(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS))
+        hours = int(_submitted_working_hours(post_data, contract))
     except ValueError:
         hours = 0
     if not 1 <= hours <= HOURS_IN_A_DAY:
         errors["working_hours_per_day"] = f"Enter hours from 1 to {HOURS_IN_A_DAY}."
+    elif contract is not None and hours != contract.working_hours_per_day and contract.day_length_lock_reason:
+        errors["working_hours_per_day"] = "You can't change this once a day off is booked."
+
+    # The form asks before a change that deletes records, and sends back what it named. One opened
+    # before those records were outside the term named nothing, or something else.
+    if contract is not None and not errors.keys() & {"unit", "working_hours_per_day"}:
+        named = contract_page.deleted_outside_term(contract)
+        if timekeeping.deletes_outside_term(contract, unit, hours) and post_data.get("deletes") != named:
+            field = "unit" if unit != contract.unit else "working_hours_per_day"
+            errors[field] = f"{named} Save again to confirm."
 
     # Offered from a fixed list, so anything else did not come from the form.
     if seller.on_ryczalt and _submitted_ryczalt_rate(post_data) is None:
@@ -10042,7 +10161,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
     if unit == TimeUnit.HOUR:
         field, label, most = "max_hours_per_month", "Hours a month", HOURS_IN_A_MONTH
     else:
-        field, label, most = "max_working_days", "Working days", None
+        field, label, most = "max_working_days", "Working days", DAYS_IN_A_YEAR
 
     cap = str(post_data.get(field, "")).strip()
     if not cap:
@@ -10055,7 +10174,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
 
     if count <= 0:
         return {field: f"{label} must be a whole number above 0."}
-    if most is not None and count > most:
+    if count > most:
         return {field: f"{label} must be at most {most}."}
 
     return {}
@@ -10139,6 +10258,7 @@ def _contract_form_options(
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     unit_locked = contract.unit_lock_reason if contract is not None else ""
+    day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
     return {
         "sellers": sellers,
@@ -10156,6 +10276,8 @@ def _contract_form_options(
         "ryczalt_rates": ryczalt_rates(),
         "selected_ryczalt_rate": rate,
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
+        # Changing it corrects the months already filed, whose files state each invoice with it.
+        "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
         # Both on for a new contract. A box left unticked is not submitted at all.
         "invoicing_enabled": (
             "invoicing_enabled" in request.POST if submitted else (contract is None or contract.invoicing_enabled)
@@ -10175,6 +10297,13 @@ def _contract_form_options(
         else (contract.unit if contract else TimeUnit.DAY),
         # Greyed, with why, once anything is recorded in the unit: days off, hours or an invoice.
         "unit_locked": unit_locked,
+        # The stored hours wherever they are greyed, as for the unit.
+        "working_hours": request.POST.get("working_hours_per_day", "")
+        if submitted and not day_length_locked
+        else (contract.working_hours_per_day if contract else DEFAULT_WORKING_HOURS),
+        "day_length_locked": day_length_locked,
+        # What a change of either deletes, which the form asks about first.
+        "deletes": contract_page.deleted_outside_term(contract) if contract is not None else "",
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),
@@ -10219,16 +10348,17 @@ def _contract_parties(request: AuthenticatedHttpRequest) -> tuple[Seller | None,
     """The seller and the buyer a submitted contract form names.
 
     Both parties are chosen rather than typed, so each identity lives in one place and is
-    reused by every contract billing under it. A choice that is not this user's resolves
-    to nothing, the same as choosing none.
+    reused by every contract billing under it. A choice that is not this user's, or not an id,
+    resolves to nothing, the same as choosing none.
     """
-    seller_id = request.POST.get("seller", "").strip()
-    buyer_id = request.POST.get("buyer", "").strip()
 
-    return (
-        Seller.objects.filter(pk=seller_id, user=request.user).first() if seller_id else None,
-        Buyer.objects.filter(pk=buyer_id, user=request.user).first() if buyer_id else None,
-    )
+    def chosen[Party: (Seller, Buyer)](model: type[Party], field: str) -> Party | None:
+        try:
+            return model.objects.filter(pk=request.POST.get(field, "").strip(), user=request.user).first()
+        except ValidationError:
+            return None
+
+    return chosen(Seller, "seller"), chosen(Buyer, "buyer")
 
 
 def _contract_party_fields(

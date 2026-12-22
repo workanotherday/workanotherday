@@ -53,7 +53,8 @@ If you don't have a JDG yet, see [Starting a JDG](/guide/starting-a-jdg/).
      [Joining mid-year](/guide/taxes/#joining), which the dashboard links to.
    - If you are an active VAT payer, set [VAT](/guide/taxes/#vat) on the seller's page.
 4. Each contract has its own **Ryczałt rate**, set by the [PKWiU of the service](/guide/taxes/#month-by-month). Setup
-   asks it for your first contract. Set it on any other contract before its first invoice. It starts at 12%.
+   asks it for your first contract. Set it on any other contract before its first invoice. It starts at 12%. If you turn
+   on **Enable taxes** after invoicing, check each contract's rate straight away: its earlier invoices are taxed at it.
 
 <div class="on-demo" markdown>
 
@@ -114,4 +115,4 @@ The buyer's country sets:
 - **Enable invoicing** on a contract: when it is off, the contract has only its calendar.
 - **Email invoices** on a contract: when it is off, its invoices have no **Email to buyer** step.
 - **Enable taxes** on a seller: when it is on, the seller gets Taxes, and invoicing is turned on for all its contracts.
-  Only invoices issued in Work Another Day count towards your taxes.
+  Only invoices issued in Work Another Day and entries you add to the register count towards your taxes.

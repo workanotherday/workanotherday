@@ -114,17 +114,25 @@ class NoProxyClientIpTests(TestCase):
 
 
 class WindowTests(TestCase):
-    @patch("wad.throttle.cache")
-    def test_the_window_is_reset_on_each_attempt(self, mock_cache: MagicMock) -> None:
-        """A caller must not be able to outlast the limit by pausing between attempts."""
-        mock_cache.get.return_value = 3
-        request = MagicMock()
-        request.headers = {}
-        request.META = {"REMOTE_ADDR": "1.1.1.1"}
+    """Attempts are counted by the hour of the clock."""
 
-        throttle.exceeded(request, "mcp", 10)
+    def _exceeded_at(self, seconds: int) -> bool:
+        request = RequestFactory().get("/", REMOTE_ADDR="1.1.1.1")
+        with patch("wad.throttle.time.time", return_value=seconds):
+            return throttle.exceeded(request, "test", 2)
 
-        mock_cache.set.assert_called_once_with("throttle:mcp:1.1.1.1", 4, throttle.WINDOW_SECONDS)
+    def test_refused_attempts_do_not_put_off_the_next_hour(self) -> None:
+        """A caller that goes on asking while refused is answered again once the hour is over."""
+        hour = 1_000 * throttle.WINDOW_SECONDS
+
+        assert [self._exceeded_at(hour + minute * 60) for minute in (0, 1, 2, 30, 59)] == [
+            False,
+            False,
+            True,
+            True,
+            True,
+        ]
+        assert not self._exceeded_at(hour + throttle.WINDOW_SECONDS)
 
 
 @override_settings(CLIENT_IP_HEADER="Fly-Client-IP")

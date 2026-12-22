@@ -22,6 +22,7 @@ from wad.models import (
     LoggedHours,
     TimeOff,
     TimeUnit,
+    VatReturn,
 )
 from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, make_buyer, make_contract, make_seller, store_invoice
@@ -1456,6 +1457,9 @@ class HolidayAvailabilityTests(TestCase):
             end_date=datetime.date(2026, 12, 31),
         )
         self.url = f"/contracts/{self.contract.pk}/"
+        # The lists after the contract's year, which can hold its last day.
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2027)
 
     def test_loaded_holidays_are_shown_without_a_warning(self) -> None:
         self.publisher.add_holiday("NL", datetime.date(2026, 5, 5), "Bevrijdingsdag")
@@ -1524,6 +1528,8 @@ class HolidayAvailabilityTests(TestCase):
         for year in (2026, 2027):
             self.publisher.add_holiday("NL", datetime.date(year, 5, 5), f"Bevrijdingsdag {year}")
             self.publisher.add_holiday("CH", datetime.date(year, 8, 1), f"Nationalfeiertag {year}")
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2028)
 
         response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
 
@@ -1531,6 +1537,17 @@ class HolidayAvailabilityTests(TestCase):
             self.assertContains(response, f"Bevrijdingsdag {year}")
             self.assertContains(response, f"Nationalfeiertag {year}")
         self.assertNotContains(response, "Holidays may be out of date.")
+
+    def test_the_comparison_names_the_regions_of_a_regional_holiday(self) -> None:
+        self.publisher.add_holiday("CH", datetime.date(2026, 6, 4), "Fronleichnam", ("CH-UR", "CH-LU"))
+        self.publisher.add_holiday("CH", datetime.date(2026, 9, 10), "Genfer Bettag", ("CH-GE",))
+        self.publisher.add_holiday("NL", datetime.date(2026, 5, 5), "Bevrijdingsdag", types=("School",))
+
+        response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
+
+        self.assertContains(response, "Fronleichnam")
+        self.assertContains(response, "Regional: Lucerne, Uri")
+        self.assertContains(response, "Not a public holiday", count=1)
 
     def test_the_comparison_says_when_some_holidays_could_not_be_had(self) -> None:
         self.publisher.unreachable(HOLIDAY_API)
@@ -1602,6 +1619,36 @@ class RyczaltFieldTests(TestCase):
         self.client.post(edit, form)
         contract.refresh_from_db()
         assert not contract.gtu_12
+
+    def test_gtu_12_says_what_changing_it_does_to_the_months_filed(self) -> None:
+        """Only once an invoice of the contract is in a JPK_V7M filed from here."""
+        self.seller.vat_registered_from = datetime.date(2026, 10, 1)
+        self.seller.save()
+        self._create(ryczalt_rate="12.00")
+        contract = Contract.objects.get()
+        edit = f"/contracts/{contract.pk}/settings/"
+        warning = "If you change this, correct the months already filed."
+        invoice = store_invoice(contract, month=datetime.date(2026, 10, 1), currency="EUR")
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+        filed = VatReturn.objects.create(
+            seller=self.seller,
+            year=2026,
+            month=11,
+            state=VatReturn.State.FILED,
+            filed_on="2026-12-10",
+            xml=b"<JPK/>",
+            to_pay=0,
+            carried_over=0,
+            carried_in=0,
+        )
+
+        self.assertNotContains(self.client.get(edit), warning)
+
+        VatReturn.objects.filter(pk=filed.pk).update(month=10)
+        self.assertContains(self.client.get(edit), warning)
+
+        VatReturn.objects.filter(pk=filed.pk).update(xml=b"")
+        self.assertNotContains(self.client.get(edit), warning)
 
     def test_a_new_contract_starts_at_twelve_percent(self) -> None:
         """The rate for services related to software, and every statutory rate offered beside it."""

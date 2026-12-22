@@ -29,9 +29,7 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
     {% if unregistered %}
     <p class="notice mt-6"><a href="{{ registration_url }}" target="_blank" rel="noopener" class="link">Register for VAT-UE</a> before your first service to an EU business. If you already have, {% if seller.vat_ue_registered_from %}check{% else %}enter{% endif %} the date on the <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">seller's page</a>.</p>
     {% endif %}
-    {% if not standing.is_settled %}{% for line in month.lines %}{% if line.unanswered %}
-    <p class="notice mt-6">VIES didn't answer for <span data-unmarked>{{ line.vies_check.name }}</span>. <a href="{{ vies_url }}" target="_blank" rel="noopener" class="link">Check its VAT number</a> before you file, or save the buyer later to try again.</p>
-    {% endif %}{% endfor %}{% endif %}
+    {% include "wad/_vies_unanswered.html" with lines=month.lines %}
     {% if not standing.is_tracked %}
     <p class="notice notice-neutral mt-6">{{ untracked_as }} on {{ standing.filed.filed_on|date:"j M Y" }}. No longer tracked here.</p>
     {% endif %}
@@ -78,7 +76,6 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                             <h2 class="font-semibold leading-7">File</h2>
                             {% if document.is_in_flight %}
                             {% include "wad/_awaiting_upo.html" %}
-                            {% if waited_long %}<p class="mt-1 text-sm text-muted">Sent {{ document.sent_at|timezone:"Europe/Warsaw"|date:"j M" }} with reference <span class="figures">{{ document.reference_number }}</span>. Check e-Urząd Skarbowy.</p>{% endif %}
                             {% elif document and not document.is_filed %}
                             <p class="text-sm text-muted">{% if correction %}Due now.{% else %}By {{ standing.due_on|date:"j M Y" }}.{% endif %}</p>
                             {% elif standing.filed %}
@@ -108,29 +105,7 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                         </div>
                         {% endif %}
                         {% if waited_long %}
-                        {% comment %}
-                        A return the gateway has held for a day or more: recorded as filed, as
-                        e-Urząd Skarbowy shows it, or as not sent, to send it again.
-                        {% endcomment %}
-                        <details class="fold-line">
-                            <summary>{% icon "chevron-right" class="fold-chevron" %}Record what e-Urząd Skarbowy shows</summary>
-                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
-                                <input type="hidden" name="after" value="{{ document.pk }}">
-                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
-                                {% include "wad/_filed_fields.html" %}
-                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
-                            </form>
-                            <form method="post" action="{{ record_url }}" class="mt-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
-                                <input type="hidden" name="after" value="{{ document.pk }}">
-                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
-                                <input type="hidden" name="unrecord" value="1">
-                                <button type="submit" class="btn btn-secondary">Mark as not sent</button>
-                            </form>
-                        </details>
+                        {% include "wad/_long_wait.html" with action=record_url names="vat_ue_return" %}
                         {% endif %}
                         {% if document.is_sendable %}
                         {% comment %}
@@ -235,6 +210,8 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                         </tbody>
                     </table>
                     </div>
+                    {% elif month.refusals %}
+                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
                     {% else %}
                     <p class="px-5 py-4 text-sm text-muted">Nothing to report.</p>
                     {% endif %}

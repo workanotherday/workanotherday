@@ -388,7 +388,7 @@ SECTIONS: Final = (
             Term(
                 "JPK_ST",
                 "Jednolity Plik Kontrolny - Środki Trwałe",
-                "The wykaz środków trwałych as XML, filed alongside JPK_EWP.",
+                "The wykaz środków trwałych as XML, filed alongside JPK_EWP. Not required for 2026-2028.",
                 english="Fixed-asset register file",
             ),
             Term(
@@ -411,8 +411,8 @@ SECTIONS: Final = (
             Term(
                 "GTU",
                 "Grupa towarów i usług",
-                "A code that marks sales of certain goods and services in a JPK_V7M. GTU_12 marks "
-                "consulting and management services.",
+                "A code that marks sales of certain goods and services in a JPK_V7M. GTU_12 marks services "
+                "such as consulting, management, legal, accounting, marketing and training.",
                 english="Group of goods and services",
                 forms=("GTU_12",),
             ),
@@ -730,9 +730,10 @@ SECTIONS: Final = (
             Term(
                 "RZS-R",
                 "",
-                "The application for a refund of an overpaid health contribution, which eZUS "
-                "builds itself out of the annual settlement. It has to be claimed by 1 June; "
-                "unclaimed, the money is credited against future contributions rather than lost.",
+                "The application for a refund of a health contribution overpaid in 2026 or before, "
+                "which eZUS builds itself out of the annual settlement. It has to be claimed by 1 June; "
+                "unclaimed, the money is credited against future contributions rather than lost. From "
+                "the settlement of 2027, a refund needs no claim.",
                 english="Health contribution refund claim",
             ),
             Term(
@@ -845,8 +846,8 @@ SECTIONS: Final = (
                 "The annual settlement of the health contribution. The DRA for April works out the "
                 "year before again, every month at the band the year ended in, less what the monthly "
                 "DRAs declared; a shortfall is due by "
-                "20 May, and an overpayment is claimed on RZS-R by 1 June or goes towards later "
-                "contributions.",
+                "20 May. An overpayment for 2026 is claimed on RZS-R by 1 June 2027 or goes towards later "
+                "contributions. From the settlement of 2027, a refund needs no claim.",
                 english="Annual health contribution settlement",
                 forms=("rozliczenia składki zdrowotnej",),
             ),

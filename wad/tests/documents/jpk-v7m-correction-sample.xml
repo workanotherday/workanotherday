@@ -82,7 +82,6 @@
     <!-- Import of services from outside the EU: K_27/K_28. Not deducted, so no purchase row. -->
     <SprzedazWiersz>
       <LpSprzedazy>4</LpSprzedazy>
-      <KodKrajuNadaniaTIN>US</KodKrajuNadaniaTIN>
       <NrKontrahenta>BRAK</NrKontrahenta>
       <NazwaKontrahenta>Example Tools LLC</NazwaKontrahenta>
       <DowodSprzedazy>INV-55821</DowodSprzedazy>
