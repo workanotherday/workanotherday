@@ -20,7 +20,7 @@ from django.urls import reverse
 from wad import keys, parties, views
 from wad.calendar_utils import today_in_poland
 from wad.fakes import ceidg as fake_ceidg
-from wad.models import Buyer, Contract, Seller
+from wad.models import Buyer, Contract, Seller, Suspension
 from wad.tests.clock import today_is
 from wad.tests.factories import log_in, make_seller
 from wad.tests.pages import said
@@ -211,9 +211,8 @@ class FormTests(SetupTestCase):
         ):
             assert row in script
 
-    def test_a_suspended_or_closed_business_is_set_up_as_the_register_says(self) -> None:
-        """Suspended months owe no składki, which Taxes can't tell, so a suspended business has
-        Taxes answered No with a note while Yes is chosen; a closed one is refused on Continue.
+    def test_a_closed_business_is_not_set_up_and_one_not_trading_says_so(self) -> None:
+        """A suspended business keeps its taxes here as any other; a closed one is refused on Continue.
         Check names any status but Active. static/js/setup.js acts on what the lookup said
         (#ceidg_status), kept for a form the server refused."""
         page = self.client.get(reverse("setup")).content.decode()
@@ -222,11 +221,6 @@ class FormTests(SetupTestCase):
         rows = re.findall(r'data-shows="([^"]+)"', page)
         assert rows[rows.index("started") + 1] == "status"
         assert '<input type="hidden" id="ceidg_status" name="ceidg_status" value="">' in page
-        assert (
-            '<p class="notice mt-3" data-suspended hidden>Your business is suspended. Choose No, or a first month '
-            "after you resume trading.</p>" in page
-        )
-        assert "if (event.detail.state === 'suspended') answer(" in script
         assert (
             "if (field.id === 'nip' && polish() && ceidgStatus.value === 'closed') "
             'return "A closed business can\'t be set up.";'
@@ -567,6 +561,36 @@ class TaxStepsTests(SetupTestCase):
 
         assert response.context["errors"] == {"insured_elsewhere_from": "Enter the first day."}
         self.assertContains(response, '<input type="checkbox" id="insured" class="check" checked>', html=True)
+
+    def test_the_suspensions_are_kept(self) -> None:
+        self._create(**TAXES, suspended_on=["2026-05-10", "2025-07-01"], resumed_on=["", "2025-09-01"])
+
+        assert list(Suspension.objects.values_list("seller__user", "suspended_on", "resumed_on")) == [
+            (self.user.pk, datetime.date(2025, 7, 1), datetime.date(2025, 9, 1)),
+            (self.user.pk, datetime.date(2026, 5, 10), None),
+        ]
+
+    def test_a_suspension_refused_comes_back_with_the_others(self) -> None:
+        response = self._create(**TAXES, suspended_on=["2025-07-10", "2025-10-01"], resumed_on=["2025-07-20", ""])
+
+        assert response.context["errors"] == {
+            "resumed_on-1": "Enter 9 August 2025 or later: a suspension lasts at least 30 days."
+        }
+        self.assertContains(response, '<input type="checkbox" id="suspended" class="check" checked>', html=True)
+        page = lxml.html.fromstring(response.content.decode())
+        assert page.get_element_by_id("suspended_on-2").get("value") == "2025-10-01"
+
+    def test_suspensions_are_not_kept_with_zus_set_up_later(self) -> None:
+        self._create(**TAXES, later=["zus"], suspended_on=["2026-05-10"], resumed_on=[""])
+
+        assert Seller.objects.filter(user=self.user, taxes_enabled=True).exists()
+        assert not Suspension.objects.exists()
+
+    def test_suspensions_are_not_kept_without_taxes(self) -> None:
+        self._create(**{**TAXES, "taxes_enabled": ""}, suspended_on=["2026-05-10"], resumed_on=[""])
+
+        assert Seller.objects.filter(user=self.user, taxes_enabled=False).exists()
+        assert not Suspension.objects.exists()
 
     def test_about_you_set_up_later_leaves_its_fields_empty(self) -> None:
         self._create(**TAXES, later=["about-you"])

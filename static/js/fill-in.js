@@ -10,8 +10,16 @@
 // nothing typed is replaced. What was filled in before is replaced, and emptied, or set to its
 // default, where there is nothing for it now. Each field set hears "change", as if typed into, so
 // what follows from it follows. Answers how many fields were filled.
+//
+// A name that several fields share, as the rows of suspensions do once one is added, is left alone:
+// typing into one of them says nothing of the one filled in, which counts as changed if it no longer
+// holds what it was filled in with.
 window.fillsIn = (form, kept) => {
     const filled = new Map();
+    const named = name => {
+        const field = form.elements.namedItem(name);
+        return field instanceof RadioNodeList ? null : field;
+    };
     const keep = () => {
         kept.value = JSON.stringify(Object.fromEntries(filled));
     };
@@ -19,7 +27,7 @@ window.fillsIn = (form, kept) => {
     if (kept.value) {
         try {
             for (const [name, value] of Object.entries(JSON.parse(kept.value))) {
-                if (form.elements.namedItem(name)?.value === value) filled.set(name, value);
+                if (named(name)?.value === value) filled.set(name, value);
             }
         } catch {
             // Not what this script wrote: nothing was filled in.
@@ -32,7 +40,7 @@ window.fillsIn = (form, kept) => {
     keep();
 
     const changed = event => {
-        if (filled.delete(event.target.name)) keep();
+        if (named(event.target.name) && filled.delete(event.target.name)) keep();
     };
     form.addEventListener('input', changed);
     form.addEventListener('change', changed);
@@ -45,10 +53,10 @@ window.fillsIn = (form, kept) => {
     };
 
     const fill = values => {
-        const untouched = [...filled.keys()].map(name => form.elements.namedItem(name)).filter(Boolean);
+        const untouched = [...filled].filter(([name, value]) => named(name)?.value === value).map(([name]) => named(name));
         let count = 0;
         for (const [name, value] of Object.entries(values)) {
-            const field = form.elements.namedItem(name);
+            const field = named(name);
             if (!field || (field.value.trim() && !untouched.includes(field))) continue;
 
             put(field, value);

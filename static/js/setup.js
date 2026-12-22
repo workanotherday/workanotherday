@@ -11,9 +11,8 @@
 // in CEIDG is a JDG, CEIDG holding only businesses run by a person, so the JDG question
 // (data-jdg-question) is asked only while no lookup has found it (#ceidg_found, sent with the form
 // so a form the server refused still knows). Another NIP typed asks it again. What the register
-// says of the business found is kept as #ceidg_status: a suspended business has Taxes answered No,
-// which a note there says to keep unless the first month is after it resumes, and a closed one is
-// refused on Continue. Check shows any status but Active.
+// says of the business found is kept as #ceidg_status: a closed one is refused on Continue, and
+// Check shows any status but Active.
 //
 // The steps a business goes through follow from its answers: Taxes is a Polish JDG's that
 // invoices, About you and ZUS that JDG's while it keeps its taxes here, and a step its answers
@@ -25,14 +24,14 @@
 // you holding nothing typed in sets it up later the same way. Check sums up what each step holds,
 // and for a step left out says so, with Set up now back to it.
 //
-// What only applies to some businesses is disabled where it does not, as on the seller form: a
-// NIP and its lookup in Poland (data-polish), other tax numbers elsewhere (data-abroad), what
-// issuing invoices needs while invoicing is on (data-invoicing), who a JDG's owner is
-// (data-jdg-only), what keeping its taxes here asks (data-taxes) and which job or pension insures
-// the owner too (data-insured). A form the server refused comes back with the first page holding an
-// error open, and the box at its head lists only what is still wrong as the pages are gone
-// through. Invoicing turned off for a JDG says what it takes with it
-// (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
+// What only applies to some businesses is disabled where it does not, as on the seller form: a NIP
+// and its lookup in Poland (data-polish), other tax numbers elsewhere (data-abroad), what issuing
+// invoices needs while invoicing is on (data-invoicing), who a JDG's owner is (data-jdg-only), what
+// keeping its taxes here asks (data-taxes), which job or pension insures the owner too
+// (data-insured) and when the business was suspended (data-suspensions). A form the server refused
+// comes back with the first page holding an error open, and the box at its head lists only what is
+// still wrong as the pages are gone through. Invoicing turned off for a JDG says what it takes with
+// it (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
 // static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
 // static/js/taxpayer.js's.
 (() => {
@@ -75,8 +74,8 @@
         '[data-after-lookup]': () => !polish() || lookedUp(),
         '[data-taxes]': taxes,
         '[data-insured]': () => byId('insured').checked,
+        '[data-suspensions]': () => byId('suspended').checked,
         '[data-jdg-without-invoicing]': () => jdg() && !invoicing.checked,
-        '[data-suspended]': () => ceidgStatus.value === 'suspended' && byId('taxes_enabled').value === '1',
     };
     const away = `:is(${Object.keys(applies).join(', ')})[hidden]`;
 
@@ -209,6 +208,14 @@
             const by = shown('insured_elsewhere');
             const [first, last] = [shown('insured_elsewhere_from'), shown('insured_elsewhere_until')];
             return by && joined('\n', by, last ? term(first, last) : `From ${date(first)}`);
+        },
+        suspensions: () => {
+            if (!ticked('suspended')) return '';
+            const rows = [...form.querySelectorAll('[data-suspension]')].map(row => {
+                const [first, resumed] = [...row.querySelectorAll('input')].map(field => field.value && date(field.value, true));
+                return joined(', ', first && `From ${first}`, resumed && `resumed on ${resumed}`);
+            });
+            return joined('\n', ...rows);
         },
         ksef_token: () => (byId('ksef_token').disabled ? '' : shown('ksef_token') ? 'Added' : 'Not added'),
         term: () => term(shown('start_date'), shown('end_date')),
@@ -427,9 +434,17 @@
         zus_account: ['nip'],
         insured_elsewhere_until: ['insured_elsewhere_from'],
     };
-    const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(id => byId(id)?.value).join('\n');
+    // A suspension is refused for what the others say too, or for how many there are.
+    const follows = field => {
+        if (!field.closest('[data-suspension]')) return FOLLOWS[field.id] ?? [];
+        return ['business_started_on', ...[...form.querySelectorAll('[data-suspension] input')].map(each => each.id)];
+    };
+    const held = field => [field.id, ...follows(field)].map(id => byId(id)?.value).join('\n');
     const errorSummary = document.querySelector('[data-error-summary]');
     const named = link => byId(link.getAttribute('href').slice(1));
+    // The messages whose field the page drew. A field taken off since, with its suspension, takes its
+    // message along.
+    const drawn = new Set([...(errorSummary?.querySelectorAll('[data-focuses]') ?? [])].filter(named));
     const refusedAs = new Map();
     for (const link of errorSummary?.querySelectorAll('[data-focuses]') ?? []) {
         const field = named(link);
@@ -461,7 +476,10 @@
         for (const item of errorSummary.querySelectorAll('li')) {
             const link = item.querySelector('[data-focuses]');
             const field = named(link);
-            if (!field) continue;
+            if (!field) {
+                item.toggleAttribute('hidden', drawn.has(link));
+                continue;
+            }
             const message = read(field) && refusal(field);
             item.toggleAttribute('hidden', !message);
             if (message && link.textContent !== message) link.textContent = message;
@@ -624,6 +642,7 @@
         show(pages()[index()], { focus: false });
     };
     byId('insured').addEventListener('change', sync);
+    byId('suspended').addEventListener('change', sync);
     country.addEventListener('change', redraw);
     invoicing.addEventListener('change', redraw);
 
@@ -668,7 +687,6 @@
             ceidgStatus.value = event.detail.state;
             found.value = '1';
             answer(form.querySelector('[data-answers="jdg"]'), 'yes');
-            if (event.detail.state === 'suspended') answer(form.querySelector('[data-answers="taxes_enabled"]'), '');
             // One answered after Continue was pressed goes back to say so.
             if (event.detail.state === 'closed' && current.dataset.step !== 'business') refuseClosed();
         } else {

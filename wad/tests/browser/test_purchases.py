@@ -43,7 +43,7 @@ def test_a_seller_becomes_an_active_vat_payer_and_adds_a_purchase(logged_in: Pag
     )
 
     page.goto(reverse("seller_edit", kwargs={"pk": seller.pk}))
-    since = page.get_by_label("From *")
+    since = page.get_by_label("From *", exact=True)
     expect(since).to_be_hidden()
     page.get_by_role("button", name="Active VAT payer").click()
     expect(since).to_be_visible()

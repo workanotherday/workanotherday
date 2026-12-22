@@ -220,6 +220,72 @@ def test_a_job_beside_the_business_is_asked_for_once_its_box_is_ticked(setup: Pa
     expect(shown).to_be_hidden()
 
 
+def _to_zus(page: Page) -> None:
+    """From a business found to ZUS, where the reliefs are answered."""
+    for step in ("Invoicing", "Taxes", "About you"):
+        _press(page, "Continue")
+        expect(_heading(page, step)).to_be_focused()
+    _press(page, "Set up later")
+    expect(_heading(page, "ZUS")).to_be_focused()
+    page.locator("[data-answers=reliefs_excluded] [data-value=yes]").click()
+
+
+def test_a_suspended_business_s_suspension_is_filled_in(lookup: Publisher, setup: Page) -> None:
+    """The register knows only the one under way: others are added beside it. Another business found has
+    none, so the one filled in goes."""
+    lookup.add_business(NIP, business_entry("ZAWIESZONY", dataZawieszenia="2025-10-01"))
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "Find my business")
+    expect(setup.locator("#ceidg-notice")).to_have_text("Business suspended.")
+    _to_zus(setup)
+
+    box, first = setup.get_by_label("Suspended in CEIDG"), setup.get_by_label("Suspended from")
+    expect(box).to_be_checked()
+    expect(first).to_have_value("2025-10-01")
+    _press(setup, "Add suspension")
+    first.nth(1).fill("2024-02-01")
+    setup.get_by_label("Resumed on").nth(1).fill("2024-03-01")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+
+    shown = setup.locator("[data-shows=suspensions]")
+    expect(shown).to_have_text("From 1 Oct 2025\nFrom 1 Feb 2024, resumed on 1 Mar 2024")
+
+    setup.locator("[data-summary=zus] [data-edits]").click()
+    setup.get_by_role("button", name="Remove suspension").nth(1).click()
+    for _ in range(3):
+        _press(setup, "Back")
+    _find_my_business(setup, OTHER_NIP)
+
+    expect(box).not_to_be_checked()
+    expect(setup.locator("#suspended_on-1")).to_have_value("")
+
+
+@pytest.mark.usefixtures("lookup")
+def test_a_refused_suspension_stays_refused_until_a_row_changes(setup: Page) -> None:
+    """The browser can't tell a suspension too short, so what the server said stands, and goes with its
+    row or once the row reads otherwise."""
+    _find_my_business(setup, NIP)
+    _to_zus(setup)
+    setup.get_by_label("Suspended in CEIDG").check()
+    setup.get_by_label("Suspended from").fill("2025-10-01")
+    setup.get_by_label("Resumed on").fill("2025-10-05")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    _press(setup, "Create")
+
+    refusal = "Enter 31 October 2025 or later: a suspension lasts at least 30 days."
+    summary = setup.locator("[data-error-summary]")
+    expect(setup.locator("#resumed_on-1")).to_have_accessible_description(refusal)
+    _press(setup, "Continue")
+    expect(summary).to_contain_text(refusal)
+
+    _press(setup, "Remove suspension")
+    _press(setup, "Continue")
+    expect(summary).to_be_hidden()
+    expect(_heading(setup, "Check and create")).to_be_focused()
+
+
 def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page) -> None:
     """The browser puts the country back once the page has opened as Poland's: a business abroad is
     asked no NIP, and goes on to Invoicing."""

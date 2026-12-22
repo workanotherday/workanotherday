@@ -48,9 +48,8 @@ anything was (`data-entered` on a form sent back).
             fields are all left out takes no room. CEIDG holds only businesses run by a person, so a business it finds is a JDG
             (`jdg`, kept with `ceidg_found`), and the question is asked only while no lookup has
             found the business: none was made, or it found nothing, or it failed. What the register
-            says of the business found (`ceidg_status`, `views.seller_lookup`'s state) decides what
-            follows: a suspended business is set up without taxes, and a closed one not at all. Its status
-            shows under the details only for a business that is not trading.
+            says of the business found (`ceidg_status`, `views.seller_lookup`'s state) shows under the
+            details only for a business that is not trading, and a closed one is not set up.
             {% endcomment %}
             <section data-card><div class="card">
                 <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Your business</h2></div>
@@ -143,7 +142,6 @@ anything was (`data-entered` on a form sent back).
                         </div>
                         <p class="field-note" data-means="1"{% if not taxes_enabled %} hidden{% endif %}>Ryczałt, składki, the ewidencja przychodów, PIT-28 and JPK_EWP.</p>
                         <p class="field-note" data-means=""{% if taxes_enabled %} hidden{% endif %}>You can enable taxes later on the seller's page, in Sellers.</p>
-                        <p class="notice mt-3" data-suspended hidden>Your business is suspended. Choose No, or a first month after you resume trading.</p>
                     </div>
                     <div data-taxes class="flex flex-col gap-5">
                         {% include "wad/_party_fields.html#tax-form" %}
@@ -240,6 +238,7 @@ anything was (`data-entered` on a form sent back).
                             </div>
                         </div>
                         {% include "wad/_party_fields.html#insured-elsewhere" %}
+                        {% include "wad/_party_fields.html#suspensions" %}
                     </div>
                 </div>
             </div></section>

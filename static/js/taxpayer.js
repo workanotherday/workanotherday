@@ -103,6 +103,14 @@
             suspended.dispatchEvent(new Event('change', { bubbles: true }));
             suspended.focus();
         });
+
+        // Find my business puts in the day a business suspended now was suspended from, and takes out the
+        // one it put in for another (static/js/seller-lookup.js). The box follows.
+        suspended.form.addEventListener('business-looked-up', event => {
+            if (!event.detail.found) return;
+            suspended.checked = [...rows.querySelectorAll('input')].some(field => field.value);
+            suspended.dispatchEvent(new Event('change', { bubbles: true }));
+        });
     }
 
     // Regrouped once the field is left, as `nrb.formatted` writes it: the check digits, then

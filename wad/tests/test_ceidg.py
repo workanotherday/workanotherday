@@ -99,6 +99,7 @@ class LookupTests(TestCase):
             building="149",
             unit="7",
             started_on=datetime.date(2021, 3, 1),
+            suspended_on=None,
             status=ceidg.Status.ACTIVE,
             pkd=("6201Z",),
             pkd_version="2007",
@@ -135,6 +136,13 @@ class LookupTests(TestCase):
 
         assert business is not None
         assert business.name == "Active"
+
+    def test_the_day_it_was_suspended_is_read_only_while_it_is(self) -> None:
+        for status, day in (("ZAWIESZONY", datetime.date(2025, 5, 10)), ("AKTYWNY", None)):
+            with self.subTest(status=status):
+                self.publisher.add_business(NIP, business_entry(status, dataZawieszenia="2025-05-10"))
+
+                assert _found().suspended_on == day
 
     def test_then_a_suspended_one_then_one_not_started_then_a_closed_one(self) -> None:
         self.publisher.add_business(
@@ -279,6 +287,7 @@ class LookupTests(TestCase):
             building="",
             unit="",
             started_on=None,
+            suspended_on=None,
             status=ceidg.Status.ACTIVE,
             pkd=(),
             pkd_version="",
@@ -464,7 +473,9 @@ class FakeAnswerTests(FakeTestCase):
             "Suspended",
             "suspended",
         )
-        assert answer["fields"]["name"] == fake_ceidg.entry(NIP)["nazwa"]
+        entry = fake_ceidg.entry(NIP, fake_ceidg.Outcome.SUSPENDED)
+        assert answer["fields"]["name"] == entry["nazwa"]
+        assert answer["fields"]["suspended_on"] == entry["dataZawieszenia"]
 
     def test_a_closed_business_fills_the_form_saying_so(self) -> None:
         status, answer = self._answered(fake_ceidg.Outcome.CLOSED)

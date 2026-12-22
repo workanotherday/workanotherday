@@ -8,13 +8,13 @@ bin beside the first.
 <div class="grid grid-cols-[minmax(0,1fr)_28px] gap-x-3 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px]" data-suspension>
     <div>
         <div class="field-head"><label for="{{ row.suspended_on_id }}">Suspended from <span class="text-red-600" aria-hidden="true">*</span></label></div>
-        <input type="date" id="{{ row.suspended_on_id }}" name="suspended_on" required autocomplete="off" value="{{ row.suspended_on }}"
+        <input type="date" id="{{ row.suspended_on_id }}" name="suspended_on" required{% if party %} autocomplete="off"{% endif %} value="{{ row.suspended_on }}"
                class="field w-full" {% invalid row.suspended_on_id %}{% if row and not suspended %} disabled{% endif %}>
         {% field_error row.suspended_on_id %}
     </div>
     <div class="col-start-1 md:col-start-auto">
         <div class="field-head"><label for="{{ row.resumed_on_id }}">Resumed on</label></div>
-        <input type="date" id="{{ row.resumed_on_id }}" name="resumed_on" autocomplete="off" value="{{ row.resumed_on }}"
+        <input type="date" id="{{ row.resumed_on_id }}" name="resumed_on"{% if party %} autocomplete="off"{% endif %} value="{{ row.resumed_on }}"
                class="field w-full" {% invalid row.resumed_on_id %}{% if row and not suspended %} disabled{% endif %}>
         {% field_error row.resumed_on_id %}
     </div>

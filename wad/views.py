@@ -1020,6 +1020,7 @@ SETUP_SUMMARY = (
             ("reliefs", "Reliefs"),
             ("chorobowe", "Chorobowe"),
             ("insured_elsewhere", "Also insured through"),
+            ("suspensions", "Suspended"),
         ),
         "Needed for your składki and DRA.",
     ),
@@ -1065,8 +1066,12 @@ SETUP_TAX_STEP_FIELDS = {
         "insured_elsewhere",
         "insured_elsewhere_from",
         "insured_elsewhere_until",
+        "suspended_on",
+        "resumed_on",
     ),
 }
+# The fields of a row of its own for each suspension, sent as often as there are rows.
+SETUP_REPEATED_FIELDS = ("suspended_on", "resumed_on")
 
 
 @never_cache
@@ -1178,6 +1183,8 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
             return redirect("index")
 
         seller.save()
+        # Nothing is recorded yet, so there is nothing to look at again.
+        suspensions.store(seller, parties.suspensions(seller_data))
         if buyer is not None:
             buyer.save()
         if buyer is not None and with_contract:
@@ -1245,7 +1252,9 @@ def _setup_seller(post_data: QueryDict, later: list[str]) -> QueryDict:
     seller = QueryDict(mutable=True)
     for name in names:
         value = post_data.get(name, "")
-        if value and (name != "chorobowe" or value == "1"):
+        if name in SETUP_REPEATED_FIELDS:
+            seller.setlist(name, post_data.getlist(name))
+        elif value and (name != "chorobowe" or value == "1"):
             seller[name] = value
 
     return seller
@@ -8944,6 +8953,7 @@ def seller_lookup(request: AuthenticatedHttpRequest) -> HttpResponse:
         "first_name": business.first_name,
         "last_name": business.last_name,
         "business_started_on": business.started_on.isoformat() if business.started_on else "",
+        "suspended_on": business.suspended_on.isoformat() if business.suspended_on else "",
         # Hidden fields, the register's alone.
         "pkd_codes": " ".join(business.pkd),
         "pkd_version": business.pkd_version,
@@ -8954,8 +8964,7 @@ def seller_lookup(request: AuthenticatedHttpRequest) -> HttpResponse:
             "fields": {field: value for field, value in fields.items() if value},
             "notice": CEIDG_STATUS_NOTICES.get(business.status, ""),
             "status": CEIDG_STATUSES[business.status],
-            # For the setup wizard, which sets a suspended business up without taxes and doesn't
-            # set a closed one up at all.
+            # For the setup wizard, which doesn't set a closed business up.
             "state": business.status.name.lower(),
         }
     )

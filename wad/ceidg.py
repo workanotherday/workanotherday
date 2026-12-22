@@ -67,6 +67,8 @@ class Business:
     building: str
     unit: str
     started_on: datetime.date | None
+    # The first suspended day, of a business suspended now.
+    suspended_on: datetime.date | None
     status: Status
     # The business's PKD codes, its main one first, as the register writes them ("6210B"), and the
     # version of PKD they are in ("2007" or "2025").
@@ -146,6 +148,9 @@ def _chosen(entries: object) -> dict | None:
 def _business(entry: dict) -> Business:
     owner = entry.get("wlasciciel") or {}
     started = _text(entry.get("dataRozpoczecia"))
+    status = Status(entry["status"])
+    # An entry can also hold the day of a suspension since over.
+    suspended = _text(entry.get("dataZawieszenia")) if status == Status.SUSPENDED else ""
     # The business's address, or where it names no town the one for correspondence (`_rows`).
     addresses = (entry.get("adresDzialalnosci"), entry.get("adresKorespondencyjny"))
     address = next((each for each in addresses if _rows(each)), None) or {}
@@ -160,7 +165,8 @@ def _business(entry: dict) -> Business:
         building=_text(address.get("budynek")),
         unit=_text(address.get("lokal")),
         started_on=datetime.date.fromisoformat(started) if started else None,
-        status=Status(entry["status"]),
+        suspended_on=datetime.date.fromisoformat(suspended) if suspended else None,
+        status=status,
         pkd=_pkd(entry),
         pkd_version=_text(entry.get("rokPkd")),
     )
