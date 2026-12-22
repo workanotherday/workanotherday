@@ -6,17 +6,20 @@ from __future__ import annotations
 
 import datetime
 from typing import TYPE_CHECKING
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.test import Client
 from django.urls import reverse
+from ksef2 import ExceptionCode, KSeFApiError
 from playwright.sync_api import expect
 
 from wad import keys
 from wad.fakes.gateway import Outcome as GatewayOutcome
+from wad.fakes.ksef import Ksef
 from wad.fakes.ksef import Outcome as KsefOutcome
-from wad.ksef.sending import send
+from wad.ksef.sending import resolve, send
 from wad.models import RYCZALT_RATE, Buyer, Filing, Invoice, Seller
 from wad.tests import gateway, ksef
 from wad.tests.browser.conftest import TODAY, next_asked
@@ -29,7 +32,6 @@ if TYPE_CHECKING:
     from playwright.sync_api import BrowserContext, Page
 
     from wad.fakes.gateway import Gateway
-    from wad.fakes.ksef import Ksef
     from wad.tests.browser.conftest import PageErrors
     from wad.tests.http import Publisher
 
@@ -144,6 +146,28 @@ def test_an_invoice_asked_after_without_the_key_goes_to_log_in(
     address = urlsplit(clocked.url)
     assert address.path == reverse("account_login")
     assert parse_qs(address.query)["next"] == [detail]
+
+
+def test_an_accepted_invoice_without_its_upo_asks_for_it_on_a_visit(
+    logged_in: Page, in_flight: Invoice, fake_ksef: Ksef
+) -> None:
+    """The page asks by itself, once. A later visit, the UPO there, asks no more."""
+    fake_ksef.settle(in_flight.invoice_reference, accepted=True)
+    missing = KSeFApiError(400, ExceptionCode.UPO_NOT_FOUND, "No UPO yet.")
+    with mock.patch.object(Ksef, "upo", side_effect=missing):
+        assert resolve(in_flight, TOKEN)
+    assert not in_flight.upo
+    status = reverse("invoice_status", kwargs={"pk": in_flight.pk})
+
+    with logged_in.expect_response(lambda response: response.url.endswith(status)) as asked:
+        logged_in.goto(reverse("invoice_detail", kwargs={"pk": in_flight.pk}))
+
+    assert asked.value.json()["state"] == "accepted"
+    in_flight.refresh_from_db()
+    assert in_flight.ksef_number in in_flight.upo
+
+    logged_in.reload()
+    expect(logged_in.locator("[data-awaits-upo]")).to_have_count(0)
 
 
 @pytest.fixture

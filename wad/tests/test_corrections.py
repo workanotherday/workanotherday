@@ -859,6 +859,34 @@ class EditingTests(CorrectionTestCase):
         assert correction.difference == D("-1000.00")
         assert correction.revenue_pln == D("-4000.00")
 
+    def test_a_rejected_correction_saved_unchanged_keeps_its_frozen_xml(self) -> None:
+        """It goes out again as the same bytes, as an ordinary invoice does. Changed, it does not."""
+        invoice = self._issued(3, days="10")
+        correction = self._correction_of(invoice, days=["8"])
+        page = reverse("correction_edit", kwargs={"pk": correction.pk})
+        typed = {
+            "reason": REASON,
+            "cause": correction.correction_cause,
+            "position": ["1"],
+            "description": ["Software development services"],
+            "days": ["8"],
+            "rate": ["1000.00"],
+        }
+        Invoice.objects.filter(pk=correction.pk).update(
+            state=Invoice.State.REJECTED, error="500", xml=b"<Faktura/>", xml_sha256="digest"
+        )
+
+        self.client.post(page, typed)
+
+        correction.refresh_from_db()
+        assert (correction.state, correction.error) == (Invoice.State.DRAFT, "")
+        assert correction.xml_sha256 == "digest"
+
+        self.client.post(page, typed | {"days": ["9"]})
+
+        correction.refresh_from_db()
+        assert (correction.xml, correction.xml_sha256) == (None, "")
+
     def test_a_correction_issued_after_the_check_is_not_rewritten(self) -> None:
         """Another request issues it between the page's check and the save, which would
         otherwise rewrite an issued document and put it back to a draft."""

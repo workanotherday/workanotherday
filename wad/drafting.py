@@ -451,21 +451,22 @@ def save(record: Invoice, fields: dict[str, object], lines: list[DraftLine]) -> 
         changed = any(stored[name] != value for name, value in fields.items()) or lines != [
             (line.description, line.quantity, line.unit_net_price) for line in record.lines.all()
         ]
+        # Saving a rejected invoice makes it a draft to send again, changed or not: KSeF may have
+        # rejected it over a failure of its own or the token, with nothing on it to change. Unchanged,
+        # it keeps its frozen XML. A draft was never anything else, so it stays one.
+        revert = (
+            {"state": Invoice.State.DRAFT, "error": "", "session_state": ""}
+            if record.state == Invoice.State.REJECTED
+            else {}
+        )
         if changed:
-            # A rejection describes the invoice KSeF was given, so once that invoice changes the
-            # verdict no longer applies to it and the record goes back to being unsent. A draft
-            # was never anything else, so it stays one.
-            revert = (
-                {"state": Invoice.State.DRAFT, "error": "", "session_state": ""}
-                if record.state == Invoice.State.REJECTED
-                else {}
-            )
             Invoice.objects.filter(pk=record.pk).update(**fields, **revert, xml=None, xml_sha256="", frozen_at=None)
             record.refresh_from_db()
             _replace_lines(record, lines)
-        elif record.iban != fields["iban"]:
-            # Only its spaces differ: stored compact, so later drafts copy it so, and not an edit.
-            Invoice.objects.filter(pk=record.pk).update(iban=fields["iban"])
+        elif revert or record.iban != fields["iban"]:
+            # Of an IBAN only the spaces differ: stored compact, so later drafts copy it so, and not an edit.
+            Invoice.objects.filter(pk=record.pk).update(iban=fields["iban"], **revert)
+            record.refresh_from_db()
 
     if changed:
         # The currency and the total are both things an edit can move, and each of them moves the

@@ -121,10 +121,10 @@ class Missing(NamedTuple):
         return f"the {self.party}'s {self.detail}"
 
 
-def missing_sentence(missing: Sequence[Missing], unpriced: str = "") -> str:
+def missing_sentence(missing: Sequence[Missing], at_zero: str = "") -> str:
     """What is missing, a sentence for each that lacks something: "The seller has no NIP or KSeF token."
 
-    Then the lines priced 0, as `unpriced_lines` names them, where a draft has any.
+    Then the lines at 0, as `lines_at_zero` names them, where a draft has any.
     """
     sentences = []
     for party in ("seller", "buyer", "invoice"):
@@ -133,7 +133,7 @@ def missing_sentence(missing: Sequence[Missing], unpriced: str = "") -> str:
             listed = ", ".join(details[:-1]) + " or " + details[-1] if len(details) > 1 else details[0]
             sentences.append(f"The {party} has no {listed}.")
 
-    return " ".join([*sentences, unpriced] if unpriced else sentences)
+    return " ".join([*sentences, at_zero] if at_zero else sentences)
 
 
 def missing_for_issue(parties: dict[str, str], token: bytes) -> list[Missing]:
@@ -205,27 +205,41 @@ def payment_missing(record: InvoiceRecord) -> list[Missing]:
     return [detail for detail, missing in needed if missing]
 
 
-def unpriced_lines(record: InvoiceRecord) -> str:
-    """Name this draft's lines priced 0, which hold it back from being issued. Empty when none is.
+def lines_at_zero(record: InvoiceRecord) -> str:
+    """Name this draft's lines with a price or a quantity of 0, which hold it back from being issued.
+    Empty when none has.
 
-    A line carried over from the contract's last invoice starts at 0 when the currency changed
-    since, and the month's own line does when the contract has no rate. Issued, the 0 is charged,
-    and a send to KSeF cannot be taken back, so the draft waits until each is priced or removed.
+    A line carried over from the contract's last invoice starts at a price of 0 when the currency
+    changed since, and the month's own line does when the contract has no rate. The month's own line
+    starts at a quantity of 0 when nothing was worked in it. Issued, the 0 is charged, and a send to
+    KSeF cannot be taken back, so the draft waits until each is filled in or removed. An FA(3)
+    invoice cannot state a quantity of 0 at all.
 
     A correction is held to nothing here: bringing a line down to 0 is one of the things a
-    correction is for, and its lines start from the corrected invoice's prices, never from 0.
+    correction is for, and its lines start from the corrected invoice's figures, never from 0.
     """
     if record.is_correction:
         return ""
 
-    named = [f'"{line.description}"' for line in record.lines.all() if not line.unit_net_price]
+    lines = record.lines.all()
+    sentences = (
+        _named_at_zero([line.description for line in lines if not line.unit_net_price], "price"),
+        _named_at_zero([line.description for line in lines if not line.quantity], "quantity"),
+    )
+
+    return " ".join(sentence for sentence in sentences if sentence)
+
+
+def _named_at_zero(descriptions: list[str], figure: str) -> str:
+    """The sentence naming the lines whose price or quantity is 0. Empty when there are none."""
+    named = [f'"{description}"' for description in descriptions]
     if not named:
         return ""
 
     if len(named) == 1:
-        return f"The line {named[0]} has a price of 0."
+        return f"The line {named[0]} has a {figure} of 0."
 
-    return f"The lines {', '.join(named[:-1])} and {named[-1]} have a price of 0."
+    return f"The lines {', '.join(named[:-1])} and {named[-1]} have a {figure} of 0."
 
 
 def _seller_snapshot(seller: SellerRecord) -> dict[str, str]:
