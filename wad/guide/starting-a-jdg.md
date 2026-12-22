@@ -16,7 +16,7 @@ Your citizenship decides, or your right to stay in Poland. The
 You may register a JDG on the same terms as a Polish citizen if you are a citizen of an EU country, Iceland,
 Liechtenstein, Norway, Switzerland or the USA.
 
-If you are a citizen of another country, you may if you have one of these:
+If you are a citizen of another country, you may if you have one of these. A permit must be one that Poland issued.
 
 - a permanent residence permit, or an EU long-term resident's permit;
 - a temporary residence permit for one of these reasons: an EU Blue Card, studies, scientific research or joining your
@@ -35,8 +35,8 @@ If you are not sure about your permit, ask the urząd wojewódzki that issued it
 ### PESEL {#pesel}
 
 Since 1 November 2026, a foreigner needs a PESEL to register a JDG (art. 4 ust. 9 of the
-[same act](https://eli.gov.pl/eli/DU/2026/1313)). An identifier that another EU country gave you for signing in across
-borders also counts.
+[same act](https://eli.gov.pl/eli/DU/2026/1313)). If you have no PESEL, but have an electronic ID from another EU
+country, its identifier also counts.
 
 If you don't have a PESEL, there are [two ways to get one](https://www.gov.pl/web/gov/uzyskaj-numer-pesel-dla-cudzoziemcow),
 both free:
@@ -47,7 +47,10 @@ both free:
 
 ### Profil Zaufany {#profil-zaufany}
 
-You sign the application, and later your filings, with Profil Zaufany. It is free, and you need a PESEL to
+You sign the application, and later your filings, with Profil Zaufany. You can sign the application with a qualified
+signature (podpis kwalifikowany) instead, if you have one.
+
+Profil Zaufany is free, and you need a PESEL to
 [set it up](https://www.gov.pl/web/profilzaufany/najczesciej-zadawane-pytania2):
 
 - **Through your bank**, if it is on the list you see after choosing to set up a profile.
@@ -59,8 +62,8 @@ number, call +48 42 253 54 50 first to have it checked.
 
 ## Registering in CEIDG {#ceidg}
 
-Once you have Profil Zaufany, register at [biznes.gov.pl](https://www.biznes.gov.pl/pl/portal/ou736). It is free, and
-the application, CEIDG-1, is filed only online. You must file it yourself: nobody can file it online for you.
+Register at [biznes.gov.pl](https://www.biznes.gov.pl/pl/portal/ou736). It is free. The application, CEIDG-1, is filed
+only online, and nobody else can file it for you.
 
 Have these ready:
 
@@ -68,8 +71,10 @@ Have these ready:
   not from your citizenship, also a scan of the document that proves it.
   [The list](https://www.biznes.gov.pl/pl/portal/00806) says which one: often the decision, not the residence card.
   Without the scan, the application is rejected.
-- **An address** for letters. You must have a legal right to use every address you enter, such as a lease (art. 7 of the
-  [CEIDG act](https://eli.gov.pl/eli/DU/2026/30)).
+- **A name for the business.** It must include your first name and surname.
+- **An address** for letters. Anyone can see it in CEIDG (art. 43 of the
+  [CEIDG act](https://eli.gov.pl/eli/DU/2026/30)). You must have a legal right to use every address you enter, such as
+  a lease (art. 7).
 - **PKD codes** for what the business does, one of them the main one. For IT work, the
   [2025 classification](https://eli.gov.pl/eli/DU/2024/1936) has 62.10.B for programming other than games, 62.20.A for
   cybersecurity, 62.20.B for other IT consultancy and management, and 62.90.Z for other IT services.
@@ -79,7 +84,7 @@ Have these ready:
 - **Your tax office.** The urząd skarbowy for the address where you live.
 - **The form of tax.** Choose **Ryczałt od przychodów ewidencjonowanych**.
 
-The same application asks for your NIP and REGON, registers you with ZUS as a payer, and sets up an e-Doręczenia
+The same application gets you a NIP and a REGON, registers you with ZUS as a payer, and sets up an e-Doręczenia
 address. Activate its mailbox when you are told it is ready.
 
 For a foreigner, registration [usually takes about 7 days](https://www.biznes.gov.pl/pl/portal/00806), and can take up to
@@ -90,15 +95,16 @@ For a foreigner, registration [usually takes about 7 days](https://www.biznes.go
 
 ## The ryczałt rate {#ryczalt}
 
-Ryczałt is a tax on what you invoice, with no deduction for costs.
+Ryczałt is a tax on your przychód, what you earn from your clients. You can't deduct costs.
 
 - **The rate follows the service**, not your PKD codes (art. 12 of the
   [ryczałt act](https://eli.gov.pl/eli/DU/2025/843)). It is 12% for services connected with software, advice on hardware
   and software, and managing networks and IT systems. Other work can have another rate, such as 15% for management
   consulting and advertising, or 14% for engineering and specialised design.
 - **When to choose it.** If you did not choose ryczałt in CEIDG-1, you have until the 20th of the month after the month
-  of your first przychód, or until 31 December if that month is December (art. 9 ust. 1). After that, the year is taxed
-  on income instead (art. 9 ust. 3).
+  of your first przychód, or until 31 December if that month is December (art. 9 ust. 1). If you bill by
+  the month, its przychód arises on [the last day of that month](/guide/invoices/#pln), not when you invoice it. After
+  the deadline, the year is taxed on income instead (art. 9 ust. 3).
 - **Working for an employer.** You lose ryczałt for the rest of the year if you invoice a former or current
   employer for the same work you did for them as an employee, this year or last year (art. 8 ust. 2).
 
@@ -110,15 +116,15 @@ If you are not sure which rate your service has, ask Krajowa Informacja Skarbowa
 
 Składki are the social and health insurance contributions you pay to ZUS. CEIDG tells ZUS that you are a payer. You
 must also register yourself as insured, within
-[7 days of the start date](https://www.biznes.gov.pl/pl/portal/ou736). You can attach the form to CEIDG-1 or file it
-later in eZUS.
+[7 days of the start date](https://www.biznes.gov.pl/pl/portal/ou736). Attach the form to CEIDG-1, or file it in eZUS.
+The table shows which form.
 
 ### The three periods {#zus-periods}
 
 What you pay grows in two steps. The second one comes about two and a half years after you start, and składki społeczne
 then become more than four times higher.
 
-<!-- Yearly figures: the 2027 minimum wage and forecast average wage. Update each January. -->
+<!-- Yearly figures: docs/configuration.md, "Every year: the contribution bases", says how to update them. -->
 
 | Period | How long | Składki społeczne a month in 2027 | Form |
 | --- | --- | --- | --- |
@@ -146,8 +152,8 @@ You can use ulga na start and preferencyjne składki only if both are true (art.
 
 - you have not run a business in the last 60 months. One in another EU country, under its social insurance, doesn't
   count. If you ran one outside the EU, ask ZUS;
-- you don't do the same work for a former employer that you did for them as an employee, in the year you start or the
-  year before.
+- you don't do the same work for a former or current employer that you did for them as an employee before the business
+  started, in that year or the year before.
 
 ### When to ask ZUS first {#zus-foreigners}
 
@@ -163,8 +169,7 @@ You can use ulga na start and preferencyjne składki only if both are true (art.
 
 ## VAT {#vat}
 
-Even if you are exempt from Polish VAT, you may have to register for VAT-UE, for trade with businesses in
-other EU countries.
+Even if you are exempt from Polish VAT, you may have to register for VAT-UE, and pay VAT on services you buy abroad.
 
 ### Staying exempt {#vat-exempt}
 
@@ -179,18 +184,26 @@ are in business.
 
 ### Registering for VAT-UE {#vat-ue}
 
-Register before your first service to a business in another EU country (art. 97 ust. 3). Also register before you buy a
-service for the business from a supplier in another EU country, such as software or hosting. You stay exempt from VAT.
-If all your clients are outside the EU and you buy nothing from it, you don't need VAT-UE.
+Register before the first of these (art. 97 ust. 3):
+
+- a service to a business in another EU country;
+- buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting.
+
+You stay exempt from VAT. If all your clients are outside the EU and you buy no services from abroad, you don't need
+VAT-UE.
 
 The form is VAT-R, and [it is free](https://www.biznes.gov.pl/pl/portal/ou305). You need a NIP to file it. If you got
 your NIP by registering the business, file VAT-R once the NIP is in your CEIDG entry.
 
 ### Buying services from abroad {#vat-purchases}
 
-You owe Polish VAT on services you buy for the business from suppliers abroad, such as software or hosting, inside and
-outside the EU (art. 17 ust. 1 pkt 4). You owe it even if you are exempt. File VAT-9M and pay the VAT by the 25th of the
-next month (art. 99 ust. 9 and art. 103 ust. 1).
+You owe Polish VAT on services you buy for the business from suppliers abroad, even if you are exempt (art. 17 ust. 1
+pkt 4). It is usually 23% of the price. Services taxed where they take place, such as hotels and restaurants, are
+different: you don't owe Polish VAT on those abroad.
+
+File [VAT-9M](https://eli.gov.pl/eli/DU/2026/1636) and pay the VAT by the 25th of the month after the one the
+[purchase is taxed in](/guide/taxes/#vat-purchases) (art. 99 ust. 9 and art. 103 ust. 1). If you stated on VAT-R that you
+will buy goods from other EU countries, file VAT-8 instead.
 
 **In Work Another Day:** enter the date on the seller's page under **Registered for VAT-UE from**. Each month's
 [VAT-UE](/guide/taxes/#vat-ue) is then produced from your invoices. VAT-9M is
@@ -222,13 +235,13 @@ your invoices to KSeF for you.
 | When | What |
 | --- | --- |
 | Within 7 days of the start date | Register yourself with ZUS |
-| Before the first service to a business in another EU country | File VAT-R for VAT-UE |
+| Before the first service to a business in another EU country, or the first purchase of a service from abroad | File VAT-R for VAT-UE |
 | Before the first invoice | Get a KSeF token |
 | By the 20th of the next month | File the [DRA](/guide/taxes/#dra), and [pay](/guide/taxes/#paying) the składki and the ryczałt |
 | By the 25th of the next month | File [VAT-UE](/guide/taxes/#vat-ue), if you had services to businesses in other EU countries |
-| By the 25th of the next month | File VAT-9M and pay the VAT, if you bought services from abroad |
+| By the 25th of the next month | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services from abroad |
 | When ulga na start ends, within 7 days | File ZUS ZWUA and ZUS ZUA |
-| By 30 April of the next year | File [PIT-28](/guide/taxes/#pit-28) and [JPK_EWP](/guide/taxes/#jpk-ewp) |
+| By 30 April of the next year | File [PIT-28](/guide/taxes/#pit-28) and, for 2027 and later years, [JPK_EWP](/guide/taxes/#jpk-ewp) |
 
 A DRA is due during ulga na start too, for the składka zdrowotna. All the dates are in
 [Taxes](/guide/taxes/#dates).
