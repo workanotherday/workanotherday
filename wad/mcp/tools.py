@@ -292,7 +292,7 @@ VAT_FIELDS = (
 # How a ryczalt no payment is recorded for reads once the return covers it (`Obligation.settled_in_return`).
 SETTLED_IN_RETURN = (
     "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed: the "
-    "PIT-28 payment covers it, and the month's is_settled does not wait for it."
+    "PIT-28 payment covers it, its settled_in_return is true, and the month's is_settled does not wait for it."
 )
 # The most days one call of a calendar tool changes: a year's. Each is written in the call's
 # transaction, which holds the database's one write lock until the last is.
@@ -869,6 +869,8 @@ def _month_state(month: obligations.Month) -> dict:
                 # A payment recorded by the month it was made in alone: paid_on is its first.
                 "month_only": obligation.month_only,
                 "is_settled": obligation.is_settled,
+                # Not recorded as paid and not to pay either, the filed PIT-28's own payment covering it.
+                "settled_in_return": obligation.settled_in_return,
             }
             for obligation in month.obligations
         ],

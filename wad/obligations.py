@@ -215,7 +215,7 @@ class Deadline:
     # settlement paid as Joining mid-year brings it over (`ContributionPayment.month_only`).
     month_only: bool = False
     # Whether recording it as paid takes the amount paid: the PIT-28 payment of a return recorded
-    # by hand, which states no figure (`_return_payment`).
+    # by hand, which states no figure, or of one corrected since (`_return_payment`).
     asks_amount: bool = False
     # What is recorded as paid towards `amount`, of a month's VAT: less than it where the month is
     # paid in part, as a correction leaves it.
@@ -539,7 +539,7 @@ class Month:
         if any(obligation.is_payable for obligation in self.obligations):
             return False
 
-        owed = [obligation for obligation in self.obligations if obligation.amount]
+        owed = [obligation for obligation in self.obligations if obligation.amount or obligation.settled_in_return]
 
         return bool(owed) and all(obligation.is_settled or obligation.settled_in_return for obligation in owed)
 
@@ -1207,11 +1207,6 @@ def _deadlines(
     )
 
 
-def settlement_paid(seller: Seller, year: int) -> decimal.Decimal:
-    """What is recorded as paid of a year's health settlement (`ContributionPayment.settles_year`)."""
-    return sum((payment.total for payment in seller.contribution_payments.filter(settles_year=year)), ZERO)
-
-
 def _settlement(built: Schedule, holidays: Container[datetime.date]) -> Deadline:
     """The year's health settlement, paid once the payments recorded against the year cover it.
 
@@ -1245,6 +1240,11 @@ def filed_return(seller: Seller, year: int) -> TaxReturn | None:
     return returns.order_by("-filed_on", "-created_at").first()
 
 
+def _corrected(seller: Seller, year: int) -> bool:
+    """Whether the year's PIT-28 was filed more than once: a correction is a return of its own."""
+    return seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED).count() > 1
+
+
 def return_filed_on(seller: Seller, year: int) -> datetime.date | None:
     """The day the year's PIT-28 was first filed, or nothing until it is. A ryczałt transfer made
     after it pays what the return left (`DeadlineKind.RETURN_PAYMENT`) rather than a month."""
@@ -1266,7 +1266,7 @@ def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.De
 @dataclasses.dataclass(frozen=True)
 class ReturnPaid:
     """What is recorded as paid of a year's PIT-28 balance (`TaxPayment.settles_year`), against the
-    return that stands."""
+    return that stands, with a month's ryczałt that paid it too (`_months_paid_since`)."""
 
     amount: decimal.Decimal
     # The day it last was, nothing where none is recorded.
@@ -1284,8 +1284,11 @@ class ReturnPaid:
 def return_paid(seller: Seller, year: int, tax_return: TaxReturn) -> ReturnPaid:
     """What is recorded as paid of what the year's filed return, `tax_return`, leaves to pay."""
     payments = list(seller.tax_payments.filter(settles_year=year))
-    amount = sum((payment.amount for payment in payments), ZERO)
     by_hand = tax_return.balance is None
+    # A return recorded by hand is owed what is worked out here, which takes these off already.
+    if not by_hand:
+        payments += _months_paid_since(seller, year, tax_return)
+    amount = sum((payment.amount for payment in payments), ZERO)
 
     return ReturnPaid(
         amount=amount,
@@ -1297,6 +1300,18 @@ def return_paid(seller: Seller, year: int, tax_return: TaxReturn) -> ReturnPaid:
     )
 
 
+def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list[TaxPayment]:
+    """The payments recorded against the year's months that paid what the return states: made after
+    the PIT-28 was first filed, and recorded after `tax_return` was produced, whose balance would
+    otherwise have taken them off. The month's page records none like them once the filing is
+    recorded, but one recorded before then can turn out to be one."""
+    filed_on = return_filed_on(seller, year)
+
+    return list(
+        seller.tax_payments.filter(covers__year=year, paid_on__gt=filed_on, created_at__gt=tax_return.created_at)
+    )
+
+
 def _return_payment(built: Schedule, due: datetime.date, tax_return: TaxReturn | None) -> tuple[Deadline, ...]:
     """What the year's filed PIT-28 leaves to pay, due on the day the return is (art. 21 ust. 2 of
     the ryczałt act), and paid once the payments recorded against the year settle it (`ReturnPaid`).
@@ -1305,7 +1320,9 @@ def _return_payment(built: Schedule, due: datetime.date, tax_return: TaxReturn |
     stating more than was paid leaves the rest to pay, as a month's ryczałt that rose after it was
     paid does. A return recorded by hand states none, so the amount paid is typed when it is
     recorded (`asks_amount`), starting at the balance worked out here, and at nothing where that is
-    unknown; once any is recorded it is paid (`ReturnPaid`). None at all before the return is
+    unknown; once any is recorded it is paid (`ReturnPaid`). So is the amount of one corrected since
+    it was first filed: a payment made before the correction paid what the return stated then, and
+    only the taxpayer knows which one it was. None at all before the return is
     filed, whose own date stands for the payment until then, nor where nothing is left to pay, a
     refund included, and nothing was paid.
     """
@@ -1332,7 +1349,7 @@ def _return_payment(built: Schedule, due: datetime.date, tax_return: TaxReturn |
             what=f"PIT-28 payment for {built.year}",
             note="Paid to the mikrorachunek podatkowy, and recorded on the year's Overview.",
             amount=amount,
-            asks_amount=tax_return.balance is None,
+            asks_amount=tax_return.balance is None or _corrected(built.seller, built.year),
         ),
     )
 

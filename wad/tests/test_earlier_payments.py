@@ -752,7 +752,9 @@ class YearBeforeTests(YearBeforeTestCase):
                 seller=self.seller, settles_year=YEAR - 1, paid_on=datetime.date(YEAR, 5, day), health=D(health)
             )
 
-        self.assertContains(self._page(YEAR - 1), f'Paid <span class="money">{money(D("1234.56"))}</span>')
+        page = self._page(YEAR - 1)
+        self.assertContains(page, f'Paid <span class="money">{money(D("1000.00"))}</span> on 20 May {YEAR}.')
+        self.assertContains(page, f'Paid <span class="money">{money(D("234.56"))}</span> on 30 May {YEAR}.')
 
     def test_its_settlement_needs_an_amount(self) -> None:
         response = self.client.post(

@@ -5544,7 +5544,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
     deadlines = {deadline.kind: deadline for deadline in schedule.deadlines}
-    settlement_total = obligations.settlement_paid(seller, year)
+    settlement_payments = list(seller.contribution_payments.filter(settles_year=year))
 
     # The year being paid for right now, when it is not the year on the page. ZUS publishes
     # its bases each January and nothing here goes and fetches them, so an instance can be
@@ -5572,10 +5572,10 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
             "settlement_deadline": deadlines.get(obligations.DeadlineKind.SETTLEMENT),
             # What is recorded as paid of the settlement, and how much more that is than it comes to.
-            "settlement_total": settlement_total,
+            "settlement_payments": settlement_payments,
             "settlement_overpaid": (
-                max(settlement_total - schedule.health_provision, 0)
-                if settlement_total and schedule.health_provision is not None
+                max(sum(payment.total for payment in settlement_payments) - schedule.health_provision, 0)
+                if settlement_payments and schedule.health_provision is not None
                 else None
             ),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
@@ -5606,7 +5606,6 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             # were paid in that December instead, recorded while it was a month kept here.
             "december_paid": december.filter(joining.paid_after(year)).first(),
             "december_paid_before": december.exclude(joining.paid_after(year)).exists(),
-            "settlement_paid": seller.contribution_payments.filter(settles_year=year).first(),
             # On the first month's year, while the joining mid-year wizard has required steps not done.
             "joining_due": seller.taxes_from is not None
             and seller.taxes_from.year == year
@@ -5741,16 +5740,14 @@ def _transfer_step(
     A ryczałt never recorded as paid that the year's filed PIT-28 settles is not due (`returned`),
     but one paid before the filing can still be recorded.
     """
-    if obligation.is_settled or obligation.settled_in_return:
-        return "done" if obligation.is_settled else "returned"
+    if obligation.is_settled:
+        return "done"
 
-    if not obligation.owed:
-        if obligation.kind is obligations.Kind.RYCZALT or obligation.amount is not None:
-            return "ryczalt_paid" if obligation.kind is obligations.Kind.RYCZALT and in_wizard else "elsewhere"
+    if obligation.settled_in_return:
+        return "returned"
 
-        # Składki waiting on the reliefs go on to say so, as a month kept here does (`none`).
-        if obligation.reason != obligations.NO_RELIEFS:
-            return "undeclared" if due.social is not None and due.undeclared else "unstated"
+    if not obligation.owed and (state := _elsewhere_step(obligation, due, in_wizard=in_wizard)):
+        return state
 
     if not obligation.amount and not obligation.typed:
         return "none"
@@ -5759,6 +5756,21 @@ def _transfer_step(
         return "waiting"
 
     return "typed" if obligation.typed else "open"
+
+
+def _elsewhere_step(obligation: obligations.Obligation, due: obligations.Month, *, in_wizard: bool) -> str:
+    """Where a transfer of a month handled elsewhere, not recorded as paid, stands (`_transfer_step`),
+    or nothing for składki waiting on the reliefs, which go on to say so as a month kept here does."""
+    if obligation.kind is obligations.Kind.RYCZALT:
+        return "ryczalt_paid" if in_wizard else "elsewhere"
+
+    if obligation.amount is not None:
+        return "elsewhere"
+
+    if obligation.reason == obligations.NO_RELIEFS:
+        return ""
+
+    return "undeclared" if due.social is not None and due.undeclared else "unstated"
 
 
 @require_GET
@@ -7024,15 +7036,14 @@ def _forget_december_grant(seller: Seller, december: datetime.date) -> None:
 def settlement_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Take a year's settlement payment off again, where it was recorded by mistake.
 
-    Of one that rose and was paid in parts, the part recorded last goes and the others stand. The
-    form takes no amount, so a part taken off with it could only be recorded again as one payment
-    of the whole, on one day, and the year each was paid in is the year that deducts it.
+    The one the form names, of a settlement that rose and was paid in parts: the others stand, each
+    on its own day, the year it was paid in being the year that deducts it.
     """
     seller = taxpayer(request, pk)
 
-    last = seller.contribution_payments.filter(settles_year=year).order_by("-created_at").first()
-    if last is not None:
-        last.delete()
+    for payment in seller.contribution_payments.filter(settles_year=year):
+        if str(payment.pk) == request.POST.get("payment"):
+            payment.delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
 

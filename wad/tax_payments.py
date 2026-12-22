@@ -188,12 +188,12 @@ def record_return_payment(seller: Seller, year: int, typed_on: str, typed_amount
 
     As a month's ryczałt is (`record`): the day is typed, never one that has not arrived nor one
     before the year ended, and the amount is what is left to pay
-    (`obligations.DeadlineKind.RETURN_PAYMENT`), except for a return recorded by hand, which states
-    none: its amount is typed, and may be nothing (`obligations.Deadline.asks_amount`). An amount
-    typed where none is asked for is refused; `typed_amount` is None where none was. Refused where
-    the year has nothing of the kind to pay, its return not filed or leaving nothing, and where it
-    is paid already, other than a return recorded by hand. The caller calls this under the write
-    lock, as `record` asks.
+    (`obligations.DeadlineKind.RETURN_PAYMENT`), except where it is typed
+    (`obligations.Deadline.asks_amount`): for a return recorded by hand, which states none and whose
+    amount may be nothing, and for one corrected since. An amount typed where none is asked for is
+    refused; `typed_amount` is None where none was. Refused where the year has nothing of the kind
+    to pay, its return not filed or leaving nothing, and where it is paid already, other than a
+    return recorded by hand. The caller calls this under the write lock, as `record` asks.
     """
     # Without holidays, which shift the date and bear on no figure.
     deadlines = obligations.schedule(seller, year, set()).deadlines
@@ -204,7 +204,9 @@ def record_return_payment(seller: Seller, year: int, typed_on: str, typed_amount
 
     # A return recorded by hand takes a further payment, for a correction filed elsewhere that
     # asks for more (`obligations.ReturnPaid.corrected`).
-    if due.is_settled and not due.asks_amount:
+    filed = obligations.filed_return(seller, year)
+    by_hand = filed is not None and filed.balance is None
+    if due.is_settled and not by_hand:
         refusal = f"Not recorded: PIT-28 for {year} already paid."
         raise RefusedError(refusal)
 
@@ -215,7 +217,7 @@ def record_return_payment(seller: Seller, year: int, typed_on: str, typed_amount
     if isinstance(paid_on, str):
         raise RefusedError(paid_on, "paid_on")
 
-    paid = read_paid_amount(typed_amount or "", none_paid=True) if due.asks_amount else due.amount
+    paid = read_paid_amount(typed_amount or "", none_paid=by_hand) if due.asks_amount else due.amount
     if paid is None:
         raise RefusedError(AMOUNT_REFUSED, "amount")
 

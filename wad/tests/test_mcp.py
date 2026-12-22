@@ -2217,6 +2217,10 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
         TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
         after = (filed_on + datetime.timedelta(days=1)).isoformat()
 
+        stated = self._get_month(3)
+        assert [each["settled_in_return"] for each in stated["obligations"]] == [True, False]
+        assert stated["is_settled"] is False
+
         self._refused(
             self._pay(3, "ryczalt", after),
             f"paid_on: PIT-28 for {YEAR} was filed on 1 April {YEAR + 1}. "
@@ -2228,6 +2232,7 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
         assert self._get_month(3)["is_settled"] is True
         assert self._pay(3, "ryczalt", filed_on.isoformat())["isError"] is False
         assert TaxPayment.objects.get().paid_on == filed_on
+        assert self._get_month(3)["obligations"][0]["settled_in_return"] is False
 
     def test_an_amount_is_refused_where_the_month_records_its_own_figure(self) -> None:
         """After the month's own refusals, so a transfer already paid says so first."""
