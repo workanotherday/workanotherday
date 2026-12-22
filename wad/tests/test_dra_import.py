@@ -401,6 +401,20 @@ class DecemberTests(YearBeforeTestCase):
         # The year before keeps no DRA figures.
         assert not ContributionDeclaration.objects.exists()
 
+    def test_the_same_figure_again_leaves_it_as_it_was_divided(self) -> None:
+        """A setting changed since, a PESEL or chorobowe here, moves no deduction."""
+        owed = self._owed()
+        self._december(str(owed.total + DECLARED), health=str(DECLARED))
+        self.seller.chorobowe = not self.seller.chorobowe
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        imported = dra_import.import_dras(self.seller, kedu(dra(12, year=YEAR - 1)))
+
+        assert (imported.recorded, imported.december_unrecorded) == (1, None)
+        payment = ContributionPayment.objects.get()
+        assert (payment.social, payment.funds, payment.health) == (owed.insurances, owed.funds, DECLARED)
+
     def test_it_is_read_in_each_version(self) -> None:
         self._december("2300.00", health="450.00")
 

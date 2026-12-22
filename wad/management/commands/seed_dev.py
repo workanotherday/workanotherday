@@ -395,7 +395,7 @@ class Command(BaseCommand):
         self._deliveries(invoices)
         unfilled = 0
         if not taxes_recorded:
-            unfilled = self._fill_rates(seller, invoices)
+            unfilled = self._fill_rates(seller)
         self._contributions(seller)
         self._tax_payments(seller)
         self._returns(seller)
@@ -1101,46 +1101,34 @@ class Command(BaseCommand):
                 )
             )
 
-    def _fill_rates(self, seller: Seller, history: list[Invoice]) -> int:
-        """Ask NBP again for the PLN figures it did not answer for.
+    def _fill_rates(self, seller: Seller) -> int:
+        """Ask NBP again for the PLN figures it did not answer for, an invoice's przychód and a
+        payment's conversion, as opening the register fills them.
 
         The ryczałt and składki recorded next are read off the register, so a month left without
-        its figures would be recorded unpaid, and show as late once they arrive. Two things can be
-        missing: an invoice's przychód, as opening the register fills it, and a payment's
-        conversion. NBP fails a request now and then, and each kind of filling stops at its first
-        failure, so a pass costs at most a request or two when NBP is out of reach. It is all asked
-        again, a little later each time, until nothing is missing. RATE_PASSES_IN_VAIN passes in a
-        row that fill nothing mean NBP is out of reach, and what is left stays missing.
+        its figures would be recorded unpaid, and show as late once they arrive. NBP fails a request
+        now and then, and filling a year stops at its first failure, so a pass costs at most a
+        request or two when NBP is out of reach. It is all asked again, a little later each time,
+        until nothing is missing. RATE_PASSES_IN_VAIN passes in a row that fill nothing mean NBP is
+        out of reach, and what is left stays missing.
 
         Only before the tax records are written: they stay as they were written, so figures filled
-        in after them would leave the months they belong to owing. Returns how many are left missing.
+        in after them would leave the months they belong to owing. Returns how many invoices are
+        left missing one.
         """
-        missing = self._missing_rates(seller, history)
+        missing = len(ewidencja.incomplete(seller))
         in_vain = 0
         while missing and in_vain < RATE_PASSES_IN_VAIN:
             for year in (self.last_year, self.today.year):
                 fill_gaps(ewidencja.incomplete(seller), year)
 
-            for record in history:
-                if record.paid_on is not None and record.payment_pln is None:
-                    record_payment(record, record.paid_on)
-                    if record.payment_pln is None:
-                        break
-
-            left = self._missing_rates(seller, history)
+            left = len(ewidencja.incomplete(seller))
             in_vain = in_vain + 1 if left == missing else 0
             missing = left
             if missing and 0 < in_vain < RATE_PASSES_IN_VAIN:
                 time.sleep(RATE_PAUSE_SECONDS * in_vain)
 
         return missing
-
-    @staticmethod
-    def _missing_rates(seller: Seller, history: list[Invoice]) -> int:
-        """How many PLN figures the register is still short: przychód and payments."""
-        unpaid = [record for record in history if record.paid_on is not None and record.payment_pln is None]
-
-        return len(ewidencja.incomplete(seller)) + len(unpaid)
 
     def _contributions(self, seller: Seller) -> None:
         """ZUS, declared and paid on the 20th of the month after the one it covers, as the schedule states it."""
@@ -1486,7 +1474,7 @@ class Command(BaseCommand):
         if unfilled:
             self.stdout.write(
                 self.style.WARNING(
-                    f"{unfilled} PLN figures of the seeded history are missing, NBP not having answered for them.\n"
+                    f"{unfilled} invoices of the seeded history lack a PLN figure, NBP not having answered for it.\n"
                     f"The months they belong to were settled without them, so once NBP is reachable,\n"
                     f"delete the database and seed it again."
                 )

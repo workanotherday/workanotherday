@@ -451,10 +451,9 @@ class ZusMonth:
 
     @property
     def editable(self) -> bool:
-        """Whether Paid to ZUS's No offers to change the month's payment: not where its składki
-        społeczne aren't worked out, which a transfer is divided by, nor where several payments
+        """Whether Paid to ZUS's No offers to change the month's payment: not where several payments
         are recorded, which one month and one amount can't stand for."""
-        return self.social is not None and len(self.payments) <= 1
+        return len(self.payments) <= 1
 
 
 @dataclass(frozen=True)
@@ -550,10 +549,9 @@ def _zus_reason(built: obligations.Schedule, months: tuple[ZusMonth, ...]) -> st
     """Why Paid to ZUS can't be answered, or nothing where it can: a month's składki społeczne
     not worked out for a reason the seller can put right (the reliefs not chosen, the year's wages
     not entered), or a month without its DRA's składka zdrowotna where the year's health bases are
-    not entered. A month the business started part way through has a reason of its own, shown on
-    its row: its DRA is filled in with ePłatnik's wizard."""
+    not entered."""
     for each in months:
-        if each.social is None and each.reason and each.reason != obligations.PART_MONTH:
+        if each.social is None and each.reason:
             return each.reason
 
         if each.health is None:
@@ -705,8 +703,9 @@ def _settle(
         return _Settled((_recorded(seller, each.month, transfer, social, figure),), figure)
 
     payments = _held(each, transfer)
+    declared_social = obligations.declared_social(payments, social, figure)
     for payment in payments:
-        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, social, figure)
+        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, declared_social, figure)
 
     return _Settled(payments, figure)
 
@@ -1170,14 +1169,11 @@ class Difference:
 
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
-SOCIAL_DIFFERS = "Check the ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
+SOCIAL_DIFFERS = "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
 NOT_PAID = "No payment recorded. Check {step}."
-# Why a month the business started part way through has no figure to set against its DRA's.
-SOCIAL_MID_MONTH = f"{obligations.STARTED_MID_MONTH} Składki for this month aren't worked out here."
-PAID_MID_MONTH = f"{obligations.STARTED_MID_MONTH} Payments for this month can't be recorded or deducted from przychód."
 
 
 def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
@@ -1221,8 +1217,6 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
         else:
             continue
 
-        # A month the business started part way through can't have its payment recorded.
-        unpaid = PAID_MID_MONTH if social_missing == SOCIAL_MID_MONTH else NOT_PAID.format(step=step)
         own_total = each.own_total
         if own_total is not None and each.health is not None:
             reason = SOCIAL_DIFFERS.format(where=where) if ours_social is not None else social_missing
@@ -1236,7 +1230,7 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
                 _difference(each.month, "Paid", own_total, sum(paid, obligations.ZERO), reason.format(step=step))
             )
         elif own_total is not None:
-            rows.append(_difference(each.month, "Paid", own_total, None, unpaid))
+            rows.append(_difference(each.month, "Paid", own_total, None, NOT_PAID.format(step=step)))
 
         if each.settlement is not None:
             settled_year = each.month.year - 1
@@ -1258,7 +1252,7 @@ def _social(month: obligations.Month) -> tuple[decimal.Decimal | None, str]:
     if month.social is not None:
         return month.social.total, ""
 
-    return None, _social_missing(month.dra_reason)
+    return None, month.dra_reason
 
 
 def _december_social(seller: Seller, december: datetime.date) -> tuple[decimal.Decimal | None, str]:
@@ -1276,14 +1270,7 @@ def _december_social(seller: Seller, december: datetime.date) -> tuple[decimal.D
     # The health bases bear only on a month whose social contributions are worked out.
     reason = obligations.dra_reason(seller, december, owed=None, bases=True, wages=published.announced is not None)
 
-    return None, _social_missing(reason)
-
-
-def _social_missing(reason: str) -> str:
-    """Why Check DRAs has no social contributions for a month, from why the month states no DRA
-    figure, or for a month the business started part way through, whose DRA is filed already, the
-    cause in place of how to fill that DRA in."""
-    return SOCIAL_MID_MONTH if reason == obligations.PART_MONTH else reason
+    return None, reason
 
 
 def _difference(

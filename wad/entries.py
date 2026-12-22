@@ -330,8 +330,8 @@ def submitted(
         errors["document"] = (
             "Enter the invoice number." if kind == RegisterEntry.Kind.DIFFERENCE else "Enter the document number."
         )
-    elif len(document) > DOCUMENT_LENGTH:
-        errors["document"] = f"Enter at most {DOCUMENT_LENGTH} characters."
+    elif refusal := _text_refusal(document, DOCUMENT_LENGTH):
+        errors["document"] = refusal
     elif seller.invoices.filter(number=document, state__in=Invoice.ISSUED_STATES).exists():
         # Its entries are in the register already: the invoice's own, and its FX difference once
         # its payment is recorded on it.
@@ -363,8 +363,8 @@ def submitted(
         errors["buyer_country"] = "Choose a country."
 
     buyer_tax_id = " ".join(str(post_data.get("buyer_tax_id", "")).split())
-    if len(buyer_tax_id) > TAX_ID_LENGTH:
-        errors["buyer_tax_id"] = f"Enter at most {TAX_ID_LENGTH} characters."
+    if refusal := _text_refusal(buyer_tax_id, TAX_ID_LENGTH):
+        errors["buyer_tax_id"] = refusal
 
     amount, currency_amount, converted_at = _amounts(post_data, kind, entry, converted, errors)
 
@@ -373,8 +373,8 @@ def submitted(
         errors["rate"] = "Choose a rate."
 
     note = " ".join(str(post_data.get("note", "")).split())
-    if len(note) > NOTE_LENGTH:
-        errors["note"] = f"Enter at most {NOTE_LENGTH} characters."
+    if refusal := _text_refusal(note, NOTE_LENGTH):
+        errors["note"] = refusal
 
     fields = {
         "kind": kind,
@@ -407,6 +407,14 @@ def submitted(
         fields |= _payment(seller, post_data, fields, converted, errors)
 
     return fields, errors or _entered_refusal(RegisterEntry(seller=seller, **fields), entry)
+
+
+def _text_refusal(text: str, longest: int) -> str:
+    """What to enter instead of a text JPK_EWP cannot state, or nothing where it can."""
+    if len(text) > longest:
+        return f"Enter at most {longest} characters."
+
+    return "Remove the hidden character, or type the text again." if schema.UNWRITABLE.search(text) else ""
 
 
 def _entered_refusal(sent: RegisterEntry, entry: RegisterEntry | None) -> dict[str, str]:

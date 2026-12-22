@@ -130,7 +130,7 @@ in the guide, behind each card's mark.
                     {% for month in schedule.months %}
                     <tr class="{% if not forloop.last %}border-b border-line {% endif %}hover:bg-hover cursor-pointer" data-opens-url="{% url 'month' pk=seller.pk year=month.year month=month.month %}">
                         <td class="py-3 px-5"><a href="{% url 'month' pk=seller.pk year=month.year month=month.month %}" class="link font-medium">{{ month.date|date:"F" }}</a></td>
-                        <td class="py-3 px-5 money text-right">{{ month.revenue|money }}</td>
+                        <td class="py-3 px-5 money text-right">{{ month.revenue|money }}{% if month.cut %}<div class="text-xs text-subtle mt-0.5">less {{ month.cut|money }} from {{ month.previous_name }}</div>{% endif %}</td>
                         <td class="py-3 px-5 money text-right text-subtle">{{ month.deducted|money }}</td>
                         <td class="py-3 px-5 money text-right">{{ month.base|money }}</td>
                         {% if not schedule.mixed_rates %}<td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>{% endif %}
