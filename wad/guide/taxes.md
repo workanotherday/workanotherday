@@ -243,7 +243,7 @@ them needs none.
      record it under **Filed elsewhere**. If it is another, delete this return and record that one under **Filed
      elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
      Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
      send it again.
@@ -352,6 +352,11 @@ If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_
 3. Enter the przychód from your PIT return for the year the form names (two years back), or 0 if you filed none. Select
    **Send**.
 4. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the page an hour later. If the file did not reach the Ministry, the
+     page says so and you can send it again.
+   - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
+     Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
+     send it again.
 
 <div class="off-demo" markdown>
 
@@ -440,7 +445,7 @@ File it between 15 February and 30 April. A return sent before 15 February count
    - Error 410 on a correction means it can't be sent from here. File it in e-Urząd Skarbowy and record it under
      **Filed elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the tab is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the tab shows. Under
      **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to send
      it again.
@@ -511,6 +516,10 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
 2. Enter the przychód from your PIT return for the year two years before the year you send it, or 0 if you filed none.
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the tab an hour later. If the file did not reach the Ministry, the
+     tab says so and you can send it again.
+   - If the tab is still waiting a day after you sent it, ask your tax office whether it has the file. Under **Record
+     what the tax office says**, record the filing if it does, or select **Mark as not sent** to send it again.
 
 If the year's register changes after producing the file, delete the file and produce it again.
 

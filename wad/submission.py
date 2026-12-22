@@ -14,7 +14,7 @@ import datetime
 from typing import TYPE_CHECKING
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef
 
 from wad import jpk, jpk_v7m, pit28, vatue
 from wad.calendar_utils import POLAND_TZ, now_in_poland
@@ -35,6 +35,12 @@ CLAIM_LAPSES = datetime.timedelta(minutes=15)
 # document held longer may have a reference the gateway lost, which it answers "Brak dokumentu" for
 # for good, so its reader may settle it by hand from what e-Urząd Skarbowy shows.
 LONG_WAIT = datetime.timedelta(days=1)
+
+# Longer than a session of the JPK gateway can still take the document it was opened for. The key that
+# lets the document into the gateway's storage lives for the session's `TimeoutInSec`, 15 minutes in the
+# specification's examples, and it is the send itself, over within minutes, that closes the session. One
+# that stalled for this long is stopped before it does (`renew_claim`).
+SESSION_LAPSES = datetime.timedelta(hours=1)
 
 
 class FilingStateError(Exception):
@@ -113,6 +119,7 @@ def claim_for_sending(record: TaxDocument) -> None:
     correction = is_correction(record)
 
     claim = {"state": model.State.SENDING, "sent_at": now_in_poland(), "reference_number": "", "error": ""}
+    counted = {"sends": F("sends") + 1} if issubclass(model, EdeklaracjeDocument) else {}
     with transaction.atomic():
         record.seller.refresh_from_db()  # ty: ignore[missing-attribute]
         claimed = (
@@ -120,7 +127,7 @@ def claim_for_sending(record: TaxDocument) -> None:
             .exclude(Exists(others.filter(state=model.State.SENDING)))
             .filter(filed if correction else ~filed)
             .filter(record.claim_condition(correction=correction))
-            .update(**claim)
+            .update(**claim, **counted)
         )
 
     if not claimed:
@@ -220,6 +227,23 @@ def record_reference(record: TaxDocument, *, reference_number: str) -> bool:
     return True
 
 
+def renew_claim(record: TaxDocument) -> bool:
+    """Date the send again as it is about to hand the document over, and say whether it still may.
+
+    A JPK session left open for `SESSION_LAPSES` counts as broken off, and the file in it is unsent
+    again, to delete or send again. A send that stalled for so long after its upload must not close
+    the session after that, so it asks first; one still holding the file holds it for as long again.
+    """
+    now = now_in_poland()
+    if not _this_send(record).update(sent_at=now):
+        _reload(record)
+        return False
+
+    record.sent_at = now
+
+    return True
+
+
 def record_acceptance(
     record: TaxDocument, *, upo: str, filed_on: datetime.date | None = None, reference_number: str = ""
 ) -> None:
@@ -259,13 +283,14 @@ def record_rejection(record: TaxDocument, *, error: str, **fields: object) -> No
 
 
 def release_claim(record: TaxDocument, *, error: str, **fields: object) -> None:
-    """Return a document to being unsent after an attempt the gateway gave no reference for.
+    """Return a document to being unsent after an attempt that handed nothing over.
 
-    Only correct when the gateway never gave a reference: leaving it in flight would strand it,
-    with nothing to resolve it by and nothing able to send it. For a JPK_EWP nothing was
-    submitted then. An e-Deklaracje return goes whole in the request its reference answers, so
-    one whose answer was lost is released marked as one that may have arrived (`fields`), and sending it
-    again is safe because the gateway answers an identical return with the original's UPO.
+    Only correct when the gateway never gave a reference, as leaving it in flight would strand it,
+    with nothing to resolve it by and nothing able to send it, or when the JPK gateway says the
+    session it gave one for was never closed. For a JPK_EWP nothing was submitted then. An
+    e-Deklaracje return goes whole in the request its reference answers, so one whose answer was
+    lost is released marked as one that may have arrived (`fields`), and sending it again is safe
+    because the gateway answers an identical return with the original's UPO.
 
     Deliberately silent when the record has already moved on, because this runs while
     handling a failure and must not replace the error that caused it. Moved on includes a
@@ -280,6 +305,44 @@ def release_claim(record: TaxDocument, *, error: str, **fields: object) -> None:
     )
 
     _reload(record)
+
+
+def waited_long(document: TaxDocument) -> bool:
+    """Whether the gateway has held a document for longer than any send should take to settle
+    (`LONG_WAIT`), which is when the reader may settle it by hand from what the tax office shows."""
+    return document.is_in_flight and document.sent_at is not None and document.sent_at < before_now(LONG_WAIT)
+
+
+def record_long_wait(document: TaxDocument, *, sent: str, filed_on: datetime.date | None, upo: str) -> bool:
+    """Settle by hand a document the gateway has held for longer than `LONG_WAIT`: filed, as the tax
+    office shows it, or not sent, to send again. Only the send the form was drawn for, which it
+    names by its reference (`sent`), and only while it is still held. Says whether it was settled.
+
+    What the gateway may still answer for the send is no longer asked about: the record is the
+    reader's now, as a document sent elsewhere is.
+    """
+    model = type(document)
+    settled: dict[str, object] = {
+        "filed_on": filed_on,
+        "upo": upo,
+        "state": model.State.FILED if filed_on else model.State.PRODUCED,
+        "reference_number": "",
+        "sent_at": None,
+        "error": "",
+    }
+    # e-Deklaracje gave the return a reference, so it has it: one marked as not sent goes again to
+    # learn what became of it. The JPK gateway refuses a file identical to one it took (407, 411).
+    if isinstance(document, EdeklaracjeDocument):
+        settled["may_have_arrived"] = filed_on is None
+
+    held = model.objects.filter(
+        pk=document.pk,
+        state=model.State.SENDING,
+        reference_number=sent,
+        sent_at__lt=before_now(LONG_WAIT),
+    )
+
+    return bool(held.update(**settled))
 
 
 def record_unresolved_failure(record: TaxDocument, *, error: str) -> None:
@@ -300,7 +363,7 @@ def record_unresolved_failure(record: TaxDocument, *, error: str) -> None:
 def _this_send(record: TaxDocument) -> QuerySet[TaxDocument]:
     """The document while it is still in the send this record was loaded in.
 
-    A send is told apart from a later one by when it was claimed. Getting a reference,
+    A send is told apart from a later one by when it was claimed, or renewed (renew_claim). Getting a reference,
     uploading and asking for a status each take a while, and meanwhile the document can be
     released or settled and sent again; what was learnt about the earlier send must not be
     written onto the later one.
