@@ -736,7 +736,7 @@ class CorrectionDueTests(TabTestCase):
                 'The year changed after it was filed. File a correction. <span class="money">480.00</span> more to pay.'
             ) in page
         assert "due now" in self._overview()
-        assert "Correct it</a>" in self._overview()
+        assert "Correct the PIT-28</a>" in self._overview()
         tab = self._page().content.decode()
         assert 'class="btn btn-primary" data-opens="correction-dialog"' in tab
         assert "Filed elsewhere</summary>" in tab
