@@ -208,7 +208,8 @@ def _records(root: etree._Element, month: Month) -> None:
 def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
     element = _group(part, "SprzedazWiersz")
     _element(element, "LpSprzedazy", str(position))
-    _element(element, "KodKrajuNadaniaTIN", row.country)
+    if row.country:
+        _element(element, "KodKrajuNadaniaTIN", row.country)
     _element(element, "NrKontrahenta", row.number)
     _element(element, "NazwaKontrahenta", row.name)
     _element(element, "DowodSprzedazy", row.document)
@@ -228,7 +229,8 @@ def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
 def _purchase(part: etree._Element, position: int, row: PurchaseRow) -> None:
     element = _group(part, "ZakupWiersz")
     _element(element, "LpZakupu", str(position))
-    _element(element, "KodKrajuNadaniaTIN", row.country)
+    if row.country:
+        _element(element, "KodKrajuNadaniaTIN", row.country)
     _element(element, "NrDostawcy", row.number)
     _element(element, "NazwaDostawcy", row.name)
     _element(element, "DowodZakupu", row.document)

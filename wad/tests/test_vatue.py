@@ -16,7 +16,7 @@ import logging
 import pytest
 
 from wad import countries, ewidencja, vatue
-from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, VatUeReturn, ViesResult
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
 from wad.schema import SchemaValidationError
 from wad.tests.factories import store_correction, store_invoice
 from wad.tests.http import VIES_API, Publisher
@@ -239,8 +239,8 @@ class RefusalTests(VatUeTestCase):
             reason,
             reason,
         ]
-        assert vatue.months(self.seller, YEAR - 1)[12].advance
-        assert not vatue.months(self.seller, YEAR)[1].advance
+        assert vatue.months(self.seller, YEAR - 1)[12].incomplete
+        assert not vatue.months(self.seller, YEAR)[1].incomplete
 
     def test_a_price_raised_for_a_later_event_stands_in_the_way(self) -> None:
         invoice = self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
@@ -275,6 +275,88 @@ class RefusalTests(VatUeTestCase):
         )
         with pytest.raises(vatue.UnfilableError):
             vatue.render(self.seller, 2031, 1, [Row("DE", "253821484", 1)])
+
+
+class SaleOutsideTheRowsTests(VatUeTestCase):
+    """A sale the month's rows never hold: an invoice issued elsewhere, or one to a buyer in Monaco."""
+
+    def _entry(self, country: str, tax_id: str, **fields: object) -> RegisterEntry:
+        day = last_day(NOVEMBER)
+        values: dict[str, object] = {"issued_elsewhere": True, "document": "X/1", **fields}
+
+        return RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=day,
+            revenue_date=day,
+            amount=D("100.00"),
+            rate=RYCZALT_RATE,
+            buyer_country=country,
+            buyer_tax_id=tax_id,
+            **values,
+        )
+
+    def _status(self) -> vatue.Status | None:
+        found = vatue.standings(self.seller, YEAR, frozenset(), TODAY).get(NOVEMBER)
+
+        return found[1].status if found else None
+
+    def _file(self) -> None:
+        """The month filed with the rows it has now."""
+        VatUeReturn.objects.create(
+            seller=self.seller,
+            year=YEAR,
+            month=NOVEMBER,
+            state=VatUeReturn.State.FILED,
+            filed_on=TODAY,
+            rows=vatue.stored(vatue.month(self.seller, YEAR, NOVEMBER).rows),
+        )
+
+    def test_an_invoice_issued_elsewhere_sends_its_month_elsewhere(self) -> None:
+        """The month's only sale to an EU business, which the seller owes a VAT-UE for all the same."""
+        assert not vatue.applies(self.seller)
+
+        self._entry(*GERMAN)
+        read = vatue.month(self.seller, YEAR, NOVEMBER)
+
+        assert read.elsewhere == ("Invoice X/1 was issued elsewhere. File this month's VAT-UE in e-Urząd Skarbowy.",)
+        assert vatue.months(self.seller, YEAR) == {NOVEMBER: read}
+        assert vatue.applies(self.seller)
+        assert self._status() in {vatue.Status.DUE, vatue.Status.LATE}
+
+    def test_a_filed_month_an_invoice_issued_elsewhere_is_added_to_is_corrected(self) -> None:
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        self._file()
+
+        assert self._status() is vatue.Status.FILED
+
+        self._entry(*AUSTRIAN)
+
+        assert self._status() is vatue.Status.CORRECTION
+
+    def test_an_entry_a_vat_ue_does_not_report_refuses_nothing(self) -> None:
+        """One with no VAT number, to a buyer outside the EU or in Poland, an FX difference, or a
+        month's before the first kept here."""
+        self._entry("DE", "")
+        self._entry("CH", "CHE-123.456.789")
+        self._entry("PL", "5206611611")
+        self._entry(*GERMAN, kind=RegisterEntry.Kind.DIFFERENCE)
+        self._entry(*GERMAN, issued_elsewhere=False)
+
+        assert vatue.months(self.seller, YEAR) == {}
+        assert not vatue.applies(self.seller)
+
+    def test_a_buyer_in_monaco_sends_the_month_elsewhere(self) -> None:
+        """Reported by its French VAT number (art. 2 pkt 3 lit. a of the VAT act)."""
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        self._file()
+        invoice = self._sale(self._contract("MC", "FR24365542273"), NOVEMBER, "100.00")
+        read = vatue.month(self.seller, YEAR, NOVEMBER)
+
+        assert read.elsewhere == (
+            f"Invoice {invoice.number} is to a buyer in Monaco. File this month's VAT-UE in e-Urząd Skarbowy.",
+        )
+        assert read.rows == (Row("DE", "253821484", 100),)
+        assert self._status() is vatue.Status.CORRECTION
 
 
 class UninvoicedTests(VatUeTestCase):
@@ -544,6 +626,22 @@ class ViesTests(VatUeTestCase):
 
         assert read.lines[0].vies_check == latest
         assert read.unconfirmed == ()
+
+    def test_a_number_not_valid_outlasts_a_check_vies_did_not_answer(self) -> None:
+        """Whichever of its buyers either was kept on, and though VIES does not answer again."""
+        first = self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        second = self._sale(self._contract(*GERMAN), NOVEMBER, "50.00")
+        self._checked(first, ViesResult.NOT_ANSWERED)
+        refused = self._checked(second, ViesResult.NOT_VALID, on=TODAY - datetime.timedelta(days=3))
+
+        assert vatue.month(self.seller, YEAR, NOVEMBER).lines[0].vies_check == refused
+
+        self.publisher.unreachable(VIES_API)
+        with self.assertLogs("wad.vies", logging.WARNING):
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+
+        assert vatue.month(self.seller, YEAR, NOVEMBER).unconfirmed
+        assert _buyer_of(first).vies_result == ViesResult.NOT_VALID
 
     def test_producing_checks_each_number_again_once_and_keeps_the_answer_on_its_buyers(self) -> None:
         """Two buyers with one number share one question, which VIES's terms allow once a day."""

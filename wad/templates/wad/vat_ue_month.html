@@ -235,6 +235,8 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                         </tbody>
                     </table>
                     </div>
+                    {% elif month.refusals %}
+                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
                     {% else %}
                     <p class="px-5 py-4 text-sm text-muted">Nothing to report.</p>
                     {% endif %}

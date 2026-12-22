@@ -19,7 +19,7 @@ from lxml import etree
 
 from wad import jpk_v7m, obligations, submission, vat, vatue
 from wad.mcp import tools
-from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatReturn
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatReturn, ViesResult
 from wad.tests.clock import today_is
 from wad.tests.factories import store_correction, store_invoice
 from wad.tests.taxpayer import TaxpayerTestCase
@@ -308,11 +308,20 @@ class RowTests(VatTestCase):
         }
 
     def test_a_suppliers_number_is_stated_the_same_way(self) -> None:
-        """One outside the EU may have none."""
-        for country, number in (AMERICAN, SWISS, ("GB", "")):
+        """One outside the EU may have none, and its country is then left out. A British one goes
+        without its prefix, Northern Ireland's among them, whose own code is for goods."""
+        for country, number in (
+            AMERICAN,
+            SWISS,
+            ("GB", ""),
+            ("GB", "GB 123 4567 89"),
+            ("GB", "987654321"),
+            ("XI", "XI111222333"),
+        ):
             self._purchase("100.00", supplier_country=country, supplier_vat_number=number)
 
-        stated = {("US", "123456789"), ("CH", "CHE123456789"), ("GB", "BRAK")}
+        british = {("GB", "123456789"), ("GB", "987654321"), ("GB", "111222333")}
+        stated = {("US", "123456789"), ("CH", "CHE123456789"), ("", "BRAK")} | british
         month = self._month()
 
         assert {(row.country, row.number) for row in month.sales_rows} == stated
@@ -465,6 +474,15 @@ class FiledElsewhereRefusalTests(VatTestCase):
             f"Invoice {invoice.number} is to a buyer in Poland. File this month's JPK_V7M elsewhere."
         )
 
+    def test_a_buyer_in_monaco(self) -> None:
+        """Its sale is an EU one (art. 2 pkt 3 lit. a of the VAT act), and the VAT-UE is refused too."""
+        invoice = self._sale(("MC", "FR24365542273"), "100.00")
+
+        assert self._refusal() == (
+            f"Invoice {invoice.number} is to a buyer in Monaco. File this month's JPK_V7M elsewhere."
+        )
+        assert vatue.month(self.seller, 2026, NOVEMBER).elsewhere
+
     def test_an_invoice_issued_elsewhere(self) -> None:
         """Only in the month of its revenue."""
         RegisterEntry.objects.create(
@@ -500,6 +518,47 @@ class FiledElsewhereRefusalTests(VatTestCase):
         assert not obligations.owes_jpk_ewp(self.seller, 2026)
         assert self._elsewhere(to_pay=12) == ""
         assert self._month(DECEMBER).refusals == ()
+
+
+class UnconfirmedTests(VatTestCase):
+    """A VAT number of an EU buyer that VIES does not confirm, which K_12 may not state."""
+
+    def _not_valid(self, invoice: Invoice) -> None:
+        """Keep VIES's answer that the number of the invoice's buyer is not valid."""
+        Buyer.objects.filter(pk=invoice.buyer_id).update(
+            vies_number=f"DE{GERMAN[1]}", vies_result=ViesResult.NOT_VALID, vies_checked_on=TODAY
+        )
+
+    def test_a_number_not_valid_in_vies_refuses_the_month_as_its_vat_ue(self) -> None:
+        invoice = self._sale(GERMAN, "100.00", name="Kernfeld")
+        self._not_valid(invoice)
+
+        assert self._month().unconfirmed == (
+            "The VAT number of Kernfeld is not valid in VIES. File this month's JPK_V7M elsewhere.",
+        )
+        assert self._try().startswith("Not produced: the VAT number of Kernfeld is not valid in VIES.")
+        assert vatue.month(self.seller, 2026, NOVEMBER).unconfirmed
+        assert self._elsewhere() == ""
+
+    def test_a_number_changed_after_the_invoice_refuses_the_month(self) -> None:
+        invoice = self._sale(GERMAN, "100.00", name="Kernfeld")
+        Buyer.objects.filter(pk=invoice.buyer_id).update(tax_id="111111111")
+
+        assert self._month().unconfirmed == (
+            (
+                f"The VAT number of Kernfeld changed after invoice {invoice.number} was issued. "
+                "File this month's JPK_V7M elsewhere."
+            ),
+        )
+
+    def test_a_filed_month_stays_filed(self) -> None:
+        """VIES's answer comes later than the month."""
+        invoice = self._sale(GERMAN, "100.00")
+        self._filed()
+        self._not_valid(invoice)
+
+        assert self._status() is vatue.Status.FILED
+        assert self._try() == "Not produced: already filed, and nothing has changed since."
 
 
 class ProduceTests(VatTestCase):
@@ -572,12 +631,12 @@ class ProduceTests(VatTestCase):
         assert self._try() == "Not produced: already filed, and nothing has changed since."
 
     def test_a_contract_without_an_invoice_asks_for_the_tick(self) -> None:
-        """Every contract with a buyer abroad that ran in the month."""
-        contract = self._contract(*AMERICAN, name="Northwind")
-        self._contract("PL", "5206611611")
+        """Every contract that ran in the month. One with a buyer in Poland is invoiced elsewhere."""
+        abroad = self._contract(*AMERICAN, name="Northwind")
+        domestic = self._contract("PL", "5206611611", name="Polna")
         self._contract(*SWISS, DECEMBER)
 
-        assert vat.uninvoiced(self.seller, self._month()) == [contract]
+        assert vat.uninvoiced(self.seller, self._month()) == [abroad, domestic]
         assert self._try() == "Tick the box to confirm there is nothing else to report."
         assert self._try(complete=True) == ""
 

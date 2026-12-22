@@ -179,15 +179,17 @@ class RenderTests(VatTestCase):
         assert self._row(self._month())["GTU_12"] == "1"
 
     def test_the_form_takes_every_country_a_supplier_can_be_in(self) -> None:
-        """Greece as EL, and each with the number its kind has."""
+        """Greece as EL, Northern Ireland as GB, each with the number its kind has, and one supplier
+        with no number, whose country is left out of its sales and purchases rows."""
         for code in COUNTRY_NAMES:
             self._purchase("1.00", supplier_country=code, supplier_vat_number="123")
+        self._purchase("1.00", supplier_country="US", supplier_vat_number="")
 
         month = self._month()
         xml = jpk_v7m.render(self.seller, month, produced_at=PRODUCED_AT)
 
         jpk_v7m.validate(xml)
-        assert {row.country for row in month.sales_rows} == {*COUNTRY_NAMES} - {"GR"} | {"EL"}
+        assert {row.country for row in month.sales_rows} == {*COUNTRY_NAMES} - {"GR", "XI"} | {"EL", ""}
 
     def test_a_month_before_the_form_is_refused(self) -> None:
         self._seller(vat_registered_from=datetime.date(2025, 1, 1))
