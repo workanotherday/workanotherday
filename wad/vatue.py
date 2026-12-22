@@ -7,9 +7,10 @@ month's net value in whole złote. A month with nothing to report is not filed.
 
 What goes on it is read from the invoices themselves, not from the register: every issued
 invoice and correction of the month whose own copy of the parties names a Polish seller and a
-buyer in another member state with a VAT number, which is what makes that buyer a business. The
-register leaves out an invoice whose contract has no ryczałt rate, and one with no PLN figure yet,
-so a return built from it would miss them without a word.
+business in another member state: a buyer with a VAT number, or one said to be a business without
+it, whose invoice sends the month to e-Urząd Skarbowy. The register leaves out an invoice whose
+contract has no ryczałt rate, and one with no PLN figure yet, so a return built from it would miss
+them without a word.
 
 The month is the invoice's `revenue_date` and the amount its `revenue_pln`. For every invoice this
 application issues, those are the VAT tax point (art. 19a ust. 3, the end of the settlement
