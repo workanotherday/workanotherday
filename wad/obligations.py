@@ -19,6 +19,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import itertools
 from typing import TYPE_CHECKING
 
 from django.db.models import Min
@@ -1456,30 +1457,32 @@ def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list
     month's page records none made later once the filing is recorded, but one recorded before then can
     turn out to be one.
 
-    Not those the return took off already, removed and recorded again since: made by the day it was
-    produced, and with the rest coming to exactly what it states as paid.
+    Not those the return took off already, removed and recorded again since: the ones made by the day it
+    was produced that, with the rest, come to exactly what it states as paid.
     """
     filed_on = return_filed_on(seller, year)
     since = list(
         seller.tax_payments.filter(covers__year=year, paid_on__gte=filed_on, created_at__gt=tax_return.created_at)
     )
     produced_on = tax_return.created_at.astimezone(POLAND_TZ).date()
-    again = [payment for payment in since if payment.paid_on <= produced_on]
+    # A year's months at most, as every combination is tried.
+    again = [payment for payment in since if payment.paid_on <= produced_on][:DECEMBER]
     if not again or tax_return.ryczalt is None or tax_return.balance is None:
         return since
 
     stated = tax_return.ryczalt - tax_return.balance
-    paid = _paid_for_months(seller, year) - sum(payment.amount for payment in since)
-    taken_off = set()
-    for payment in sorted(again, key=lambda payment: payment.amount, reverse=True):
-        if ewidencja.whole_zlote(paid + payment.amount) <= stated:
-            paid += payment.amount
-            taken_off.add(payment.pk)
+    rest = _paid_for_months(seller, year) - sum(payment.amount for payment in since)
+    taken_off = next(
+        (
+            chosen
+            for count in range(len(again) + 1)
+            for chosen in itertools.combinations(again, count)
+            if ewidencja.whole_zlote(rest + sum(payment.amount for payment in chosen)) == stated
+        ),
+        (),
+    )
 
-    if ewidencja.whole_zlote(paid) != stated:
-        return since
-
-    return [payment for payment in since if payment.pk not in taken_off]
+    return [payment for payment in since if payment not in taken_off]
 
 
 def _paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> decimal.Decimal:

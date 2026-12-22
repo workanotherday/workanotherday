@@ -841,6 +841,19 @@ class CorrectionDueTests(TabTestCase):
         assert not obligations.needs_correction(self.seller, FORM_YEAR)
         assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).amount == D(300)
 
+    def test_two_payments_recorded_again_beside_a_larger_one_need_none(self) -> None:
+        """The two are what the return states, though the larger one alone would fit it too."""
+        TaxReturn.objects.all().delete()
+        payments = [self._paid_on_the_filing_day(amount, hour=1) for amount in ("500.00", "300.00")]
+        self._file()
+        for payment in payments:
+            payment.delete()
+        for amount in ("500.00", "300.00", "600.00"):
+            self._paid_on_the_filing_day(amount, hour=22)
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
     def test_a_payment_the_return_took_off_recorded_again_at_another_amount_needs_one(self) -> None:
         TaxReturn.objects.all().delete()
         payment = self._paid_on_the_filing_day("300.00", hour=1)
