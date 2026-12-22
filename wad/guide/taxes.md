@@ -79,7 +79,8 @@ differ from the monthly ryczałt added up.
   out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
-  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. The
+  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. Then
+  [register insured family members again](https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html) on ZUS ZCNA. The
   seller's page shows the dates. Once filed, enter the date under **ZUS registration** on the year's Overview and select
   **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in

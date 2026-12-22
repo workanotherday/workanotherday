@@ -4284,6 +4284,7 @@ class RegistrationTests(PageTestCase):
         assert registration.on == datetime.date(2027, 2, 8)
         assert registration.what == "ZUS ZWUA (05 40 00) and ZUS ZUA (05 70 00), both dated 1 February 2027"
         assert "ZUS does not switch your insurance by itself." in registration.note
+        assert "Then register insured family members again on ZUS ZCNA." in registration.note
 
     def test_a_term_ending_on_a_sunday_moves_to_the_monday(self) -> None:
         """Art. 57 § 4 KPA: 1 March 2026 plus seven days is Sunday the 8th."""

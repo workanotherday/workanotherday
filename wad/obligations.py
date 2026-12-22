@@ -1308,6 +1308,9 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
 
     Moved off a Saturday or a day off work like every other date here: art. 57 § 4 KPA, which
     art. 123 ustawy o sus applies to ZUS, does so however the forms are sent.
+
+    The ZUS ZWUA takes insured family members off too, and ZUS's help says to register them again
+    after the ZUS ZUA: https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html
     """
     changes = registration_changes(seller, year)
     filed = filed_registrations(seller, changes)
@@ -1329,7 +1332,7 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
                 f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
                 "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                "tick it on the ZUA."
+                "tick it on the ZUA. Then register insured family members again on ZUS ZCNA."
             ),
         )
         for change in changes
