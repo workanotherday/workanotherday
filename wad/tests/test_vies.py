@@ -146,6 +146,34 @@ class CheckTests(TestCase):
         assert len(self._asked()) == 1
         assert buyer.vies_result == ViesResult.VALID
 
+    def test_no_answer_leaves_a_number_not_valid(self) -> None:
+        """Kept with the day of VIES's answer, so it goes on blocking the VAT-UE."""
+        yesterday = today_in_poland() - datetime.timedelta(days=1)
+        buyer = _buyer(vies_number=f"DE{NUMBER}", vies_result=ViesResult.NOT_VALID, vies_checked_on=yesterday)
+        self.publisher.unreachable(VIES_API)
+
+        with self.assertLogs("wad.vies", logging.WARNING):
+            vies.check(buyer)
+
+        assert (buyer.vies_result, buyer.vies_checked_on) == (ViesResult.NOT_VALID, yesterday)
+
+        buyer.tax_id = NOT_VALID_NUMBER
+        with self.assertLogs("wad.vies", logging.WARNING):
+            vies.check(buyer)
+
+        assert (buyer.vies_number, buyer.vies_result) == (f"DE{NOT_VALID_NUMBER}", ViesResult.NOT_ANSWERED)
+
+    def test_no_answer_replaces_a_number_valid_before(self) -> None:
+        """So the month's page says to check it by hand."""
+        yesterday = today_in_poland() - datetime.timedelta(days=1)
+        buyer = _buyer(vies_number=f"DE{NUMBER}", vies_result=ViesResult.VALID, vies_checked_on=yesterday)
+        self.publisher.unreachable(VIES_API)
+
+        with self.assertLogs("wad.vies", logging.WARNING):
+            vies.check(buyer)
+
+        assert (buyer.vies_result, buyer.vies_checked_on) == (ViesResult.NOT_ANSWERED, today_in_poland())
+
 
 class AnswerTests(TestCase):
     # Assigned by the autouse publisher fixture.

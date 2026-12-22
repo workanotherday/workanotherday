@@ -87,7 +87,7 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import User
 
-    from wad.models import Filing, InvoiceEmail, TaxReturn, VatReturn, VatUeReturn
+    from wad.models import Filing, InvoiceEmail, LoggedHours, TaxReturn, TimeOff, VatReturn, VatUeReturn
 
 
 class ToolError(Exception):
@@ -168,11 +168,18 @@ class Tool:
         }
 
     def run(self, user: User, arguments: dict) -> dict:
-        """Answer this tool for one account.
+        """Answer this tool for one account. Arguments the schema does not name are refused.
 
         A tool that writes runs in a transaction (`atomic`), so one refused or failing part way
         through a list of changes leaves none of them made. A refusal names the day it is about.
         """
+        names = self.schema["properties"]
+        unknown = sorted(arguments.keys() - names.keys())
+        if unknown:
+            takes = feedback.listed(list(names)) if names else "no arguments"
+            named = f"{self.name} does not take {feedback.listed(unknown)}. It takes {takes}."
+            raise ToolError(named)
+
         if not self.writes:
             return self.answer(user, arguments)
 
@@ -523,7 +530,7 @@ def list_time_off(user: User, arguments: dict) -> dict:
     """The days booked off against a contract, and what they come to in days."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.time_off.all()
+    entries = contract.time_off_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -537,17 +544,18 @@ def list_time_off(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "working_hours_per_day": full_day,
-        "days": [
-            {
-                "date": entry.date,
-                "hours": entry.hours,
-                "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
-                "is_full_day": entry.hours >= full_day,
-            }
-            for entry in booked
-        ],
+        "days": [_day_off(entry, full_day) for entry in booked],
         "total_hours": sum(entry.hours for entry in booked),
         "total_days": decimal.Decimal(sum(entry.hours for entry in booked)) / decimal.Decimal(full_day),
+    }
+
+
+def _day_off(entry: TimeOff, full_day: int) -> dict:
+    return {
+        "date": entry.date,
+        "hours": entry.hours,
+        "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
+        "is_full_day": entry.hours >= full_day,
     }
 
 
@@ -555,7 +563,7 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     """The hours logged on a contract tracked in hours, day by day."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.logged_hours.all()
+    entries = contract.logged_hours_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -568,9 +576,13 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "unit": contract.unit,
-        "days": [{"date": entry.date, "hours": entry.hours} for entry in logged],
+        "days": [_day_logged(entry) for entry in logged],
         "total_hours": sum((entry.hours for entry in logged), start=decimal.Decimal(0)),
     }
+
+
+def _day_logged(entry: LoggedHours) -> dict:
+    return {"date": entry.date, "hours": entry.hours}
 
 
 def book_time_off(user: User, arguments: dict) -> dict:
@@ -611,6 +623,11 @@ def log_hours(user: User, arguments: dict) -> dict:
     for entry in _list(arguments, "entries"):
         if not isinstance(entry, dict):
             raise ToolError("Each entry of entries must be an object with a date and hours.")
+
+        unknown = sorted(entry.keys() - {"date", "hours"})
+        if unknown:
+            named = f"An entry does not take {feedback.listed(unknown)}. It takes date and hours."
+            raise ToolError(named)
 
         day = _day(entry.get("date"), "Each entry's date")
         if day in logged:
@@ -1236,12 +1253,6 @@ def update_invoice_draft(user: User, arguments: dict) -> dict:
     record = _owned_invoice(user, arguments)
     address = accounts.instance_address()
 
-    unknown = sorted(arguments.keys() - {"invoice_id", "lines", *DRAFT_TEXT_FIELDS})
-    if unknown:
-        fields = ", ".join(DRAFT_TEXT_FIELDS)
-        named = f"{feedback.listed(unknown)} cannot be changed here. The fields are {fields} and lines."
-        raise ToolError(named)
-
     drafting.ensure_editable(record)
     if record.is_correction:
         correction = f"Invoice {record.number} is a correction, which is edited on its page."
@@ -1697,7 +1708,7 @@ def create_purchase(user: User, arguments: dict) -> dict:
     """Add a purchase, as Add purchase on the page does."""
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(_owned_taxpayer(user, arguments)))
-        _save_purchase(purchase, {}, arguments, "seller_id")
+        _save_purchase(purchase, {}, arguments)
 
     return _saved_purchase(purchase)
 
@@ -1706,7 +1717,7 @@ def update_purchase(user: User, arguments: dict) -> dict:
     """Save a purchase's form with the fields given changed, as Save on the page does."""
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
-        _save_purchase(purchase, purchases.stored_form(purchase), arguments, "purchase_id")
+        _save_purchase(purchase, purchases.stored_form(purchase), arguments)
 
     return _saved_purchase(purchase)
 
@@ -1731,14 +1742,9 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
     return purchase
 
 
-def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict, record: str) -> None:
+def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) -> None:
     """Save a purchase as its form would send it, `form` with the fields given put over it, or
-    refuse with what to enter in each field. `record` is the argument naming what is saved."""
-    unknown = sorted(arguments.keys() - {record, *PURCHASE_FIELDS})
-    if unknown:
-        named = f"{feedback.listed(unknown)} cannot be set here. The fields are {', '.join(PURCHASE_FIELDS)}."
-        raise ToolError(named)
-
+    refuse with what to enter in each field."""
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
         if name == "deduct":
@@ -1982,8 +1988,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "One invoice in full: both parties as they stood when it was drawn up, its lines, "
             "its PLN conversion with the NBP rate and table used, the exchange difference once "
-            "it has been paid, any corrections issued against it, sales of the currency it "
-            "brought in, delivery attempts, payment reminders sent and its KSeF number."
+            "it has been paid, any corrections issued against it, delivery attempts, payment "
+            "reminders sent and its KSeF number."
         ),
         schema=input_schema({"invoice_id": INVOICE_ID}, required=["invoice_id"]),
         answer=get_invoice,
@@ -2158,9 +2164,10 @@ TOOLS: tuple[Tool, ...] = (
             "declared, or the one its band gives where it was left unpaid with no DRA figure entered, "
             "and its payments are what was paid. A month whose DRA is recorded as filed "
             "takes its health from that DRA (health_declared) too; where health_worked_out differs, "
-            "the band moved after filing and a corrected DRA may be due. health_settled is the year at "
-            "settled_bracket, the band of its final revenue, which is below bracket where the year fell back "
-            "under a threshold it crossed. health_monthly and health_provision are "
+            "the band moved after filing and a corrected DRA may be due, by 30 June of the next year "
+            "or the next working day after it. health_settled is the year at settled_bracket, the band of "
+            "its final revenue, which is below bracket where the year fell back under a threshold it "
+            "crossed. health_monthly and health_provision are "
             "null while such a DRA's figure is not entered, or while the year's health bases are "
             "not, and health_unknown_because says which."
         ),

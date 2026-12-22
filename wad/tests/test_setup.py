@@ -162,6 +162,12 @@ class FormTests(SetupTestCase):
         self.assertContains(response, "Abroad, under another country's social insurance, doesn't count.")
         self.assertNotContains(response, 'name="ran_business"')
 
+    def test_the_zus_step_says_a_job_or_a_pension_is_not_covered(self) -> None:
+        response = self.client.get(reverse("setup"))
+
+        self.assertContains(response, "Also have a job or a pension?")
+        self.assertContains(response, f"{reverse('guide_chapter', args=('taxes',))}#not-covered")
+
     def test_every_step_is_listed_and_only_the_first_page_shows(self) -> None:
         page = self.client.get(reverse("setup")).content.decode()
 
