@@ -442,6 +442,15 @@ class Social:
         return self.pension + self.disability + self.accident + self.sickness
 
     @property
+    def funds_past_age(self) -> decimal.Decimal:
+        """FP and FS on the month's base where the payer's age alone leaves them off: a DRA may still
+        have declared them. Nothing in any other month."""
+        if self.funds or self.exempt or self.no_funds == BELOW_MINIMUM_WAGE:
+            return ZERO
+
+        return contribution(self.base, FUNDS_RATE)
+
+    @property
     def not_charged(self) -> str:
         """Why the month charges nothing on a base, or empty where it charges the components.
 

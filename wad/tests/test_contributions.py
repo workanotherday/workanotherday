@@ -618,6 +618,43 @@ class PartMonthTests(ContributionTestCase):
         assert (owed.base, owed.insured_days) == (D("2063.85"), 24)
         assert (owed.sickness, owed.funds) == (D("50.56"), D("50.56"))
 
+    def test_the_accident_contribution_is_on_the_reduced_base(self) -> None:
+        """1.67% of 2 063.85."""
+        self._elects(business_started_on=datetime.date(2018, 3, 8))
+
+        owed = self._social(2018, 3)
+
+        assert owed is not None
+        assert (owed.accident_rate, owed.accident) == (D("1.67"), D("34.47"))
+
+    def test_the_days_insured_from_the_first_to_the_last_day(self) -> None:
+        """2 665.80 by the days insured of the month's own length, whole from the 1st."""
+        for started, days, base in (
+            (datetime.date(2018, 3, 1), None, "2665.80"),
+            (datetime.date(2018, 3, 2), 30, "2579.81"),
+            (datetime.date(2018, 3, 31), 1, "85.99"),
+            (datetime.date(2018, 2, 2), 27, "2570.59"),
+            (datetime.date(2018, 2, 28), 1, "95.21"),
+        ):
+            with self.subTest(started=started):
+                self._elects(business_started_on=started)
+
+                owed = self._social(started.year, started.month)
+
+                assert owed is not None
+                assert (owed.insured_days, owed.base) == (days, D(base))
+                assert owed.funds == contributions.contribution(owed.base, contributions.FUNDS_RATE)
+
+    def test_a_leap_february(self) -> None:
+        """2 665.80 / 29 x 15."""
+        SocialContributionYear.objects.create(year=2020, minimum_wage=D(2100), forecast_average_wage=D(4443))
+        self._elects(business_started_on=datetime.date(2020, 2, 15))
+
+        owed = self._social(2020, 2)
+
+        assert owed is not None
+        assert (owed.insured_days, owed.base) == (15, D("1378.86"))
+
     def test_the_month_after_is_charged_whole(self) -> None:
         self._elects(business_started_on=datetime.date(2018, 3, 8))
 

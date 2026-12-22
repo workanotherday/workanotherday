@@ -472,6 +472,28 @@ class NoTests(PaidToTestCase):
         assert april.paid_on == month(6)
         assert (april.social, april.funds, april.health) == (before.social, before.funds, before.health)
 
+    def test_a_recorded_payment_without_a_figure_keeps_its_fp_and_fs_past_their_age(self) -> None:
+        """Recorded with them before the PESEL was entered, which says a woman past 55: divided again,
+        by the band worked out, it keeps their share, which isn't deducted."""
+        owed = self._month(4).social
+        assert owed is not None
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=month(4),
+            paid_on=datetime.date(YEAR, 5, 14),
+            social=INSURANCES,
+            funds=FUNDS,
+            health=D("600.00"),
+        )
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        self._save("yes")
+
+        (april,) = self._payments(4)
+        paid = SOCIAL_TOTAL + D("600.00")
+        assert (april.social, april.funds, april.health) == obligations.split_paid(paid, owed, LOWER_AMOUNT)
+
     def test_a_recorded_payment_moved_without_a_figure_is_divided_as_if_left(self) -> None:
         """Without its DRA figure, the payment moved is divided by the band worked out, as one left
         where it was is: the move changes its day and nothing else."""
