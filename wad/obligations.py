@@ -1171,19 +1171,19 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     return seller.vat_registered_from is not None and seller.vat_registered_from <= opened
 
 
-def lists_jpk_ewp(seller: Seller, year: int, today: datetime.date) -> bool:
+def lists_jpk_ewp(seller: Seller, year: int, today: datetime.date, *, register: ewidencja.Year | None = None) -> bool:
     """Whether a year lists the JPK_EWP it owes (`owes_jpk_ewp`) among its dates: not once it is over
     with nothing in its register. The file takes at least one entry, so none could be produced, sent or
     recorded as filed, and the date would stay open for good; whether such a year owes one is not
     settled. A file already filed for the year keeps its date, and an invoice still without its PLN
-    figure is one the register is short, not nothing."""
+    figure is one the register is short, not nothing. `register` is the year's where it is already built."""
     if not owes_jpk_ewp(seller, year):
         return False
 
     return (
         today.year <= year
         or seller.filings.filter(year=year, filed_on__isnull=False).exists()
-        or bool(ewidencja.register(seller, year).entries)
+        or bool((register or ewidencja.register(seller, year)).entries)
         or bool(ewidencja.unconverted(ewidencja.incomplete(seller), year))
     )
 
@@ -1241,7 +1241,7 @@ def _deadlines(
             amount=_return_balance(built, tax_return),
         ),
         *_return_payment(built, due, tax_return),
-        *((filing,) if lists_jpk_ewp(seller, year, built.today) else ()),
+        *((filing,) if lists_jpk_ewp(seller, year, built.today, register=built.register) else ()),
         Deadline(
             kind=DeadlineKind.SETTLEMENT,
             settled_as="paid" if settlement else "",
