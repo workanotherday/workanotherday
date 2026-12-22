@@ -697,7 +697,9 @@ def _settle(
 
     payments = _held(each, transfer)
     for payment in payments:
-        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, social, figure)
+        payment.social, payment.funds, payment.health = obligations.split_paid(
+            payment.total, social, figure, recorded_funds=payment.funds
+        )
 
     return _Settled(payments, figure)
 
@@ -1147,7 +1149,7 @@ class Difference:
 
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
-SOCIAL_DIFFERS = "Check the ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
+SOCIAL_DIFFERS = "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."

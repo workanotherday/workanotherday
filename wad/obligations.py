@@ -1764,12 +1764,18 @@ def resplit(seller: Seller, covers: datetime.date, owed: contributions.Social, h
     transferred. A DRA figure entered or imported after the payment was recorded does this, as ZUS
     divides a payment by the last DRA it holds for the month."""
     for payment in ContributionPayment.objects.filter(seller=seller, covers=covers):
-        payment.social, payment.funds, payment.health = split_paid(payment.total, owed, health)
+        payment.social, payment.funds, payment.health = split_paid(
+            payment.total, owed, health, recorded_funds=payment.funds
+        )
         payment.save(update_fields=["social", "funds", "health"])
 
 
 def split_paid(
-    paid: decimal.Decimal, owed: contributions.Social, health: decimal.Decimal
+    paid: decimal.Decimal,
+    owed: contributions.Social,
+    health: decimal.Decimal,
+    *,
+    recorded_funds: decimal.Decimal = ZERO,
 ) -> tuple[decimal.Decimal, decimal.Decimal, decimal.Decimal]:
     """A składki transfer typed in for a month handled elsewhere, as its social insurances, FP and
     FS, and health contribution, which art. 11 deducts differently.
@@ -1778,13 +1784,23 @@ def split_paid(
     each (rozporządzenie of 21 September 2017, Dz.U. 2022 poz. 1771), so a transfer of the whole
     DRA comes out as its three figures, and one of less or more in the same proportions. The
     health part takes what rounding leaves, so the three add up to what was paid.
+
+    A DRA may have declared FP and FS a payer past their age did not owe
+    (`contributions.Social.funds_past_age`). It is taken to have where the payment is the whole DRA
+    with them, or was recorded with a share of them (`recorded_funds`) and is not the whole DRA
+    without them: left out, their share would be deducted.
     """
     whole = owed.total + health
     if not whole:
         return ZERO, ZERO, paid
 
+    declared_funds = owed.funds
+    if paid == whole + owed.funds_past_age or (recorded_funds and paid != whole):
+        declared_funds += owed.funds_past_age
+        whole += owed.funds_past_age
+
     insurances = (paid * owed.insurances / whole).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
-    funds = (paid * owed.funds / whole).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+    funds = (paid * declared_funds / whole).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
 
     return insurances, funds, paid - insurances - funds
 

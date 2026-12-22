@@ -3184,6 +3184,21 @@ class PaymentRecordTests(PageTestCase):
         self.assertContains(response, f'Transfer the remaining <span class="money">{money(owed - D(4500))}</span>.')
         self.assertNotContains(response, "Overpaid by")
 
+    def test_a_payment_with_fp_and_fs_no_longer_owed_is_overpaid_by_them(self) -> None:
+        """Recorded before the PESEL was entered, which says a woman past 55. The payment keeps its
+        split, so the deduction leaves FP and FS out as before."""
+        self._record(3, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 4, 18))
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        response = self._month_page(3)
+
+        self.assertContains(response, f'Overpaid by <span class="money">{money(FUNDS)}</span>.')
+        self.assertContains(response, "not owed from age 55")
+        paid = ContributionPayment.objects.get(seller=self.seller)
+        assert (paid.social, paid.funds, paid.health) == (INSURANCES, FUNDS, LOWER_AMOUNT)
+        assert self._schedule().months[3].deductible == INSURANCES + D("249.18")
+
     def test_a_contribution_recorded_later_but_paid_earlier_shows_the_ryczalt_it_moved(self) -> None:
         """Entered out of order: April's ryczałt first, then March's składki, which went in
         April. Art. 11 deducts that contribution from April, so April now owes less than the

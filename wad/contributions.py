@@ -430,6 +430,9 @@ class Social:
     insured_days: int | None = None
     # The rule that leaves FP and FS off, where one does.
     no_funds: str = BELOW_MINIMUM_WAGE
+    # What FP and FS would come to where the payer's age alone leaves them off: a DRA may still
+    # have declared them. Zero in any other month.
+    funds_past_age: decimal.Decimal = ZERO
 
     @property
     def total(self) -> decimal.Decimal:
@@ -563,24 +566,27 @@ def charged(  # noqa: PLR0913
     whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
     base = whole if insured_days is None else _reduced(whole, month, insured_days)
 
+    pension = contribution(base, PENSION_RATE)
+    disability = contribution(base, DISABILITY_RATE)
+    accident = contribution(base, ACCIDENT_RATE)
+    sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
+    funds = contribution(base, FUNDS_RATE)
+    funds_past_age = ZERO
+    no_funds = ""
+
     # Art. 259 ust. 1 ustawy o rynku pracy i służbach zatrudnienia measures the base against the
     # minimum wage "w przeliczeniu na okres miesiąca", so a reduced one is measured whole.
-    no_funds = ""
     if whole < announced.minimum_wage_in(month):
+        funds = ZERO
         no_funds = BELOW_MINIMUM_WAGE
     elif past_funds_age is not None:
+        funds, funds_past_age = ZERO, funds
         no_funds = PAST_FUNDS_AGE.format(age=past_funds_age)
 
     # Art. 17a ust. 1 frees the month of the four insurances and of FP and FS alike, the state
     # paying all of them; only the health contribution is left for the payer to transfer.
     if exempt:
-        pension = disability = accident = sickness = funds = ZERO
-    else:
-        pension = contribution(base, PENSION_RATE)
-        disability = contribution(base, DISABILITY_RATE)
-        accident = contribution(base, ACCIDENT_RATE)
-        sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
-        funds = ZERO if no_funds else contribution(base, FUNDS_RATE)
+        pension = disability = accident = sickness = funds = funds_past_age = ZERO
 
     return Social(
         regime=regime,
@@ -594,6 +600,7 @@ def charged(  # noqa: PLR0913
         exempt=exempt,
         insured_days=insured_days,
         no_funds=no_funds,
+        funds_past_age=funds_past_age,
     )
 
 
