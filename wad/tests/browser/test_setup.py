@@ -181,3 +181,36 @@ def test_the_tax_offices_are_those_of_the_home_address_s_wojewodztwo(setup: Page
     dropdown(setup, "kod_urzedu").click()
     expect(option(setup, OPOLE_OFFICE)).to_be_visible()
     expect(option(setup, WARSAW_OFFICE)).to_have_count(0)
+
+
+def test_a_private_client_is_asked_no_tax_number(setup: Page) -> None:
+    """Choosing Private person hides the number, typed or not, and Check says the type without it."""
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "No")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill(ADDRESS)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    expect(_heading(setup, "Your client")).to_be_focused()
+    setup.locator("#buyer-name").fill("Jane Roe")
+    choose(setup, "buyer-country", "Canada")
+    number = setup.locator("#buyer-tax_id")
+    number.fill("12-3456789")
+
+    _press(setup, "Private person")
+
+    expect(number).to_be_hidden()
+
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    client = setup.locator("[data-summary=client]")
+
+    expect(client.locator("[data-shows=buyer-type]")).to_have_text("Private person")
+    expect(client.locator("[data-shows=buyer-tax_id]")).to_be_hidden()
+
+    client.get_by_role("button", name="Edit").click()
+    _press(setup, "Business")
+
+    expect(number).to_have_value("12-3456789")
+    expect(number).to_be_visible()
