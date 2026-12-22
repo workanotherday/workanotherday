@@ -6,9 +6,9 @@ it was refused is said at the top of the register.
 {% endcomment %}
 <form method="post" action="{% url 'register_entries_import' pk=seller.pk %}" class="flex flex-col gap-5" novalidate>
     {% csrf_token %}
-    <div>
+    <div class="group">
         <label for="import-rate" class="form-label">Rate</label>
-        <div class="w-28">
+        <div class="w-40">
             <select data-dropdown id="import-rate" name="rate" required class="field w-full figures" aria-describedby="import-rate-note">
                 {% if not import_rate %}<option value="" selected>Choose a rate</option>{% endif %}
                 {% for value, label in rates %}
@@ -16,6 +16,7 @@ it was refused is said at the top of the register.
                 {% endfor %}
             </select>
         </div>
+        {% include "wad/_rising_rate_note.html" %}
         <p class="field-note" id="import-rate-note">Applies to every invoice. You can change it later in each entry.</p>
     </div>
     <div class="flex flex-wrap justify-end gap-3">

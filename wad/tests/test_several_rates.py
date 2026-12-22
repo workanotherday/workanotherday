@@ -464,7 +464,7 @@ class EntryChoiceTests(EntriesTestCase):
 
         self.assertContains(
             response,
-            f"Your entries for March {YEAR} are at 8.5%. Your contract is at 8.5%, 12.5% over 100 000 zł.",
+            f"Your entries for March {YEAR} are at 8.5%. Your contract is at 8.5% / 12.5%.",
         )
         self.assertContains(response, "If one of them is wrong, change it.")
         self.assertNotContains(response, "two rates")

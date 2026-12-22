@@ -80,16 +80,17 @@ out its FX difference.
                         {% field_error "amount" %}
                         {% field_error "currency" %}
                     </div>
-                    <div>
+                    <div class="group">
                         <label for="rate" class="form-label">Rate <span class="text-red-600" aria-hidden="true">*</span></label>
                         {% kept "rate" selected_rate as rate %}
-                        <div class="w-28">
+                        <div class="w-40">
                             <select data-dropdown id="rate" name="rate" class="field w-full figures" {% invalid "rate" %}>
                                 {% for value, label in rates %}
                                 <option value="{{ value }}"{% if value == rate %} selected{% endif %}>{{ label }}</option>
                                 {% endfor %}
                             </select>
                         </div>
+                        {% include "wad/_rising_rate_note.html" %}
                         {% field_error "rate" %}
                     </div>
                 </div>

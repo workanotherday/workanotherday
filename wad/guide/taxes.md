@@ -46,9 +46,9 @@ The rate follows the [PKWiU](https://klasyfikacje.stat.gov.pl/pkwiu2015) of the 
 invoice it comes from.
 
 For some services the rate is 8.5% up to 100 000 zł a year and 12.5% on what is over it (art. 12 ust. 1 pkt 4). Choose
-**8.5%, 12.5% over 100 000 zł** on the contract if you bill for:
+**8.5% / 12.5%** on the contract if you bill for:
 
-- research and development (PKWiU 72). Programming (PKWiU 62) is not one of them;
+- scientific research and development (PKWiU 72). Programming (PKWiU 62) is not one of them;
 - renting out your business's assets, vehicles without a driver, containers, or intellectual property other than
   copyright works (parts of PKWiU 77);
 - renting out and running your own or leased property (PKWiU 68.20.1);
@@ -56,9 +56,9 @@ For some services the rate is 8.5% up to 100 000 zł a year and 12.5% on what is
 
 They share one limit of 100 000 zł, counted before the składki come off. An invoice that crosses it has two rows in the
 register and the JPK_EWP, one at each rate. An invoice keeps the rate it was issued at, so a new choice on the contract
-applies to its drafts and later invoices. For the months before your first month, choose the same rate for the entries
-you add. An uploaded JPK_EWP doesn't say which 8.5% it means: Work Another Day follows your contract, or takes this
-one if the file has rows at 12.5%.
+applies to its drafts and later invoices. Invoices already issued at plain 8.5% don't count towards the limit. For the
+months before your first month, choose the same rate for the entries you add. An uploaded JPK_EWP doesn't say which 8.5%
+it means: Work Another Day takes this one if the file has rows at 12.5%, and otherwise follows your contract.
 
 If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
 each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.

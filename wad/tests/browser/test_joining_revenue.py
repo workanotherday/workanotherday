@@ -60,7 +60,7 @@ def test_closing_the_other_rate_puts_the_contracts_rate_back(logged_in: Page, se
     fold = page.locator("[data-rate-fold] > summary")
 
     fold.click()
-    choose(page, "rate", "8.5%")
+    choose(page, "rate", "8.5% · Other services")
     expect(page.locator("#rate")).to_have_value("8.50")
 
     fold.click()
@@ -106,7 +106,7 @@ def test_a_rate_chosen_before_leaving_is_the_one_shown_after_back(logged_in: Pag
     """The browser puts the rate back, which the fold, closed as the page opens, would hide."""
     page = _way_in(logged_in, seller, "ksef")
     page.locator("[data-rate-fold] > summary").click()
-    choose(page, "rate", "8.5%")
+    choose(page, "rate", "8.5% · Other services")
 
     leave_and_come_back(page)
 

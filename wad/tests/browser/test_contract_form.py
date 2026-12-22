@@ -53,19 +53,26 @@ def test_the_unit_decides_the_cap_and_the_rate_asked_for(form: Page) -> None:
     expect(form.locator("#unit-value")).to_have_value("hour")
 
 
-def test_the_85_rate_says_what_it_leaves_out(form: Page) -> None:
-    """Only beside that rate: it is no concern of a contract at another."""
+def test_each_85_rate_says_which_services_rise_to_125(form: Page) -> None:
+    """Only beside those rates: it is no concern of a contract at another."""
     Seller.objects.update(country="PL", taxes_enabled=True)
     form.reload()
     choose(form, "seller", "Modrzewiak IT")
     choose(form, "buyer", "Alderpine Systems")
-    note = form.get_by_text("Research and development")
+    plain, rising = form.get_by_text("choose 8.5% / 12.5%"), form.get_by_text("not programming")
     expect(form.get_by_role("heading", name="Taxes")).to_be_visible()
-    expect(note).to_be_hidden()
+    expect(plain).to_be_hidden()
+    expect(rising).to_be_hidden()
 
     choose(form, "ryczalt_rate", "8.5% · Other services")
+    expect(plain).to_be_visible()
+    expect(rising).to_be_hidden()
 
-    expect(note).to_be_visible()
+    # By a part of its name: `option` matches by a pattern, which Playwright cannot read a slash in.
+    dropdown(form, "ryczalt_rate").click()
+    form.get_by_role("option", name="Scientific R&D").click()
+    expect(plain).to_be_hidden()
+    expect(rising).to_be_visible()
 
 
 def test_the_choices_made_before_leaving_are_the_ones_shown_after_back(form: Page) -> None:

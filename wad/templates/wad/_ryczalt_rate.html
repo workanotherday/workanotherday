@@ -2,9 +2,10 @@
 {% comment %}
 A contract's ryczałt rate, on the contract form and on the setup wizard's Contract step: each rate
 with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen. Under
-either 8.5%, which services the one that rises is for (`models.RYCZALT_RATES`).
+the 8.5% that rises, what it is and is for (`models.RYCZALT_RATES`), and under the other, which
+services take that one instead.
 {% endcomment %}
-<div class="group">
+<div class="group min-w-0">
     {% url "guide_chapter" "taxes" as guide_taxes %}
     <div class="field-head"><label for="ryczalt_rate">Ryczałt rate</label>{% hint "hint-ryczalt_rate" about="About the ryczałt rate" guide=guide_taxes|add:"#month-by-month" %}Set by the PKWiU of the service you bill. Beside each rate is the most common service it covers.{% endhint %}</div>
     <select data-dropdown id="ryczalt_rate" name="ryczalt_rate" class="field w-full" {% invalid "ryczalt_rate" %}>
@@ -12,6 +13,7 @@ either 8.5%, which services the one that rises is for (`models.RYCZALT_RATES`).
         <option value="{{ value }}" {% if value == selected_ryczalt_rate %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
-    <p class="field-note group-not-has-[option[value^='8.50']:checked]:hidden!">12.5% over 100 000 zł a year is only for rental and PKWiU 55, 68.20.1, 72 and 87.</p>
+    <p class="field-note group-not-has-[option[value='8.50-rising']:checked]:hidden!">12.5% over 100 000 zł a year. Only for rental and PKWiU 55, 68.20.1, 72, 77.40 and 87, not programming.</p>
+    <p class="field-note group-not-has-[option[value='8.50']:checked]:hidden!">For rental and PKWiU 55, 68.20.1, 72, 77.40 and 87, choose 8.5% / 12.5%.</p>
     {% field_error "ryczalt_rate" %}
 </div>

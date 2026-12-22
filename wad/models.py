@@ -55,10 +55,10 @@ class RyczaltRate(NamedTuple):
 
     @property
     def percent(self) -> str:
-        """The rate as a page names it."""
+        """The rate as a page names it, short enough for the narrow menu of an entry's rate."""
         percent = f"{self.rate.normalize():f}%"
 
-        return f"{percent}, 12.5% over 100 000 zł" if self.rises else percent
+        return f"{percent} / 12.5%" if self.rises else percent
 
 
 RISING_RATE: Final = RyczaltRate(decimal.Decimal("8.50"), rises=True)
@@ -80,10 +80,11 @@ RISING_RATE: Final = RyczaltRate(decimal.Decimal("8.50"), rises=True)
 # - 12%, pkt 2b: software, IT consulting and the management of IT systems (parts of PKWiU 58.2
 #   and 62).
 # - 10%, pkt 3: buying and selling property on one's own account (PKWiU 68.10.1).
-# - 8.5% rising to 12.5%, pkt 4: research and development (PKWiU 72), the one of them likeliest billed
-#   by the day, and the rental of business assets, property (68.20.1), vehicles and containers (parts
-#   of 77), beside accommodation (55), residential care (87) and the letting of intellectual property
-#   other than copyright works (77.40).
+# - 8.5% rising to 12.5%, pkt 4: scientific research and development (PKWiU 72), the one of them
+#   likeliest billed by the day, named in full so that nobody takes software for it, and the rental
+#   of business assets, property (68.20.1), vehicles and containers (parts of 77), beside
+#   accommodation (55), residential care (87) and the letting of intellectual property other than
+#   copyright works (77.40).
 # - 8.5%, pkt 5 lit. a: any service no other rate covers.
 # - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and road haulage.
 # - 3%, pkt 7 lit. b: trade, beside catering.
@@ -93,7 +94,7 @@ RYCZALT_RATES: Final = {
     RyczaltRate(decimal.Decimal("14.00")): "Engineering",
     RyczaltRate(decimal.Decimal("12.00")): "IT services",
     RyczaltRate(decimal.Decimal("10.00")): "Property trading",
-    RISING_RATE: "Research and development, rental",
+    RISING_RATE: "Scientific R&D, rental",
     RyczaltRate(decimal.Decimal("8.50")): "Other services",
     RyczaltRate(decimal.Decimal("5.50")): "Construction",
     RyczaltRate(decimal.Decimal("3.00")): "Trade",

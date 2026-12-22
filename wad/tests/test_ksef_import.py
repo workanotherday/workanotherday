@@ -187,6 +187,14 @@ class ImportTests(ImportTestCase):
         assert (second.buyer_country, second.buyer_tax_id) == ("PL", "1234563218")
         assert ewidencja.register(self.seller, YEAR).revenue == D("9200.00")
 
+    def test_the_invoices_are_added_at_the_rate_that_rises(self) -> None:
+        self._elsewhere("FV/1", 1)
+
+        self._import(rate="8.50-rising")
+
+        entry = RegisterEntry.objects.get()
+        assert (entry.rate, entry.rate_rises) == (D("8.50"), True)
+
     def test_an_invoice_issued_here_is_left_out(self) -> None:
         record = self._issued(3)
         self._elsewhere(record.number, 3)

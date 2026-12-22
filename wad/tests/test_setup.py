@@ -432,6 +432,12 @@ class CreateTests(SetupTestCase):
         assert contract.seller.on_ryczalt
         assert contract.ryczalt_rate == D("8.5")
 
+    def test_the_contract_takes_the_rate_that_rises(self) -> None:
+        self._create(**{**TAXES, "ryczalt_rate": "8.50-rising"})
+
+        contract = Contract.objects.get(user=self.user)
+        assert (contract.ryczalt_rate, contract.rate_rises) == (D("8.5"), True)
+
     def test_a_second_tab_sending_it_meanwhile_makes_nothing_twice(self) -> None:
         """The other tab's seller is saved after this one was checked, as its VIES check answers."""
 
