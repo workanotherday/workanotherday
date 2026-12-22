@@ -10,6 +10,7 @@ from django.core.validators import validate_email
 from wad import lengths, nrb, pkd, tax_offices, teryt
 from wad.calendar_utils import FIRST_YEAR, today_in_poland
 from wad.countries import COUNTRIES, EU_COUNTRY_CODES, vat_number_refusal
+from wad.invoicing import record_ryczalt_rate
 from wad.models import (
     DRA_SHORT_NAME_LENGTH,
     POLAND,
@@ -561,6 +562,10 @@ def follow_switches(seller: Seller) -> None:
     contract has a rate: one without starts at the rate for services related to software,
     which the contract's form changes. Turning taxes off leaves the rates where they were,
     unapplied (`Contract.taxed_at`), for when they are turned on again.
+
+    An invoice stored before the taxes were turned on has no rate, and the register leaves out one
+    without: each takes its contract's, in the order they were made, as a correction takes the rate
+    of the invoice it corrects.
     """
     if not seller.invoicing_enabled:
         seller.contracts.update(invoicing_enabled=False)
@@ -570,6 +575,9 @@ def follow_switches(seller: Seller) -> None:
 
     if seller.on_ryczalt:
         seller.contracts.filter(ryczalt_rate__isnull=True).update(ryczalt_rate=RYCZALT_RATE)
+        untaxed = seller.invoices.filter(ryczalt_rate__isnull=True).select_related("contract__seller")
+        for invoice in untaxed.order_by("created_at"):
+            record_ryczalt_rate(invoice)
 
 
 def buyer_fields(post_data: QueryDict) -> dict[str, str]:

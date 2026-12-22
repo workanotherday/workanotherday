@@ -18,7 +18,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from wad import notifications
+from wad import notifications, obligations
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
 from wad.invoicing import refresh_drafts
@@ -339,6 +339,22 @@ class TaxedSellerTests(TestCase):
             ryczalt_rate=decimal.Decimal("12.00"),
         )
 
+    def _turn_taxes_on(self) -> None:
+        self.client.post(
+            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
+            {
+                "name": "Sarniecki Software",
+                "country": "PL",
+                "invoicing_enabled": "1",
+                "address": "ul. X 1",
+                "nip": "5206611611",
+                "taxes_enabled": "1",
+                "business_started_on": "2024-01-01",
+                "first_month_month": "1",
+                "first_month_year": "2024",
+            },
+        )
+
     def test_a_contract_under_it_cannot_turn_invoicing_off(self) -> None:
         """The box is on and greyed under it, and the server stores it on whatever is submitted."""
         self.seller.taxes_enabled = True
@@ -358,23 +374,24 @@ class TaxedSellerTests(TestCase):
     def test_turning_taxes_on_turns_its_contracts_invoicing_on(self) -> None:
         contract = self._contract()
 
-        self.client.post(
-            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
-            {
-                "name": "Sarniecki Software",
-                "country": "PL",
-                "invoicing_enabled": "1",
-                "address": "ul. X 1",
-                "nip": "5206611611",
-                "taxes_enabled": "1",
-                "business_started_on": "2024-01-01",
-                "first_month_month": "1",
-                "first_month_year": "2024",
-            },
-        )
+        self._turn_taxes_on()
 
         contract.refresh_from_db()
         assert contract.invoicing_enabled
+
+    def test_turning_taxes_on_enters_the_invoices_issued_before_in_the_register(self) -> None:
+        """Each takes its contract's rate, without the Register tab being opened."""
+        invoice = store_invoice(self._contract(), month=LAST_MONTH)
+        Invoice.objects.filter(pk=invoice.pk).update(
+            state=Invoice.State.ACCEPTED, revenue_pln=decimal.Decimal("40000.00")
+        )
+
+        self._turn_taxes_on()
+
+        self.seller.refresh_from_db()
+        schedule = obligations.schedule(self.seller, LAST_MONTH.year, set())
+        assert schedule.revenue == decimal.Decimal("40000.00")
+        assert schedule.tax
 
     def test_without_taxes_a_contract_may_turn_invoicing_off(self) -> None:
         """Only a taxed seller holds the box on."""
