@@ -3774,7 +3774,10 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
         numbers = feedback.listed([invoice.number for invoice in unconverted])
         return f"No PLN amount yet for invoice{pluralize(unconverted)} {numbers}."
 
-    return pit28.refusal(schedule)
+    # The year's next return corrects the one filed, here or by hand.
+    filed = obligations.filed_return(seller, year)
+
+    return pit28.refusal(schedule, purpose=pit28.Purpose.CORRECTION if filed else pit28.Purpose.FIRST)
 
 
 # A KRS number is ten digits.

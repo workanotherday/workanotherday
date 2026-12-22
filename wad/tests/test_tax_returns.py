@@ -193,6 +193,27 @@ class ProduceTests(TabTestCase):
         assert 'value="0009999999"' in page
         assert 'value="Cel szczegółowy"' in page
 
+    def test_a_correction_claiming_back_over_10_000_is_filed_and_recorded_elsewhere(self) -> None:
+        """The first return may claim as much; its correction is not produced, and Filed elsewhere is offered,
+        though the filed return was produced here."""
+        self._issued_in(3)
+        self._paid_ryczalt(3, "15000.00")
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        TaxReturn.objects.filter(pk=first.pk).update(reference_number="R", upo="<Potwierdzenie/>")
+
+        page = self._page().content.decode()
+        response = self._produce()
+        self._record({"filed_on": "2027-03-02"})
+
+        reason = "correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"A {reason}" in page
+        assert 'id="correction-dialog"' not in page
+        assert ">Filed elsewhere</summary>" in page
+        assert refused(response, to=self._url()) == f"Not produced: a {reason}"
+        assert TaxReturn.objects.filter(xml=b"").get().filed_on == datetime.date(2027, 3, 2)
+
     def test_the_correction_is_offered_in_the_row_of_the_download(self) -> None:
         """Once a produced return is filed, Download and Produce a correction are one row of buttons, as on
         the JPK_EWP tab."""
@@ -459,7 +480,7 @@ class RecordTests(TabTestCase):
         assert not TaxReturn.objects.get().is_filed
 
     def test_a_date_still_to_come_is_refused(self) -> None:
-        response = self._record({"filed_on": "2027-03-03"})
+        response = self._record({"filed_on": "2027-03-02"})
 
         assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 1 January 2027 to today."
         assert not TaxReturn.objects.exists()

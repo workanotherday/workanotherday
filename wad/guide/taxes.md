@@ -709,6 +709,9 @@ page.
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
+  - a home address abroad;
+  - a correction claiming back more than 10 000 zł, which needs written reasons (art. 81 &sect; 2b of the
+    [Ordynacja podatkowa](https://api.sejm.gov.pl/eli/acts/DU/2026/846/text.pdf)). Record it under **Filed elsewhere**;
   - the adjustments in part H for unpaid invoices and purchases, or for an unpaid invoice deducted in an earlier year
     and paid since;
   - quarterly ryczałt;

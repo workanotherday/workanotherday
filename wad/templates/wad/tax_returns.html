@@ -106,13 +106,14 @@ figures to state, and the card says why, as the Overview does.
                             </form>
                         </details>
                         {% endif %}
-                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand %}
+                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand or tax_return.is_filed and produce_reason %}
                         {% comment %}
                         Recorded against the return the tab shows where it is one produced and not
                         filed: that is the file that was sent. Otherwise a return filed elsewhere,
                         the year's first or, after one recorded by hand, a correction, of which only
                         the date and the UPO are kept. A return filed from here is corrected by
-                        producing a correction. `after` names the return the form was drawn beside.
+                        producing a correction, or elsewhere where none can be produced here. `after` names the
+                        return the form was drawn beside.
                         {% endcomment %}
                         <details class="fold-line">
                             <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>

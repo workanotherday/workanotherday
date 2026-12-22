@@ -448,6 +448,31 @@ class RefusalTests(ReturnTestCase):
             == f"Przychód for {FORM_YEAR} is negative. Check the year's invoices and corrections in the Register."
         )
 
+    def test_a_correction_claiming_back_over_10_000_is_refused(self) -> None:
+        """It goes with written reasons (art. 81 par. 2b Ordynacji podatkowej), which nothing here sends."""
+        self._issued_in(3)
+        self._paid_ryczalt(3, "14800.00")
+        assert pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION) == ""
+
+        self._paid_ryczalt(4, "1.00")
+        refusal = pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION)
+
+        assert refusal == (
+            "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        )
+        with pytest.raises(pit28.UnfilableError, match="needs written reasons"):
+            self._render(purpose=pit28.Purpose.CORRECTION)
+        assert pit28.refusal(self._schedule()) == ""
+
+    def test_what_was_paid_of_the_filed_return_counts_towards_what_a_correction_claims_back(self) -> None:
+        self._issued_in(3)
+        self._paid_ryczalt(3, "4800.00")
+        TaxPayment.objects.create(
+            seller=self.seller, settles_year=FORM_YEAR, paid_on=datetime.date(FORM_YEAR + 1, 4, 1), amount=D(10001)
+        )
+
+        assert "needs written reasons" in pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION)
+
     def test_a_year_that_can_be_stated_says_nothing(self) -> None:
         self._issued_in(3)
 
