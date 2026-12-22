@@ -8,10 +8,10 @@ until it is opened, and whether it was emailed.
 Every line is something this application tracks, records as settled, or lets the user file or
 record: a month's ryczałt, DRA and składki, a month's VAT-UE and the VAT-UEK a filed one needs,
 the PIT-28, the JPK_EWP of a year that owes one (`obligations.lists_jpk_ewp`), last year's
-rozliczenie składki zdrowotnej, the ZUS ZWUA and ZUS ZUA a change of regime asks for, an invoice
-unpaid past its due date, the month's invoice not issued yet, and an invoice KSeF rejected. Staff
-are also told of a year's contribution bases not entered once they can be (`_bases`). The add-ons list
-lines of their own (`addons.Addon.dated_notifications`, `addons.Addon.notifications`). A tax date is
+rozliczenie składki zdrowotnej, the ZUS forms a change of regime asks for, an invoice unpaid
+past its due date, the month's invoice not issued yet, and an invoice KSeF rejected. Staff are also
+told of a year's contribution bases not entered once they can be (`_bases`). The add-ons list lines
+of their own (`addons.Addon.dated_notifications`, `addons.Addon.notifications`). A tax date is
 listed from `dashboard.LEAD` before it, and stays, late, until it is settled; a VAT-UEK, which is due
 at once, from the day the month changed.
 
@@ -49,6 +49,7 @@ from wad import (
     obligations,
 )
 from wad.calendar_utils import now_in_poland
+from wad.contributions import Regime
 from wad.mail import mail_available, unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
     POLAND,
@@ -66,8 +67,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from django.core.mail import EmailMessage
-
-    from wad import contributions
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +155,7 @@ class Notification:
     seller: str = ""
     covers: tuple[str, ...] = ()
     # What a reminder email says of a tax date under its title: the amounts, as the calendar feed
-    # words them, or for ZUS ZWUA and ZUS ZUA why and where they are filed.
+    # words them, or for the forms of a change of regime why and where they are filed.
     note: str = ""
     # What a reminder email's subject calls it, where shorter than the title: a month's line
     # without its month, which the email's body still names.
@@ -357,9 +356,9 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
     """The year's PIT-28 and JPK_EWP, what the filed PIT-28 leaves to pay, last year's health
     settlement where it is a payment, each from
     `dashboard.LEAD` before its date until it is settled; the correction a filed PIT-28 needs, as due at
-    once; and the re-registrations from the day the change
-    takes effect until they are recorded as filed, keyed by the regimes they move between as well as the day,
-    so a change made another one by a start date or reliefs entered differently is new again."""
+    once; and the re-registrations from the day the change takes effect until they are recorded as filed,
+    keyed by the regimes they move between and their codes as well as the day, so a change made another
+    one by what the seller's page says is new again."""
     pk = schedule.seller.pk
     page = reverse("obligations", kwargs={"pk": pk, "year": schedule.year})
     correction_page = reverse("tax_return_list", kwargs={"pk": pk, "year": schedule.year})
@@ -390,31 +389,42 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
 
     found.extend(
         Notification(
-            key=f"{Kind.REGISTRATION}:{pk}:{registration.opens_on.isoformat()}-{registration.leaves}-{registration.joins}:"
+            key=f"{Kind.REGISTRATION}:{pk}:{_change_key(registration, registration.opens_on)}:"
             f"{Stage.LATE if today > registration.on else Stage.SOON}",
             kind=Kind.REGISTRATION,
-            title=dashboard.REGISTRATION,
+            title=dashboard.registration_forms(registration),
             url=page,
             due=registration.on,
             late_days=dashboard.days_late(registration.on, today),
             seller=seller,
-            note=_registration_note(registration.leaves, registration.opens_on),
+            note=_registration_note(registration, registration.opens_on),
         )
         for registration in schedule.registrations
-        if registration.opens_on is not None
-        and registration.leaves is not None
-        and registration.opens_on <= today
-        and not registration.is_settled
+        if registration.opens_on is not None and registration.opens_on <= today and not registration.is_settled
     )
 
     return found
 
 
-def _registration_note(leaves: contributions.Regime, opens_on: datetime.date) -> str:
-    """What a reminder email says under ZUS ZWUA and ZUS ZUA, which state no amount: the relief
-    that ended the day before the change on `opens_on`, where they are filed, and the family members
-    to register again."""
-    return f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}. To file in eZUS. {obligations.FAMILY_AGAIN}"
+def _change_key(registration: obligations.Deadline, opens_on: datetime.date) -> str:
+    """What a change's line is stored under, its codes without their spaces: with them the longest
+    is over `models.NOTIFICATION_KEY_LENGTH`."""
+    codes = f"{registration.leaves_code}-{registration.joins_code}".replace(" ", "")
+
+    return f"{opens_on.isoformat()}-{registration.leaves}-{registration.joins}-{codes}"
+
+
+def _registration_note(registration: obligations.Deadline, opens_on: datetime.date) -> str:
+    """What a reminder email says under a change's forms, which state no amount: the relief that
+    ended the day before the change on `opens_on`, or for another change its day, where they
+    are filed, and the family members to register again."""
+    leaves, joins = registration.leaves, registration.joins
+    if (leaves is Regime.ULGA and joins is not Regime.ULGA) or (leaves is Regime.PREFERENTIAL and joins is Regime.FULL):
+        changed = f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}."
+    else:
+        changed = f"Your ZUS insurance changed on {written(opens_on)}."
+
+    return f"{changed} To file in eZUS. {obligations.FAMILY_AGAIN}"
 
 
 def _overdue(user: User, today: datetime.date, *, several: bool) -> list[Notification]:

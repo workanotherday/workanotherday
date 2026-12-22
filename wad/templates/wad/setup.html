@@ -196,7 +196,6 @@ anything was (`data-entered` on a form sent back).
                         {% include "wad/_party_fields.html#short-name" %}
                         {% include "wad/_party_fields.html#zus-account" %}
                     </div>
-                    <p class="text-sm text-muted">Also have a job or a pension? You may not owe składki społeczne, but Work Another Day <a href="{{ guide_taxes }}#not-covered" target="_blank" rel="noopener" class="link">still counts them</a>.</p>
                     <div class="flex flex-col gap-5">
                         <div>
                             <div class="field-head"><span id="excluded-label">Does either of these apply to you?</span>{% hint "hint-reliefs_excluded" about="About these questions" %}Abroad, under another country's social insurance, doesn't count.{% endhint %}</div>
@@ -240,6 +239,7 @@ anything was (`data-entered` on a form sent back).
                                 <button type="button" data-value="" aria-current="{% if chorobowe %}false{% else %}true{% endif %}">No</button>
                             </div>
                         </div>
+                        {% include "wad/_party_fields.html#insured-elsewhere" %}
                     </div>
                 </div>
             </div></section>

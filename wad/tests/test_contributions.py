@@ -235,11 +235,15 @@ class RegimeChangeTests(ContributionTestCase):
                 on=datetime.date(2027, 2, 1),
                 leaves=contributions.Regime.ULGA,
                 joins=contributions.Regime.PREFERENTIAL,
+                leaves_code="05 40 00",
+                joins_code="05 70 00",
             ),
             contributions.Change(
                 on=datetime.date(2029, 2, 1),
                 leaves=contributions.Regime.PREFERENTIAL,
                 joins=contributions.Regime.FULL,
+                leaves_code="05 70 00",
+                joins_code="05 10 00",
             ),
         )
 
@@ -251,6 +255,8 @@ class RegimeChangeTests(ContributionTestCase):
                 on=datetime.date(2027, 2, 1),
                 leaves=contributions.Regime.ULGA,
                 joins=contributions.Regime.FULL,
+                leaves_code="05 40 00",
+                joins_code="05 10 00",
             ),
         )
 
@@ -273,10 +279,114 @@ class RegimeChangeTests(ContributionTestCase):
 
         assert contributions.changes(self.seller) == ()
 
-    def test_each_regime_names_the_code_zus_registers_it_under(self) -> None:
-        assert contributions.Regime.ULGA.insurance_code == "05 40 00"
-        assert contributions.Regime.PREFERENTIAL.insurance_code == "05 70 00"
-        assert contributions.Regime.FULL.insurance_code == "05 10 00"
+
+class InsuredElsewhereTests(ContributionTestCase):
+    """A job or a pension beside the business, which then owes ZUS the health contribution alone."""
+
+    def _insured(self, first: datetime.date, last: datetime.date | None = None, by: str = "job") -> None:
+        self._elects(insured_elsewhere=by, insured_elsewhere_from=first, insured_elsewhere_until=last)
+
+    def _changes(self) -> list[tuple[datetime.date, str, str, str]]:
+        return [
+            (change.on, change.leaves_code, change.joins.form, change.joins_code)
+            for change in contributions.changes(self.seller)
+        ]
+
+    def test_a_month_covered_whole_owes_no_social_contributions(self) -> None:
+        self._insured(datetime.date(2025, 1, 1))
+
+        for by, code in (("job", "05 10 00"), ("emerytura", "05 10 10"), ("renta", "05 10 20")):
+            with self.subTest(by=by):
+                self._elects(insured_elsewhere=by)
+                owed = self._social(2026, 9)
+
+                assert owed is not None
+                assert (owed.regime, owed.total, owed.base, owed.code) == (Regime.HEALTH, 0, 0, code)
+                assert owed.not_charged == "None owed while insured elsewhere"
+
+    def test_the_wages_are_not_needed(self) -> None:
+        self._insured(datetime.date(2025, 1, 1))
+
+        assert self._social(2026, 9) is not None
+
+    def test_a_job_ending_in_a_month_leaves_the_rest_of_it_insured_here(self) -> None:
+        """Art. 18 ust. 9: 5652.00 for 20 of September's 30 days is 3768.00. FP and FS are measured on
+        the whole month's base, and the code stays the same."""
+        self._wages()
+        self._insured(datetime.date(2025, 1, 1), datetime.date(2026, 9, 10))
+        owed = self._social(2026, 9)
+
+        assert owed is not None
+        assert (owed.regime, owed.base, owed.insured_days, owed.code) == (Regime.FULL, D("3768.00"), 20, "05 10 00")
+        assert owed.funds == D("92.32")
+        assert contributions.regime_on(self.seller, month(2026, 10)) is Regime.FULL
+
+    def test_a_job_within_a_month_takes_its_days_off(self) -> None:
+        self._wages()
+        self._insured(datetime.date(2026, 9, 11), datetime.date(2026, 9, 20))
+
+        owed = self._social(2026, 9)
+
+        assert owed is not None
+        assert owed.insured_days == 20
+
+    def test_a_job_to_the_end_of_a_month_covers_it_whole(self) -> None:
+        self._wages()
+        self._insured(datetime.date(2026, 9, 1), datetime.date(2026, 9, 30))
+
+        assert contributions.regime_on(self.seller, month(2026, 8)) is Regime.FULL
+        assert contributions.regime_on(self.seller, month(2026, 9)) is Regime.HEALTH
+        assert contributions.regime_on(self.seller, month(2026, 10)) is Regime.FULL
+
+    def test_a_pension_starting_in_a_month_leaves_it_no_one_code(self) -> None:
+        self._wages()
+        self._insured(datetime.date(2026, 9, 11), by="emerytura")
+        owed = self._social(2026, 9)
+
+        assert owed is not None
+        assert (owed.insured_days, owed.code) == (10, "")
+
+    def test_the_reliefs_run_on_meanwhile(self) -> None:
+        """Example 94 of ZUS's guide: started 30 April 2020 on ulga na start beside a job to 31
+        December. The 24 months run from 1 November 2020 to 31 October 2022 all the same, and the code
+        goes from 05 40 to 05 70 while only the health contribution is owed."""
+        self._elects(
+            business_started_on=datetime.date(2020, 4, 30), ulga_na_start=True, preferential_contributions=True
+        )
+        self._insured(datetime.date(2018, 3, 1), datetime.date(2020, 12, 31))
+
+        assert contributions.regime_on(self.seller, month(2020, 10)) is Regime.ULGA
+        assert contributions.regime_on(self.seller, month(2020, 11)) is Regime.HEALTH
+        assert contributions.regime_on(self.seller, month(2021, 1)) is Regime.PREFERENTIAL
+        assert self._changes() == [
+            (datetime.date(2020, 11, 1), "05 40 00", "ZUS ZZA", "05 70 00"),
+            (datetime.date(2021, 1, 1), "05 70 00", "ZUS ZUA", "05 70 00"),
+            (datetime.date(2022, 11, 1), "05 70 00", "ZUS ZUA", "05 10 00"),
+        ]
+
+    def test_a_job_changes_the_registration_as_it_starts_and_after_it_ends(self) -> None:
+        self._insured(datetime.date(2026, 9, 11), datetime.date(2027, 3, 14))
+
+        assert self._changes() == [
+            (datetime.date(2026, 9, 11), "05 10 00", "ZUS ZZA", "05 10 00"),
+            (datetime.date(2027, 3, 15), "05 10 00", "ZUS ZUA", "05 10 00"),
+        ]
+
+    def test_a_job_under_ulga_changes_nothing_but_a_pension_the_code(self) -> None:
+        self._elects(ulga_na_start=True)
+        self._insured(datetime.date(2026, 9, 11), datetime.date(2026, 10, 10))
+        assert [change[0] for change in self._changes()] == [datetime.date(2027, 2, 1)]
+
+        self._elects(insured_elsewhere="renta")
+        assert self._changes()[0] == (datetime.date(2026, 9, 11), "05 40 00", "ZUS ZZA", "05 40 20")
+
+    def test_the_sequence_names_it_after_the_reliefs(self) -> None:
+        self._insured(datetime.date(2026, 9, 11), datetime.date(2027, 3, 14))
+
+        assert contributions.sequence(self.seller) == (
+            "pełne składki from August 2026; insured elsewhere from 11 September 2026 to 14 March 2027, "
+            "składka zdrowotna only"
+        )
 
 
 class FullContributionTests(ContributionTestCase):
@@ -666,7 +776,10 @@ class PartMonthTests(ContributionTestCase):
     def test_ulga_covers_the_month_whole(self) -> None:
         self._elects(business_started_on=datetime.date(2018, 3, 8), ulga_na_start=True)
 
-        assert self._social(2018, 3) == contributions.NONE_OWED
+        owed = self._social(2018, 3)
+
+        assert owed is not None
+        assert (owed.regime, owed.total) == (Regime.ULGA, 0)
 
 
 class FundsAgeTests(ContributionTestCase):

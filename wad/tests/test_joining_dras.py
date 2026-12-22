@@ -264,13 +264,22 @@ class DifferencesTests(DrasTestCase):
         _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=total))
         assert (social.ours, social.details) == (SOCIAL_TOTAL - FUNDS, "")
 
+    def test_a_month_beside_a_job_agrees_without_social_contributions(self) -> None:
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(YEAR - 1, 1, 1)
+        self.seller.save()
+
+        _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=str(LOWER_AMOUNT)))
+
+        assert (social.theirs, social.ours, social.details) == (0, 0, "")
+
     def test_other_social_contributions(self) -> None:
         _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=str(D("1500.00") + LOWER_AMOUNT)))
 
         assert (social.what, social.theirs, social.ours) == ("Społeczne + FP + FS", D("1500.00"), SOCIAL_TOTAL)
         assert (
-            social.details
-            == "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on the month's page."
+            social.details == "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, "
+            "and wakacje on the month's page."
         )
 
     def test_paid_against_the_dras_total(self) -> None:
@@ -450,7 +459,8 @@ class DecemberDifferencesTests(YearBeforeTestCase, DrasTestCase):
         social, _ = self._differences(dra(12, year=YEAR - 1, total=str(DECLARED)))
 
         assert social.details == (
-            f"Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on the {YEAR - 1} Overview."
+            "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, "
+            f"and wakacje on the {YEAR - 1} Overview."
         )
 
     def test_december_with_no_payment_recorded_points_to_paid_for_the_year_before(self) -> None:

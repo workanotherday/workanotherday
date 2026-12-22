@@ -246,8 +246,8 @@ in the guide, behind each card's mark.
                     <div class="divide-y divide-line">
                         {% comment %}
                         Recorded as filed from the day the change takes effect, as a month's DRA is on
-                        its page. A year holds one change at most, preferencyjne składki running for
-                        24 months, so the field's id is the page's own.
+                        its page. A job or a pension can give a year several changes, so the field's id
+                        holds the change's day.
                         {% endcomment %}
                         {% for deadline in schedule.registrations %}
                         <div class="px-5 py-4">
@@ -262,6 +262,8 @@ in the guide, behind each card's mark.
                                 <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
                                 <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
                                 <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <input type="hidden" name="leaves_code" value="{{ deadline.leaves_code }}">
+                                <input type="hidden" name="joins_code" value="{{ deadline.joins_code }}">
                                 <button type="submit" class="btn btn-secondary">Mark as not filed</button>
                             </form>
                             {% elif today >= deadline.opens_on %}
@@ -271,13 +273,17 @@ in the guide, behind each card's mark.
                                 <input type="hidden" name="effective_on" value="{{ deadline.opens_on|date:'Y-m-d' }}">
                                 <input type="hidden" name="leaves" value="{{ deadline.leaves }}">
                                 <input type="hidden" name="joins" value="{{ deadline.joins }}">
+                                <input type="hidden" name="leaves_code" value="{{ deadline.leaves_code }}">
+                                <input type="hidden" name="joins_code" value="{{ deadline.joins_code }}">
+                                {% with day=deadline.opens_on|date:'Y-m-d' %}{% with field="registration_filed_on-"|add:day %}
                                 <div>
-                                    <label for="registration_filed_on" class="form-label">Filed on</label>
-                                    <input type="date" id="registration_filed_on" name="filed_on" class="field"
+                                    <label for="{{ field }}" class="form-label">Filed on</label>
+                                    <input type="date" id="{{ field }}" name="filed_on" class="field"
                                            min="{{ deadline.opens_on|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
-                                           value="{% typed "registration_filed_on" today|date:'Y-m-d' %}" {% invalid "registration_filed_on" %}>
-                                    {% field_error "registration_filed_on" %}
+                                           value="{% typed field today|date:'Y-m-d' %}" {% invalid field %}>
+                                    {% field_error field %}
                                 </div>
+                                {% endwith %}{% endwith %}
                                 <button type="submit" class="btn btn-secondary">Record filing</button>
                             </form>
                             {% endif %}

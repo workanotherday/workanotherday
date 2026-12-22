@@ -386,6 +386,49 @@ sent them only with taxes on; otherwise they are shown as stored.
 </div>
 {% endpartialdef %}
 
+{% comment %}
+The job or pension that insures the seller beside the business. The box is not sent: unticked, what
+is under it is out of sight, disabled and so not sent either, which takes it off (`parties.seller_fields`). A
+refused save that sent any of it comes back ticked.
+{% endcomment %}
+{% partialdef insured-elsewhere %}
+{% if form_data.taxes_enabled and "insured_elsewhere" in form_data or not form_data.taxes_enabled and party.insured_elsewhere %}{% firstof "1" as insured %}{% endif %}
+<div class="flex flex-col gap-5">
+    <div class="flex items-center gap-1.5">
+        <label class="choice"><input type="checkbox" id="insured" class="check"{% if insured %} checked{% endif %}>Also insured through a job or a pension</label>
+        {% url 'guide_chapter' 'taxes' as guide_taxes %}
+        {% hint "hint-insured" about="About a job or a pension" guide=guide_taxes|add:"#insured-elsewhere" %}Your business then owes only składka zdrowotna. A job paying less than the minimum wage doesn't count.{% endhint %}
+    </div>
+    <div data-insured class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2"{% if not insured %} hidden{% endif %}>
+        <div class="md:col-span-2">
+            <div class="field-head"><label for="insured_elsewhere">Insured through <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            {% kept "insured_elsewhere" party.insured_elsewhere as insured_elsewhere %}
+            <select data-dropdown id="insured_elsewhere" name="insured_elsewhere" required class="field w-full" {% invalid "insured_elsewhere" %}{% if not insured %} disabled{% endif %}>
+                <option value="">Choose</option>
+                {% for value, label in insured_elsewhere_choices %}
+                <option value="{{ value }}" {% if value == insured_elsewhere %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            {% field_error "insured_elsewhere" %}
+        </div>
+        <div>
+            <div class="field-head"><label for="insured_elsewhere_from">First day <span class="text-red-600" aria-hidden="true">*</span></label></div>
+            <input type="date" id="insured_elsewhere_from" name="insured_elsewhere_from" required
+                   value="{% kept "insured_elsewhere_from" party.insured_elsewhere_from|date:'Y-m-d' %}"
+                   class="field w-full" {% invalid "insured_elsewhere_from" %}{% if not insured %} disabled{% endif %}>
+            {% field_error "insured_elsewhere_from" %}
+        </div>
+        <div>
+            <div class="field-head"><label for="insured_elsewhere_until">Last day</label>{% hint "hint-insured_elsewhere_until" about="About the last day" %}Leave it empty until you know it.{% endhint %}</div>
+            <input type="date" id="insured_elsewhere_until" name="insured_elsewhere_until"
+                   value="{% kept "insured_elsewhere_until" party.insured_elsewhere_until|date:'Y-m-d' %}"
+                   class="field w-full" {% invalid "insured_elsewhere_until" %}{% if not insured %} disabled{% endif %}>
+            {% field_error "insured_elsewhere_until" %}
+        </div>
+    </div>
+</div>
+{% endpartialdef %}
+
 
 {% comment %}
 Ryczałt is the only form built. The others are named so what applies reads plainly, and cannot be

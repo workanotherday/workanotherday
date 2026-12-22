@@ -204,7 +204,7 @@ class Deadline:
 
     `opens_on` is the first day it can be done, on a re-registration: the day the change of
     regime takes effect, which its term runs from. `leaves` is the regime it ends and `joins` the
-    one it starts.
+    one it starts, `leaves_code` and `joins_code` the kod tytułu ubezpieczenia of each.
     """
 
     on: datetime.date
@@ -217,6 +217,8 @@ class Deadline:
     opens_on: datetime.date | None = None
     leaves: contributions.Regime | None = None
     joins: contributions.Regime | None = None
+    leaves_code: str = ""
+    joins_code: str = ""
     # A month's VAT-UE or JPK_V7M filed, the month having changed since: the id of the filed document
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
     # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. The same of a
@@ -1570,22 +1572,37 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
             opens_on=change.on,
             leaves=change.leaves,
             joins=change.joins,
+            leaves_code=change.leaves_code,
+            joins_code=change.joins_code,
             settled_as="filed" if change in filed else "",
             settled_on=filed.get(change),
             what=(
-                f"ZUS ZWUA ({change.leaves.insurance_code}) and ZUS ZUA ({change.joins.insurance_code}), "
+                f"ZUS ZWUA ({change.leaves_code}) and {change.joins.form} ({change.joins_code}), "
                 f"both dated {change.on.day} {change.on:%B %Y}"
             ),
             note=(
-                f"{change.joins.label.capitalize()} start on {change.on.day} {change.on:%B %Y}. ZUS does not "
+                f"{_change_stated(change)} ZUS does not "
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
-                f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
-                "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                f"tick it on the ZUA. {FAMILY_AGAIN}"
+                f"{change.leaves_code} first, then {change.joins.form} for kod {change.joins_code}. "
+                "Date both the day the change takes effect, so no day goes uninsured."
+                f"{' To elect chorobowe, tick it on the ZUA.' if change.joins.owes_social else ''} {FAMILY_AGAIN}"
             ),
         )
         for change in changes
     )
+
+
+def _change_stated(change: contributions.Change) -> str:
+    """What changes on a change's day, in a sentence: which składki start, or only the kod tytułu
+    ubezpieczenia, where the health contribution alone is owed before it and after."""
+    day = f"{change.on.day} {change.on:%B %Y}"
+    if change.joins.owes_social:
+        return f"{change.joins.label.capitalize()} start on {day}."
+
+    if change.leaves.owes_social:
+        return f"Only the składka zdrowotna is due from {day}."
+
+    return f"Your kod tytułu ubezpieczenia changes on {day}."
 
 
 def registration_changes(seller: Seller, year: int) -> tuple[contributions.Change, ...]:
@@ -1612,19 +1629,19 @@ def filed_registrations(
     seller: Seller, changes: Iterable[contributions.Change]
 ) -> dict[contributions.Change, datetime.date]:
     """The day each of `changes` was recorded as filed, for those that were: forms recorded for the
-    same day between other regimes are another change's."""
-    wanted = {(change.on, str(change.leaves), str(change.joins)): change for change in changes}
+    same day between other regimes, or under another kod tytułu, are another change's."""
+    wanted = {change.named: change for change in changes}
     if not wanted:
         return {}
 
-    recorded = seller.zus_registrations.filter(effective_on__in={on for on, _, _ in wanted}).values_list(
-        "effective_on", "leaves", "joins", "filed_on"
+    recorded = seller.zus_registrations.filter(effective_on__in={change.on for change in wanted.values()}).values_list(
+        "effective_on", "leaves", "joins", "leaves_code", "joins_code", "filed_on"
     )
 
     return {
-        wanted[(on, leaves, joins)]: filed_on
-        for on, leaves, joins, filed_on in recorded
-        if (on, leaves, joins) in wanted
+        wanted[(on.isoformat(), *titles)]: filed_on
+        for on, *titles, filed_on in recorded
+        if (on.isoformat(), *titles) in wanted
     }
 
 
@@ -1635,7 +1652,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
     accident and sickness contributions and of FP and FS, the state paying all of them, on an
     application ZUS grants. It is filed **during the month before the month claimed** and at
     no other time, and ust. 1 pkt 4 asks that the month before the application was one those
-    insurances were owed for - which no ulga na start month is. So the earliest month a year
+    insurances were owed for - which no month under ulga na start, or insured elsewhere from its
+    first day to its last, is. So without a job or a pension the earliest month a year
     can claim is the third one after its first insured month, and this is the last day to ask
     for it.
 
@@ -1733,7 +1751,7 @@ def is_claimable(seller: Seller, claimed: datetime.date) -> bool:
         contributions.regime_on(seller, _shifted(claimed, -2)),
     )
 
-    return all(regime is not None and regime is not contributions.Regime.ULGA for regime in regimes)
+    return all(regime is not None and regime.owes_social for regime in regimes)
 
 
 def _application_month(claimed: datetime.date) -> datetime.date:
