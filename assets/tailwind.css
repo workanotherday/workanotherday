@@ -767,6 +767,36 @@ button.htmx-request, [hx-post].htmx-request {
 .step-open .step-mark { border-color: var(--color-faint); }
 .step-skipped .step-mark { @apply border-dashed; }
 
+/* The invoice document (_invoice_document.html) where its card is narrow: on a phone, and beside the
+   sidebar on a small screen. By the card's width and not the window's, as the sidebar takes from
+   it. On a screen alone, so the PDF and a printed page are never set this way. The dates go under
+   the seller's name. A billed line is two rows: its description and amount, then its quantity and
+   price, which reads "18 days at CHF 800.00" without its columns' names. */
+@media screen {
+  .invoice-page { container: invoice / inline-size; }
+  @container invoice (width < 32rem) {
+    [data-part="head"] { flex-direction: column; }
+    [data-part="head"] > div { text-align: left; }
+    :is([data-part="dates"], [data-part="payment"]) > div { display: flex; }
+    :is([data-part="dates"], [data-part="payment"]) > div > :first-child { flex: none; }
+    .invoice-page .money:not(td, td *) { display: inline-block; white-space: normal; }
+
+    :is([data-part="lines"], [data-part="totals"]) :is(th, td) { padding-inline: 0; }
+    [data-part="totals"] { width: 100%; min-width: 0; }
+
+    [data-part="lines"], [data-part="lines"] :is(thead, tbody) { display: block; }
+    [data-part="lines"] tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+    [data-part="lines"] [colspan] { grid-column: 1 / -1; }
+    [data-part="lines"] :is(th, td):first-child:not([colspan]) { grid-column: 1 / 3; width: auto; overflow-wrap: anywhere; }
+    [data-part="lines"] :is(th, td):nth-child(4) { grid-area: 1 / 3; padding-left: 0.75rem; }
+    [data-part="lines"] th:is(:nth-child(2), :nth-child(3)) { display: none; }
+    [data-part="lines"] td:is(:nth-child(2), :nth-child(3)) { grid-row: 2; padding-top: 0; font-size: var(--text-sm); }
+    [data-part="lines"] td:not([colspan]):is(:first-child, :nth-child(4)) { padding-bottom: 0.125rem; }
+    [data-part="lines"] td:nth-child(3) { grid-column: 2 / -1; padding-left: 0.5ch; text-align: left; }
+    [data-part="lines"] td:nth-child(3)::before { content: "at "; font-family: var(--font-sans); }
+  }
+}
+
 /* A copy button's tick, shown for a moment once its value is copied (static/js/ui.js). */
 [data-copies] [data-copied] { display: none; }
 [data-copies].copied [data-copied] { display: block; }
