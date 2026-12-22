@@ -696,10 +696,9 @@ def _settle(
         return _Settled((_recorded(seller, each.month, transfer, social, figure),), figure)
 
     payments = _held(each, transfer)
+    declared_social = obligations.declared_social(payments, social, figure)
     for payment in payments:
-        payment.social, payment.funds, payment.health = obligations.split_paid(
-            payment.total, social, figure, recorded_funds=payment.funds
-        )
+        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, declared_social, figure)
 
     return _Settled(payments, figure)
 

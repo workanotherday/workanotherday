@@ -84,12 +84,6 @@ POLL_INTERVAL = 2
 EXPORTING = 100
 EXPORTED = 200
 
-# How KSeF details a 403 for a token without the permission an operation needs, the permission to
-# read invoices it lacks, and the permission to issue them, which such a token may still hold.
-MISSING_PERMISSIONS = "missing-permissions"
-INVOICE_READ = "InvoiceRead"
-INVOICE_WRITE = "InvoiceWrite"
-
 # What KSeF failing to prepare or hand over an export says: the seller can only try again.
 NOT_PROVIDED = "KSeF could not provide your invoices. Try again later."
 
@@ -216,7 +210,7 @@ def _read_errors(seller: Seller) -> Generator[None]:
         message = f"KSeF is limiting requests. Try again in {minutes} {'minute' if minutes == 1 else 'minutes'}."
         raise UnavailableError(message) from error
     except KSeFPermissionDeniedError as error:
-        if _sends_only(error):
+        if sending.sends_only(error):
             message = (
                 "Your KSeF token can only send invoices. Generate one with Przeglądanie faktur too "
                 "and enter it on the seller's page."
@@ -243,20 +237,6 @@ def _read_errors(seller: Seller) -> Generator[None]:
         # a malformed archive, or one holding a link (ValueError).
         logger.warning("KSeF refused a read of the invoices of seller %s", seller.pk, exc_info=True)
         raise ReadError(NOT_PROVIDED) from error
-
-
-def _sends_only(error: KSeFPermissionDeniedError) -> bool:
-    """Whether KSeF refused a read for the token lacking the permission to read invoices while
-    holding the one to issue them, as its answer details (ForbiddenProblemDetails), naming both:
-    a token that still sends."""
-    if getattr(error.response, "reasonCode", "") != MISSING_PERMISSIONS:
-        return False
-
-    security = getattr(error.response, "security", None) or {}
-
-    return INVOICE_READ in security.get("requiredAnyOfPermissions", ()) and INVOICE_WRITE in security.get(
-        "presentPermissions", ()
-    )
 
 
 def windows(first: datetime.date, last: datetime.date) -> list[tuple[datetime.date, datetime.date]]:
