@@ -472,6 +472,39 @@ class NoTests(PaidToTestCase):
         assert april.paid_on == month(6)
         assert (april.social, april.funds, april.health) == (before.social, before.funds, before.health)
 
+    def test_a_recorded_payment_without_a_figure_keeps_its_fp_and_fs_past_their_age(self) -> None:
+        """Recorded with them before the PESEL was entered, which says a woman past 55: divided again,
+        by the band worked out, it keeps their share, which isn't deducted."""
+        owed = self._month(4).social
+        assert owed is not None
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=month(4),
+            paid_on=datetime.date(YEAR, 5, 14),
+            social=INSURANCES,
+            funds=FUNDS,
+            health=D("600.00"),
+        )
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        self._save("yes")
+
+        (april,) = self._payments(4)
+        paid = SOCIAL_TOTAL + D("600.00")
+        assert (april.social, april.funds, april.health) == obligations.split_paid(paid, owed, LOWER_AMOUNT)
+
+    def test_a_whole_dra_with_fp_and_fs_past_their_age_gives_its_band(self) -> None:
+        """A woman past 55 whose DRA declared them at a higher band than the one worked out here."""
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        self._change(3, amount=str(SOCIAL_TOTAL + MIDDLE_AMOUNT))
+
+        (march,) = self._payments(3)
+        assert (march.social, march.funds, march.health) == (INSURANCES, FUNDS, MIDDLE_AMOUNT)
+        assert self._figures()[3] == MIDDLE_AMOUNT
+
     def test_a_recorded_payment_moved_without_a_figure_is_divided_as_if_left(self) -> None:
         """Without its DRA figure, the payment moved is divided by the band worked out, as one left
         where it was is: the move changes its day and nothing else."""
@@ -1173,46 +1206,38 @@ class UnansweredTests(PaidToTestCase):
         self.assertContains(response, QUESTION)
         assert [row["amount"] for row in response.context["rows"]] == [SOCIAL_TOTAL + D("500.00")] * 6
 
-    def test_a_month_started_part_way_through_gives_its_reason_and_no_change(self) -> None:
-        """Started on 15 March without ulga na start: March's składki społeczne are on part of a
-        base, which isn't worked out here. No payment is recorded for it, so neither is a DRA
-        figure: it takes the one worked out here until its DRA's is entered."""
-        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
-        self.seller.ulga_na_start = False
-        self.seller.save()
-
-        response = self._step("no")
-        self._save("no")
-
-        self.assertContains(response, obligations.PART_MONTH)
-        self.assertNotContains(response, 'id="amount_03"')
-        self.assertContains(response, 'id="amount_04"')
-        assert response.context["rows"][0]["amount"] is None
-        assert not self._payments(3)
-        assert 3 not in self._figures()
-        assert self._month(3).health == LOWER_AMOUNT
-        assert self._status() is joining.Status.DONE
-
-
-class PartMonthPaymentTests(PaidToTestCase):
-    def test_a_month_started_part_way_through_gives_its_reason_beside_a_payment_recorded(self) -> None:
-        """The start date moved to the 15th of March after March's składki were recorded: the
-        payment stays, and the row says why it can't be changed."""
+    def test_a_start_moved_into_a_paid_month_divides_its_payment_by_the_days_insured(self) -> None:
+        """Recorded while March was insured whole, and with no DRA figure: divided again as any other
+        such payment is, its total kept."""
         ContributionPayment.objects.create(
             seller=self.seller, covers=month(3), paid_on=month(4), social=D("1000.00"), health=D("500.00")
         )
         self.seller.business_started_on = datetime.date(YEAR, 3, 15)
+        self.seller.save()
+        owed = self._month(3).social
+        assert owed is not None
+
+        self._save("no")
+
+        (march,) = self._payments(3)
+        assert (march.social, march.funds, march.health) == obligations.split_paid(D("1500.00"), owed, LOWER_AMOUNT)
+        assert march.total == D("1500.00")
+
+    def test_a_month_started_part_way_through_is_answered_for_as_any_other(self) -> None:
+        """Started on 15 March without ulga na start: March's składki społeczne are charged for 17
+        of its 31 days, and its składka zdrowotna whole."""
+        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
         self.seller.ulga_na_start = False
         self.seller.save()
 
         response = self._step("no")
         self._save("no")
 
-        self.assertContains(response, obligations.PART_MONTH)
-        self.assertNotContains(response, 'id="amount_03"')
-        assert response.context["rows"][0]["reason"] == obligations.PART_MONTH
+        self.assertContains(response, 'id="amount_03"')
+        assert response.context["rows"][0]["amount"] == D("1479.03")
         (march,) = self._payments(3)
-        assert (march.social, march.health) == (D("1000.00"), D("500.00"))
+        assert (march.social, march.funds, march.health) == (D("904.74"), D("75.94"), LOWER_AMOUNT)
+        assert self._status() is joining.Status.DONE
 
 
 class IntroTests(PaidToTestCase):

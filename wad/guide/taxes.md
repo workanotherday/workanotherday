@@ -68,12 +68,15 @@ differ from the monthly ryczałt added up.
 | Period                                                                                                                  | Podstawa                                   | Kod&nbsp;tytułu                               |
 | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
 | **Ulga na start**: [6 months from the start](https://www.biznes.gov.pl/pl/portal/00285), plus the month started in part | None: składka zdrowotna only               | 05&nbsp;40&nbsp;00,&nbsp;on&nbsp;ZUS&nbsp;ZZA |
-| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286)                              | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
+| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286), plus, without ulga na start, the month started in part | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
 | **Pełne składki**                                                                                                       | 60% of the forecast average wage           | 05 10 00                                      |
 
 - Ulga na start comes from art. 18 ust. 1 of the Prawo przedsiębiorców.
 - Rates: emerytalne 19.52%, rentowe 8%, wypadkowe 1.67%, chorobowe 2.45%, FP and FS 2.45%. ZUS publishes
   [this year's amounts](https://www.zus.pl/-/nowe-wysoko%C5%9Bci-sk%C5%82adek-na-ubezpieczenia-spo%C5%82eczne-w-2026-r.).
+- FP and FS are not owed from the month after a woman turns 55 or a man turns 60 (art. 261 of the
+  [employment act](https://eli.gov.pl/eli/DU/2026/1575)). Enter your PESEL on the seller's page, which this is worked
+  out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
   register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. The
@@ -81,8 +84,7 @@ differ from the monthly ryczałt added up.
   **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
-  Work Another Day does not work this out: work out that month's składki yourself and
-  [fill in its DRA by hand](#dra-by-hand).
+  The składka zdrowotna is due in full.
 
 ## Składka zdrowotna {#health}
 
@@ -154,13 +156,12 @@ These DRAs cannot be imported:
 
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
-- a correction;
-- the month a business started after the 1st without ulga na start, whose podstawa is [reduced](#contributions).
+- a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
 **Obsługa rozliczenia**, **Nowy komplet rozliczeniowy**, then **Weryfikuj** and **Wyślij i zakończ**. The figures are on
-the month's page, with two exceptions. April's rozliczenie składki zdrowotnej you work out from the year before's
-przychód yourself. The składki społeczne of that starting month you work out separately in ePłatnik.
+the month's page, except April's rozliczenie składki zdrowotnej, which you work out from the year before's przychód
+yourself.
 Amounts take a comma and no spaces: 1234,50. Then record the filing on the month's page, with the składka zdrowotna
 you entered.
 
@@ -664,8 +665,6 @@ page.
 - You can't correct an invoice issued in another tool here. Issue the korekta in that tool, then add it with **Add
   entry** on the Register tab. For a korekta of a mistake, enter the Data uzyskania przychodu of the invoice it
   corrects.
-- Składki for an earlier month that Work Another Day can't work out, such as the month your business started after the
-  1st without ulga na start, can't be recorded.
 - An earlier month's payment made in more than one transfer can't be recorded.
 - A contract doesn't offer to invoice a month before your first month. Issue that invoice in your previous tool. If its
   **Data uzyskania przychodu** is in your first month's year and before your first month, add it with **Add entry**.

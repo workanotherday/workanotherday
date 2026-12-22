@@ -17,7 +17,7 @@ from wad.models import Contract, Holiday, Invoice, InvoiceLine, LoggedHours, Tim
 from wad.templatetags.wad_filters import short_date
 from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, make_contract, store_invoice
-from wad.tests.http import HOLIDAY_API
+from wad.tests.http import HOLIDAY_API, holiday_entry
 
 if TYPE_CHECKING:
     from wad.tests.http import Publisher
@@ -42,10 +42,11 @@ class HoursTestCase(TestCase):
         self.user = User.objects.create_user(username="owner")
         self.client.force_login(self.user)
 
-        # Every year the contracts run through is known to the holiday API, which these tests
+        # Every year the contracts run through, and the one after, is known to the holiday API, which these tests
         # give holidays of their own.
         for country in ("PL", "NL", "CH"):
-            self.publisher.add_country_year(country, YEAR)
+            for year in (YEAR, YEAR + 1):
+                self.publisher.add_country_year(country, year)
 
         self.hourly = make_contract(
             self.user,
@@ -167,13 +168,28 @@ class FillAndClearTests(HoursTestCase):
         }
         assert json.loads(response.content)["month"]["hours"] == "34.0"
 
+    def test_fill_logs_a_regional_holiday_and_a_day_that_is_not_public(self) -> None:
+        regional, observed, nationwide = (datetime.date(YEAR, 3, day) for day in (3, 4, 5))
+        self.publisher.add_holiday("CH", regional, "Josefstag", ("CH-LU", "CH-UR"))
+        self.publisher.add_holiday("CH", datetime.date(YEAR, 9, 10), "Genfer Bettag", ("CH-GE",))
+        self.publisher.add_holiday("CH", observed, "Gedenktag", types=("Observance",))
+        self.publisher.add_holiday("CH", nationwide, "Feiertag")
+
+        with today_is(nationwide):
+            page = self.client.get(reverse("calendar", kwargs={"pk": self.hourly.pk}), {"year": YEAR, "month": 3})
+            assert self._fill().status_code == 200
+
+        self.assertContains(page, 'data-client="Josefstag (regional)"')
+        assert {regional, observed} <= self._logged().keys()
+        assert nationwide not in self._logged()
+
     def _runs_on_with_a_holiday_in_the_next_year_s_list(self) -> datetime.date:
         """The contract's next year too, whose Swiss list holds a holiday on 31 December of this one."""
         self.hourly.end_date = datetime.date(YEAR + 1, 12, 31)
         self.hourly.save()
         observed = datetime.date(YEAR, 12, 31)
         self.publisher.add_country_year("PL", YEAR + 1)
-        self.publisher.answers_with("CH", YEAR + 1, [{"date": observed.isoformat(), "localName": "Neujahr"}])
+        self.publisher.answers_with("CH", YEAR + 1, [holiday_entry(observed, "Neujahr")])
 
         return observed
 
