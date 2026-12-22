@@ -1882,18 +1882,14 @@ class InvoicePaymentTests(InvoiceWriteTestCase):
         assert result["structuredContent"]["conversion"]["exchange_difference"] == "2000.00"
 
     def test_the_day_already_recorded_keeps_its_conversion_while_nbp_is_down(self) -> None:
-        """An outage cannot take away the rate NBP gave for the day; the failed lookup is logged."""
+        """An outage cannot take away the rate NBP gave for the day, which is not asked for again."""
         paid_on = datetime.date(YEAR, 4, 15)
         self._paid(self.issued, paid_on, "4.2000")
 
-        with (
-            patch("wad.invoicing.nbp.convert", side_effect=nbp.RateUnreachableError("NBP is down")),
-            self.assertLogs("wad.invoicing", level="WARNING") as logged,
-        ):
+        with patch("wad.invoicing.nbp.convert", side_effect=nbp.RateUnreachableError("NBP is down")):
             result = self._record(self.issued, paid_on.isoformat())
 
         assert result["isError"] is False, result
-        assert "No NBP rate for CHF" in logged.output[0]
         self.issued.refresh_from_db()
         assert self.issued.payment_pln == D("42000.00")
         assert self.issued.payment_rate == D("4.2000")

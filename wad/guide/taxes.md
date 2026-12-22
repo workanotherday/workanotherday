@@ -50,6 +50,9 @@ A month's przychód is the sum of the register's entries dated in it. An FX diff
 arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
 przychód does not carry over.
 
+A [correction](/guide/invoices/#corrections) for a later event, such as a discount, can be larger than the month's
+przychód. The rest comes off the next months (art. 6 ust. 1e). What December cannot take comes off in the PIT-28.
+
 Składki come off the month they are paid in, not the month they are for. The składki on a month's Składki card are due
 on the 20th of the next month, so they usually come off that month; December's come off January, in the next year.
 Składki społeczne come off in full, FP and FS don't, and half of the składka zdrowotna does (art. 11 ust. 1 and 1a). If
@@ -68,12 +71,15 @@ differ from the monthly ryczałt added up.
 | Period                                                                                                                  | Podstawa                                   | Kod&nbsp;tytułu                               |
 | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
 | **Ulga na start**: [6 months from the start](https://www.biznes.gov.pl/pl/portal/00285), plus the month started in part | None: składka zdrowotna only               | 05&nbsp;40&nbsp;00,&nbsp;on&nbsp;ZUS&nbsp;ZZA |
-| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286)                              | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
+| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286), plus, without ulga na start, the month started in part | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
 | **Pełne składki**                                                                                                       | 60% of the forecast average wage           | 05 10 00                                      |
 
 - Ulga na start comes from art. 18 ust. 1 of the Prawo przedsiębiorców.
 - Rates: emerytalne 19.52%, rentowe 8%, wypadkowe 1.67%, chorobowe 2.45%, FP and FS 2.45%. ZUS publishes
   [this year's amounts](https://www.zus.pl/-/nowe-wysoko%C5%9Bci-sk%C5%82adek-na-ubezpieczenia-spo%C5%82eczne-w-2026-r.).
+- FP and FS are not owed from the month after a woman turns 55 or a man turns 60 (art. 261 of the
+  [employment act](https://eli.gov.pl/eli/DU/2026/1575)). Enter your PESEL on the seller's page, which this is worked
+  out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
   register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. The
@@ -81,8 +87,7 @@ differ from the monthly ryczałt added up.
   **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
-  Work Another Day does not work this out: work out that month's składki yourself and
-  [fill in its DRA by hand](#dra-by-hand).
+  The składka zdrowotna is due in full.
 
 ## Składka zdrowotna {#health}
 
@@ -154,13 +159,12 @@ These DRAs cannot be imported:
 
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
-- a correction;
-- the month a business started after the 1st without ulga na start, whose podstawa is [reduced](#contributions).
+- a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
 **Obsługa rozliczenia**, **Nowy komplet rozliczeniowy**, then **Weryfikuj** and **Wyślij i zakończ**. The figures are on
-the month's page, with two exceptions. April's rozliczenie składki zdrowotnej you work out from the year before's
-przychód yourself. The składki społeczne of that starting month you work out separately in ePłatnik.
+the month's page, except April's rozliczenie składki zdrowotnej, which you work out from the year before's przychód
+yourself.
 Amounts take a comma and no spaces: 1234,50. Then record the filing on the month's page, with the składka zdrowotna
 you entered.
 
@@ -315,7 +319,8 @@ go on the [VAT-UE](#vat-ue).
 ### Each month {#vat-month}
 
 File a JPK_V7M for every month from the one your registration took effect in, even with nothing to report. It lists your
-invoices to buyers abroad and your purchases. It is due by the 25th of the next month.
+invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
+amount is left out of it.
 
 If you supply consulting or management services (PKWiU 62.02.1, 62.02.2 or 62.03), select **Consulting or management
 services (GTU_12)** on the contract first. Programming is not included.
@@ -474,6 +479,8 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
 2. Enter the przychód from your PIT return for the year two years before the year you send it, or 0 if you filed none.
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+
+If the year's register changes after producing the file, delete the file and produce it again.
 
 <div class="off-demo" markdown>
 
@@ -663,8 +670,6 @@ page.
 - You can't correct an invoice issued in another tool here. Issue the korekta in that tool, then add it with **Add
   entry** on the Register tab. For a korekta of a mistake, enter the Data uzyskania przychodu of the invoice it
   corrects.
-- Składki for an earlier month that Work Another Day can't work out, such as the month your business started after the
-  1st without ulga na start, can't be recorded.
 - An earlier month's payment made in more than one transfer can't be recorded.
 - A contract doesn't offer to invoice a month before your first month. Issue that invoice in your previous tool. If its
   **Data uzyskania przychodu** is in your first month's year and before your first month, add it with **Add entry**.
@@ -683,6 +688,8 @@ page.
 - FX differences on your own funds, when you sell currency you were paid in
   ([różnice kursowe od środków własnych](https://poradnikprzedsiebiorcy.pl/-roznice-kursowe-od-srodkow-wlasnych)). They
   are przychód all the same.
+- FX differences on money you return to a client in another currency.
+- A correction for a later event larger than the whole year's przychód. The rest does not come off the next year's.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP.

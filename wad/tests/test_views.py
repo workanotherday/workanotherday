@@ -1456,6 +1456,9 @@ class HolidayAvailabilityTests(TestCase):
             end_date=datetime.date(2026, 12, 31),
         )
         self.url = f"/contracts/{self.contract.pk}/"
+        # The lists after the contract's year, which can hold its last day.
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2027)
 
     def test_loaded_holidays_are_shown_without_a_warning(self) -> None:
         self.publisher.add_holiday("NL", datetime.date(2026, 5, 5), "Bevrijdingsdag")
@@ -1524,6 +1527,8 @@ class HolidayAvailabilityTests(TestCase):
         for year in (2026, 2027):
             self.publisher.add_holiday("NL", datetime.date(year, 5, 5), f"Bevrijdingsdag {year}")
             self.publisher.add_holiday("CH", datetime.date(year, 8, 1), f"Nationalfeiertag {year}")
+        for country in ("NL", "CH"):
+            self.publisher.add_country_year(country, 2028)
 
         response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
 
@@ -1531,6 +1536,17 @@ class HolidayAvailabilityTests(TestCase):
             self.assertContains(response, f"Bevrijdingsdag {year}")
             self.assertContains(response, f"Nationalfeiertag {year}")
         self.assertNotContains(response, "Holidays may be out of date.")
+
+    def test_the_comparison_names_the_regions_of_a_regional_holiday(self) -> None:
+        self.publisher.add_holiday("CH", datetime.date(2026, 6, 4), "Fronleichnam", ("CH-UR", "CH-LU"))
+        self.publisher.add_holiday("CH", datetime.date(2026, 9, 10), "Genfer Bettag", ("CH-GE",))
+        self.publisher.add_holiday("NL", datetime.date(2026, 5, 5), "Bevrijdingsdag", types=("School",))
+
+        response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
+
+        self.assertContains(response, "Fronleichnam")
+        self.assertContains(response, "Regional: Lucerne, Uri")
+        self.assertContains(response, "Not a public holiday", count=1)
 
     def test_the_comparison_says_when_some_holidays_could_not_be_had(self) -> None:
         self.publisher.unreachable(HOLIDAY_API)

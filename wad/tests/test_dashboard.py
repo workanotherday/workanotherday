@@ -278,7 +278,7 @@ class BeforeIssuedTests(DashboardTestCase):
         card = self._card()
 
         assert (card.state, card.blocked) == ("draft", True)
-        assert card.unpriced == 'The line "Services" has a price of 0.'
+        assert card.at_zero == 'The line "Services" has a price of 0.'
         assert card.action == dashboard.Action("Edit", reverse("invoice_edit", kwargs={"pk": record.pk}), primary=True)
         body = self._page()
         assert "Blocked" in body

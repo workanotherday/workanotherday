@@ -15,7 +15,6 @@ from django.urls import reverse
 from wad import keys
 from wad.drafting import MAX_LINES, can_invoice_month, month_end
 from wad.ical import MAX_LINE_OCTETS, _fold, escape, export_time_off
-from wad.ksef.submission import claim_for_sending, record_rejection
 from wad.models import ApiToken, Buyer, Contract, Invoice, InvoiceLine, Seller, TimeOff, hash_token
 from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, draft_form, log_in, make_contract, seal_token, store_invoice, today
@@ -231,15 +230,12 @@ class InvoiceFormTests(HostileInputTestCase):
         )
 
     def test_a_form_saved_untouched_is_no_edit(self) -> None:
-        """Its IBAN comes back in fours, as the form shows it, so a rejected invoice keeps its verdict."""
-        Invoice.objects.filter(pk=self.record.pk).update(due_date=today())
-        self.record.refresh_from_db()
-        claim_for_sending(self.record)
-        record_rejection(self.record, error="Rejected by KSeF.")
+        """Its IBAN comes back in fours, as the form shows it, so the draft keeps its frozen XML."""
+        Invoice.objects.filter(pk=self.record.pk).update(due_date=today(), xml=b"<Faktura/>", xml_sha256="digest")
 
         assert self._save().status_code == 302
         self.record.refresh_from_db()
-        assert self.record.state == Invoice.State.REJECTED
+        assert self.record.xml_sha256 == "digest"
 
     def test_lines_sent_short_of_a_field_are_refused(self) -> None:
         """A line short of one cannot be told from its neighbours, so none is guessed at."""
@@ -270,14 +266,13 @@ class InvoiceFormTests(HostileInputTestCase):
 
     def test_an_iban_stored_as_typed_is_no_edit_saved_compact(self) -> None:
         """An IBAN stored with its spaces is the same account as the compact one a save writes."""
-        Invoice.objects.filter(pk=self.record.pk).update(due_date=today(), iban="CH93 0076 2011 6238 5295 7")
-        self.record.refresh_from_db()
-        claim_for_sending(self.record)
-        record_rejection(self.record, error="Rejected by KSeF.")
+        Invoice.objects.filter(pk=self.record.pk).update(
+            due_date=today(), iban="CH93 0076 2011 6238 5295 7", xml=b"<Faktura/>", xml_sha256="digest"
+        )
 
         assert self._save().status_code == 302
         self.record.refresh_from_db()
-        assert (self.record.state, self.record.iban) == (Invoice.State.REJECTED, "CH9300762011623852957")
+        assert (self.record.xml_sha256, self.record.iban) == ("digest", "CH9300762011623852957")
 
     def test_an_invoice_needs_a_line(self) -> None:
         response = self._save(description=[], quantity=[], price=[])
