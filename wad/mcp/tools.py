@@ -530,7 +530,7 @@ def list_time_off(user: User, arguments: dict) -> dict:
     """The days booked off against a contract, and what they come to in days."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.time_off.all()
+    entries = contract.time_off_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -562,7 +562,7 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     """The hours logged on a contract tracked in hours, day by day."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.logged_hours.all()
+    entries = contract.logged_hours_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:

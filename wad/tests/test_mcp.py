@@ -617,6 +617,14 @@ class CalendarToolTests(CallerMixin, TaxpayerTestCase):
         TimeOff.objects.create(contract=self.contract, date=datetime.date(YEAR, 6, 1), hours=8)
         TimeOff.objects.create(contract=self.contract, date=datetime.date(YEAR, 6, 2), hours=4)
 
+    def test_a_day_off_after_a_shortened_end_is_left_out(self) -> None:
+        Contract.objects.filter(pk=self.contract.pk).update(end_date=datetime.date(YEAR, 6, 1))
+
+        found = self.found("list_time_off", {"contract_id": str(self.contract.id)})
+
+        assert [entry["date"] for entry in found["days"]] == [datetime.date(YEAR, 6, 1).isoformat()]
+        assert found["total_hours"] == 8
+
     def test_a_contract_states_its_term_and_its_cap(self) -> None:
         found = self.found("list_contracts")
         contract = found["contracts"][0]

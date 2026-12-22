@@ -1318,17 +1318,23 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
             )
 
         contract.name = request.POST["name"]
+        time_fields = _contract_time_fields(request, contract)
+        unit_changed = time_fields["unit"] != contract.unit
+        day_changed = time_fields["working_hours_per_day"] != contract.working_hours_per_day
         fields = (
             _contract_dates(request.POST)
-            | _contract_time_fields(request, contract)
+            | time_fields
             | _contract_party_fields(request, seller, buyer)
             | _contract_rate_fields(request, seller)
             | _contract_tax_fields(request, seller)
             | _contract_message_fields(request, seller)
         )
-        for field, value in fields.items():
-            setattr(contract, field, value)
-        contract.save()
+        with transaction.atomic():
+            if unit_changed or day_changed:
+                timekeeping.clear_outside_term(contract, logged=unit_changed)
+            for field, value in fields.items():
+                setattr(contract, field, value)
+            contract.save()
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -1436,7 +1442,7 @@ def _contract_time_fields(request: AuthenticatedHttpRequest, contract: Contract 
         "unit": unit,
         "max_working_days": _optional_count(request.POST, "max_working_days") if in_days else None,
         "max_hours_per_month": None if in_days else _optional_count(request.POST, "max_hours_per_month"),
-        "working_hours_per_day": _working_hours(request.POST),
+        "working_hours_per_day": int(_submitted_working_hours(request.POST, contract)),
     }
 
 
@@ -1460,9 +1466,15 @@ def _optional_count(post_data: QueryDict, field: str) -> int | None:
     return int(count) if count else None
 
 
-def _working_hours(post_data: QueryDict) -> int:
-    """What a full working day means for a contract. Validated before this is reached."""
-    return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
+def _submitted_working_hours(post_data: QueryDict, contract: Contract | None) -> str:
+    """The hours in a working day a contract form states.
+
+    A form that sends none, the field greyed once a day off is booked, keeps the contract's, and a
+    new contract starts at the default.
+    """
+    kept = contract.working_hours_per_day if contract is not None else DEFAULT_WORKING_HOURS
+
+    return str(post_data.get("working_hours_per_day") or kept)
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
@@ -1539,7 +1551,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
 
-    time_off_entries = list(contract.time_off.all())
+    time_off_entries = list(contract.time_off_in_term)
     ics_content = export_time_off(contract, time_off_entries)
 
     # Quoted and encoded by Django, because a contract name may hold the very characters
@@ -9972,11 +9984,13 @@ def _validate_contract_form(
     # A day of no hours divides into every statistic the calendar shows, so a contract
     # that got one would be created and then be unopenable for good.
     try:
-        hours = int(str(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS))
+        hours = int(_submitted_working_hours(post_data, contract))
     except ValueError:
         hours = 0
     if not 1 <= hours <= HOURS_IN_A_DAY:
         errors["working_hours_per_day"] = f"Enter hours from 1 to {HOURS_IN_A_DAY}."
+    elif contract is not None and hours != contract.working_hours_per_day and contract.day_length_lock_reason:
+        errors["working_hours_per_day"] = "You can't change this once a day off is booked."
 
     # Offered from a fixed list, so anything else did not come from the form.
     if seller.on_ryczalt and _submitted_ryczalt_rate(post_data) is None:
@@ -10141,6 +10155,7 @@ def _contract_form_options(
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     unit_locked = contract.unit_lock_reason if contract is not None else ""
+    day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
     return {
         "sellers": sellers,
@@ -10177,6 +10192,11 @@ def _contract_form_options(
         else (contract.unit if contract else TimeUnit.DAY),
         # Greyed, with why, once anything is recorded in the unit: days off, hours or an invoice.
         "unit_locked": unit_locked,
+        # The stored hours wherever they are greyed, as for the unit.
+        "working_hours": request.POST.get("working_hours_per_day", "")
+        if submitted and not day_length_locked
+        else (contract.working_hours_per_day if contract else DEFAULT_WORKING_HOURS),
+        "day_length_locked": day_length_locked,
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),

@@ -85,6 +85,18 @@ def log_hours(contract: Contract, day: datetime.date, typed: str) -> decimal.Dec
     return hours
 
 
+def clear_outside_term(contract: Contract, *, logged: bool) -> None:
+    """Delete the days off a shortened term left outside it, and the hours logged there where `logged`.
+
+    For a change of the unit or the length of day they are recorded in: the term extended again
+    would bring them back in the wrong one. Nothing shows them meanwhile.
+    """
+    term = (contract.start_date, contract.end_date)
+    contract.time_off.exclude(date__range=term).delete()
+    if logged:
+        contract.logged_hours.exclude(date__range=term).delete()
+
+
 def _ensure_in_term(contract: Contract, day: datetime.date) -> None:
     if not contract.start_date <= day <= contract.end_date:
         raise RefusedError("Outside the contract's term.", day)

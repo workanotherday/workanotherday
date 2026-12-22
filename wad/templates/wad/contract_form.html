@@ -79,8 +79,9 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
                         <div class="shrink-0 @md:w-44">
                             <label for="working_hours_per_day" class="form-label">Hours in a working day</label>
                             <input type="number" id="working_hours_per_day" name="working_hours_per_day" min="1" max="24"
-                                   value="{% if form_data %}{{ form_data.working_hours_per_day }}{% else %}{{ contract.working_hours_per_day|default:8 }}{% endif %}"
-                                   class="field w-full figures" {% invalid "working_hours_per_day" %}>
+                                   value="{{ working_hours }}"
+                                   class="field w-full figures" {% invalid "working_hours_per_day" %}{% if day_length_locked %} disabled{% endif %}>
+                            {% if day_length_locked %}<span class="reason">{{ day_length_locked }}</span>{% endif %}
                             {% field_error "working_hours_per_day" %}
                         </div>
                     </div>

@@ -5,6 +5,7 @@ import re
 import urllib.parse
 from typing import TYPE_CHECKING
 
+from django.db.models import F
 from django.urls import reverse
 from django.utils.text import capfirst
 
@@ -158,9 +159,16 @@ def page_url(base_url: str, name: str, **kwargs: object) -> str:
 
 
 def _time_off_events(user: User) -> list[str]:
-    """Every day off booked against the user's contracts, named for the contract it was booked
-    against."""
-    entries = TimeOff.objects.filter(contract__user=user).select_related("contract").order_by("date")
+    """Every day off booked inside the terms of the user's contracts, named for the contract it was
+    booked against."""
+    entries = (
+        TimeOff.objects.filter(
+            contract__user=user,
+            date__range=(F("contract__start_date"), F("contract__end_date")),
+        )
+        .select_related("contract")
+        .order_by("date")
+    )
 
     return [
         line

@@ -413,6 +413,69 @@ class UnitTests(HoursTestCase):
         self.hourly.refresh_from_db()
         assert (self.hourly.unit, self.hourly.max_hours_per_month) == (TimeUnit.HOUR, 60)
 
+    def test_the_hours_in_a_working_day_are_fixed_once_a_day_off_is_booked(self) -> None:
+        """A day off is stored in hours, so another length of day would change how long it counts."""
+        TimeOff.objects.create(contract=self.daily, date=MONDAY, hours=8)
+
+        response = self._edit(self.daily, working_hours_per_day="4")
+
+        assert response.context["errors"] == {
+            "working_hours_per_day": "You can't change this once a day off is booked."
+        }
+        field = re.search(r'<input type="number" id="working_hours_per_day"[^>]*>', response.content.decode())
+        assert field is not None
+        assert 'value="8"' in field.group()
+        assert " disabled" in field.group()
+        self.daily.refresh_from_db()
+        assert self.daily.working_hours_per_day == 8
+
+    def test_a_form_with_the_hours_in_a_working_day_greyed_keeps_the_contracts(self) -> None:
+        Contract.objects.filter(pk=self.daily.pk).update(working_hours_per_day=6)
+        TimeOff.objects.create(contract=self.daily, date=MONDAY, hours=6)
+        fields = self._form(name="Renamed")
+        del fields["working_hours_per_day"]
+
+        response = self.client.post(reverse("contract_settings", kwargs={"pk": self.daily.pk}), fields)
+
+        assert response.status_code == 302
+        self.daily.refresh_from_db()
+        assert (self.daily.name, self.daily.working_hours_per_day) == ("Renamed", 6)
+
+    def test_the_hours_in_a_working_day_change_while_no_day_off_is_booked(self) -> None:
+        """On a contract in hours always: what is logged is the hours themselves."""
+        LoggedHours.objects.create(contract=self.hourly, date=MONDAY, hours=D("8"))
+
+        for contract in (self.daily, self.hourly):
+            with self.subTest(contract=contract.name):
+                assert self._edit(contract, working_hours_per_day="6").status_code == 302
+                contract.refresh_from_db()
+                assert contract.working_hours_per_day == 6
+
+        assert LoggedHours.objects.get().hours == 8
+
+    def test_what_a_shortened_term_leaves_outside_it_fixes_nothing(self) -> None:
+        """Nothing shows it, so nothing could remove it. It goes with the unit or the length of day it
+        is recorded in, so extending the contract again does not bring it back as another length."""
+        ended = datetime.date(YEAR, 1, 31)
+        Contract.objects.filter(pk__in=(self.daily.pk, self.hourly.pk)).update(end_date=ended)
+
+        for contract, changed in (
+            (self.daily, {"working_hours_per_day": "4"}),
+            (self.daily, {"unit": "hour"}),
+            (self.hourly, {"unit": "day"}),
+        ):
+            with self.subTest(contract=contract.name, changed=changed):
+                TimeOff.objects.get_or_create(contract=self.daily, date=MONDAY, defaults={"hours": 8})
+                LoggedHours.objects.get_or_create(contract=self.hourly, date=MONDAY, defaults={"hours": D("8")})
+                Contract.objects.update(working_hours_per_day=8)
+
+                assert self._edit(contract, end_date=ended.isoformat()).status_code == 302
+                assert contract.time_off.exists() or contract.logged_hours.exists()
+
+                assert self._edit(contract, end_date=ended.isoformat(), **changed).status_code == 302
+                assert not contract.time_off.exists()
+                assert not contract.logged_hours.exists()
+
 
 class CalendarTests(HoursTestCase):
     def test_the_calendar_of_a_contract_in_hours_shows_each_months_hours_and_books_nothing(self) -> None:
