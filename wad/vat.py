@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from django.db import transaction
 from django.db.models import Exists, Q, Subquery
 
-from wad import jpk_v7m, purchases, submission, vatue
+from wad import invoicing, jpk_v7m, purchases, submission, vatue
 from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
@@ -77,12 +77,12 @@ class PurchaseRow(NamedTuple):
 class Month:
     """A month's sales and purchases that can be stated, and what stops its file from being produced.
 
-    `waits` go once something is done here: an invoice issued, a PLN amount found, the month before
-    filed. `elsewhere` stay, and send the month to be filed elsewhere. `unconfirmed` send it there
-    too, for a VAT number of an EU buyer that VIES does not confirm, as the VAT-UE of the month goes
-    (`vatue.Month`): K_12 states only what a VAT-UE does (art. 100 ust. 1 pkt 4 of the VAT act). They
-    come from what VIES says now, so they do not unsettle a month filed as it stands. `carried_in` is
-    the VAT the month takes over, or nothing while it is not known.
+    `waits` go once something is done here: an invoice issued, a buyer said to be a business, a PLN
+    amount found, the month before filed. `elsewhere` stay, and send the month to be filed elsewhere.
+    `unconfirmed` send it there too, for a VAT number of an EU buyer that VIES does not confirm, as
+    the VAT-UE of the month goes (`vatue.Month`): K_12 states only what a VAT-UE does (art. 100 ust.
+    1 pkt 4 of the VAT act). They come from what VIES says now, so they do not unsettle a month filed
+    as it stands. `carried_in` is the VAT the month takes over, or nothing while it is not known.
     """
 
     year: int
@@ -585,12 +585,15 @@ def _month(  # noqa: PLR0913
     waits: list[str] = []
     refused: list[str] = []
     unconverted: list[str] = []
+    unanswered: list[str] = []
     stated: list[Invoice] = []
     for invoice in invoices:
         if waiting := vatue.waited_on(invoice):
             waits.append(waiting)
         elif reason := _refused(invoice):
             refused.append(reason)
+        elif question := _buyer_type_wait(invoice):
+            unanswered.append(question)
         elif invoice.revenue_pln is None:
             unconverted.append(invoice.number)
         elif not invoice.is_correction or invoice.revenue_pln:
@@ -599,6 +602,7 @@ def _month(  # noqa: PLR0913
             # month already filed nothing to correct (art. 109 ust. 3e).
             stated.append(invoice)
 
+    waits += dict.fromkeys(unanswered)
     if unconverted:
         waits.append(vatue.unconverted_wait("invoice", unconverted))
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
@@ -626,14 +630,34 @@ def _month(  # noqa: PLR0913
 
 def _refused(invoice: Invoice) -> str:
     """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale taxed in
-    Poland, or one the VAT-UE's rules send elsewhere too."""
+    Poland, as one to a private person usually is (art. 28c ust. 1), or one the VAT-UE's rules send
+    elsewhere too, one to an EU business without a VAT number among them.
+
+    A business outside the EU may have no tax number: its sale is taxed where it is all the same
+    (art. 28b ust. 1), and the form has BRAK for the number (the Ministry's answers on JPK_VAT,
+    question 36)."""
     if invoice.buyer_country == POLAND:
         return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
 
     if not invoice.buyer_tax_id:
-        return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
+        business = invoicing.restated_business(invoice)
+        if business is False:
+            return f"Invoice {invoice.number} is to a private person. {FILE_ELSEWHERE}"
+
+        # Linked to no buyer, it has none to ask about (`_buyer_type_wait`).
+        if business is None and invoice.buyer is None:
+            return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
 
     return vatue.filed_elsewhere(invoice, FILE_ELSEWHERE)
+
+
+def _buyer_type_wait(invoice: Invoice) -> str:
+    """What the month asks about the buyer of an invoice without a tax number, issued before it was
+    asked whether such a buyer is a business, or nothing. Answered on the buyer."""
+    if invoice.buyer_tax_id or invoice.buyer is None or invoicing.restated_business(invoice) is not None:
+        return ""
+
+    return f"Choose whether {invoice.buyer.name} is a business or a private person."
 
 
 def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:

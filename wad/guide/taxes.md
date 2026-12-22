@@ -344,6 +344,9 @@ amount is left out of it.
 If a client has its seat in Poland or is a private person, you issue its invoices elsewhere. Add them to the register
 before you file.
 
+If a business outside the EU gives you no tax number, keep proof that it is a business, such as its entry in a company
+register.
+
 If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
 1. Issue the month's invoices and add its purchases, with the payment date of any you paid in advance.
@@ -767,7 +770,7 @@ page.
   - an invoice issued or paid before the end of the period it bills. If you were paid in an earlier month, file that
     month elsewhere too;
   - a correction raising the price because of a later event;
-  - an invoice to a buyer in Poland or one without a tax number;
+  - an invoice to a buyer in Poland, to a private person, or to a business in the EU without a VAT number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
