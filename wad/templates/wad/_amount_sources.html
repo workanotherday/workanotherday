@@ -1,0 +1,6 @@
+{% load money %}
+{% comment %}
+What a figure on the month's page is made of and where the rest of it goes: `sources`, each an
+amount, or none where the figure itself says it, and what it is.
+{% endcomment %}
+{% if sources %}<div class="text-xs text-subtle mt-0.5">{% for amount, source in sources %}{% if amount is not None %}<span class="money">{{ amount|money }}</span> {{ source }}{% else %}{{ source|capfirst }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}

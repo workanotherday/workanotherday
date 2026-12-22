@@ -18,6 +18,7 @@ check_schemas` compares every copy with what is published, from an address in Po
 from __future__ import annotations
 
 import pathlib
+import re
 from typing import TYPE_CHECKING, Any, Final
 
 from lxml import etree
@@ -26,6 +27,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 STORED: Final = pathlib.Path(__file__).parent / "schemas"
+
+# A character XML 1.0 has no form for, most of them control characters, which come in with pasted
+# text and which a page does not show.
+UNWRITABLE: Final = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 # Every schema document a check here reads, by the name of its copy, and the address it is
 # published at. An import is listed under the address the importing schema names it by, plain
