@@ -308,20 +308,11 @@ class RowTests(VatTestCase):
         }
 
     def test_a_suppliers_number_is_stated_the_same_way(self) -> None:
-        """One outside the EU may have none, and its country is then left out. A British one goes
-        without its prefix, Northern Ireland's among them, whose own code is for goods."""
-        for country, number in (
-            AMERICAN,
-            SWISS,
-            ("GB", ""),
-            ("GB", "GB 123 4567 89"),
-            ("GB", "987654321"),
-            ("XI", "XI111222333"),
-        ):
+        """One outside the EU may have none."""
+        for country, number in (AMERICAN, SWISS, ("GB", "")):
             self._purchase("100.00", supplier_country=country, supplier_vat_number=number)
 
-        british = {("GB", "123456789"), ("GB", "987654321"), ("GB", "111222333")}
-        stated = {("US", "123456789"), ("CH", "CHE123456789"), ("", "BRAK")} | british
+        stated = {("US", "123456789"), ("CH", "CHE123456789"), ("GB", "BRAK")}
         month = self._month()
 
         assert {(row.country, row.number) for row in month.sales_rows} == stated
@@ -539,6 +530,14 @@ class UnconfirmedTests(VatTestCase):
         assert self._try().startswith("Not produced: the VAT number of Kernfeld is not valid in VIES.")
         assert vatue.month(self.seller, 2026, NOVEMBER).unconfirmed
         assert self._elsewhere() == ""
+
+    def test_sales_that_come_to_nothing_are_checked_too(self) -> None:
+        """The VAT-UE has no row for them, and the JPK_V7M states each."""
+        invoice = self._sale(GERMAN, "0.40", name="Kernfeld")
+        self._not_valid(invoice)
+
+        assert self._month().unconfirmed
+        assert vatue.month(self.seller, 2026, NOVEMBER).refusals == ()
 
     def test_a_number_changed_after_the_invoice_refuses_the_month(self) -> None:
         invoice = self._sale(GERMAN, "100.00", name="Kernfeld")

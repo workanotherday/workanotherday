@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import html
+import logging
 import re
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -22,6 +23,7 @@ from wad.models import Buyer, Invoice, Purchase, VatReturn, ViesResult
 from wad.schema import SchemaValidationError
 from wad.tests import gateway
 from wad.tests.clock import today_is
+from wad.tests.http import VIES_API
 from wad.tests.pages import confirm_unrecord, current_step, refused
 from wad.tests.test_vat import (
     AMERICAN,
@@ -357,6 +359,21 @@ class ProduceTests(PageTestCase):
         assert not offers(page, "Produce JPK_V7M")
         assert self._figures(page) == {}
         assert self._documents() == []
+
+    def test_no_answer_from_vies_is_produced_and_said_on_the_page(self) -> None:
+        self._sale(("DE", "253821484"), "100.00", name="Kernfeld")
+        self.publisher.unreachable(VIES_API)
+
+        with self.assertLogs("wad.vies", logging.WARNING):
+            self._done(self._press())
+
+        assert len(self._documents()) == 1
+        assert "VIES didn't answer for <span data-unmarked>Kernfeld</span>." in self._page()
+
+        self._documents()[0].delete()
+        self._filed()
+
+        assert "VIES didn't answer" not in self._page()
 
     def test_a_filed_month_keeps_its_figures_whatever_vies_says_since(self) -> None:
         invoice = self._sale(("DE", "253821484"), "100.00")

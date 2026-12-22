@@ -32,6 +32,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
+import time
 from collections import defaultdict
 from typing import TYPE_CHECKING, Final, NamedTuple
 
@@ -115,6 +116,10 @@ MONACO: Final = "MC"
 
 # The countries of the buyers a month has to report or refuse.
 REPORTED: Final = MEMBER_STATES | {MONACO}
+
+# A tax number that begins as a VAT number of a member state does: its prefix, and a digit within the
+# next three characters.
+PREFIXED: Final = rf"^({'|'.join(sorted(map(vat_prefix, MEMBER_STATES)))}) ?[0-9A-Z]{{0,2}}[0-9]"
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's VAT-UE in e-Urząd Skarbowy."
@@ -320,14 +325,17 @@ def _unfilable(seller: Seller, year: int, month: int) -> str:
     return ""
 
 
-def recheck(read: Month) -> None:
+def recheck(rows: Iterable[Line]) -> None:
     """Ask VIES again about each row's VAT number, as the month's next return is produced, and keep
-    each answer on the buyers whose number it is, so `month` reads it. A number already answered
+    each answer on the buyers whose number it is, so the month reads it. A number already answered
     today is not asked about again (`vies.check`).
 
-    Run outside any transaction: VIES may take seconds to answer.
+    Run outside any transaction: VIES may take seconds to answer. Once it has taken `vies.TIMEOUT` in
+    all, the rest are kept as not answered, so a month of many buyers does not hold one of the few
+    threads that answer everyone for that long each.
     """
-    for line in read.lines:
+    until = time.monotonic() + vies.TIMEOUT
+    for line in rows:
         holders = _holders(line.row, line.invoices)
         if not holders:
             continue
@@ -335,7 +343,7 @@ def recheck(read: Month) -> None:
         # The one with VIES's last answer, which no answer now may leave standing (`vies.check`).
         first = line.vies_check if line.vies_check in holders else holders[0]
         others = [buyer for buyer in holders if buyer != first]
-        vies.check(first)
+        vies.check(first, in_time=time.monotonic() < until)
         first.save(update_fields=vies.FIELDS)
         for buyer in others:
             for field in vies.FIELDS:
@@ -614,7 +622,11 @@ def _sold(seller: Seller) -> QuerySet[Invoice]:
 
 
 def _to_eu_businesses[Sale: (Invoice, RegisterEntry)](sales: QuerySet[Sale]) -> QuerySet[Sale]:
-    return sales.filter(buyer_country__in=REPORTED).exclude(buyer_tax_id="")
+    """Those to a business in the EU, by its country and tax number, or by the number's prefix for a
+    register entry kept without a country."""
+    prefixed = Q(buyer_country="", buyer_tax_id__iregex=PREFIXED)
+
+    return sales.filter(Q(buyer_country__in=REPORTED) | prefixed).exclude(buyer_tax_id="")
 
 
 def issued_elsewhere(seller: Seller) -> QuerySet[RegisterEntry]:
@@ -671,7 +683,9 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
         waits.append(unconverted_wait("invoice", unconverted))
     elsewhere += [issued_elsewhere_reason(document, FILE_ELSEWHERE) for document in entered]
 
-    lines = _lines(stated)
+    # An invoice and a credit note for its mistake in the same month come to nothing, and a row of
+    # nothing reports nothing.
+    rows = tuple(line for line in lines(stated) if line.row.amount)
     paid_in_advance = any(
         (invoice.revenue_date.year, invoice.revenue_date.month) != (year, number) for invoice in invoices
     )
@@ -680,44 +694,39 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
     return Month(
         year=year,
         month=number,
-        lines=lines,
+        lines=rows,
         waits=tuple(waits),
         elsewhere=tuple(elsewhere),
-        unconfirmed=_unconfirmed(lines, FILE_ELSEWHERE),
+        unconfirmed=unconfirmed(rows, FILE_ELSEWHERE),
         sold=bool(entered) or any(invoice.is_issued for invoice in invoices),
         incomplete=bool(entered) or paid_in_advance or to_monaco,
     )
 
 
-def _lines(stated: Iterable[Invoice]) -> tuple[Line, ...]:
-    """The rows these issued invoices to EU businesses come to, in order."""
+def lines(stated: Iterable[Invoice]) -> tuple[Line, ...]:
+    """The rows these issued invoices come to, those to EU businesses among them, in order. One whose
+    amount comes to 0 is not a VAT-UE's, but a JPK_V7M states its invoices all the same."""
     grouped: dict[tuple[str, str], list[Invoice]] = defaultdict(list)
     for invoice in stated:
-        grouped[_key(invoice)].append(invoice)
+        if invoice.buyer_country in MEMBER_STATES:
+            grouped[_key(invoice)].append(invoice)
 
-    lines = []
+    rows = []
     for (country, vat_number), billed in sorted(grouped.items()):
         amount = int(whole_zlote(sum((invoice.revenue_pln for invoice in billed), decimal.Decimal(0))))  # ty: ignore[no-matching-overload]
-        # An invoice and a credit note for its mistake in the same month come to nothing, and a
-        # row of nothing reports nothing.
-        if amount:
-            buyers = tuple(dict.fromkeys(invoice.buyer_name for invoice in billed))
-            row = Row(country, vat_number, amount)
-            lines.append(Line(row=row, buyers=buyers, invoices=tuple(billed), vies_check=_vies_check(row, billed)))
+        buyers = tuple(dict.fromkeys(invoice.buyer_name for invoice in billed))
+        row = Row(country, vat_number, amount)
+        rows.append(Line(row=row, buyers=buyers, invoices=tuple(billed), vies_check=_vies_check(row, billed)))
 
-    return tuple(lines)
+    return tuple(rows)
 
 
-def unconfirmed(stated: Iterable[Invoice], instruction: str) -> tuple[str, ...]:
-    """Why the VAT numbers these issued invoices state send their month to be filed elsewhere: one
-    VIES last said is not valid, or one no buyer has any longer. Every reason ends with
-    `instruction`, which says what to file and where."""
-    return _unconfirmed(_lines(invoice for invoice in stated if invoice.buyer_country in MEMBER_STATES), instruction)
-
-
-def _unconfirmed(lines: Iterable[Line], instruction: str) -> tuple[str, ...]:
+def unconfirmed(rows: Iterable[Line], instruction: str) -> tuple[str, ...]:
+    """Why the VAT numbers of these rows send their month to be filed elsewhere: one VIES last said is
+    not valid, or one no buyer has any longer. Every reason ends with `instruction`, which says what to
+    file and where."""
     reasons = []
-    for line in lines:
+    for line in rows:
         first, checked = line.invoices[0], line.vies_check
         if not _holders(line.row, line.invoices):
             reasons.append(

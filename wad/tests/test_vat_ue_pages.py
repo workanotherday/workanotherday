@@ -5,6 +5,7 @@ needs, downloading it, recording it as filed, and stopping a month being tracked
 from __future__ import annotations
 
 import datetime
+import decimal
 import hashlib
 import json
 import logging
@@ -14,11 +15,11 @@ from django.urls import reverse
 from django.utils.html import escape
 
 from wad import vatue
-from wad.models import Buyer, VatUeReturn, ViesResult
+from wad.models import RYCZALT_RATE, Buyer, RegisterEntry, VatUeReturn, ViesResult
 from wad.tests.clock import today_is
 from wad.tests.http import VIES_API, Publisher
 from wad.tests.pages import confirm_unrecord, current_step, refused
-from wad.tests.taxpayer import TODAY, YEAR
+from wad.tests.taxpayer import TODAY, YEAR, last_day
 from wad.tests.test_vatue import AUSTRIAN, GERMAN, GREEK, NOVEMBER, VatUeTestCase
 
 Row = vatue.Row
@@ -385,6 +386,25 @@ class TabTests(PageTestCase):
         self.seller.save()
 
         assert "Register for VAT-UE" not in self.client.get(self._url()).content.decode()
+
+    def test_a_month_whose_only_sale_was_invoiced_elsewhere_says_so_too(self) -> None:
+        day = last_day(NOVEMBER)
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=day,
+            revenue_date=day,
+            document="X/1",
+            amount=decimal.Decimal("100.00"),
+            rate=RYCZALT_RATE,
+            buyer_country="DE",
+            buyer_tax_id="253821484",
+            issued_elsewhere=True,
+        )
+
+        page = self.client.get(self._url()).content.decode()
+
+        assert "Register for VAT-UE" in page
+        assert "Invoice X/1 was issued elsewhere." in page
 
 
 class ViesPageTests(PageTestCase):

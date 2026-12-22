@@ -12,10 +12,11 @@ import decimal
 import itertools
 import json
 import logging
+from unittest import mock
 
 import pytest
 
-from wad import countries, ewidencja, vatue
+from wad import countries, ewidencja, vatue, vies
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
 from wad.schema import SchemaValidationError
 from wad.tests.factories import store_correction, store_invoice
@@ -333,10 +334,20 @@ class SaleOutsideTheRowsTests(VatUeTestCase):
 
         assert self._status() is vatue.Status.CORRECTION
 
+    def test_a_number_with_a_member_states_prefix_needs_no_country(self) -> None:
+        """An entry kept before the form asked for one."""
+        self._entry("", "DE253821484", document="X/1")
+        self._entry("", "FR 24365542273", document="X/2")
+        self._entry("", "ATU12345675", document="X/3")
+
+        assert len(vatue.month(self.seller, YEAR, NOVEMBER).elsewhere) == 3
+
     def test_an_entry_a_vat_ue_does_not_report_refuses_nothing(self) -> None:
         """One with no VAT number, to a buyer outside the EU or in Poland, an FX difference, or a
         month's before the first kept here."""
         self._entry("DE", "")
+        self._entry("", "5206611611")
+        self._entry("", "SIREN 552 100 554")
         self._entry("CH", "CHE-123.456.789")
         self._entry("PL", "5206611611")
         self._entry(*GERMAN, kind=RegisterEntry.Kind.DIFFERENCE)
@@ -638,7 +649,7 @@ class ViesTests(VatUeTestCase):
 
         self.publisher.unreachable(VIES_API)
         with self.assertLogs("wad.vies", logging.WARNING):
-            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         assert vatue.month(self.seller, YEAR, NOVEMBER).unconfirmed
         assert _buyer_of(first).vies_result == ViesResult.NOT_VALID
@@ -650,7 +661,7 @@ class ViesTests(VatUeTestCase):
         self._sale(self._contract(*GREEK), NOVEMBER, "70.00")
         self._checked(first, ViesResult.NOT_ANSWERED, on=TODAY - datetime.timedelta(days=1))
 
-        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         assert sorted(self._asked(), key=lambda asked: asked["countryCode"]) == [
             {"countryCode": "DE", "vatNumber": "253821484"},
@@ -664,18 +675,34 @@ class ViesTests(VatUeTestCase):
                 TODAY,
             )
 
+    def test_vies_taking_too_long_leaves_the_other_numbers_unasked(self) -> None:
+        """Kept as not answered, so the page says to check them by hand, and asked again next time."""
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        self._sale(self._contract(*GREEK), NOVEMBER, "70.00")
+
+        with mock.patch("wad.vatue.time") as time:
+            time.monotonic.side_effect = [0, 0, vies.TIMEOUT]
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
+
+        assert [asked["countryCode"] for asked in self._asked()] == ["DE"]
+        assert [line.unanswered for line in vatue.month(self.seller, YEAR, NOVEMBER).lines] == [False, True]
+
+        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
+
+        assert [asked["countryCode"] for asked in self._asked()] == ["DE", "EL"]
+
     def test_a_number_answered_today_is_not_asked_again(self) -> None:
         invoice = self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
         self._checked(invoice, ViesResult.VALID)
 
-        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         assert self._asked() == []
 
     def test_a_number_vies_now_says_is_not_valid_is_kept_and_refuses_the_month(self) -> None:
         self._sale(self._contract("DE", "999582762", name="Kernfeld GmbH"), NOVEMBER, "100.00")
 
-        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+        vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         assert vatue.refusal(self.seller, vatue.month(self.seller, YEAR, NOVEMBER)) == (
             "The VAT number of Kernfeld GmbH is not valid in VIES. File this month's VAT-UE in e-Urząd Skarbowy."
@@ -688,7 +715,7 @@ class ViesTests(VatUeTestCase):
         Buyer.objects.filter(pk=_buyer_of(invoice).pk).update(tax_id="253821484")
         read = vatue.month(self.seller, YEAR, NOVEMBER)
 
-        vatue.recheck(read)
+        vatue.recheck(read.lines)
 
         assert read.unconfirmed == (
             (
@@ -703,7 +730,7 @@ class ViesTests(VatUeTestCase):
         self.publisher.unreachable(VIES_API)
 
         with self.assertLogs("wad.vies", logging.WARNING):
-            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER))
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         read = vatue.month(self.seller, YEAR, NOVEMBER)
         assert read.lines[0].unanswered

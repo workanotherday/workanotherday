@@ -63,12 +63,13 @@ def number(buyer: Buyer) -> str:
     return f"{vat_prefix(buyer.country)}{_bare(buyer)}"
 
 
-def check(buyer: Buyer) -> None:
+def check(buyer: Buyer, *, in_time: bool = True) -> None:
     """Ask VIES about the buyer's VAT number and set its answer on the buyer, which the caller saves.
 
     A buyer VIES is not asked about has the fields emptied. A number VIES answered today is not
     asked about again; one it did not answer is, since that answer is no check. A number VIES said
     is not valid stays so, with the day of that answer, until VIES answers otherwise.
+    Not `in_time`, VIES is not asked, which counts as no answer.
     """
     if not applies(buyer):
         buyer.vies_number = ""
@@ -81,7 +82,7 @@ def check(buyer: Buyer) -> None:
     if buyer.vies_number == number(buyer) and answered_today:
         return
 
-    result = ask(vat_prefix(buyer.country), _bare(buyer))
+    result = ask(vat_prefix(buyer.country), _bare(buyer)) if in_time else ViesResult.NOT_ANSWERED
     not_valid = buyer.vies_number == number(buyer) and buyer.vies_result == ViesResult.NOT_VALID
     if not_valid and result == ViesResult.NOT_ANSWERED:
         return

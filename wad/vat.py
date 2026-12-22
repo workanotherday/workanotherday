@@ -43,19 +43,12 @@ if TYPE_CHECKING:
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
 
-# What the form states for a supplier with no tax number.
-NO_NUMBER: Final = "BRAK"
-
-# The United Kingdom and Northern Ireland, whose codes British VAT numbers are written with.
-BRITISH_CODES: Final = ("GB", "XI")
-
 UNCONFIRMED_REFUSAL: Final = "Tick the box to confirm there is nothing else to report."
 
 
 class SalesRow(NamedTuple):
     """One SprzedazWiersz: an own sale, or a foreign purchase whose VAT is due."""
 
-    # Empty where there is no number.
     country: str
     number: str
     name: str
@@ -71,7 +64,6 @@ class SalesRow(NamedTuple):
 class PurchaseRow(NamedTuple):
     """One ZakupWiersz: a foreign purchase whose VAT is deducted."""
 
-    # Empty where there is no number.
     country: str
     number: str
     name: str
@@ -617,7 +609,7 @@ def _month(  # noqa: PLR0913
         carried_in=carried_in,
         waits=tuple(waits),
         elsewhere=tuple(refused),
-        unconfirmed=vatue.unconfirmed(stated, FILE_ELSEWHERE),
+        unconfirmed=vatue.unconfirmed(vatue.lines(stated), FILE_ELSEWHERE),
     )
 
 
@@ -728,19 +720,12 @@ def _deduction(purchase: Purchase) -> PurchaseRow:
 
 def _stated_number(country: str, number: str) -> tuple[str, str]:
     """A business's country and tax number as the form takes them: a member state's as the VAT-UE
-    states it, and another's in capitals, letters and digits alone. The number goes without the
-    country's code, and one missing without a country too (the Ministry's JPK_V7M(3) brochure,
-    KodKrajuNadaniaTIN and NrDostawcy). Northern Ireland's code is for goods, and only services are
-    kept here, so a number there is a British one. A Swiss number's CHE is part of it."""
+    states it, and another's in capitals, letters and digits alone. How the form
+    writes a British number, or none, is its own (`jpk_v7m._identity`)."""
     if country in EU_COUNTRY_CODES:
         return vatue.stated_number(country, number)
 
-    stated = re.sub(r"[^0-9A-Z]", "", number.upper())
-    if country in BRITISH_CODES:
-        country = "GB"
-        stated = re.sub(rf"^({'|'.join(BRITISH_CODES)})", "", stated)
-
-    return (country, stated) if stated else ("", NO_NUMBER)
+    return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or jpk_v7m.NO_NUMBER
 
 
 def _digest(part: object) -> str:

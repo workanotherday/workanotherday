@@ -179,17 +179,55 @@ class RenderTests(VatTestCase):
         assert self._row(self._month())["GTU_12"] == "1"
 
     def test_the_form_takes_every_country_a_supplier_can_be_in(self) -> None:
-        """Greece as EL, Northern Ireland as GB, each with the number its kind has, and one supplier
-        with no number, whose country is left out of its sales and purchases rows."""
+        """Greece as EL, and each with the number its kind has."""
         for code in COUNTRY_NAMES:
             self._purchase("1.00", supplier_country=code, supplier_vat_number="123")
-        self._purchase("1.00", supplier_country="US", supplier_vat_number="")
 
         month = self._month()
         xml = jpk_v7m.render(self.seller, month, produced_at=PRODUCED_AT)
 
         jpk_v7m.validate(xml)
-        assert {row.country for row in month.sales_rows} == {*COUNTRY_NAMES} - {"GR", "XI"} | {"EL", ""}
+        assert {row.country for row in month.sales_rows} == {*COUNTRY_NAMES} - {"GR"} | {"EL"}
+
+    def _parties(self, document: etree._Element, side: str, number: str) -> set[tuple[str | None, str | None]]:
+        """The country and the tax number of each row of a side, the number in the field `number`."""
+        name = f"{{{jpk_v7m.NAMESPACE}}}"
+        rows = document.iter(f"{name}{side}")
+
+        return {(row.findtext(f"{name}KodKrajuNadaniaTIN"), row.findtext(f"{name}{number}")) for row in rows}
+
+    def test_a_number_is_written_without_its_country_and_none_without_one(self) -> None:
+        """A British one without its prefix, Northern Ireland's among them, whose own code is for
+        goods. The rows keep what was typed, so a month filed with it asks for no correction."""
+        for country, number in (
+            AMERICAN,
+            ("CH", "CHE-123.456.789"),
+            ("US", ""),
+            ("GB", "GB 123 4567 89"),
+            ("GB", "987654321"),
+            ("GB", "GB"),
+            ("XI", "XI111222333"),
+        ):
+            self._purchase("1.00", supplier_country=country, supplier_vat_number=number)
+        self._sale(("GB", "GB 555 6667 77"), "100.00")
+        month = self._month()
+
+        xml = jpk_v7m.render(self.seller, month, produced_at=PRODUCED_AT)
+
+        jpk_v7m.validate(xml)
+        document = etree.fromstring(xml)
+        suppliers = {
+            ("US", "123456789"),
+            ("CH", "CHE123456789"),
+            (None, "BRAK"),
+            ("GB", "123456789"),
+            ("GB", "987654321"),
+            ("GB", "111222333"),
+        }
+        assert self._parties(document, "ZakupWiersz", "NrDostawcy") == suppliers
+        assert self._parties(document, "SprzedazWiersz", "NrKontrahenta") == suppliers | {("GB", "555666777")}
+        assert ("GB", "GB123456789") in {(row.country, row.number) for row in month.sales_rows}
+        assert ("US", "BRAK") in {(row.country, row.number) for row in month.sales_rows}
 
     def test_a_month_before_the_form_is_refused(self) -> None:
         self._seller(vat_registered_from=datetime.date(2025, 1, 1))

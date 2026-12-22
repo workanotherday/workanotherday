@@ -12,6 +12,7 @@ namespace and everything else, the email beside it included, in the form's own.
 from __future__ import annotations
 
 import decimal
+import re
 from typing import TYPE_CHECKING, Final
 
 from lxml import etree
@@ -48,6 +49,12 @@ DECLARATION_VARIANT: Final = "23"
 POUCZENIA: Final = "1"
 
 PRODUCED_BY: Final = "Work Another Day"
+
+# What the form states for a business with no tax number.
+NO_NUMBER: Final = "BRAK"
+
+# The United Kingdom and Northern Ireland, whose codes British VAT numbers are written with.
+BRITISH_CODES: Final = ("GB", "XI")
 
 # The first month the form takes.
 FIRST_MONTH: Final = (2026, 2)
@@ -208,9 +215,7 @@ def _records(root: etree._Element, month: Month) -> None:
 def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
     element = _group(part, "SprzedazWiersz")
     _element(element, "LpSprzedazy", str(position))
-    if row.country:
-        _element(element, "KodKrajuNadaniaTIN", row.country)
-    _element(element, "NrKontrahenta", row.number)
+    _identity(element, "NrKontrahenta", row)
     _element(element, "NazwaKontrahenta", row.name)
     _element(element, "DowodSprzedazy", row.document)
     _element(element, "DataWystawienia", row.issued_on.isoformat())
@@ -229,9 +234,7 @@ def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
 def _purchase(part: etree._Element, position: int, row: PurchaseRow) -> None:
     element = _group(part, "ZakupWiersz")
     _element(element, "LpZakupu", str(position))
-    if row.country:
-        _element(element, "KodKrajuNadaniaTIN", row.country)
-    _element(element, "NrDostawcy", row.number)
+    _identity(element, "NrDostawcy", row)
     _element(element, "NazwaDostawcy", row.name)
     _element(element, "DowodZakupu", row.document)
     _element(element, "DataZakupu", row.issued_on.isoformat())
@@ -240,6 +243,28 @@ def _purchase(part: etree._Element, position: int, row: PurchaseRow) -> None:
     _element(element, "BFK", "1")
     for name, amount in row.amounts:
         _element(element, name, _amount(amount))
+
+
+def _identity(element: etree._Element, name: str, row: SalesRow | PurchaseRow) -> None:
+    """The country and the tax number of a row's business, the number in the field `name`.
+
+    The number goes without the country's code, and the country is left out where there is no number
+    (the Ministry's JPK_V7M(3) brochure, KodKrajuNadaniaTIN, NrKontrahenta and NrDostawcy). Northern
+    Ireland's code is for goods, and only services are kept here, so a number there is a British one.
+    A Swiss number's CHE is part of it.
+
+    Done here and not in the rows, whose change asks for a correction: a month filed before with GB
+    twice, or with a country beside BRAK, which the Ministry's answers on JPK_VAT allow (question 36),
+    names the same business.
+    """
+    country, number = row.country, row.number
+    if country in BRITISH_CODES:
+        country = "GB"
+        number = re.sub(rf"^({'|'.join(BRITISH_CODES)})", "", number) or NO_NUMBER
+
+    if number != NO_NUMBER:
+        _element(element, "KodKrajuNadaniaTIN", country)
+    _element(element, name, number)
 
 
 def _amount(value: decimal.Decimal) -> str:
