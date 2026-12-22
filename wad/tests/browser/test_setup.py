@@ -15,7 +15,7 @@ from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back, op
 from wad.tests.test_ceidg import CORRESPONDENCE_ADDRESS, KEY, NIP, OTHER_NIP, business_entry
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Locator, Page
+    from playwright.sync_api import Dialog, Locator, Page
     from pytest_django.fixtures import Settings
 
     from wad.tests.http import Publisher
@@ -201,3 +201,54 @@ def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page)
     _press(setup, "Continue")
 
     expect(_heading(setup, "Invoicing")).to_be_focused()
+
+
+def test_a_page_come_back_to_asks_before_it_is_left_again(setup: Page) -> None:
+    """What the browser puts back is still entered nowhere else. A page opened afresh is left at once."""
+    asked = []
+
+    def accept(dialog: Dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    setup.on("dialog", accept)
+    leave_and_come_back(setup)
+    assert asked == []
+
+    setup.locator("#name").fill("Modrzewiak IT")
+    leave_and_come_back(setup)
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+    assert asked == ["beforeunload"]
+
+    setup.goto(reverse("guide"))
+
+    assert asked == ["beforeunload", "beforeunload"]
+
+
+def test_a_wojewodztwo_chosen_for_the_business_address_is_kept_after_coming_back(setup: Page) -> None:
+    """The register of addresses settles no województwo for a town it does not know, so it is
+    chosen, and opening About you again leaves it, the business address being the same."""
+    setup.on("dialog", lambda dialog: dialog.accept())
+
+    def to_about_you() -> None:
+        setup.locator("[data-jdg-question]").get_by_role("button", name="Yes", exact=True).click()
+        for _ in range(3):
+            _press(setup, "Continue")
+        expect(_heading(setup, "About you")).to_be_focused()
+
+    for field, value in {
+        "nip": NIP,
+        "name": "Modrzewiak IT",
+        "first_name": "Tomasz",
+        "last_name": "Modrzewiak",
+        "address": "ul. Nieznana 5\n00-522 Nieznane",
+        "business_started_on": "2021-03-01",
+    }.items():
+        setup.locator(f"#{field}").fill(value)
+    to_about_you()
+    choose(setup, "residence_voivodeship", "mazowieckie")
+
+    leave_and_come_back(setup)
+    to_about_you()
+
+    expect(setup.locator("#residence_voivodeship")).to_have_value("mazowieckie")
