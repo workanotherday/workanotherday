@@ -139,7 +139,7 @@ For a month suspended from its first day to its last:
 For a month suspended in part:
 
 - Składki społeczne are reduced to the days you were not suspended. The składka zdrowotna is due in full.
-- File the DRA, and the JPK_V7M if you are an active VAT payer, as usual.
+- Pay the ryczałt and file the DRA, and the JPK_V7M if you are an active VAT payer, as usual.
 
 You can still have przychód while suspended, for example an FX difference on a payment:
 
@@ -152,7 +152,7 @@ Also:
 
 - Don't take on new work while suspended. You can still invoice the work you did before, and be paid for it (art. 25 of
   the Prawo przedsiębiorców).
-- Ulga na start and preferencyjne składki run on meanwhile.
+- A suspension doesn't extend ulga na start or preferencyjne składki.
 - When you resume, ZUS registers you again as you were before. If your kod tytułu changed meanwhile, file ZUS ZUA or ZUS
   ZZA within 7 days. The year's Overview shows which.
 - A contract's calendar doesn't show suspended days as days off. Book them off there if you need to.
@@ -202,8 +202,8 @@ the social insurance act). The składka zdrowotna is still due.
   considered.
 - In the month before you apply, you must have been covered by the social insurances for at least a day (art. 17a
   ust. 1 pkt 4). A month on ulga na start does not count, nor does one that
-  [a job or a pension](#insured-elsewhere) or a [suspension](#suspension) covers in full. The month you claim cannot be one of these either.
-  So if ulga na start ends in February, the first month you can claim is May.
+  [a job or a pension](#insured-elsewhere) or a [suspension](#suspension) covers in full. The month you claim cannot be
+  one of these either. So if ulga na start ends in February, the first month you can claim is May.
 - You can't apply if, this year or last year, your business has worked for a client that employed you to do the same
   work in the year the business started or the year before (art. 17a ust. 1 pkt 3).
 - Chorobowe is covered only if you had it in the month you apply and the month before.
