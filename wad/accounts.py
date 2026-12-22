@@ -63,7 +63,7 @@ from allauth.account.internal.stagekit import clear_login, unstash_login
 from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.account.utils import has_verified_email
-from allauth.account.views import PasswordResetDoneView, PasswordResetView, SignupView
+from allauth.account.views import PasswordChangeView, PasswordResetDoneView, PasswordResetView, SignupView
 from allauth.core import context
 from allauth.core.exceptions import ReauthenticationRequired
 from allauth.mfa.adapter import DefaultMFAAdapter
@@ -152,6 +152,9 @@ RESET_SENT_TO_KEY = "wad_reset_sent_to"
 
 # Set once a new set of recovery codes is made, so the page they are shown on next says to save them.
 CODES_MADE_KEY = "wad_recovery_codes_made"
+
+# What a change of the password is refused with when another was saved first.
+JUST_CHANGED = "Not saved: your password was changed a moment ago."
 
 # What a password set from a reset link is said with, on the login page it ends on.
 RESET_NOTICE = "Password set. Log in with your new password."
@@ -746,17 +749,37 @@ class LoginForm(forms.LoginForm):
         _word(self.fields["password"], "Password", "Enter your password.")
         self.fields["remember"].label = "Stay logged in"
 
+    def clean(self) -> dict[str, Any]:
+        """Open the key once the password is checked, as the password can be changed between the two:
+        it is then a wrong one."""
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+
+        try:
+            self.data_key = keys.unlock(self._checked_user, self.cleaned_data["password"])
+        except keys.PasswordChangedError:
+            raise get_account_adapter().validation_error("email_password_mismatch") from None
+
+        return cleaned
+
+    @property
+    def _checked_user(self) -> AbstractBaseUser:
+        """The account, set by allauth's clean() on every login made with a password, which is the only
+        kind there is."""
+        return self.user  # ty: ignore[invalid-explicit-return]
+
     def login(self, request: HttpRequest, redirect_url: str | None = None) -> HttpResponse:
-        # Set by clean() on every login made with a password, which is the only kind there is.
-        user: AbstractBaseUser = self.user  # ty: ignore[invalid-assignment]
-        keys.hold(request, user, keys.unlock(user, self.cleaned_data["password"]))
+        user = self._checked_user
+        keys.hold(request, user, self.data_key)
         request.session[LOGIN_DIGEST_KEY] = user.get_session_auth_hash()
 
         return super().login(request, redirect_url)
 
 
 class ChangePasswordForm(forms.ChangePasswordForm):
-    """allauth's password change, which also rewraps the data key: the same tokens still open.
+    """allauth's password change, which also rewraps the data key: the same tokens still open. Refused
+    with `keys.PasswordChangedError` where another change got there first (`ChangePasswordView`).
 
     The new password is typed once, in a field that can show it.
     """
@@ -1037,6 +1060,18 @@ class TwoFactorAdapter(DefaultMFAAdapter):
             name = f"Security key {number}"
 
         return name
+
+
+class ChangePasswordView(PasswordChangeView):
+    """allauth's page changing the password, which says so where another change of it, from another
+    session or by the same form sent twice, was saved since the old password was checked."""
+
+    def form_valid(self, form: Any) -> HttpResponse:  # noqa: ANN401
+        try:
+            return super().form_valid(form)
+        except keys.PasswordChangedError:
+            form.add_error(None, JUST_CHANGED)
+            return self.form_invalid(form)
 
 
 class ResetLinkView(PasswordResetView):

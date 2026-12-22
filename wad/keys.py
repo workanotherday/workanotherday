@@ -40,6 +40,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
+from django.contrib.auth.models import User
 from django.db import transaction
 
 from wad.models import Seller, UserKey
@@ -135,8 +137,27 @@ def replace(user: AbstractBaseUser, password: str) -> bytes:
         return create(user, password)
 
 
+class PasswordChangedError(Exception):
+    """Raised when the account's password was changed since the one given was checked."""
+
+
+def _confirm_unchanged(user: AbstractBaseUser, password: str) -> None:
+    """Raise PasswordChangedError unless this is still the account's password, in the transaction that
+    opens its key with it.
+
+    Compared by the hash it was checked against, which costs nothing. Another hash can still be of the
+    same password, hashed again by another login (wad/passwords.py), so only then is it checked again.
+    """
+    stored = User.objects.get(pk=user.pk).password
+    if stored != user.password and not check_password(password, stored):
+        raise PasswordChangedError
+
+
 def unlock(user: AbstractBaseUser, password: str) -> bytes:
     """The data key this password opens, for the password the user has just logged in with.
+
+    Raises PasswordChangedError where the password was changed since it was checked: it no longer opens
+    the key, which is then the new password's and must be left alone.
 
     An account without one gets one: one made before keys existed, or one whose password never
     passed through a form that makes one. A key the password does not open was wrapped under a
@@ -149,6 +170,8 @@ def unlock(user: AbstractBaseUser, password: str) -> bytes:
     session holding a key nothing is wrapped under any more.
     """
     with transaction.atomic():
+        _confirm_unchanged(user, password)
+
         stored = UserKey.objects.filter(user=user).first()
         if stored is None:
             return create(user, password)
@@ -166,7 +189,8 @@ def unlock(user: AbstractBaseUser, password: str) -> bytes:
 
 
 def rewrap(user: AbstractBaseUser, old_password: str, new_password: str) -> None:
-    """Wrap the data key under a new password, so every token sealed under it still opens."""
+    """Wrap the data key under a new password, so every token sealed under it still opens. Raises
+    PasswordChangedError as `unlock` does."""
     with transaction.atomic():
         _wrap(user, unlock(user, old_password), new_password)
 
