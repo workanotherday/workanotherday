@@ -1,7 +1,8 @@
 """Which processes report their errors to Sentry: the web process (config/wsgi.py) and every command
 but the shell (manage.py), as a command can run with nobody watching: the migrations as the
-container starts, or a scheduled backup. The shell and a script that sets Django up itself don't:
-whoever runs one sees its error, whose text can hold anything typed there.
+container starts. The shell and a script that sets Django up itself don't: whoever runs one sees its
+error, whose text can hold anything typed there. A command that gives up with a CommandError is not
+reported either: Django prints it and exits.
 
 Started by the process rather than by the settings, which a script loads too, and before them, so an
 instance they refuse to start is reported as well.

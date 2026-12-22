@@ -212,7 +212,8 @@ Given only some of the four, it also sends nothing, the daily run logs an error,
 
 Errors are written to stderr, and with `WAD_SENTRY_DSN` reported to Sentry too: the stack trace and the request's method
 and URL, never its body, its cookies or who made it. The message can name an invoice number or an address. Errors in
-`manage.py shell` and in a script of your own are not reported.
+`manage.py shell` and in a script of your own are not reported, nor is a command that stops with a `CommandError`: it
+prints why and exits with a status other than 0.
 
 The daily run checks in to a Sentry monitor, `send-reminders`, so a run that did not happen raises an alert. If you turn
 mail off for good, delete the monitor. Give each instance a Sentry project of its own: two that share a monitor hide
