@@ -3,7 +3,7 @@
 A JDG is a sole trader's business. This chapter is for someone who lives in Poland and wants to bill businesses abroad
 from a JDG, on ryczałt and exempt from VAT. Go through the steps in this order.
 
-It says what the law asks of everyone. It is not advice on your own case.
+This chapter says what the law asks of everyone. It is not advice on your own case.
 
 ## Before you start {#before}
 
