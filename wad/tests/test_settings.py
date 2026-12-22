@@ -390,27 +390,44 @@ class DemoTests(SimpleTestCase):
 
 
 class ErrorReportingTests(SimpleTestCase):
-    """Whether errors go to Sentry, and under which environment. What they send is test_error_reports.py's."""
+    """Which process reports errors to Sentry, and under which environment. What an error sends is
+    test_error_reports.py's."""
 
-    def test_an_instance_given_no_project_reports_nothing(self) -> None:
+    DSN = "https://public@o1.ingest.de.sentry.io/1"
+
+    def _reports_as(self, start: str, **environment: str) -> str:
+        """The environment a process started by `start` reports under, or nothing where it reports none."""
+        code = f"{start}; import sentry_sdk; client = sentry_sdk.get_client(); "
+        code += "print(client.options['environment'] if client.is_active() else '')"
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=SETTINGS_PATH.parent.parent,
+            env={
+                "PATH": os.environ["PATH"],
+                "DJANGO_SETTINGS_MODULE": "config.settings",
+                "SENTRY_AGENT_HINTS": "0",
+                **DEPLOYED,
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        return done.stdout.strip()
+
+    def test_the_site_reports_as_production_and_the_demo_as_the_demo(self) -> None:
+        """To the same project, where they are told apart."""
+        assert self._reports_as("import config.wsgi", WAD_SENTRY_DSN=self.DSN) == "production"
+        assert self._reports_as("import config.wsgi", WAD_SENTRY_DSN=self.DSN, WAD_DEMO="1") == "demo"
+
+    def test_the_site_given_no_project_reports_nothing(self) -> None:
         """Nor to the one in SENTRY_DSN, which the SDK reads when it is started without any."""
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1")
+        assert not self._reports_as("import config.wsgi", SENTRY_DSN=self.DSN)
 
-        start.assert_not_called()
-
-    def test_a_deployment_reports_as_production(self) -> None:
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(WAD_SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1")
-
-        start.assert_called_once_with("https://public@o1.ingest.de.sentry.io/1", environment="production")
-
-    def test_the_demo_reports_as_the_demo(self) -> None:
-        """To the same project, where its errors are told apart from production's."""
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(WAD_SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1", WAD_DEMO="1")
-
-        start.assert_called_once_with("https://public@o1.ingest.de.sentry.io/1", environment="demo")
+    def test_a_command_and_a_script_report_nothing(self) -> None:
+        """Whoever runs one sees its error, whose text can name a person."""
+        assert not self._reports_as("import django; django.setup()", WAD_SENTRY_DSN=self.DSN)
 
 
 class ClientIpHeaderTests(SimpleTestCase):

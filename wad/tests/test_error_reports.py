@@ -13,12 +13,15 @@ import io
 import logging
 import os
 import secrets
+import smtplib
 import uuid
 from typing import TYPE_CHECKING
 from unittest import mock
 
 import sentry_sdk
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core.mail import EmailMessage
 from django.core.signals import request_finished, request_started
 from django.db import close_old_connections
 from django.http import HttpResponse
@@ -329,6 +332,25 @@ class ErrorReportTests(TestCase):
         events, text = self._sent()
         (event,) = events
         assert event["logentry"]["message"] == "Delivery failed"
+        assert address not in text
+
+    def test_an_email_the_mail_server_refuses_is_sent_without_its_address(self) -> None:
+        """The server's answer names the address, so only the kind of error is raised."""
+        address = f"owner-{secrets.token_hex(4)}@example.com"
+        password = secrets.token_hex(8)
+        user = User.objects.create_user(username="owner", email=address, password=password)
+        EmailAddress.objects.create(user=user, email=address, primary=True, verified=False)
+        refused = smtplib.SMTPRecipientsRefused({address: (550, b"No such user")})
+        self.client.raise_request_exception = False
+
+        with mock.patch.object(EmailMessage, "send", side_effect=refused):
+            response = self.client.post(reverse("account_login"), {"login": address, "password": password})
+
+        assert response.status_code == 500
+        events, text = self._sent()
+        (event,) = events
+        assert [error["type"] for error in event["exception"]["values"]] == ["MailNotSentError"]
+        assert event["exception"]["values"][0]["value"] == "SMTPRecipientsRefused"
         assert address not in text
 
     def test_a_host_the_instance_does_not_serve_is_not_sent(self) -> None:

@@ -358,14 +358,9 @@ if DEMO:
             raise ImproperlyConfigured(message)
 
 # Sentry
-# Errors are reported to the Sentry project WAD_SENTRY_DSN names, as well as written to stderr. What an
-# error sends is in wad/error_reports.py. A demo reports under an environment of its own, so it can
-# share a project; an instance given no DSN reports nothing.
+# Errors of the web process are reported to the Sentry project WAD_SENTRY_DSN names, as well as
+# written to stderr (config/wsgi.py). An instance given no DSN reports nothing.
 SENTRY_DSN = os.environ.get("WAD_SENTRY_DSN", "")
-if SENTRY_DSN:
-    from wad import error_reports
-
-    error_reports.start(SENTRY_DSN, environment="demo" if DEMO else "production")
 
 # CEIDG
 # The key to the register's data API (wad/ceidg.py), which the seller form's Find my business asks.
