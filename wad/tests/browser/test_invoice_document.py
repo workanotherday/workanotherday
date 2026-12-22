@@ -33,16 +33,19 @@ LINES = [
 
 @pytest.fixture
 def correction(user: User) -> Invoice:
-    """A correction of an invoice in EUR, its amounts and descriptions as wide as they come: it
-    shows every line twice, before and after."""
+    """A correction of an invoice in EUR to a business in Germany, its amounts and descriptions as wide
+    as they come and one line by the hour: it shows every line twice, before and after."""
     contract = make_contract(
         user, start_date=datetime.date(2025, 1, 1), end_date=datetime.date(2025, 12, 31), max_working_days=200
     )
     invoice = store_invoice(contract, month=datetime.date(2025, 12, 1), currency="EUR", lines=LINES)
     # A Maltese IBAN, among the longest.
     invoice.iban = "MT84MALT011000012345MTLCAST001S"
+    invoice.seller_country, invoice.seller_nip = "PL", "5206611611"
+    invoice.buyer_country, invoice.buyer_tax_id = "DE", "123456789"
     invoice.state = Invoice.State.ISSUED
     invoice.save()
+    invoice.lines.filter(description=LINES[1][0]).update(unit="hour")
     correction = store_correction(
         invoice, "0.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(2026, 1, 5)
     )
@@ -51,6 +54,10 @@ def correction(user: User) -> Invoice:
         line._state.adding = True
         line.invoice = correction
         line.save()
+
+    # KSeF took it, so its document states the seller's number with PL.
+    correction.state = Invoice.State.ACCEPTED
+    correction.save()
 
     return correction
 
@@ -85,3 +92,6 @@ def test_a_narrow_invoice_fits_its_card_with_every_amount_in_view(
         }"""
     )
     assert past_the_edge == []
+    assert document.get_by_text("VAT ID PL5206611611", exact=True).is_visible()
+    hours = amounts.nth(1).locator("xpath=..").locator("td:nth-child(2)")
+    assert hours.inner_text().replace("\xa0", " ") == "17.50 hours"
