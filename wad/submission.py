@@ -36,6 +36,11 @@ CLAIM_LAPSES = datetime.timedelta(minutes=15)
 # for good, so its reader may settle it by hand from what e-Urząd Skarbowy shows.
 LONG_WAIT = datetime.timedelta(days=1)
 
+# Longer than a session of the JPK gateway can still take the document it was opened for. The key that
+# lets the document into the gateway's storage lives for the session's `TimeoutInSec`, 15 minutes in the
+# specification's examples, and it is the send itself, over within minutes, that closes the session.
+SESSION_LAPSES = datetime.timedelta(hours=1)
+
 
 class FilingStateError(Exception):
     """Raised when a document is not in a state that allows what was asked of it."""
@@ -259,13 +264,14 @@ def record_rejection(record: TaxDocument, *, error: str, **fields: object) -> No
 
 
 def release_claim(record: TaxDocument, *, error: str, **fields: object) -> None:
-    """Return a document to being unsent after an attempt the gateway gave no reference for.
+    """Return a document to being unsent after an attempt that handed nothing over.
 
-    Only correct when the gateway never gave a reference: leaving it in flight would strand it,
-    with nothing to resolve it by and nothing able to send it. For a JPK_EWP nothing was
-    submitted then. An e-Deklaracje return goes whole in the request its reference answers, so
-    one whose answer was lost is released marked as one that may have arrived (`fields`), and sending it
-    again is safe because the gateway answers an identical return with the original's UPO.
+    Only correct when the gateway never gave a reference, as leaving it in flight would strand it,
+    with nothing to resolve it by and nothing able to send it, or when the JPK gateway says the
+    session it gave one for was never closed. For a JPK_EWP nothing was submitted then. An
+    e-Deklaracje return goes whole in the request its reference answers, so one whose answer was
+    lost is released marked as one that may have arrived (`fields`), and sending it again is safe
+    because the gateway answers an identical return with the original's UPO.
 
     Deliberately silent when the record has already moved on, because this runs while
     handling a failure and must not replace the error that caused it. Moved on includes a
@@ -280,6 +286,44 @@ def release_claim(record: TaxDocument, *, error: str, **fields: object) -> None:
     )
 
     _reload(record)
+
+
+def waited_long(document: TaxDocument) -> bool:
+    """Whether the gateway has held a document for longer than any send should take to settle
+    (`LONG_WAIT`), which is when the reader may settle it by hand from what the tax office shows."""
+    return document.is_in_flight and document.sent_at is not None and document.sent_at < before_now(LONG_WAIT)
+
+
+def record_long_wait(document: TaxDocument, *, sent: str, filed_on: datetime.date | None, upo: str) -> bool:
+    """Settle by hand a document the gateway has held for longer than `LONG_WAIT`: filed, as the tax
+    office shows it, or not sent, to send again. Only the send the form was drawn for, which it
+    names by its reference (`sent`), and only while it is still held. Says whether it was settled.
+
+    What the gateway may still answer for the send is no longer asked about: the record is the
+    reader's now, as a document sent elsewhere is.
+    """
+    model = type(document)
+    settled: dict[str, object] = {
+        "filed_on": filed_on,
+        "upo": upo,
+        "state": model.State.FILED if filed_on else model.State.PRODUCED,
+        "reference_number": "",
+        "sent_at": None,
+        "error": "",
+    }
+    # e-Deklaracje gave the return a reference, so it has it: one marked as not sent goes again to
+    # learn what became of it. The JPK gateway refuses a file identical to one it took (407, 411).
+    if isinstance(document, EdeklaracjeDocument):
+        settled["may_have_arrived"] = filed_on is None
+
+    held = model.objects.filter(
+        pk=document.pk,
+        state=model.State.SENDING,
+        reference_number=sent,
+        sent_at__lt=before_now(LONG_WAIT),
+    )
+
+    return bool(held.update(**settled))
 
 
 def record_unresolved_failure(record: TaxDocument, *, error: str) -> None:

@@ -327,6 +327,11 @@ services (GTU_12)** on the contract first. Programming is not included.
 3. Enter the przychód from your PIT return for the year the form names (two years back), or 0 if you filed none. Select
    **Send**.
 4. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the page an hour later. If the file did not reach the Ministry, the
+     page says so and you can send it again.
+   - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
+     Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
+     send it again.
 
 <div class="off-demo" markdown>
 
@@ -466,6 +471,12 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
 2. Enter the przychód from your PIT return for the year two years before the year you send it, or 0 if you filed none.
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the tab an hour later. If the file did not reach the Ministry, the
+     tab says so and you can send it again.
+   - If the tab is still waiting a day after you sent it, ask your tax office whether it has the file. Under **Record
+     what the tax office says**, record the filing if it does, or select **Mark as not sent** to send it again.
+
+If the register changes after you produced the file, delete it and produce it again.
 
 <div class="off-demo" markdown>
 

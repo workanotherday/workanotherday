@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from django.db import transaction
 from django.db.models import Exists, Q, Subquery
 
-from wad import jpk_v7m, purchases, vatue
+from wad import jpk_v7m, purchases, submission, vatue
 from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
@@ -482,17 +482,25 @@ def record_elsewhere(  # noqa: PLR0913
     return ""
 
 
-def record_filed(document: VatReturn, *, drawn_beside: str, filed_on: datetime.date | None, upo: str) -> str:
+def record_filed(
+    document: VatReturn, *, drawn_beside: str, filed_on: datetime.date | None, upo: str, sent: str = ""
+) -> str:
     """Record a file as filed elsewhere, or as not filed after all, or say why not, the whole sentence.
     One recorded by hand and not filed after all is deleted, there being nothing else of it.
 
     Only the month's newest file, so nothing made against it is left on another, and conditional on
-    its state, so a send or an acceptance meanwhile stands.
+    its state, so a send or an acceptance meanwhile stands. One the gateway has held for longer than
+    `submission.LONG_WAIT` is settled only by the form drawn for that send, which names it by its
+    reference (`sent`).
     """
     with transaction.atomic():
         newest = VatReturn.objects.filter(seller=document.seller, **document.period).first()
         if newest is None or newest.pk != document.pk or _key(newest) != drawn_beside:
             return _moved("recorded", Month(document.year, document.month))
+
+        if sent:
+            settled = submission.record_long_wait(document, sent=sent, filed_on=filed_on, upo=upo)
+            return "" if settled else _moved("recorded", Month(document.year, document.month))
 
         standing_file = (
             VatReturn.objects.filter(pk=document.pk)

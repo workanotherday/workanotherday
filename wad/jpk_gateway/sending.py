@@ -34,6 +34,11 @@ STATUS = "{base}/api/Storage/Status/{reference}"
 # accepted. 300 says the reference is unknown, which is not a phase to wait through either.
 ACCEPTED_CODE = 200
 
+# A session opened, and one that has received some or all of its parts. Neither has been closed, and one
+# never closed counts as broken off (Specyfikacja interfejsów usług JPK 5.8.0, 2.2.3 and 2.2.4): its
+# document was not handed over.
+UNCLOSED_CODES = (100, 101)
+
 # What the reader is told where the gateway did not answer in words of its own. How it failed is
 # for the log: nothing in it is something the reader can act on.
 UNREACHABLE = "Could not reach the Ministry."
@@ -121,7 +126,9 @@ def send[D: TaxDocument](record: D, *, revenue: decimal.Decimal, refusal: Callab
 def resolve(record: TaxDocument) -> bool:
     """Ask the gateway what became of a file in flight and settle it accordingly.
 
-    Returns False while the document is still being processed, so a caller can ask again.
+    Returns False while the document is still being processed, so a caller can ask again. A session
+    still not closed long after the send opened it (`submission.SESSION_LAPSES`) never will be: the
+    connection was lost before the document was handed over, and it is unsent again.
 
     Raises FilingStateError for a file the gateway has never been told about, and
     GatewayError when it cannot be asked.
@@ -147,6 +154,10 @@ def resolve(record: TaxDocument) -> bool:
     except (KeyError, TypeError, ValueError) as error:
         logger.warning("The gateway's status for %s has no code: %s", _named(record), type(error).__name__)
         raise GatewayError(UNREADABLE) from error
+
+    if code in UNCLOSED_CODES and record.sent_at < submission.before_now(submission.SESSION_LAPSES):  # ty: ignore[unsupported-operator]
+        submission.release_claim(record, error=submission.lapsed(type(record)), reference_number="")
+        return True
 
     if code < ACCEPTED_CODE:
         return False

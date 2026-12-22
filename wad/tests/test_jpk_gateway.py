@@ -29,10 +29,10 @@ from django.urls import reverse
 from django.utils import timezone
 from lxml import etree
 
-from wad import jpk, submission
+from wad import ewidencja, jpk, submission
 from wad.calendar_utils import POLAND_TZ, today_in_poland
 from wad.ewidencja import Entry, EntryKind, Year
-from wad.fakes.gateway import OPEN, STORAGE, Gateway, Outcome
+from wad.fakes.gateway import OPEN, RECEIVED, STORAGE, Gateway, Outcome
 from wad.jpk_gateway import metadata, payload
 from wad.jpk_gateway import sending as gateway_sending
 from wad.models import Filing, Seller
@@ -40,7 +40,7 @@ from wad.tests import gateway
 from wad.tests.clock import now_is
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
-from wad.views import AUTHORISING_REFUSED, _authorising_revenue
+from wad.views import AUTHORISING_REFUSED, OUTDATED_FILE, _authorising_revenue
 
 D = decimal.Decimal
 
@@ -283,6 +283,49 @@ class InterruptionTests(GatewayTestCase):
 
         assert self._reload().is_filed
 
+    def _lost_at(self, handler: str) -> int:
+        """Lose the connection as the send reaches this call of the gateway's, and say which code the
+        session is left with."""
+        with gateway.unreachable(handler), self.assertLogs("wad.jpk_gateway.sending", "WARNING"):
+            self._send()
+
+        return self.gateway.reported(self._reload().reference_number)["Code"]
+
+    def _sent_ago(self, ago: datetime.timedelta) -> None:
+        Filing.objects.filter(pk=self.filing.pk).update(sent_at=submission.before_now(ago))
+
+    def test_a_session_never_closed_puts_the_file_back_once_it_can_no_longer_be(self) -> None:
+        """Before the part arrived or after it, the document was not handed over. Within the hour
+        the send may still be running, and nothing is settled."""
+        for handler, code in (("store", OPEN), ("finish", RECEIVED)):
+            with self.subTest(handler=handler):
+                assert self._lost_at(handler) == code
+
+                self._sent_ago(submission.SESSION_LAPSES - MINUTE)
+                assert self._ask().json()["in_flight"]
+
+                self._sent_ago(submission.SESSION_LAPSES + MINUTE)
+                answer = self._ask().json()
+
+                assert not answer["in_flight"]
+                assert answer["error"] == Filing.LAPSED
+                filing = self._reload()
+                assert filing.is_sendable
+                assert not filing.reference_number
+
+        self._send()
+        self._ask()
+
+        assert self._reload().is_filed
+
+    def test_a_document_still_being_processed_after_an_hour_stays_in_flight(self) -> None:
+        """Its session was closed, so the gateway has it."""
+        self.gateway.answer_next(Outcome.PROCESS)
+        self._send()
+        self._sent_ago(submission.SESSION_LAPSES + MINUTE)
+
+        assert self._ask().json()["in_flight"]
+
     def test_storage_turning_the_part_away_leaves_the_file_in_flight(self) -> None:
         """Azure checks the arriving bytes against the digest the metadata declared. A part it
         turned away is one the gateway is still holding an open session for."""
@@ -357,6 +400,97 @@ class InterruptionTests(GatewayTestCase):
         assert logs.output == [
             f"WARNING:wad.jpk_gateway.sending:The gateway's status for filing {self.filing.pk} has no code: KeyError"
         ]
+
+
+class LongWaitTests(GatewayTestCase):
+    """A file the gateway has held for a day, which its reader settles by hand."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self.gateway.answer_next(Outcome.PROCESS)
+        self._send()
+
+    def _held(self, ago: datetime.timedelta = submission.LONG_WAIT + MINUTE) -> str:
+        """Have the file sent this long ago, and say under which reference."""
+        Filing.objects.update(sent_at=submission.before_now(ago))
+
+        return self._reload().reference_number
+
+    def _record(self, **fields: str):  # noqa: ANN202
+        return self.client.post(reverse("filing_record", kwargs={"pk": self.filing.pk}), fields)
+
+    def test_one_held_less_than_a_day_is_not_settled_by_hand(self) -> None:
+        reference = self._held(submission.LONG_WAIT - MINUTE)
+
+        self._record(reference=reference, unrecord="1")
+
+        assert self._reload().is_in_flight
+        assert "Mark as not sent" not in self.client.get(self._tab_url()).content.decode()
+
+    def test_one_held_a_day_shows_its_reference_and_is_recorded_as_filed(self) -> None:
+        reference = self._held()
+        page = self.client.get(self._tab_url()).content.decode()
+
+        self._record(reference=reference, filed_on=today_in_poland().isoformat(), upo="<Potwierdzenie/>")
+
+        assert f'name="reference" value="{reference}"' in page
+        filing = self._reload()
+        assert filing.is_filed
+        assert not filing.is_accepted
+        assert filing.upo == "<Potwierdzenie/>"
+
+    def test_one_held_a_day_is_marked_as_not_sent_and_sent_again(self) -> None:
+        self._record(reference=self._held(), unrecord="1")
+
+        assert self._reload().is_sendable
+        assert self._send().json()["in_flight"]
+
+    def test_record_filing_with_its_date_cleared_keeps_the_send(self) -> None:
+        response = self._record(reference=self._held(), filed_on="")
+
+        assert refused(response, to=self._tab_url(), field="filed_on") == "Enter a valid date."
+        assert self._reload().is_in_flight
+
+    def test_a_form_drawn_for_another_send_settles_nothing(self) -> None:
+        self._held()
+
+        response = self._record(reference="another", unrecord="1")
+
+        assert "has changed since you opened this page" in refused(response, to=self._tab_url())
+        assert self._reload().is_in_flight
+
+
+class OutdatedTests(GatewayTestCase):
+    def _refused(self) -> None:
+        """Send is refused before anything goes, and the tab says why in place of the form."""
+        response = self._send()
+
+        assert (response.status_code, response.json()["error"]) == (409, OUTDATED_FILE)
+        assert not self.gateway.requests
+        assert self._reload().is_sendable
+        page = self.client.get(self._tab_url()).content.decode()
+        assert OUTDATED_FILE in page
+        assert 'id="send-form"' not in page
+
+    def test_a_file_the_register_moved_on_from_is_not_sent(self) -> None:
+        self._issued(4)
+
+        self._refused()
+
+    def test_a_file_is_not_sent_while_an_invoice_issued_since_has_no_pln_figure(self) -> None:
+        invoice = self._issued(4)
+        type(invoice).objects.filter(pk=invoice.pk).update(revenue_pln=None)
+
+        response = self._send()
+
+        assert response.json()["error"] == OUTDATED_FILE
+        assert not self.gateway.requests
+
+    def test_a_file_that_states_the_register_is_not_outdated(self) -> None:
+        """Whenever it was produced, and as a correction too."""
+        assert jpk.states(bytes(self.filing.xml), ewidencja.register(self.seller, YEAR))
+        assert OUTDATED_FILE not in self.client.get(self._tab_url()).content.decode()
 
 
 class PageTests(GatewayTestCase):
