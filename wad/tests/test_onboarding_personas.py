@@ -84,9 +84,10 @@ def pressed(response: Response, button: str, *, within: str = "") -> Pressed:
     press, not disabled: the button's own address and encoding (`formaction`, `formenctype`), or
     else its form's, the form being the one its `form` attribute names where it names one; each
     field's value as drawn, a field naming another form left to that one, a box only where it is
-    ticked, a menu's chosen option, and the button's own name and value where it has them. A button
-    of type "button", such as one opening a dialog, sends nothing and is not the one pressed. `within`
-    names the element holding the button, such as one of several dialogs each with its own Save."""
+    ticked, a menu's chosen option, and the button's own name and value where it has them. What a
+    template element holds is no part of the form. A button of type "button", such as one opening a
+    dialog, sends nothing and is not the one pressed. `within` names the element holding the button,
+    such as one of several dialogs each with its own Save."""
     page = lxml.html.fromstring(response.content.decode())
     [element] = [
         each
@@ -100,6 +101,8 @@ def pressed(response: Response, button: str, *, within: str = "") -> Pressed:
 
     own = form.get("id")
     owned = copy.deepcopy(form)
+    for each in elements(owned, ".//template"):
+        each.drop_tree()
     for each in elements(owned, ".//*[@form]"):
         if each.get("form") != own:
             each.drop_tree()
