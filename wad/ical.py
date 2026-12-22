@@ -263,8 +263,9 @@ def _deadline_to_vevent(seller: Seller, deadline: obligations.Deadline, page: st
 def stated(deadline: obligations.Deadline) -> str:
     """What a dated obligation comes to, said so the sign cannot be missed.
 
-    Two of them can come out the other way: a PIT-28 or a health settlement for a year that was
-    overpaid, which the tax office or ZUS pays back, and the wakacje application, whose figure is
+    Some can come out the other way: a PIT-28 for a year that was overpaid, which the tax office
+    pays back; a health settlement of one, which ZUS pays back or puts towards later contributions
+    (`obligations.LAST_CLAIMED_YEAR`); and the wakacje application, whose figure is
     a month of contributions the state pays rather than a transfer to make. A leading minus is easy
     to read past in a calendar client, and the amount is the one thing the event still states in
     its own right.
@@ -282,8 +283,11 @@ def stated(deadline: obligations.Deadline) -> str:
     if amount > 0:
         return f"{money(amount)}."
 
-    if deadline.kind in {obligations.DeadlineKind.RETURN, obligations.DeadlineKind.SETTLEMENT}:
+    if deadline.kind is obligations.DeadlineKind.RETURN:
         return f"Refund of {money(-amount)}."
+
+    if deadline.kind is obligations.DeadlineKind.SETTLEMENT:
+        return f"Overpaid by {money(-amount)}."
 
     return f"Saves {money(-amount)} in składki."
 
