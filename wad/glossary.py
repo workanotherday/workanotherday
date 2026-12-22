@@ -83,8 +83,8 @@ SECTIONS: Final = (
             Term(
                 "CEIDG-1",
                 "Wniosek o wpis do Centralnej Ewidencji i Informacji o Działalności Gospodarczej",
-                "The application that opens a business in CEIDG. The same application asks for a NIP "
-                "and a REGON, and registers the business with ZUS.",
+                "The application to open, change or close a business in CEIDG. Opening one, it also asks "
+                "for a NIP and a REGON, and registers the business with ZUS.",
                 english="Business registration application",
             ),
             Term(
