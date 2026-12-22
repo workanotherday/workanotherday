@@ -698,6 +698,17 @@ class MailRefusedTests(TestCase):
         self.assertRedirects(response, reverse("account_reset_password_done"))
         assert logged.output == ["ERROR:wad.accounts:A password reset email was not sent: SMTPRecipientsRefused"]
 
+    def test_an_address_django_refuses_is_not_named_either(self) -> None:
+        refused = ValueError("Invalid address 'owner@example.com'")
+
+        with (
+            mock.patch.object(EmailMessage, "send", side_effect=refused),
+            self.assertLogs("wad.accounts", level="ERROR") as logged,
+        ):
+            self.client.post(reverse("account_reset_password"), {"email": "owner@example.com"})
+
+        assert logged.output == ["ERROR:wad.accounts:A password reset email was not sent: ValueError"]
+
     def test_a_notification_not_sent_is_logged_and_the_change_stands(self) -> None:
         self.client.force_login(self.user)
         keys.create(self.user, PASSWORD)

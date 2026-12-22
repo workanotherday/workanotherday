@@ -332,7 +332,7 @@ def _open_invite(token_hash: str) -> Invite | None:
 
 
 class MailNotSentError(Exception):
-    """Raised for an email about an account the mail server did not take, naming the kind of error."""
+    """Raised for an email about an account that could not be sent, naming the kind of error."""
 
 
 class AccountAdapter(DefaultAccountAdapter):
@@ -379,13 +379,14 @@ class AccountAdapter(DefaultAccountAdapter):
         return credentials.get("email", "").lower()
 
     def send_mail(self, template_prefix: str, email: str, context: dict[str, Any]) -> None:
-        """allauth's, but where the mail server refuses the email, whose error names the address, or
-        does not answer, only the kind of error is raised: an error is reported outside the
-        application with its text (wad/error_reports.py)."""
+        """allauth's, but where the mail server refuses the email or does not answer, or Django refuses
+        the address, only the kind of error is raised: the text can name the address, and an error is
+        reported outside the application with its text (wad/error_reports.py)."""
         try:
             super().send_mail(template_prefix, email, context)
-        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-        except OSError as error:
+        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails. Django refuses an
+        # address with a ValueError.
+        except (OSError, ValueError) as error:
             raise MailNotSentError(type(error).__name__) from None
 
     def send_notification_mail(
