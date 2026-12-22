@@ -29,7 +29,7 @@ from wad.models import (
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_dra_import import dra
 from wad.tests.test_earlier_payments import DECLARED, WHOLE, EarlierTestCase, YearBeforeTestCase
-from wad.tests.test_obligations import LOWER_AMOUNT, SOCIAL_TOTAL
+from wad.tests.test_obligations import FUNDS, LOWER_AMOUNT, SOCIAL_TOTAL
 
 D = decimal.Decimal
 
@@ -252,13 +252,25 @@ class DifferencesTests(DrasTestCase):
         assert (health.what, health.theirs, health.ours) == ("Składka zdrowotna", D("830.58"), LOWER_AMOUNT)
         assert health.details == "The DRA uses a different przychód band. Check Earlier revenue."
 
+    def test_a_dra_without_fp_and_fs_names_the_pesel(self) -> None:
+        """Past 55 or 60 none are owed, which only the PESEL says."""
+        total = str(SOCIAL_TOTAL - FUNDS + LOWER_AMOUNT)
+
+        _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=total))
+        assert social.details.startswith("Check the PESEL,")
+
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+        _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=total))
+        assert (social.ours, social.details) == (SOCIAL_TOTAL - FUNDS, "")
+
     def test_other_social_contributions(self) -> None:
         _, social, _ = self._differences(dra(3, health=str(LOWER_AMOUNT), total=str(D("1500.00") + LOWER_AMOUNT)))
 
         assert (social.what, social.theirs, social.ours) == ("Społeczne + FP + FS", D("1500.00"), SOCIAL_TOTAL)
         assert (
             social.details
-            == "Check the ZUS reliefs and chorobowe on the seller's page, and wakacje on the month's page."
+            == "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on the month's page."
         )
 
     def test_paid_against_the_dras_total(self) -> None:
@@ -438,7 +450,7 @@ class DecemberDifferencesTests(YearBeforeTestCase, DrasTestCase):
         social, _ = self._differences(dra(12, year=YEAR - 1, total=str(DECLARED)))
 
         assert social.details == (
-            f"Check the ZUS reliefs and chorobowe on the seller's page, and wakacje on the {YEAR - 1} Overview."
+            f"Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on the {YEAR - 1} Overview."
         )
 
     def test_december_with_no_payment_recorded_points_to_paid_for_the_year_before(self) -> None:
