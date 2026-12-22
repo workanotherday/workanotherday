@@ -397,7 +397,7 @@ class ErrorReportingTests(SimpleTestCase):
 
     def _reports_as(self, start: str, **environment: str) -> str:
         """The environment a process started by `start` reports under, or nothing where it reports none."""
-        code = f"{start}; import sentry_sdk; client = sentry_sdk.get_client(); "
+        code = f"{start}\nimport sentry_sdk; client = sentry_sdk.get_client(); "
         code += "print(client.options['environment'] if client.is_active() else '')"
         done = subprocess.run(
             [sys.executable, "-c", code],
@@ -414,7 +414,7 @@ class ErrorReportingTests(SimpleTestCase):
             check=True,
         )
 
-        return done.stdout.strip()
+        return done.stdout.splitlines()[-1]
 
     def test_the_site_reports_as_production_and_the_demo_as_the_demo(self) -> None:
         """To the same project, where they are told apart."""
@@ -425,9 +425,26 @@ class ErrorReportingTests(SimpleTestCase):
         """Nor to the one in SENTRY_DSN, which the SDK reads when it is started without any."""
         assert not self._reports_as("import config.wsgi", SENTRY_DSN=self.DSN)
 
-    def test_a_command_and_a_script_report_nothing(self) -> None:
-        """Whoever runs one sees its error, whose text can name a person."""
+    def test_a_command_reports_but_not_the_shell(self) -> None:
+        """A command can run with nobody watching, as the migrations do when the container starts.
+        Whoever types in the shell sees the error, whose text can name a person."""
+        for command, reports_as in (("migrate", "production"), ("shell", "")):
+            with self.subTest(command=command):
+                start = f"import sys, manage; sys.argv = ['manage.py', '{command}', '--help']\n"
+                start += "try: manage.main()\nexcept SystemExit: pass"
+
+                assert self._reports_as(start, WAD_SENTRY_DSN=self.DSN) == reports_as
+
+    def test_a_script_reports_nothing(self) -> None:
+        """Whoever runs it sees its error."""
         assert not self._reports_as("import django; django.setup()", WAD_SENTRY_DSN=self.DSN)
+
+    def test_settings_that_stop_the_process_are_reported(self) -> None:
+        start = "from django.core.exceptions import ImproperlyConfigured\n"
+        start += "import sys, manage; sys.argv = ['manage.py', 'migrate']\n"
+        start += "try: manage.main()\nexcept ImproperlyConfigured: pass"
+
+        assert self._reports_as(start, WAD_SENTRY_DSN=self.DSN, WAD_KSEF_ENVIRONMENT="") == "production"
 
 
 class ClientIpHeaderTests(SimpleTestCase):

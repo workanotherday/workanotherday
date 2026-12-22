@@ -1,7 +1,6 @@
-"""What an error sends to Sentry, which config/wsgi.py starts when WAD_SENTRY_DSN names a project: the
-web process reports, and a command or a script run by hand does not.
+"""What an error sends to Sentry, which config/errors.py starts when WAD_SENTRY_DSN names a project.
 
-Errors only: an exception a request raised, and a log record at ERROR or above, which
+Errors only: an exception a request or a command raised, and a log record at ERROR or above, which
 includes Django's of a response answered with a 5xx. No traces, logs or profiles. An event carries
 the error, its stack trace with the source around each line, and the request's method and URL. The
 SDK collects more than that by default, so each of the following is turned off here by name:
@@ -11,7 +10,7 @@ SDK collects more than that by default, so each of the following is turned off h
 - breadcrumbs of log records, which can name an address, and of outgoing HTTP requests, whose URL
   can be a credential, as the signed one a JPK file is uploaded to is, or name a business by its NIP;
 - the parameters of database queries, which hold passwords' hashes, sessions and tokens;
-- the process's arguments;
+- a management command's arguments, which can name an address;
 - a log record's own attributes, which for Django's hold the request's raw path and query string;
 - the token in a path, which is masked as the access log masks it.
 """

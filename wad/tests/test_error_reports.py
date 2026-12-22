@@ -14,6 +14,7 @@ import logging
 import os
 import secrets
 import smtplib
+import threading
 import uuid
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -32,6 +33,7 @@ from sentry_sdk.transport import Transport
 
 from config.wsgi import application
 from wad import error_reports
+from wad.accounts import after_answering
 from wad.models import CalendarToken, TimeUnit, hash_token
 from wad.services import YearHolidays
 from wad.tests.factories import make_contract
@@ -351,6 +353,28 @@ class ErrorReportTests(TestCase):
         (event,) = events
         assert [error["type"] for error in event["exception"]["values"]] == ["MailNotSentError"]
         assert event["exception"]["values"][0]["value"] == "SMTPRecipientsRefused"
+        assert address not in text
+
+    def test_a_failure_after_the_answer_is_sent_without_the_address(self) -> None:
+        """In the thread the reset link is mailed from, where no request is left to fail."""
+        address = f"owner-{secrets.token_hex(4)}@example.com"
+        user = User.objects.create_user(username="owner", email=address, password=secrets.token_hex(8))
+        EmailAddress.objects.create(user=user, email=address, primary=True, verified=True)
+        done = threading.Event()
+
+        with (
+            mock.patch("wad.accounts.after_answering", after_answering),
+            mock.patch("wad.accounts.ANSWERED_AFTER", 0),
+            mock.patch("wad.accounts.ResetPasswordForm._mail_link", side_effect=RuntimeError("link broke")),
+            mock.patch("threading.excepthook", side_effect=lambda _: done.set()),
+        ):
+            response = self.client.post(reverse("account_reset_password"), {"email": address})
+            assert done.wait(10)
+
+        assert response.status_code == 302
+        events, text = self._sent()
+        (event,) = events
+        assert event["exception"]["values"][0]["value"] == "link broke"
         assert address not in text
 
     def test_a_host_the_instance_does_not_serve_is_not_sent(self) -> None:

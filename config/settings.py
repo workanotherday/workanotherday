@@ -357,11 +357,6 @@ if DEMO:
             message = f"WAD_DEMO=1 needs {name}=TEST, not {environment}."
             raise ImproperlyConfigured(message)
 
-# Sentry
-# Errors of the web process are reported to the Sentry project WAD_SENTRY_DSN names, as well as
-# written to stderr (config/wsgi.py). An instance given no DSN reports nothing.
-SENTRY_DSN = os.environ.get("WAD_SENTRY_DSN", "")
-
 # CEIDG
 # The key to the register's data API (wad/ceidg.py), which the seller form's Find my business asks.
 # Without it the button is not offered, but with the fakes on (the demo included), which answer
