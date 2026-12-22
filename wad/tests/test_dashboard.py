@@ -64,8 +64,14 @@ class DashboardTestCase(TestCase):
             nip="5206611611",
             email="tomasz@example.com",
         )
+        seal_token(self.seller, "token")
         self.buyer = Buyer.objects.create(
-            user=self.user, name="Muster AG", address="Bahnhofstrasse 1", country="CH", email="ap@muster.example"
+            user=self.user,
+            name="Muster AG",
+            address="Bahnhofstrasse 1",
+            country="CH",
+            email="ap@muster.example",
+            is_business=True,
         )
         self.client.force_login(self.user)
 
@@ -182,7 +188,9 @@ class BeforeIssuedTests(DashboardTestCase):
         assert "All of October booked off." in self._page()
 
     def test_a_draft_is_reviewed_and_issued(self) -> None:
-        """A buyer with no tax number is outside KSeF, so the draft is issued rather than sent."""
+        """A seller outside Poland is outside KSeF, so the draft is issued rather than sent."""
+        self.seller.country = "NL"
+        self.seller.save()
         record = self._invoice(self._contract())
 
         card = self._card()
@@ -196,9 +204,6 @@ class BeforeIssuedTests(DashboardTestCase):
         assert '<div class="text-xs text-subtle mt-0.5">Saved ' in body
 
     def test_a_draft_going_to_ksef_is_reviewed_and_sent(self) -> None:
-        self.buyer.tax_id = "DE123456789"
-        self.buyer.save()
-        seal_token(self.seller, "token")
         record = self._invoice(self._contract())
 
         assert self._card().action == dashboard.Action(
@@ -227,9 +232,9 @@ class BeforeIssuedTests(DashboardTestCase):
         assert f"KSeF rejected {record.number}: Rejected by KSeF.</p>" in self._page()
 
     def test_a_month_missing_the_sellers_token_is_blocked(self) -> None:
-        """A buyer with a tax number takes it to KSeF, which needs the seller's token."""
-        self.buyer.tax_id = "DE123456789"
-        self.buyer.save()
+        """A buyer that is a business takes it to KSeF, which needs the seller's token."""
+        self.seller.ksef_token_sealed = b""
+        self.seller.save()
         self._contract()
 
         card = self._card()
@@ -244,8 +249,6 @@ class BeforeIssuedTests(DashboardTestCase):
         assert '<p class="notice">The seller has no KSeF token.</p>' in body
 
     def test_a_token_added_unblocks_it(self) -> None:
-        self.buyer.tax_id = "DE123456789"
-        self.buyer.save()
         seal_token(self.seller, "token")
         self._contract()
 
@@ -297,9 +300,9 @@ class BeforeIssuedTests(DashboardTestCase):
 
     def test_several_details_missing_open_the_seller_first(self) -> None:
         self.seller.nip = ""
+        self.seller.ksef_token_sealed = b""
         self.seller.save()
         self.buyer.address = ""
-        self.buyer.tax_id = "DE123456789"
         self.buyer.save()
         self._contract()
 

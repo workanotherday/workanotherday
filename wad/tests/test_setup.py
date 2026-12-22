@@ -40,6 +40,7 @@ SETUP = {
     "email": "jan@example.com",
     "buyer-name": "Alderpine Systems",
     "buyer-country": "CH",
+    "buyer-type": "business",
     "buyer-email": "ap@alderpine.example",
     "start_date": "2026-01-01",
     "end_date": "2026-12-31",

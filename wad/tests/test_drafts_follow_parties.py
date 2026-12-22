@@ -8,9 +8,11 @@ or has been issued keeps the copy it was rendered from.
 from __future__ import annotations
 
 import datetime
+import importlib
 from typing import TYPE_CHECKING
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
@@ -27,6 +29,7 @@ from wad.tests.factories import (
     make_buyer,
     make_contract,
     make_seller,
+    seal_token,
     store_invoice,
 )
 from wad.tests.http import NBP_API
@@ -76,7 +79,13 @@ class DraftsFollowPartiesTests(TestCase):
 
     def _save_buyer(self, buyer: Buyer, **overrides: str) -> None:
         """Submit the buyer's form as it stands, with what a test changes."""
-        form = {"name": buyer.name, "address": buyer.address, "country": buyer.country, "tax_id": buyer.tax_id}
+        form = {
+            "name": buyer.name,
+            "address": buyer.address,
+            "country": buyer.country,
+            "type": "business",
+            "tax_id": buyer.tax_id,
+        }
 
         response = self.client.post(reverse("buyer_edit", kwargs={"pk": buyer.pk}), {**form, **overrides})
 
@@ -108,17 +117,18 @@ class DraftsFollowPartiesTests(TestCase):
         assert record.buyer_address == NEW_ADDRESS
 
     def test_a_seller_s_nip_added_unblocks_its_draft(self) -> None:
-        """A Polish seller's invoice to a consumer, issued by hand, states the seller's NIP."""
-        record = self._draft(make_seller(self.user, "PL"), make_buyer(self.user))
-        blocked = self._issue(record)
+        seller = make_seller(self.user, "PL")
+        seal_token(seller, "tok")
+        buyer = make_buyer(self.user)
+        buyer.tax_id = "CHE-123.456.789"
+        buyer.save()
+        record = self._draft(seller, buyer)
+        blocked = self._detail(record)
 
-        self._save_seller(record.seller, nip=NIP)  # ty: ignore[invalid-argument-type]
+        self._save_seller(seller, nip=NIP)
 
-        assert (
-            refused(blocked, to=reverse("invoice_detail", kwargs={"pk": record.pk}), field="issue")
-            == "Not issued: the seller has no NIP."
-        )
-        assert self._issue(record).status_code == 302
+        assert "The seller has no NIP." in blocked
+        assert 'data-opens="send-dialog"' in self._detail(record)
         record.refresh_from_db()
         assert record.seller_nip == NIP
 
@@ -353,3 +363,24 @@ class DraftsFollowPartiesTests(TestCase):
         assert loaded.address == PARTY_ADDRESS
         assert created.seller_address == NEW_ADDRESS
         assert saved_again.buyer_address == NEW_ADDRESS
+
+    def test_the_migration_leaves_an_invoice_to_a_business_as_saving_it_does(self) -> None:
+        """One frozen before buyers had a type keeps its bytes when saved unchanged. A buyer without a
+        tax number is left unanswered."""
+        numbered, unnumbered = make_buyer(self.user), make_buyer(self.user)
+        numbered.tax_id = "CHE-123.456.788"
+        numbered.save()
+        frozen, unanswered = (self._draft(make_seller(self.user, "PL"), buyer) for buyer in (numbered, unnumbered))
+        Invoice.objects.update(buyer_is_business=None)
+        # The due date its form posts unchanged.
+        Invoice.objects.filter(pk=frozen.pk).update(xml=b"<frozen/>", xml_sha256="b" * 64, due_date=frozen.issue_date)
+
+        migration = importlib.import_module("wad.migrations.0007_buyer_is_business")
+        migration.tax_numbers_say_business(apps, None)
+        self.client.post(reverse("invoice_edit", kwargs={"pk": frozen.pk}), draft_form(frozen))
+
+        for record in (numbered, unnumbered, frozen, unanswered):
+            record.refresh_from_db()
+        assert (numbered.is_business, unnumbered.is_business) == (True, None)
+        assert unanswered.buyer_is_business is None
+        assert bytes(frozen.xml) == b"<frozen/>"  # ty: ignore[invalid-argument-type]

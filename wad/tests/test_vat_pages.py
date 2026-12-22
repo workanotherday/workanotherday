@@ -343,6 +343,12 @@ class ProduceTests(PageTestCase):
         assert f'{named} in the <a href="{register}" class="link">register</a> yet.' in page
         assert refused(self._press(), to=self._url(), field="complete") == vat.UNCONFIRMED_REFUSAL
 
+    def test_a_private_persons_invoice_is_asked_for_in_the_register(self) -> None:
+        contract = self._contract("US", "", name="Roe")
+        Buyer.objects.filter(contracts=contract).update(is_business=False)
+
+        assert 'Roe contract</span> in the <a href="' in self._page()
+
     def test_producing_checks_the_eu_buyers_in_vies_again(self) -> None:
         """Before the file is made, so it states no number VIES has come to call not valid."""
         invoice = self._sale(("DE", "999582762"), "100.00", name="Kernfeld")

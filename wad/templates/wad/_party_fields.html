@@ -59,7 +59,7 @@ A seller's address is where replies to its invoices come, a buyer's where its in
 {% endwith %}{% endpartialdef %}
 
 {% partialdef tax-ids %}{% with field=prefix|add:"tax_ids" %}
-<div>
+<div{% if not is_seller %} class="[form:has([data-value=private][aria-current=true])_&]:hidden"{% endif %}>
     <div class="field-head"><label for="{{ field }}">Other tax numbers</label>{% hint "hint-"|add:field about="About other tax numbers" %}One per line.{% endhint %}</div>
     <textarea id="{{ field }}" name="{{ field }}" rows="2"
               placeholder="VAT ID: 000000000&#10;Registry no: 00000000"
@@ -69,10 +69,25 @@ A seller's address is where replies to its invoices come, a buyer's where its in
 {% endwith %}{% endpartialdef %}
 
 {% comment %}
-A buyer's tax number, and what VIES said of it when the buyer was last saved.
+Whether a buyer is a business or a private person. A new one starts as a business, and one stored
+without a tax number before this was asked (`Buyer.business`) starts with neither chosen.
+{% endcomment %}
+{% partialdef type %}{% with field=prefix|add:"type" %}
+<div>
+    {% if not party or party.business %}{% kept field "business" as chosen %}{% elif party.business is None %}{% kept field "" as chosen %}{% else %}{% kept field "private" as chosen %}{% endif %}
+    <div class="field-head"><span id="{{ field }}-label">Type <span class="text-red-600" aria-hidden="true">*</span></span></div>
+    <input type="hidden" id="{{ field }}-value" name="{{ field }}" value="{{ chosen }}">
+    <div id="{{ field }}" class="segmented" role="group" aria-labelledby="{{ field }}-label" data-sets="{{ field }}-value" {% invalid field %}><button type="button" data-value="business" aria-current="{% if chosen == 'business' %}true{% else %}false{% endif %}">Business</button><button type="button" data-value="private" aria-current="{% if chosen == 'private' %}true{% else %}false{% endif %}">Private person</button></div>
+    {% field_error field %}
+</div>
+{% endwith %}{% endpartialdef %}
+
+{% comment %}
+A buyer's tax number, and what VIES said of it when the buyer was last saved. A private person has
+none, so it is hidden while that is the type chosen in its form.
 {% endcomment %}
 {% partialdef tax-id %}{% with field=prefix|add:"tax_id" %}
-<div>
+<div class="[form:has([data-value=private][aria-current=true])_&]:hidden">
     <div class="field-head"><label for="{{ field }}">Tax number</label>{% hint "hint-"|add:field about="About the tax number" %}In the EU, the VAT number without the country prefix. Checked in VIES.{% endhint %}</div>
     <input type="text" id="{{ field }}" name="{{ field }}" value="{% kept field party.tax_id %}"
            class="field w-full figures" {% invalid field %}>

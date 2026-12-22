@@ -28,10 +28,10 @@ from wad.invoicing import (
     number_taken,
     party_snapshot,
     record_revenue,
+    sale_refusal,
     valid_iban,
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
-from wad.ksef.invoice import POLISH_BUYER_REFUSAL
 from wad.models import Buyer, Invoice, InvoiceLine, Seller
 
 if TYPE_CHECKING:
@@ -123,12 +123,13 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
 
 
 def ensure_invoiced_here(contract: Contract) -> None:
-    """Refuse a contract whose months are not invoiced here: invoicing off, or a buyer in Poland."""
+    """Refuse a contract whose months are not invoiced here: invoicing off, or a buyer whose invoices
+    can't be issued here (`sale_refusal`)."""
     if not contract.invoicing_enabled:
         message = "Invoicing is off for this contract."
         raise InvoiceInputError(message)
-    if contract.domestic:
-        raise InvoiceInputError(POLISH_BUYER_REFUSAL)
+    if refusal := sale_refusal(contract):
+        raise InvoiceInputError(refusal)
 
 
 def create(contract: Contract, year: int, month: int) -> Invoice:
@@ -576,7 +577,7 @@ def _month_start(year: int, month: int) -> datetime.date:
         raise InvoiceInputError(message) from error
 
 
-def _parties_now(seller: Seller, buyer: Buyer) -> dict[str, str]:
+def _parties_now(seller: Seller, buyer: Buyer) -> dict[str, object]:
     """The details of an invoice's two parties as stored, to be copied onto it.
 
     Read inside the transaction that writes the invoice rather than off the rows the request
