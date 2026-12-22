@@ -8621,9 +8621,10 @@ def _ready_to_save(
 
 def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict[str, str]:
     """The seller form's error where the start date and first month it was sent would leave an
-    entry kept elsewhere dated outside what its form takes (`entries.stranding`), or the VAT
-    registration and first month a purchase (`purchases.stranding`): it would still be
-    read, unseen, beside the invoices issued here. Nothing for a seller turning taxes off, whose
+    entry kept elsewhere dated outside what its form takes (`entries.stranding`), the start date a
+    payment or a DRA of a month before it (`tax_payments.stranding`), or the VAT registration and
+    first month a purchase (`purchases.stranding`): it would still be read, unseen, beside what is
+    kept here. Nothing for a seller turning taxes off, whose
     register is read nowhere, or for a buyer."""
     if not isinstance(party, Seller):
         return {}
@@ -8645,11 +8646,13 @@ def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict
 
     started_on = started if isinstance(started, datetime.date) else None
     stranding = entries.stranding(party, started=started_on, first=first)
-    if stranding is None:
-        return {}
+    if stranding is not None:
+        # Said under the field at fault: the start date, where an entry is dated before it.
+        return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
 
-    # Said under the field at fault: the start date, where an entry is dated before it.
-    return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
+    message = tax_payments.stranding(party, started=started_on) if started_on is not None else ""
+
+    return {"business_started_on": message} if message else {}
 
 
 @require_POST

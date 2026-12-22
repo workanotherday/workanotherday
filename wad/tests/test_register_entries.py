@@ -21,7 +21,7 @@ from wad import entries, ewidencja, jpk, obligations, pit28, uploads
 from wad.calendar_utils import today_in_poland
 from wad.invoicing import next_number
 from wad.jpk import NAMESPACE
-from wad.models import Filing, RegisterEntry, Seller
+from wad.models import ContributionDeclaration, ContributionPayment, Filing, RegisterEntry, Seller, TaxPayment
 from wad.tests.factories import draft_form, store_invoice
 from wad.tests.http import NBP_API
 from wad.tests.taxpayer import YEAR, month
@@ -811,6 +811,64 @@ class SellerFormTests(SellerFormTestCase):
 
         self.seller.refresh_from_db()
         assert self.seller.first_month == datetime.date(YEAR, 4, 1)
+
+
+class StartDateTests(SellerFormTestCase):
+    """The seller form keeps the start date from leaving a payment or a DRA of a month before it,
+    whose page is gone: the payment would still be deducted, with nowhere to remove it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._post(reverse("seller_create"), first_month_month="7", first_month_year=str(YEAR))
+        self.seller = Seller.objects.get()
+
+    def _start(self, started: str):  # noqa: ANN202
+        return self._post(
+            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
+            business_started_on=started,
+            first_month_month="7",
+            first_month_year=str(YEAR),
+        )
+
+    def _paid(self, year: int, month: int) -> None:
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=datetime.date(year, month, 1),
+            paid_on=datetime.date(year, month, 28),
+            social=D(100),
+        )
+
+    def test_a_date_after_months_with_payments_or_a_dra_is_refused_naming_them(self) -> None:
+        self._paid(YEAR - 1, 12)
+        self._paid(YEAR, 1)
+        ContributionPayment.objects.create(
+            seller=self.seller, settles_year=YEAR - 1, paid_on=datetime.date(YEAR, 5, 20), health=D(50)
+        )
+        ContributionDeclaration.objects.create(seller=self.seller, month=datetime.date(YEAR, 2, 1), health=D(400))
+        TaxPayment.objects.create(
+            seller=self.seller, covers=datetime.date(YEAR, 3, 1), paid_on=datetime.date(YEAR, 4, 20), amount=D(300)
+        )
+
+        response = self._start(f"{YEAR}-04-10")
+
+        assert response.context["errors"] == {
+            "business_started_on": (
+                f"You recorded payments or a DRA for December {YEAR - 1}, January, February and March {YEAR} "
+                f"and the {YEAR - 1} rozliczenie. Remove them first."
+            )
+        }
+        self.seller.refresh_from_db()
+        assert self.seller.business_started_on == datetime.date(2020, 1, 1)
+
+    def test_a_date_within_the_earliest_month_paid_is_taken(self) -> None:
+        """December of the year before, paid as Joining mid-year asks for it, is a month it ran in."""
+        self._paid(YEAR - 1, 12)
+
+        self._start(f"{YEAR - 1}-12-15")
+
+        self.seller.refresh_from_db()
+        assert self.seller.business_started_on == datetime.date(YEAR - 1, 12, 15)
 
 
 def _row(day: datetime.date, document: str, amount: str, **fields: object) -> ewidencja.Entry:
