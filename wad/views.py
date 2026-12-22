@@ -8545,10 +8545,12 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
     # waits for the transaction to end.
     with transaction.atomic():
         # Under the write lock, as an entry or a purchase saved since the form was sent counts too.
-        errors = _stranding(request, party) if stored else {}
+        errors, form_data = _moved_dates(request.POST, party) if stored else ({}, request.POST)
+        if stored and not errors:
+            errors = _stranding(request, party)
         if errors:
             party.refresh_from_db()
-            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": request.POST})
+            return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
@@ -8617,6 +8619,37 @@ def _ready_to_save(
         vies.check(party)
 
     return None
+
+
+DATE_MOVED = "Changed since you opened this page. Check it and save again."
+
+
+def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
+    """The seller form's errors where its start date or first month changed since it was drawn, in
+    another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
+    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
+    for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
+    if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
+        return {}, post_data
+
+    stored = Seller.objects.get(pk=party.pk)
+    errors: dict[str, str] = {}
+    shown = post_data.copy()
+    for field, shown_under in (("business_started_on", "business_started_on"), ("first_month", "first_month_month")):
+        now = getattr(stored, field)
+        now_drawn = now.isoformat() if now else ""
+        if post_data.get(f"{field}_drawn", now_drawn) == now_drawn or getattr(party, field) == now:
+            continue
+
+        errors[shown_under] = DATE_MOVED
+        shown[f"{field}_drawn"] = now_drawn
+        if field == "business_started_on":
+            shown[field] = now_drawn
+        else:
+            shown["first_month_month"] = str(now.month) if now else ""
+            shown["first_month_year"] = str(now.year) if now else ""
+
+    return errors, shown
 
 
 def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict[str, str]:
