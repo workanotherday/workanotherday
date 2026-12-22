@@ -31,7 +31,7 @@ from wad.models import (
     hash_token,
 )
 from wad.obligations import working_day
-from wad.tests.clock import today_is
+from wad.tests.clock import now_is, today_is
 from wad.tests.factories import confirm_who_is_there, make_contract
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_obligations import ScheduleTestCase, enter_bases
@@ -190,6 +190,16 @@ class ExportUserTimeOffTests(TestCase):
         result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=True)
         assert "Acme - Time Off (8h)" in result
         assert "Beta Corp - Time Off (4h)" in result
+
+    def test_every_event_says_when_it_was_written(self) -> None:
+        """RFC 5545 3.6.1 and 3.8.7.2: each event has one DTSTAMP, in UTC."""
+        for day in ("2026-03-05", "2026-06-01"):
+            TimeOff.objects.create(contract=self.contract1, date=day, hours=8)
+
+        with now_is(datetime.datetime(2026, 7, 1, 10, 0, 30, tzinfo=datetime.UTC)):
+            result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=False)
+
+        assert len(re.findall(r"BEGIN:VEVENT\r\nDTSTAMP:20260701T1000\d\dZ\r\nUID:", result)) == 2
 
     def test_empty_when_no_time_off(self) -> None:
         result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=True)

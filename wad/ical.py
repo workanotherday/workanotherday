@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 from django.conf import settings
 
 from wad import addons, obligations
-from wad.calendar_utils import today_in_poland
+from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.models import POLAND, Contract, Holiday, Seller, TimeOff
 
 MAX_LINE_OCTETS = 75
@@ -74,13 +74,19 @@ def _fold(line: str) -> str:
 
 
 def _calendar(name: str, events: list[str]) -> str:
-    """Wrap events in a calendar object, folded and terminated as the format requires."""
+    """Wrap events in a calendar object, folded and terminated as the format requires.
+
+    Each event, an add-on's included, is given its DTSTAMP here, which RFC 5545 3.6.1 requires: the
+    time its information was last revised (3.8.7.2). That is now, as the events are worked out
+    anew each time, most of them from many records.
+    """
+    stamp = f"DTSTAMP:{now_in_poland().astimezone(datetime.UTC):%Y%m%dT%H%M%SZ}"
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Work Another Day//WAD//EN",
         f"X-WR-CALNAME:{escape(name)}",
-        *events,
+        *(line for event in events for line in ((event, stamp) if event == "BEGIN:VEVENT" else (event,))),
         "END:VCALENDAR",
     ]
 
