@@ -690,8 +690,10 @@ class ResolveTests(TestCase):
         assert self.record.state == Invoice.State.ACCEPTED
         assert self.record.upo == ""
 
-        fetch_missing_upo(self.record, TOKEN)
+        with mock.patch.object(Ksef, "status") as status:
+            fetch_missing_upo(self.record, TOKEN)
 
+        status.assert_not_called()
         assert self.record.ksef_number in self.record.upo
         assert not self.record.awaits_upo
 
