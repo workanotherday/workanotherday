@@ -1274,11 +1274,11 @@ def _text(value: object, name: str) -> str:
 def _typed_lines(asked: object) -> tuple[list[str], list[str], list[str]]:
     """The lines given, as the form's three columns: descriptions, quantities and prices.
 
-    A figure may be given as a number or as text, which the form's rules then read as typed. Of too
-    many lines, only the count is passed on, which those rules refuse with what else is wrong.
+    A figure may be given as a number or as text, which the form's rules then read as typed. Too
+    many lines are passed on as blank ones, which those rules refuse with what else is wrong.
     """
     if isinstance(asked, list) and len(asked) > drafting.MAX_LINES:
-        blank = [""] * len(asked)
+        blank = [""] * (drafting.MAX_LINES + 1)
         return blank, blank, blank
 
     malformed = "lines must be a list of objects, each with a description, quantity and price."
