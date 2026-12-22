@@ -356,9 +356,8 @@ def _resplit_december(seller: Seller, december: datetime.date, health: decimal.D
     """Divide December of the year before's składki again by its DRA's figure, as its Overview
     divided them by the figure typed there, saying whether there were any to divide. December under
     wakacje składkowe, which its Overview records with the payment, owed no social contributions,
-    so its payment is all health, whether or not the year's bases are known. One divided by that
-    figure already, as at a repeated import, is left as it was, as any other month's is
-    (`_record`)."""
+    so its payment is all health, whether or not the year's bases are known. One whose
+    health part is that figure already, as of a whole DRA imported again, is left as it was."""
     paid = ContributionPayment.objects.filter(seller=seller, covers=december)
     if not paid.exists():
         return False

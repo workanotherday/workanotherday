@@ -206,6 +206,36 @@ class PastFundsAgeTests(EarlierTestCase):
 
         assert self._parts() == (INSURANCES, D(0), DECLARED)
 
+    def test_a_month_paid_in_two_transfers_is_judged_by_their_sum(self) -> None:
+        """Each divided in proportion by a DRA with FP and FS only where the two pay the whole of it."""
+        owed = contributions.social(self.seller, YEAR, 3)
+        assert owed is not None
+        self._past_age()
+        spared = contributions.social(self.seller, YEAR, 3)
+        assert spared is not None
+
+        for paid, recorded_funds, declared in (
+            (INSURANCES + DECLARED, D("60.00"), spared),
+            (WHOLE, D(0), owed),
+        ):
+            with self.subTest(paid=paid):
+                ContributionPayment.objects.all().delete()
+                for part in (D("1000.00"), paid - D("1000.00")):
+                    ContributionPayment.objects.create(
+                        seller=self.seller,
+                        covers=datetime.date(YEAR, 3, 1),
+                        paid_on=datetime.date(YEAR, 4, 20),
+                        social=part - recorded_funds,
+                        funds=recorded_funds,
+                    )
+
+                obligations.resplit(self.seller, datetime.date(YEAR, 3, 1), spared, DECLARED)
+
+                for payment in ContributionPayment.objects.all():
+                    assert (payment.social, payment.funds, payment.health) == obligations.split_paid(
+                        payment.total, declared, DECLARED
+                    )
+
     def test_a_part_payment_recorded_now_has_none(self) -> None:
         self._past_age()
         self._declare(3)

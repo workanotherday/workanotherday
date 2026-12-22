@@ -494,6 +494,17 @@ class NoTests(PaidToTestCase):
         paid = SOCIAL_TOTAL + D("600.00")
         assert (april.social, april.funds, april.health) == obligations.split_paid(paid, owed, LOWER_AMOUNT)
 
+    def test_a_whole_dra_with_fp_and_fs_past_their_age_gives_its_band(self) -> None:
+        """A woman past 55 whose DRA declared them at a higher band than the one worked out here."""
+        self.seller.pesel = "60031400028"
+        self.seller.save()
+
+        self._change(3, amount=str(SOCIAL_TOTAL + MIDDLE_AMOUNT))
+
+        (march,) = self._payments(3)
+        assert (march.social, march.funds, march.health) == (INSURANCES, FUNDS, MIDDLE_AMOUNT)
+        assert self._figures()[3] == MIDDLE_AMOUNT
+
     def test_a_recorded_payment_moved_without_a_figure_is_divided_as_if_left(self) -> None:
         """Without its DRA figure, the payment moved is divided by the band worked out, as one left
         where it was is: the move changes its day and nothing else."""
