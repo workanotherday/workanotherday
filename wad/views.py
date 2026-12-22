@@ -7094,11 +7094,11 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
 
     Pressed on the year's Overview straight after filing them in eZUS, as a month's DRA is on its
     page. The change is the one the year carries (`obligations.registration_changes`) as the page
-    showed it: the day it takes effect, which both forms are dated, and the regimes it moves from
-    and to, which name their codes. A page shown before the start date or the reliefs were changed
-    can name a change there no longer is, and is refused. Never a filing day before the change,
-    and never one that has not arrived. A second press is the change already recorded and keeps
-    what it was first recorded with.
+    showed it: the day it takes effect, which both forms are dated, the regimes it moves from and
+    to, and their codes. A page shown before the start date, the reliefs, or a job or a pension
+    were changed can name a change there no longer is, and is refused. Never a filing day before
+    the change, and never one that has not arrived. A second press is the change already recorded
+    and keeps what it was first recorded with.
     """
     seller = taxpayer(request, pk)
 
