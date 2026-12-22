@@ -745,6 +745,15 @@ class YearBeforeTests(YearBeforeTestCase):
         assert (payment.settles_year, payment.health) == (YEAR - 1, D("1234.56"))
         assert self._schedule().register.health_paid == D("1234.56")
 
+    def test_its_settlement_paid_in_two_parts_states_both(self) -> None:
+        """Recorded so while it was a year kept here, whose settlement rose after it was paid."""
+        for day, health in ((20, "1000.00"), (30, "234.56")):
+            ContributionPayment.objects.create(
+                seller=self.seller, settles_year=YEAR - 1, paid_on=datetime.date(YEAR, 5, day), health=D(health)
+            )
+
+        self.assertContains(self._page(YEAR - 1), f'Paid <span class="money">{money(D("1234.56"))}</span>')
+
     def test_its_settlement_needs_an_amount(self) -> None:
         response = self.client.post(
             self._url("settlement_record"), {"settled_on": datetime.date(YEAR, 5, 20).isoformat(), "amount": ""}

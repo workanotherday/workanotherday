@@ -7024,12 +7024,15 @@ def _forget_december_grant(seller: Seller, december: datetime.date) -> None:
 def settlement_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Take a year's settlement payment off again, where it was recorded by mistake.
 
-    Keyed by the year rather than by the payment, as a month's removal is by the month: the
-    year is what the page shows as settled.
+    Of one that rose and was paid in parts, the part recorded last goes and the others stand. The
+    form takes no amount, so a part taken off with it could only be recorded again as one payment
+    of the whole, on one day, and the year each was paid in is the year that deducts it.
     """
     seller = taxpayer(request, pk)
 
-    seller.contribution_payments.filter(settles_year=year).delete()
+    last = seller.contribution_payments.filter(settles_year=year).order_by("-created_at").first()
+    if last is not None:
+        last.delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
 

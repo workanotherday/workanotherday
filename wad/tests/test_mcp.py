@@ -44,6 +44,7 @@ from wad.models import (
     Seller,
     SocialContributionYear,
     TaxPayment,
+    TaxReturn,
     TimeOff,
     TimeUnit,
     hash_token,
@@ -2207,6 +2208,26 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
             self._refused(self._pay(3, "ryczalt", paid_on), "paid_on must be a date written as YYYY-MM-DD.")
 
         assert not TaxPayment.objects.exists()
+
+    @today_is(datetime.date(YEAR + 1, 7, 1))
+    def test_a_ryczalt_paid_after_the_pit_28_was_filed_is_refused(self) -> None:
+        """It pays what the return left, which is recorded in the app. One paid by that day is the
+        month's, and the skladki, which are not the return's, take any day."""
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+        after = (filed_on + datetime.timedelta(days=1)).isoformat()
+
+        self._refused(
+            self._pay(3, "ryczalt", after),
+            f"paid_on: PIT-28 for {YEAR} was filed on 1 April {YEAR + 1}. "
+            "Record a later payment under PIT-28 on the year's Overview. Nothing was saved.",
+        )
+        assert not TaxPayment.objects.exists()
+
+        assert self._pay(3, "skladki", after)["isError"] is False
+        assert self._get_month(3)["is_settled"] is True
+        assert self._pay(3, "ryczalt", filed_on.isoformat())["isError"] is False
+        assert TaxPayment.objects.get().paid_on == filed_on
 
     def test_an_amount_is_refused_where_the_month_records_its_own_figure(self) -> None:
         """After the month's own refusals, so a transfer already paid says so first."""
