@@ -391,6 +391,15 @@ def suspended_throughout(seller: Seller, month: datetime.date) -> bool:
     return not _days_run(seller, month)
 
 
+def suspended_in_part(seller: Seller, month: datetime.date) -> bool:
+    """Whether the business ran on some days of a month, whose first day `month` is, and was suspended
+    on others."""
+    last = _shifted(month, 1) - DAY
+    days = [month + DAY * number for number in range(last.day)]
+
+    return bool(_days_run(seller, month)) and any(suspended(seller, day) for day in days)
+
+
 def resumed_after(seller: Seller, day: datetime.date) -> datetime.date | None:
     """The first day the business ran again after a suspended day, or nothing while it hasn't."""
     suspensions = _suspensions(seller)

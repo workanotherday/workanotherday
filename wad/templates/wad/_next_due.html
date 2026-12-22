@@ -14,7 +14,7 @@ recorded.
             <span class="text-[20px] font-bold tracking-tight leading-tight">{{ due.date|date:"F" }}</span>
             {% include "wad/_month_status.html" with month=due due_said=True %}
         </div>
-        <div class="text-xs text-subtle mt-1">by {{ due.due_on|date:"l j F" }}</div>
+        <div class="text-xs text-subtle mt-1">by {{ due.due_on|date:"l j F" }}{% if due.suspended %} {{ due.due_on|date:"Y" }}{% endif %}</div>
     </div>
     <div class="flex flex-wrap items-end gap-x-8 gap-y-4">
         {% include "wad/_dashboard_transfer.html" with label="Ryczałt" transfer=due.obligations.0 %}

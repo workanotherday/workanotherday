@@ -9,7 +9,7 @@ welcome page: the months to pay and file, then the years' dates.
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <div class="font-semibold text-sm">{% if due.month.year == today.year %}{{ due.month.date|date:"F" }}{% else %}{{ due.month.date|date:"F Y" }}{% endif %} &middot; <span data-unmarked>{{ due.seller.name }}</span></div>
-                    <div class="text-xs text-subtle mt-0.5">by {{ due.month.due_on|date:"l j F" }}{% if due.under_ulga %} &middot; ulga na start{% endif %}{% if due.only_dra %} &middot; DRA to file{% endif %}</div>
+                    <div class="text-xs text-subtle mt-0.5">by {{ due.month.due_on|date:"l j F" }}{% if due.month.suspended %} {{ due.month.due_on|date:"Y" }}{% endif %}{% if due.under_ulga %} &middot; ulga na start{% endif %}{% if due.only_dra %} &middot; DRA to file{% endif %}</div>
                 </div>
                 {% if due.late_days %}<span class="chip chip-overdue">{{ due.late_days }} day{{ due.late_days|pluralize }} late</span>{% endif %}
             </div>

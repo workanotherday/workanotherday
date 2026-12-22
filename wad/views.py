@@ -5809,6 +5809,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "seller": seller,
             "schedule": schedule,
             "month": due,
+            "suspended_in_part": contributions.suspended_in_part(seller, due.date),
             "year": year,
             "ryczalt": ryczalt,
             "skladki": skladki,

@@ -5437,6 +5437,8 @@ class SuspensionTests(PageTestCase):
 
         assert (june.revenue, june.cumulative, june.health) == (D(100_000), D(50_000), LOWER_AMOUNT)
         assert june.due_on == obligations.working_day(datetime.date(YEAR, 7, 20), set())
+        self.assertContains(self._month_page(6), "suspended part of the month")
+        self.assertNotContains(self._month_page(5), "suspended")
 
     def test_a_suspended_month_owes_nothing(self) -> None:
         self._summer()
@@ -5630,7 +5632,7 @@ class SuspensionTests(PageTestCase):
         assert (april.owes_declaration, april.what, april.dra_total) == (True, f"DRA for April {YEAR}", 0)
         assert april.due_on == obligations.working_day(datetime.date(YEAR, 5, 20), set())
         page = self._month_page(4)
-        self.assertContains(page, "suspended all month")
+        self.assertContains(page, f"May {YEAR} &middot; suspended all month")
         self.assertContains(page, f"file a DRA with only the rozliczenie składki zdrowotnej for {YEAR - 1}.")
         self.assertNotContains(page, 'name="health"')
 
