@@ -775,8 +775,8 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
 
     This one, and each past year with its return, or its file where one applies, not recorded,
     with a month whose DRA or składki are not recorded, with a month's VAT-UE or JPK_V7M, or the
-    correction of one, left to file, or its VAT left to pay, with a filed return that needs a
-    correction or leaves something to pay not recorded as paid, or with a change of regime whose ZUS
+    correction of one, left to file, or its VAT left to pay, with a filed return or file that needs a
+    correction, or a return that leaves something to pay not recorded as paid, or with a change of regime whose ZUS
     ZWUA and ZUS ZUA are not recorded as filed; the filed return settles the year's ryczałt. A year
     with all of them recorded is done, so the years settled before the first still open are not read
     again on every visit. `returned` are the years whose PIT-28 is filed.
@@ -865,7 +865,7 @@ def days_late(day: datetime.date, today: datetime.date) -> int:
 
 
 def year_dates(schedule: obligations.Schedule, today: datetime.date) -> list[DateDue]:
-    """The wakacje składkowe application, the return, or its correction, and the file still to go for a
+    """The wakacje składkowe application, the return and the file, or their corrections, still to go for a
     year the business ran in, what its filed return leaves to pay where that is not recorded as paid, last
     year's health settlement where it is a payment not recorded, and the re-registrations not
     recorded as filed."""

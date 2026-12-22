@@ -8,8 +8,8 @@ The year's JPK_EWP as the year's tab, on the month page's pattern: on the left t
 holds and the file to download; on the right its two steps, producing it and filing it, sent to
 the Ministry from here, authorised with the przychód from the PIT return for the year two years
 before the one it is sent in, or filed elsewhere and recorded with its UPO. Once filed, a correction
-is another file, produced from the file's card; the earlier files of the year are listed under it. A
-year that lists nothing says why in place of its figures, as the Overview does.
+is another file, produced from the file's card, and asked for once the register changes; the earlier
+files of the year are listed under it. A year that lists nothing says why in place of its figures, as the Overview does.
 {% endcomment %}
 {% block body %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
@@ -101,6 +101,9 @@ year that lists nothing says why in place of its figures, as the Overview does.
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>JPK_EWP for {{ year }}</h2>
                     {% hint "hint-jpk" about="About JPK_EWP" guide=guide_taxes|add:"#jpk-ewp" %}A second file for the year is a correction of the first.{% endhint %}</div></div>
                     <div class="px-5 py-4">
+                        {% if needs_correction %}
+                        {% include "wad/_return_correction.html" with class="mb-4" %}
+                        {% endif %}
                         {% if filing or listed %}
                         <table class="w-full border-collapse text-sm">
                             {% if filing %}
@@ -121,7 +124,7 @@ year that lists nothing says why in place of its figures, as the Overview does.
                             {% elif filing.is_filed %}
                             <form method="post" action="{% url 'filing_create' pk=seller.pk year=year %}" class="flex flex-col items-start gap-3" novalidate>
                                 {% csrf_token %}
-                                <button type="submit" class="btn btn-secondary"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>
+                                {% if needs_correction %}<button type="submit" class="btn btn-primary"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% else %}<button type="submit" class="btn btn-secondary"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% endif %}
                                 {% include "wad/_produce_reason.html" %}
                             </form>
                             {% endif %}

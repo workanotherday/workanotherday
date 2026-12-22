@@ -109,7 +109,7 @@ The bell at the top of every page lists what to do next:
 - the ryczałt, składki and DRA for a month, from 5 days before they are due;
 - a month's VAT-UE, JPK_V7M and VAT, from 5 days before they are due;
 - the VAT-UEK, or the correction of a JPK_V7M, as soon as a month you filed changes;
-- the correction of a PIT-28, as soon as a year you filed changes;
+- the correction of a PIT-28 or a JPK_EWP, as soon as a year you filed changes;
 - the PIT-28 and the JPK_EWP (from tax year 2027, or 2026 for [some VAT payers](/guide/taxes/#jpk-ewp)), from 5 days before 30 April;
 - what the PIT-28 you filed leaves to pay, from 5 days before it is due;
 - last year's rozliczenie składki zdrowotnej, if you have to pay, from 5 days before 20 May until the end of the year;

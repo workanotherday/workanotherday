@@ -22,6 +22,9 @@ from wad.models import POLAND, Contract, Holiday, Seller, TimeOff
 
 MAX_LINE_OCTETS = 75
 
+# The documents a year files, whose correction keeps the event of the document it corrects.
+YEARLY_FORMS = {obligations.DeadlineKind.RETURN: "PIT-28", obligations.DeadlineKind.FILING: "JPK_EWP"}
+
 
 def escape(value: str) -> str:
     """Escape a text value so it cannot be read as iCalendar structure (RFC 5545 3.3.11).
@@ -251,8 +254,8 @@ def _deadline_to_vevent(seller: Seller, year: int, deadline: obligations.Deadlin
 
     A deadline is computed rather than stored, so its identity is what it is for rather than a
     row: the same date exported again is the same event in the reader's calendar, and a figure
-    that has moved since updates it in place instead of arriving twice. The event a filed PIT-28's
-    correction becomes is the PIT-28's own, renamed.
+    that has moved since updates it in place instead of arriving twice. The event the
+    correction of a filed PIT-28 or JPK_EWP becomes is that document's own, renamed.
 
     What it comes to, and the page as a link beside it. The page states what the obligation is,
     what it is filed in and what has become of it already, and it states all of that against
@@ -265,7 +268,7 @@ def _deadline_to_vevent(seller: Seller, year: int, deadline: obligations.Deadlin
     (`obligations.DeadlineKind.RETURN_PAYMENT`).
     """
     what = f"{seller.name} - {deadline.what}"
-    named = f"PIT-28 for {year}" if deadline.kind is obligations.DeadlineKind.RETURN else deadline.what
+    named = f"{YEARLY_FORMS[deadline.kind]} for {year}" if deadline.kind in YEARLY_FORMS else deadline.what
     amount = stated(deadline)
     if deadline.kind is obligations.DeadlineKind.RETURN and deadline.settled_on is not None:
         refund = f" {amount}" if deadline.amount is not None and deadline.amount < 0 else ""
@@ -293,8 +296,8 @@ def stated(deadline: obligations.Deadline) -> str:
     its own right.
 
     Empty where the figure it is taken from is missing, which is a year at more than one ryczałt
-    rate or one whose published bases nobody has entered. A zero is said in words. A PIT-28's
-    correction says what it is for, and what it changes.
+    rate or one whose published bases nobody has entered. A zero is said in words. The
+    correction of a filed PIT-28 or JPK_EWP says what it is for, and what it changes in what is to pay.
     """
     amount = deadline.amount
     if deadline.correction:

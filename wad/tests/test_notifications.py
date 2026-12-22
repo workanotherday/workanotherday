@@ -17,7 +17,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from wad import dashboard, notifications, obligations, tax_payments
+from wad import dashboard, ewidencja, notifications, obligations, tax_payments
 from wad.models import (
     POLAND,
     RYCZALT_RATE,
@@ -343,6 +343,30 @@ class ClosedYearTests(NotificationsTestCase):
         self._issued(datetime.date(2025, 3, 1))
 
         assert 2025 in dashboard.taxed_sellers(self.user, today)[0].open_years
+
+    def test_a_done_years_file_is_compared_by_its_totals(self) -> None:
+        """Its bytes are not read, as that would be done for every closed year on every visit."""
+        self.seller.vat_registered_from = datetime.date(2025, 1, 1)
+        self.seller.save()
+        filed = Filing.objects.create(
+            seller=self.seller,
+            year=2026,
+            xml=b"<JPK/>",
+            xml_sha256="0" * 64,
+            produced_at=timezone.now(),
+            revenue=0,
+            entry_count=0,
+            state=Filing.State.FILED,
+            filed_on=datetime.date(2027, 3, 1),
+        )
+        assert not obligations.needs_correction(self.seller, 2026)
+
+        self._issued(datetime.date(2026, 3, 1))
+        assert obligations.needs_correction(self.seller, 2026)
+
+        register = ewidencja.register(self.seller, 2026)
+        Filing.objects.filter(pk=filed.pk).update(revenue=register.revenue, entry_count=len(register.entries))
+        assert not obligations.needs_correction(self.seller, 2026)
 
     def test_unpaid_advances_in_a_filed_year_are_no_longer_offered(self) -> None:
         """March owed ryczałt and none was recorded, which the filed return settled: the month is
