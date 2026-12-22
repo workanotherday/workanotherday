@@ -3,7 +3,8 @@ What the year is waiting on (`schedule`), on its Overview and on Joining mid-yea
 earliest month still open, what each of its two transfers comes to or has left to pay, and the day
 they and the DRA fall due. No total, because there is no transfer that size: the ryczałt goes to
 the Urząd Skarbowy and the składki to ZUS. It opens the month, where the transfers are stated and
-recorded.
+recorded. With none open, it says the year's months are settled, unless one of them awaits a correction
+of the PIT-28.
 {% endcomment %}
 {% with due=schedule.next_due %}
 {% if due %}
@@ -22,7 +23,7 @@ recorded.
         <a href="{% url 'month' pk=seller.pk year=due.year month=due.month %}" class="btn btn-primary">Open month</a>
     </div>
 </section>
-{% else %}
+{% elif not schedule.awaits_correction %}
 <p class="notice notice-neutral mt-6">Every month of {{ year }} is settled.</p>
 {% endif %}
 {% endwith %}

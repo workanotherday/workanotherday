@@ -247,7 +247,8 @@ def changed_since(schedule: Schedule, xml: bytes) -> bool:
 
     The figures alone, so the taxpayer's details, which are stated as they were on the day of filing,
     are not asked for, and neither is the 1.5% for an OPP, which is the taxpayer's choice. A year whose
-    figures the form cannot state any longer has changed too: the return stated them.
+    figures the form cannot state any longer has changed too: the return stated them. A figure of
+    nothing says the same as one left out, as January's does once the start date moves past it.
     """
     try:
         _refuse_figures(schedule)
@@ -258,8 +259,9 @@ def changed_since(schedule: Schedule, xml: bytes) -> bool:
     root = etree.Element(_name(form, "Deklaracja"))
     _positions(root, form, schedule, purpose=Purpose.FIRST, opp=None)
 
-    def figures(document: bytes) -> list[tuple[str, str]]:
-        return [each for each in positions_of(document) if each[0] not in CHOSEN_POSITIONS]
+    def figures(document: bytes) -> dict[str, decimal.Decimal]:
+        stated = {name: decimal.Decimal(text) for name, text in positions_of(document) if name not in CHOSEN_POSITIONS}
+        return {name: amount for name, amount in stated.items() if amount}
 
     return figures(etree.tostring(root)) != figures(xml)
 

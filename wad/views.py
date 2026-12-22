@@ -5636,7 +5636,10 @@ def _return_overpaid(schedule: obligations.Schedule, filed: TaxReturn | None) ->
         return None
 
     paid = obligations.return_paid(schedule.seller, schedule.year, filed)
-    balance = filed.balance if filed.balance is not None or paid.paid_on is not None else schedule.balance
+    if filed.balance is None and paid.paid_on is not None:
+        return None
+
+    balance = schedule.balance if filed.balance is None else filed.balance
 
     return None if balance is None else max(paid.amount - balance, decimal.Decimal(0))
 

@@ -10,6 +10,7 @@ import datetime
 import decimal
 import hashlib
 import re
+from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -17,10 +18,20 @@ from django.utils import timezone
 
 from wad import dashboard, ical, notifications, obligations, pit28, views
 from wad.calendar_utils import POLAND_TZ
-from wad.models import Seller, TaxPayment, TaxReturn
-from wad.tests.clock import today_is
+from wad.models import (
+    ContributionDeclaration,
+    ContributionHoliday,
+    ContributionPayment,
+    Seller,
+    TaxPayment,
+    TaxReturn,
+)
+from wad.tests.clock import now_is, today_is
 from wad.tests.pages import button_disabled, confirm_unrecord, refused
 from wad.tests.test_pit28 import AFTER_IT, FORM_YEAR, ReturnTestCase
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 D = decimal.Decimal
 
@@ -709,6 +720,14 @@ class CorrectionDueTests(TabTestCase):
     def _pay_return(self, amount: str) -> None:
         TaxPayment.objects.create(seller=self.seller, settles_year=FORM_YEAR, paid_on=AFTER_IT, amount=D(amount))
 
+    def _settle(self, months: Iterable[obligations.Month]) -> None:
+        """Record the DRA and the składki of each as done, paid once the year is over."""
+        for month in months:
+            ContributionDeclaration.objects.create(seller=self.seller, month=month.date, filed_on=AFTER_IT)
+            ContributionPayment.objects.create(
+                seller=self.seller, covers=month.date, paid_on=AFTER_IT, social=D(9000), health=D(1000)
+            )
+
     def test_an_unchanged_year_needs_none(self) -> None:
         assert self._deadline().is_settled
         assert "The year changed" not in self._overview()
@@ -785,6 +804,68 @@ class CorrectionDueTests(TabTestCase):
 
         assert self._deadline().is_settled
         assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_a_month_paid_the_day_the_return_was_filed_needs_none(self) -> None:
+        """Paid while the return waited for its UPO, so recorded on the month and not the year."""
+        with now_is(datetime.datetime.combine(AFTER_IT, datetime.time(15), tzinfo=POLAND_TZ)):
+            TaxPayment.objects.create(
+                seller=self.seller, covers=datetime.date(FORM_YEAR, 3, 1), paid_on=AFTER_IT, amount=D(800)
+            )
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).is_settled
+
+    def test_contributions_paid_in_the_next_year_need_none(self) -> None:
+        """December's składki paid in January and the health settlement paid in spring come off the
+        year they were paid in."""
+        for paid_on, of in (
+            (datetime.date(FORM_YEAR + 1, 1, 20), {"covers": datetime.date(FORM_YEAR, 12, 1)}),
+            (datetime.date(FORM_YEAR + 1, 4, 20), {"settles_year": FORM_YEAR}),
+            (datetime.date(FORM_YEAR + 1, 5, 20), {"settles_year": FORM_YEAR}),
+        ):
+            ContributionPayment.objects.create(seller=self.seller, paid_on=paid_on, social=D(1000), health=D(500), **of)
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_a_wakacje_month_granted_since_needs_none(self) -> None:
+        ContributionHoliday.objects.create(seller=self.seller, month=datetime.date(FORM_YEAR, 11, 1))
+
+        assert self._deadline().is_settled
+
+    def test_a_year_with_grosze_everywhere_needs_none(self) -> None:
+        TaxReturn.objects.all().delete()
+        self._issued_in(5, days="9.37", price="1033.33", mid="4.3219")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="1773.45", health="831.13")
+        self._paid_ryczalt(5, "1234.50")
+        self._file()
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_a_year_partly_handled_elsewhere_needs_one_only_once_it_changes(self) -> None:
+        TaxReturn.objects.all().delete()
+        self.seller.first_month = datetime.date(FORM_YEAR, 7, 1)
+        self.seller.earlier_ryczalt_paid = D("700.55")
+        self.seller.save()
+        self._file()
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
+        self.seller.earlier_ryczalt_paid = D("800.00")
+        self.seller.save()
+
+        assert self._deadline().amount == D(-99)
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_a_start_date_moved_past_empty_months_needs_none(self) -> None:
+        """January's ryczałt is then left out rather than stated as nothing."""
+        self.seller.business_started_on = datetime.date(FORM_YEAR, 2, 10)
+        self.seller.save()
+
+        assert self._deadline().is_settled
 
     def test_the_sellers_details_and_the_opp_need_none(self) -> None:
         """What is stated as it was on the day of filing, or chosen then, is no figure of the year."""
@@ -868,7 +949,47 @@ class CorrectionDueTests(TabTestCase):
         )
         self._issued_in(3, days="1")
 
-        assert 'New total: <span class="money">5 280.00</span>. <a href=' in self._month(3).replace("\xa0", " ")
+        march = self._month(3).replace("\xa0", " ")
+
+        assert "Changed after the PIT-28 was filed." in march
+        assert 'New total: <span class="money">5 280.00</span>.</p>' in march
+
+    def test_a_paid_month_that_fell_goes_into_the_correction(self) -> None:
+        self._contributed(datetime.date(FORM_YEAR, 3, 20), social="10000.00", health="0.00")
+
+        march = self._month(3)
+
+        assert self._schedule().months[2].tax == D(3600)
+        assert '<span class="chip chip-due">PIT-28 correction</span>' in march
+        assert "Changed after the PIT-28 was filed." in march
+        assert "Overpaid by" in march
+
+    def test_an_unpaid_month_that_fell_to_nothing_goes_into_the_correction(self) -> None:
+        self._issued_in(6, days="1")
+        self._file(on=self.SINCE)
+        self.contract.invoices.filter(period_end__month=6).delete()
+
+        june = self._month(6)
+
+        assert '<span class="chip chip-due">PIT-28 correction</span>' in june
+        assert "Changed after the PIT-28 was filed." in june
+        assert "Nothing to pay." not in june
+
+    def test_next_due_does_not_call_the_month_settled(self) -> None:
+        self._issued_in(6, days="1")
+        self._settle([month for month in self._schedule().months if month.month != 6])
+
+        assert "settled in PIT-28" not in self._overview()
+        assert '<div class="text-sm mt-1 text-subtle">PIT-28 correction</div>' in self._overview()
+
+    def test_the_overview_does_not_call_every_month_settled(self) -> None:
+        self._settle(self._schedule().months)
+        settled = f"Every month of {FORM_YEAR} is settled."
+        assert settled in self._overview()
+
+        self._issued_in(6, days="1")
+
+        assert settled not in self._overview()
 
     def test_the_dashboard_lists_it_as_due_now(self) -> None:
         self._issued_in(6, days="1")

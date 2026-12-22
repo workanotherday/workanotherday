@@ -323,9 +323,9 @@ class Obligation:
 
     @property
     def awaits_correction(self) -> bool:
-        """Whether what is unpaid of it is not what the year's filed PIT-28 states, so that it goes into a
-        correction rather than being settled by that return."""
-        return self.restated and (self.settled_in_return or bool(self.shortfall))
+        """Whether it is owed here and not what the year's filed PIT-28 states, paid or not, so that it
+        goes into a correction rather than being settled by that return."""
+        return self.restated and self.owed
 
     @property
     def shortfall(self) -> decimal.Decimal:
@@ -718,6 +718,11 @@ class Schedule:
         return next((month for month in self.months if month.is_open), None)
 
     @property
+    def awaits_correction(self) -> bool:
+        """Whether a month's ryczałt goes into a correction of the PIT-28 (`Month.awaits_correction`)."""
+        return any(month.awaits_correction for month in self.months)
+
+    @property
     def tax(self) -> decimal.Decimal | None:
         """The ryczałt the twelve monthly payments come to.
 
@@ -1040,7 +1045,8 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
-                restated=stated is not None and tax != stated.get(month),
+                # With no podstawa it is nothing, in a year at more than one rate too.
+                restated=stated is not None and (tax if taxable else ZERO) != stated.get(month, ZERO),
             )
         )
 
@@ -1389,14 +1395,16 @@ def return_paid(seller: Seller, year: int, tax_return: TaxReturn) -> ReturnPaid:
 
 
 def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list[TaxPayment]:
-    """The payments recorded against the year's months that paid what the return states: made after
-    the PIT-28 was first filed, and recorded after `tax_return` was produced, whose balance would
-    otherwise have taken them off. The month's page records none like them once the filing is
-    recorded, but one recorded before then can turn out to be one."""
+    """The payments recorded against the year's months that paid what the return states: made on the
+    day the PIT-28 was first filed or after it, and recorded after `tax_return` was produced, whose
+    balance would otherwise have taken them off. One made that day is taken to have paid the balance,
+    as the day does not say which came first and a return is often paid the day it is filed. The
+    month's page records none made later once the filing is recorded, but one recorded before then can
+    turn out to be one."""
     filed_on = return_filed_on(seller, year)
 
     return list(
-        seller.tax_payments.filter(covers__year=year, paid_on__gt=filed_on, created_at__gt=tax_return.created_at)
+        seller.tax_payments.filter(covers__year=year, paid_on__gte=filed_on, created_at__gt=tax_return.created_at)
     )
 
 
