@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("wad", "0004_remove_contract_external_calendar_url"),
+        ("wad", "0005_holiday_kind"),
     ]
 
     operations = [
