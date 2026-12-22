@@ -972,6 +972,21 @@ class TaxesDueTests(TaxpayerTestCase):
         assert (due.month.year, due.month.month) == (2024, 1)
         assert "PIT-28 for 2023" not in [each.what for each in taxes.dates]
 
+    def test_a_settled_year_with_nothing_billed_is_done_without_a_file_until_revenue_is_entered(self) -> None:
+        """No JPK_EWP can be produced for it. Revenue entered later brings its date back."""
+        year = obligations.JPK_EWP_FROM
+        today = datetime.date(year + 1, 2, 10)
+        self.seller.business_started_on = datetime.date(year, 1, 1)
+        self.seller.save()
+        self._settle(year)
+        TaxReturn.objects.update(balance=D(0))
+
+        assert sorted(dashboard.taxed_sellers(self.user, today)[0].open_years) == [year + 1]
+
+        enter_revenue(self.seller, datetime.date(year, 12, 31))
+
+        assert sorted(dashboard.taxed_sellers(self.user, today)[0].open_years) == [year, year + 1]
+
     def test_a_year_whose_return_is_only_produced_is_still_open(self) -> None:
         """A return produced and never filed closes nothing."""
         today = datetime.date(2026, 2, 10)

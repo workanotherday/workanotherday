@@ -957,6 +957,16 @@ class DeadlineStateTests(ScheduleTestCase):
 
         assert self._schedule().deadlines[0].settled_on == datetime.date(YEAR + 1, 3, 9)
 
+    def test_a_filed_file_keeps_its_date_though_the_register_is_empty_once_the_year_is_over(self) -> None:
+        self._filing(filed_on=datetime.date(FILED_YEAR + 1, 4, 20))
+
+        after = datetime.date(FILED_YEAR + 1, 6, 1)
+        schedule = obligations.schedule(self.seller, FILED_YEAR, set(), today=after)
+
+        assert not schedule.register.entries
+        (deadline,) = [each for each in schedule.deadlines if each.kind is obligations.DeadlineKind.FILING]
+        assert deadline.settled_on == datetime.date(FILED_YEAR + 1, 4, 20)
+
     def test_a_file_that_never_went_leaves_its_date_open(self) -> None:
         """Producing a file is not filing it, and only the filing discharges anything."""
         self._filing(filed_on=None)

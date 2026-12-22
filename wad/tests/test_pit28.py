@@ -467,11 +467,17 @@ class RefusalTests(ReturnTestCase):
     def test_what_was_paid_of_the_filed_return_counts_towards_what_a_correction_claims_back(self) -> None:
         self._issued_in(3)
         self._paid_ryczalt(3, "4800.00")
-        TaxPayment.objects.create(
-            seller=self.seller, settles_year=FORM_YEAR, paid_on=datetime.date(FORM_YEAR + 1, 4, 1), amount=D(10001)
-        )
 
-        assert "needs written reasons" in pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION)
+        def pay(amount: int) -> str:
+            """Pay a part of the balance, and say what a correction is then refused for."""
+            TaxPayment.objects.create(
+                seller=self.seller, settles_year=FORM_YEAR, paid_on=datetime.date(FORM_YEAR + 1, 4, 1), amount=D(amount)
+            )
+
+            return pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION)
+
+        assert pay(10_000) == ""
+        assert "needs written reasons" in pay(1)
 
     def test_a_year_that_can_be_stated_says_nothing(self) -> None:
         self._issued_in(3)
