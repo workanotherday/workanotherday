@@ -49,7 +49,7 @@ PAYMENT_DAY = 20
 # Art. 79 ust. 1: the health contribution is 9% of its base.
 HEALTH_RATE = decimal.Decimal(9)
 
-# Art. 81 ust. 2e: the two revenue figures that move the base from 60% of the average wage to
+# Art. 81 ust. 2e and 2f: the two revenue figures that move the base from 60% of the average wage to
 # 100% and then to 180%. In the act rather than announced annually, unlike the bases.
 FIRST_THRESHOLD = decimal.Decimal(60_000)
 SECOND_THRESHOLD = decimal.Decimal(300_000)
@@ -58,6 +58,20 @@ SECOND_THRESHOLD = decimal.Decimal(300_000)
 # of the year after it, and JPK_EWP goes with it.
 RETURN_OPENS = (2, 15)
 RETURN_DUE = (4, 30)
+
+# Art. 81 ust. 2y: the last day ZUS takes a changed health contribution for a month of the year before,
+# moved off a day off work as ZUS did in 2024, to 1 July.
+CORRECTION_DUE = (6, 30)
+
+# The last year whose overpaid health contribution has to be claimed. Dz.U. 2026 poz. 1713 art. 1
+# pkt 25, in force from September 2027, has ZUS refund it unasked where the DRA was on time, ZUS has
+# an active bank account to send it to, the seller has no arrears with ZUS, and it is over ten times
+# the 16 zł a reminder costs (art. 81 ust. 2m-2qa; Dz.U. 2021 poz. 67).
+LAST_CLAIMED_YEAR = 2026
+
+# ZUS's help on taking the insured off, which a ZUS ZWUA does: family members taken off with them are
+# registered again (https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html).
+FAMILY_AGAIN = "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA."
 
 # The annual health settlement rides in the DRA for April, so it falls due on 20 May.
 SETTLEMENT_DUE = (5, PAYMENT_DAY)
@@ -373,7 +387,7 @@ class Month:
     contributions_month_only: bool
 
     # Revenue from the start of the year through this month, less social contributions paid,
-    # which is the figure art. 81 ust. 2e reads the band off.
+    # which is the figure art. 81 ust. 2f reads the band off.
     cumulative: decimal.Decimal
     bracket: Bracket | None
 
@@ -415,6 +429,10 @@ class Month:
 
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
+
+    # The last day ZUS takes another health contribution for the month in a corrected DRA
+    # (`CORRECTION_DUE`), or None once it has passed.
+    correct_by: datetime.date | None = None
 
     @property
     def base(self) -> decimal.Decimal:
@@ -464,11 +482,13 @@ class Month:
     def health_differs(self) -> bool:
         """Whether a month kept here declared another health contribution on its DRA than the one
         worked out now, as an earlier payment recorded late or a corrected invoice moves the band:
-        a corrected DRA may be due. A month handled elsewhere declared another tool's figure."""
+        a corrected DRA may be due, until ZUS stops taking one. A month handled elsewhere declared
+        another tool's figure."""
         worked_out = self.health_worked_out
 
         return (
-            not self.handled_elsewhere
+            self.correct_by is not None
+            and not self.handled_elsewhere
             and self.health_declared is not None
             and worked_out is not None
             and self.health_declared != worked_out
@@ -870,8 +890,8 @@ class Schedule:
 
         The annual settlement charges the difference between the year at one band and the
         months paid at whichever band applied at the time: art. 81 ust. 2j takes off what the
-        monthly DRAs declared. A refund has to be claimed rather than arriving: the deadline for
-        that is 1 June.
+        monthly DRAs declared. A refund has to be claimed by 1 June, up to the year 2026's
+        (`refund_claimed`).
 
         Nothing for a year nobody could place in a band, or one with a month handled elsewhere
         whose DRA's figure is not entered (`health_reason`).
@@ -881,6 +901,11 @@ class Schedule:
             return None
 
         return self.health_settled - monthly
+
+    @property
+    def refund_claimed(self) -> bool:
+        """Whether an overpaid health contribution of the year has to be claimed (`LAST_CLAIMED_YEAR`)."""
+        return self.year <= LAST_CLAIMED_YEAR
 
     @property
     def settlement_due(self) -> bool:
@@ -967,6 +992,7 @@ def schedule(
     vat_ue = _vat_ue_deadlines(seller, year, holidays, day)
     vat = _vat_deadlines(seller, year, holidays, day)
     tax_return = filed_return(seller, year)
+    correct_by = working_day(datetime.date(year + 1, *CORRECTION_DUE), holidays)
 
     months = []
     cumulative = ZERO
@@ -1047,6 +1073,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
+                correct_by=correct_by if day <= correct_by else None,
             )
         )
 
@@ -1259,7 +1286,8 @@ def _settlement(built: Schedule, holidays: Container[datetime.date]) -> Deadline
         month_only=bool(last and last.month_only),
         on=working_day(datetime.date(built.year + 1, *SETTLEMENT_DUE), holidays),
         what=f"Rozliczenie składki zdrowotnej for {built.year}",
-        note="Filed in the DRA for April. Any amount owed is due the same day. A refund must be claimed by 1 June.",
+        note="Filed in the DRA for April. Any amount owed is due the same day. "
+        + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
         amount=paid if last else left,
     )
 
@@ -1416,7 +1444,7 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
                 f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
                 "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                "tick it on the ZUA."
+                f"tick it on the ZUA. {FAMILY_AGAIN}"
             ),
         )
         for change in changes
@@ -1485,6 +1513,9 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
 
     Nothing, too, for a month whose own calendar year already holds a granted one, one a year
     being the limit.
+
+    Ust. 1 pkt 3 rules out who works for a former employer, which nothing here records, so the note
+    says it.
     """
     granted = {
         month.year
@@ -1501,7 +1532,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         ),
         None,
     )
-    if claimed is None:
+    started = seller.business_started_on
+    if claimed is None or started is None:
         return None
 
     # The year already read, where the month claimed falls in it. The January after it is the
@@ -1513,6 +1545,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         published if claimed.year == built.year else None,
     )
 
+    applied = _application_month(claimed)
+
     return Deadline(
         # The last day of the month before it, and not moved off a weekend: the RWS goes in
         # through eZUS, which is not an office with opening hours.
@@ -1521,8 +1555,10 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         note=(
             "One calendar month a year. The state pays the pension, disability, accident and sickness "
             "contributions and FP and FS for it. The health contribution is not covered, and the base is "
-            f"not reduced. Apply with RWS in eZUS during {_application_month(claimed):%B %Y}, not before or "
-            "after. To claim a later month, apply during the month before it. The amount is what the "
+            f"not reduced. Apply with RWS in eZUS during {applied:%B %Y}, not before or "
+            "after. To claim a later month, apply during the month before it. You can't apply if since "
+            f"1 January {applied.year - 1} your business has worked for a client that employed you to do "
+            f"the same work in {started.year - 1} or {started.year}. The amount is what the "
             "relief saves that month, so it is negative. Record the month once ZUS grants it."
         ),
         # Negative: the month's social contributions are what stops going out, not what does.
@@ -1649,7 +1685,7 @@ def brackets_for(year: int) -> tuple[Bracket, ...]:
 def bracket_at(brackets: tuple[Bracket, ...], revenue: decimal.Decimal, *, reached: Bracket | None) -> Bracket | None:
     """The band an accumulated revenue figure puts the contribution in, never stepping back down.
 
-    Art. 81 ust. 2e reads the band off revenue accumulated from the start of the year, and a
+    Art. 81 ust. 2f reads the band off revenue accumulated from the start of the year, and a
     threshold crossed in a month is paid at the higher amount from that month on. A negative
     exchange difference can take the running total back under a threshold already crossed;
     the band does not follow it back down.
@@ -1955,7 +1991,7 @@ def health_counting(
     counting as well the social insurances of payments not recorded, by the first of the month
     they are paid in, a payment about to be taken off counting as its insurances taken away.
 
-    Art. 81 ust. 2e takes the social contributions paid off the przychód the band is read from, so
+    Art. 81 ust. 2g takes the social contributions paid off the przychód the band is read from, so
     a payment recorded for one month can move the band of every month after the one it was paid
     in. The joining mid-year wizard works out the months handled elsewhere this way before it
     records their payments, so each month's figure is the one its DRA declared with the months

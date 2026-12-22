@@ -464,6 +464,18 @@ class ExportDeadlineTests(TestCase):
 
         assert "DESCRIPTION:Refund of 310.00 PLN.\r\n" in block
 
+    def test_an_overpaid_health_settlement_is_not_called_a_refund(self) -> None:
+        """ZUS puts a small overpayment towards later contributions instead (art. 81 ust. 2qa)."""
+        settlement = obligations.Deadline(
+            on=datetime.date(2028, 5, 22),
+            what="Rozliczenie składki zdrowotnej for 2027",
+            note="",
+            amount=decimal.Decimal("-0.04"),
+            kind=obligations.DeadlineKind.SETTLEMENT,
+        )
+
+        assert ical.stated(settlement) == "Overpaid by 0.04 PLN."
+
     def test_a_filed_return_says_when_and_its_payment_states_the_amount(self) -> None:
         """Once filed, the return's event states no figure of its own: what it leaves to pay is
         the figure it stated, on the PIT-28 payment's event, so the two never disagree."""
