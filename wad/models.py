@@ -1539,7 +1539,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
 class HealthContributionYear(models.Model):
     """The three monthly bases a year's health contribution is worked out from.
 
-    Art. 81 ust. 2e of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
+    Art. 81 ust. 2f of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
     or 180 percent of the average wage, according to revenue accumulated from the start of
     the year. The percentages and the two revenue thresholds are in the act; the wage they
     are taken from is announced every January, so these three figures change annually.
@@ -1552,7 +1552,7 @@ class HealthContributionYear(models.Model):
     National figures, so one row per year for the whole instance rather than one per seller.
     """
 
-    # The percentages of the wage art. 81 ust. 2e sets the bases at, in the order revenue reaches
+    # The percentages of the wage art. 81 ust. 2f sets the bases at, in the order revenue reaches
     # them.
     SHARES: ClassVar = (60, 100, 180)
 

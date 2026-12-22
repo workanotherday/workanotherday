@@ -88,7 +88,7 @@ differ from the monthly ryczałt added up.
 
 ## Składka zdrowotna {#health}
 
-9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2e of the
+9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2f of the
 [health act](https://eli.gov.pl/eli/DU/2025/1461)):
 
 | Przychód              | Podstawa                |

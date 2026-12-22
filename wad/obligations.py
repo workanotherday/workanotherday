@@ -47,7 +47,7 @@ PAYMENT_DAY = 20
 # Art. 79 ust. 1: the health contribution is 9% of its base.
 HEALTH_RATE = decimal.Decimal(9)
 
-# Art. 81 ust. 2e: the two revenue figures that move the base from 60% of the average wage to
+# Art. 81 ust. 2e and 2f: the two revenue figures that move the base from 60% of the average wage to
 # 100% and then to 180%. In the act rather than announced annually, unlike the bases.
 FIRST_THRESHOLD = decimal.Decimal(60_000)
 SECOND_THRESHOLD = decimal.Decimal(300_000)
@@ -362,7 +362,7 @@ class Month:
     contributions_month_only: bool
 
     # Revenue from the start of the year through this month, less social contributions paid,
-    # which is the figure art. 81 ust. 2e reads the band off.
+    # which is the figure art. 81 ust. 2f reads the band off.
     cumulative: decimal.Decimal
     bracket: Bracket | None
 
@@ -1536,7 +1536,7 @@ def brackets_for(year: int) -> tuple[Bracket, ...]:
 def bracket_at(brackets: tuple[Bracket, ...], revenue: decimal.Decimal, *, reached: Bracket | None) -> Bracket | None:
     """The band an accumulated revenue figure puts the contribution in, never stepping back down.
 
-    Art. 81 ust. 2e reads the band off revenue accumulated from the start of the year, and a
+    Art. 81 ust. 2f reads the band off revenue accumulated from the start of the year, and a
     threshold crossed in a month is paid at the higher amount from that month on. A negative
     exchange difference can take the running total back under a threshold already crossed;
     the band does not follow it back down.
@@ -1806,7 +1806,7 @@ def health_counting(
     counting as well the social insurances of payments not recorded, by the first of the month
     they are paid in, a payment about to be taken off counting as its insurances taken away.
 
-    Art. 81 ust. 2e takes the social contributions paid off the przychód the band is read from, so
+    Art. 81 ust. 2g takes the social contributions paid off the przychód the band is read from, so
     a payment recorded for one month can move the band of every month after the one it was paid
     in. The joining mid-year wizard works out the months handled elsewhere this way before it
     records their payments, so each month's figure is the one its DRA declared with the months

@@ -469,7 +469,7 @@ class HealthBracketTests(ScheduleTestCase):
         assert february.health == MIDDLE_AMOUNT
 
     def test_a_threshold_has_to_be_exceeded_rather_than_reached(self) -> None:
-        """Art. 81 ust. 2e: the lower base holds while revenue has not exceeded 60 000."""
+        """Art. 81 ust. 2f: the lower base holds while revenue has not exceeded 60 000."""
         self._issued(1, mid="6.0000")
 
         schedule = self._schedule()
