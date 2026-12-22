@@ -23,7 +23,7 @@ from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
 from wad.invoicing import refresh_drafts
-from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller, TimeOff
 from wad.notifications import Kind
 from wad.tests.factories import (
     chosen_parties,
@@ -1067,10 +1067,52 @@ class PrivateBuyerTests(TestCase):
         self.seller.business_started_on = datetime.date(2024, 1, 1)
         self.seller.taxes_enabled = True
         self.seller.save()
+        self._other_private_contract()
+
+        states = [self._states()]
+        for document, country in (("12/2026", "US"), ("13/2026", ""), ("14/2026", "US")):
+            self._register(document, country)
+            states.append(self._states())
+
+        assert states == [["elsewhere"] * 2, ["elsewhere"] * 2, ["elsewhere"] * 2, ["registered"] * 2]
+
+    def test_a_private_person_invoiced_here_that_month_needs_no_entry(self) -> None:
+        """One whose invoice was issued before the buyer was said to be a private person."""
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        issued = store_invoice(self._other_private_contract(), month=LAST_MONTH)
+        Invoice.objects.filter(pk=issued.pk).update(state=Invoice.State.ISSUED, buyer_is_business=None)
+
+        asked = self._states()
+        self._register("12/2026", "US")
+
+        assert "elsewhere" in asked
+        assert "registered" in self._states()
+        assert "elsewhere" not in self._states()
+
+    def test_a_private_person_not_worked_for_that_month_does_not_hold_up_another(self) -> None:
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        idle = self._other_private_contract()
+        for day in range(month_end(LAST_MONTH.year, LAST_MONTH.month).day):
+            date = LAST_MONTH + datetime.timedelta(days=day)
+            if date.weekday() < 5:
+                TimeOff.objects.create(contract=idle, date=date, hours=idle.working_hours_per_day)
+
+        self._register("12/2026", "US")
+
+        cards = self.client.get(reverse("index")).context["cards"]
+        assert {card.contract.name: card.state for card in cards} == {"Work": "registered", "Other": "elsewhere"}
+
+    def _other_private_contract(self) -> Contract:
+        """The seller's contract with another private person in the same country."""
         other = make_buyer(self.user, "US")
         other.is_business = False
         other.save()
-        make_contract(
+
+        return make_contract(
             self.user,
             seller=self.seller,
             buyer=other,
@@ -1080,21 +1122,17 @@ class PrivateBuyerTests(TestCase):
             end_date=END,
         )
 
-        states = [self._states()]
-        for document, country in (("12/2026", "US"), ("13/2026", ""), ("14/2026", "US")):
-            RegisterEntry.objects.create(
-                seller=self.seller,
-                issued_elsewhere=True,
-                entered_on=LAST_MONTH,
-                revenue_date=LAST_MONTH,
-                document=document,
-                buyer_country=country,
-                amount=decimal.Decimal("6800.00"),
-                rate=decimal.Decimal("12.00"),
-            )
-            states.append(self._states())
-
-        assert states == [["elsewhere"] * 2, ["elsewhere"] * 2, ["elsewhere"] * 2, ["registered"] * 2]
+    def _register(self, document: str, country: str) -> None:
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            issued_elsewhere=True,
+            entered_on=LAST_MONTH,
+            revenue_date=LAST_MONTH,
+            document=document,
+            buyer_country=country,
+            amount=decimal.Decimal("6800.00"),
+            rate=decimal.Decimal("12.00"),
+        )
 
     def _states(self) -> list[str]:
         return [card.state for card in self.client.get(reverse("index")).context["cards"]]

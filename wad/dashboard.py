@@ -302,20 +302,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     if not contract.invoicing_enabled:
         return _worked(base, "calendar")
 
-    invoices = contract.invoices.filter(
-        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
-    )
-    # A contract billing a buyer in Poland or a private person is invoiced elsewhere, so its card
-    # passes over the drafts that bill one too, which can't be issued here (`Invoice.unissuable`), for
-    # an invoice issued before the buyer changed, if any. The drafts stay on the Invoices list.
-    invoice = next(
-        (
-            each
-            for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
-            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
-        ),
-        None,
-    )
+    invoice = _month_invoice(contract, month)
     closing = ended and month == last
     if invoice:
         card = _invoiced(base, invoice, today)
@@ -340,6 +327,27 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         return None
 
     return _with_corrections(card, card.invoice) if card.invoice else card
+
+
+def _month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
+    """The latest invoice of the contract's month, if any.
+
+    A contract billing a buyer in Poland or a private person is invoiced elsewhere, so the drafts that
+    bill one too, which can't be issued here (`Invoice.unissuable`), are passed over for an invoice
+    issued before the buyer changed. They stay on the Invoices list.
+    """
+    invoices = contract.invoices.filter(
+        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
+    )
+
+    return next(
+        (
+            each
+            for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
+            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
+        ),
+        None,
+    )
 
 
 def _settled(card: Card) -> bool:
@@ -371,7 +379,8 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
     and one naming no buyer for each of its contracts invoiced elsewhere.
 
     A buyer without a tax number can't be told from another in its country, so its invoice counts as
-    entered once the month has as many entries naming that country and no number as it has such buyers."""
+    entered once the month has as many entries naming that country and no number as such buyers are to
+    be invoiced elsewhere for it: this one, and each other with work in it and no invoice here."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
@@ -389,9 +398,13 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
             buyer__country=country,
             buyer__tax_id="",
         )
-        buyers = {each.buyer_id for each in ran.select_related("seller", "buyer") if each.unissuable}
+        others = {
+            each.buyer_id
+            for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
+            if each.unissuable and _month_invoice(each, month) is None and worked_in(each, month.year, month.month)
+        }
 
-        return entered.filter(buyer_country=country, buyer_tax_id="").count() >= len(buyers)
+        return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
 
     number = bare_vat_number(country, contract.buyer.tax_id)
 
