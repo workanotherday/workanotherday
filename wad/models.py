@@ -16,6 +16,7 @@ from django.db import models
 from wad import nrb
 from wad.calendar_utils import now_in_poland
 from wad.countries import EU_COUNTRY_CODES
+from wad.regions import region_name
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -2438,11 +2439,24 @@ class PaymentReminder(InvoiceEmail):
 
 
 class Holiday(models.Model):
+    """A holiday the holiday API lists for a country (`wad.services`), one a date."""
+
+    class Kind(models.TextChoices):
+        NATIONWIDE = "nationwide", "Nationwide"
+        # A public holiday, of `regions` alone.
+        REGIONAL = "regional", "Regional"
+        # Listed, but no public holiday anywhere: a day off for schools, banks or public offices, one
+        # employers may give, or one only observed.
+        NOT_PUBLIC = "not_public", "Not a public holiday"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     country_code = models.CharField(max_length=2)
     year = models.PositiveIntegerField()
     date = models.DateField()
     name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.NATIONWIDE)
+    # The regions a regional holiday is one in, as the API codes them (ISO 3166-2, "DE-BY").
+    regions = models.JSONField(default=list, blank=True)
     fetched_at = models.DateTimeField()
 
     class Meta:
@@ -2455,6 +2469,25 @@ class Holiday(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.country_code} {self.date})"
+
+    @property
+    def is_nationwide(self) -> bool:
+        """Whether it is a public holiday of the whole country, the only kind booked or skipped in bulk."""
+        return self.kind == self.Kind.NATIONWIDE
+
+    @property
+    def label(self) -> str:
+        """What keeps it from being a public holiday of the whole country, with the regions it is one in."""
+        if self.is_nationwide:
+            return ""
+
+        label = str(self.Kind(self.kind).label)
+        return f"{label}: {', '.join(sorted(map(region_name, self.regions)))}" if self.regions else label
+
+    @property
+    def labelled_name(self) -> str:
+        """Its name as a calendar's day says it, without the regions, which can be dozens."""
+        return self.name if self.is_nationwide else f"{self.name} ({self.Kind(self.kind).label.lower()})"
 
 
 class NbpRate(models.Model):

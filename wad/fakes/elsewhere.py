@@ -81,7 +81,7 @@ HEALTH_SHARES: Final = (D(60), D(100), D(180))
 # The social contributions' bases: 30 percent of the minimum wage for preferencyjne składki, 60
 # percent of the forecast average wage for pełne (art. 18a ust. 1 and art. 18 ust. 8 of the social
 # insurance act); ulga na start runs for 6 months, plus a month begun part way, and preferencyjne
-# for the 24 after it.
+# for the 24 after it, or without ulga for 24, plus a month begun part way.
 PREFERENTIAL_SHARE: Final = D("0.30")
 FULL_SHARE: Final = D("0.60")
 ULGA_MONTHS: Final = 6
@@ -684,8 +684,8 @@ class _Tables:
 def _social(tables: _Tables, taxpayer: Taxpayer, month: datetime.date) -> _Social:
     """What a month's social contributions come to: nothing on ulga na start; otherwise each
     percentage of the base, which is cut in proportion to the days insured in a month the business
-    started in part way (art. 18 ust. 9 of the social insurance act). FP and FS only on a base of at
-    least the minimum wage."""
+    started in part way (art. 18 ust. 9 of the social insurance act). FP and FS only where the
+    whole month's base is at least the minimum wage."""
     started = taxpayer.started
     elapsed = (month.year - started.year) * 12 + month.month - started.month
     ulga = (ULGA_MONTHS + (started.day != 1)) if taxpayer.ulga else 0
@@ -698,8 +698,10 @@ def _social(tables: _Tables, taxpayer: Taxpayer, month: datetime.date) -> _Socia
         if wages.minimum_wage_from_july is not None and month.month >= JULY
         else wages.minimum_wage
     )
-    preferential = taxpayer.preferential and elapsed < ulga + PREFERENTIAL_MONTHS
+    reliefs = ulga + PREFERENTIAL_MONTHS + (not taxpayer.ulga and started.day != 1)
+    preferential = taxpayer.preferential and elapsed < reliefs
     base = _grosz((minimum * PREFERENTIAL_SHARE) if preferential else (wages.forecast_average_wage * FULL_SHARE))
+    funded = base >= minimum
     if elapsed == 0 and started.day != 1:
         days = calendar.monthrange(month.year, month.month)[1]
         base = _grosz(base * (days - started.day + 1) / days)
@@ -711,7 +713,7 @@ def _social(tables: _Tables, taxpayer: Taxpayer, month: datetime.date) -> _Socia
         disability=_percent(base, DISABILITY_RATE),
         sickness=_percent(base, SICKNESS_RATE) if taxpayer.chorobowe else ZERO,
         accident=_percent(base, taxpayer.accident_rate),
-        funds=_percent(base, FUNDS_RATE) if base >= minimum else ZERO,
+        funds=_percent(base, FUNDS_RATE) if funded else ZERO,
     )
 
 

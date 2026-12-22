@@ -491,6 +491,15 @@ class FormTests(EntriesTestCase):
             self.assertContains(response, message)
         assert not RegisterEntry.objects.exists()
 
+    def test_a_character_no_file_can_hold_is_refused(self) -> None:
+        """Pasted with the text, where no page shows it."""
+        for field in ("document", "buyer_tax_id", "note"):
+            with self.subTest(field=field):
+                response = self._post(**{field: "FV\x02 9"})
+
+                assert response.context["errors"] == {field: "Remove the hidden character, or type the text again."}
+        assert not RegisterEntry.objects.exists()
+
     def test_an_amount_that_is_not_one_is_refused(self) -> None:
         """A part of a grosz is refused rather than rounded into the column."""
         for typed in ("1e5", "12.345", "abc"):

@@ -404,17 +404,13 @@ def month_note(month: obligations.Month) -> str:
     The DRA first, being filed before the składki are paid. The transfers are named separately
     rather than totalled, the two going to different offices, so a figure covering both is one
     nobody sends. A transfer whose figure could not be worked out says why instead (`_unknown`).
-    A month whose składki the business starting mid-month leaves unknown has its DRA filled in by
-    hand, which its DRA's sentence says. Each part is a sentence, joined with a full stop.
+    Each part is a sentence, joined with a full stop.
     """
     filed_on = month.dra_filed_on
-    by_hand = any(obligation.reason == obligations.PART_MONTH for obligation in month.obligations)
     if not month.owes_declaration:
         sentences = []
     elif filed_on:
         sentences = [f"DRA filed {filed_on.day} {filed_on:%B %Y}"]
-    elif by_hand:
-        sentences = ["DRA to fill in by hand in eZUS"]
     else:
         sentences = ["DRA to file in eZUS"]
 
@@ -459,8 +455,8 @@ def month_note(month: obligations.Month) -> str:
 
 def _unknown(obligation: obligations.Obligation, year: int) -> str:
     """Why a transfer states no figure, after its name: a year whose contribution bases staff
-    have not entered, a year at more than one ryczałt rate, a business started mid-month, or what
-    the month's page says to put right."""
+    have not entered, a year at more than one ryczałt rate, or what the month's page says to put
+    right."""
     named = capfirst(obligation.kind.label)
     reason = obligation.reason
 
@@ -469,9 +465,6 @@ def _unknown(obligation: obligations.Obligation, year: int) -> str:
 
     if reason == obligations.MIXED_RATES.format(year=year):
         return f"{named}: not calculated, because {year} has more than one rate"
-
-    if reason == obligations.PART_MONTH:
-        reason = obligations.STARTED_MID_MONTH
 
     return f"{named}: {reason[:1].lower()}{reason[1:].rstrip('.')}"
 
