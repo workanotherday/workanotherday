@@ -15,7 +15,7 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.urls import reverse
 
-from wad import ewidencja
+from wad import ewidencja, views
 from wad.drafting import MAX_LINES
 from wad.models import RYCZALT_RATE, Invoice, InvoiceLine
 from wad.tests.factories import store_invoice
@@ -268,6 +268,41 @@ class DrawingUpTests(CorrectionTestCase):
         assert response.status_code == 200
         assert b"Nothing changed. Change or withdraw a line." in response.content
 
+    def test_a_correction_of_a_description_alone_is_drawn_up(self) -> None:
+        correction = self._correction_of(self._issued(3, days="10"), description=["Consulting"], days=["10"])
+
+        assert (correction.difference, correction.revenue_pln) == (D(0), D(0))
+
+    def test_a_correction_of_quantity_and_price_with_the_same_total_is_drawn_up(self) -> None:
+        correction = self._correction_of(self._issued(3, days="10"), days=["20"], rate=["500.00"])
+
+        assert (correction.difference, correction.revenue_pln) == (D(0), D(0))
+
+    def test_a_figure_with_more_decimals_than_an_invoice_takes_is_refused(self) -> None:
+        invoice = self._issued(3)
+
+        for field, typed, message in (
+            ("days", "8.1234567", "Quantity can have at most 6 decimal places."),
+            ("rate", "1000.005", "Price can have at most 2 decimal places."),
+        ):
+            with self.subTest(field):
+                self.assertContains(self._correct(invoice, **{field: [typed]}), message)
+
+        assert not Invoice.objects.filter(corrects__isnull=False).exists()
+
+    def test_a_correction_submitted_twice_at_once_is_stored_once(self) -> None:
+        """The second passes the check of the page before the first is stored, and is refused under
+        the write lock."""
+        invoice = self._issued(3)
+        self._correct(invoice)
+        check = views._correctable
+
+        with mock.patch.object(views, "_correctable", side_effect=["", check(invoice)]):
+            response = self._correct(invoice)
+
+        assert "is not issued yet" in refused(response, to=reverse("invoice_detail", kwargs={"pk": invoice.pk}))
+        assert Invoice.objects.filter(corrects=invoice).count() == 1
+
     def test_a_refused_correction_leaves_no_row_and_spends_no_number(self) -> None:
         """A number spent on a document nobody drew up is a gap with nothing to explain it."""
         invoice = self._issued(3, days="10")
@@ -408,6 +443,17 @@ class RevenueTests(CorrectionTestCase):
         self._issue(correction)
 
         assert correction.revenue_pln == -invoice.revenue_pln  # ty: ignore[unsupported-operator]
+        assert ewidencja.register(self.seller, YEAR).revenue == D(0)
+
+    def test_cancelling_an_invoice_in_two_corrections_leaves_nothing(self) -> None:
+        """10.00 at 4.3333 is 43.33, and its two halves are 21.67 each once rounded."""
+        self._rate(last_day(3), "4.3333")
+        invoice = store_invoice(self.contract, month=month(3), lines=[("Work", D(1), D("10.00"))])
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+
+        first = self._issue(self._correction_of(invoice, days=["1"], rate=["5.00"]))
+        self._issue(self._correction_of(first, withdraw=["1"]))
+
         assert ewidencja.register(self.seller, YEAR).revenue == D(0)
 
     def test_a_correction_takes_the_rate_of_the_document_it_corrects(self) -> None:
@@ -672,6 +718,17 @@ class PaymentTests(CorrectionTestCase):
         invoice = self._issued(3, days="10", mid="4.0000")
         self._paid(invoice, datetime.date(YEAR, 5, 20), "4.1000")
         assert invoice.payment_pln == D("41000.00")
+
+        self._issue(self._correction_of(invoice, days=["8"]))
+        invoice.refresh_from_db()
+
+        assert invoice.payment_pln == D("32800.00")
+        assert invoice.exchange_difference == D("800.00")
+
+    def test_a_correction_issued_while_nbp_is_unreachable_keeps_the_payment_s_conversion(self) -> None:
+        invoice = self._issued(3, days="10", mid="4.0000")
+        self._paid(invoice, datetime.date(YEAR, 5, 20), "4.1000")
+        self.publisher.unreachable(NBP_API)
 
         self._issue(self._correction_of(invoice, days=["8"]))
         invoice.refresh_from_db()

@@ -20,7 +20,7 @@ from wad import ewidencja, jpk
 from wad.models import RYCZALT_RATE, ContributionPayment, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
 from wad.tests.factories import store_invoice
-from wad.tests.http import no_network
+from wad.tests.http import NBP_API, no_network
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
 
 D = decimal.Decimal
@@ -219,6 +219,89 @@ class EntryTests(TaxpayerTestCase):
         self._issued(3)
 
         assert ewidencja.register(self.seller, YEAR).entries == ()
+
+
+class MissingPaymentRateTests(TaxpayerTestCase):
+    """A payment recorded while NBP was out of reach: its difference is missing until it is filled."""
+
+    PAID_ON = datetime.date(YEAR, 5, 20)
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self.record = self._issued(3)
+        self.publisher.unreachable(NBP_API)
+        self.client.post(
+            reverse("invoice_payment", kwargs={"pk": self.record.pk}), {"paid_on": self.PAID_ON.isoformat()}
+        )
+        self.record.refresh_from_db()
+        assert (self.record.paid_on, self.record.payment_pln) == (self.PAID_ON, None)
+
+    def _nbp_answers(self) -> None:
+        self.publisher._unreachable.clear()
+        self._rate(self.PAID_ON, "4.2000")
+
+    def test_the_register_names_the_invoice_until_nbp_answers(self) -> None:
+        page = reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": YEAR})
+
+        self.assertContains(self.client.get(page), "FX difference: NBP's rate could not be fetched.")
+
+        self._nbp_answers()
+        self.assertNotContains(self.client.get(page), "could not be fetched")
+        assert ewidencja.register(self.seller, YEAR).entries[-1].amount == D("2000.00")
+
+    def test_the_year_s_file_waits_for_it(self) -> None:
+        self.client.post(reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR}))
+
+        assert not self.seller.filings.exists()
+
+    def test_the_invoice_s_page_fills_it(self) -> None:
+        self._nbp_answers()
+
+        self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk}))
+        self.record.refresh_from_db()
+
+        assert self.record.exchange_difference == D("2000.00")
+
+    def test_a_year_with_nothing_but_the_payment_is_known(self) -> None:
+        """Paid after New Year, it is a row the next year's register is short, not this one's."""
+        Invoice.objects.filter(pk=self.record.pk).update(paid_on=datetime.date(YEAR + 1, 1, 5))
+        missing = ewidencja.incomplete(self.seller)
+
+        assert YEAR + 1 in ewidencja.years(self.seller)
+        assert ewidencja.unconverted(missing, YEAR) == []
+        assert ewidencja.unconverted(missing, YEAR + 1) == [self.record]
+
+
+class ContractRateTests(TaxpayerTestCase):
+    """A ryczałt rate corrected on the contract reaches the drafts, and nothing issued."""
+
+    def test_saving_the_contract_sets_its_rate_on_its_drafts(self) -> None:
+        issued = self._issued(3)
+        self._rate(last_day(4), "4.0000")
+        draft = store_invoice(self.contract, month=month(4), lines=[("Work", D(10), D("1000.00"))])
+        correction = store_invoice(self.contract, month=month(3), lines=[("Work", D(9), D("1000.00"))])
+        Invoice.objects.filter(pk=correction.pk).update(corrects=issued)
+
+        response = self.client.post(
+            reverse("contract_settings", kwargs={"pk": self.contract.pk}),
+            {
+                "name": "FENNWERK",
+                "start_date": self.contract.start_date.isoformat(),
+                "end_date": self.contract.end_date.isoformat(),
+                "seller": str(self.seller.pk),
+                "buyer": str(self.buyer.pk),
+                "invoicing_enabled": "1",
+                "rate": "1000",
+                "currency": "CHF",
+                "ryczalt_rate": "8.50",
+            },
+        )
+
+        assert response.status_code == 302, response.content
+        for record, rate in ((draft, D("8.50")), (issued, RYCZALT_RATE), (correction, RYCZALT_RATE)):
+            record.refresh_from_db()
+            assert record.ryczalt_rate == rate
 
 
 class MissingRateTests(TaxpayerTestCase):

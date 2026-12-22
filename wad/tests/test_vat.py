@@ -289,6 +289,15 @@ class DeclarationTests(VatTestCase):
         assert self._month().columns["K_11"] == D("900.00")
         assert self._status() is vatue.Status.CORRECTION
 
+    def test_a_mistake_that_moves_no_amount_leaves_the_month_as_filed(self) -> None:
+        """A description put right is nothing the records state (art. 109 ust. 3)."""
+        invoice = self._sale(GERMAN, "1000.00")
+        self._filed()
+        self._correct(invoice, "0.00", Invoice.CorrectionCause.MISTAKE)
+
+        assert [row.document for row in self._month().sales_rows] == [invoice.number]
+        assert self._status() is vatue.Status.FILED
+
     def _correct(self, invoice: Invoice, pln: str, cause: str) -> None:
         """Issue a correction of the invoice on 10 December."""
         store_correction(invoice, pln, cause=cause, issued_on=datetime.date(2026, DECEMBER, 10))

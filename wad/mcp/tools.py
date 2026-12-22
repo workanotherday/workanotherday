@@ -727,7 +727,8 @@ def _missing_revenue(seller: Seller, year: int, month: int | None = None) -> lis
     """
     short = ewidencja.unconverted(ewidencja.incomplete(seller), year)
     if month is not None:
-        short = [invoice for invoice in short if invoice.revenue_date.month == month]
+        first = datetime.date(year, month, 1)
+        short = [invoice for invoice in short if any(day.replace(day=1) == first for day in ewidencja.gaps(invoice))]
 
     return [{"id": invoice.id, "number": invoice.number, "reason": _why_short(invoice)} for invoice in short]
 
@@ -1052,11 +1053,14 @@ def get_register(user: User, arguments: dict) -> dict:
 
 
 def _why_short(invoice: Invoice) -> str:
-    """Why the register has no row for an issued invoice."""
+    """Why the register is short a row for an issued invoice."""
     if invoice.ryczalt_rate is None:
         return "The invoice carries no ryczalt rate, so nothing places it in the register."
 
-    return "The invoice has no PLN figure, NBP not having been reached for its rate."
+    if invoice.revenue_pln is None:
+        return "The invoice has no PLN figure, NBP not having been reached for its rate."
+
+    return "Its exchange difference is missing, NBP not having been reached for the payment's rate."
 
 
 def list_invoices(user: User, arguments: dict) -> dict:
