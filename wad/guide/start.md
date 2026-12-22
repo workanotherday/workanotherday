@@ -113,4 +113,4 @@ The buyer's country sets:
 - **Enable invoicing** on a contract: when it is off, the contract has only its calendar.
 - **Email invoices** on a contract: when it is off, its invoices have no **Email to buyer** step.
 - **Enable taxes** on a seller: when it is on, the seller gets Taxes, and invoicing is turned on for all its contracts.
-  Only invoices issued in Work Another Day count towards your taxes.
+  Only invoices issued in Work Another Day and entries you add to the register count towards your taxes.

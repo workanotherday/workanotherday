@@ -17,8 +17,8 @@ You pay and file the rest, and record each step on the month's or the year's pag
 Setup and the seller's page ask for the details ZUS and the tax office need: your first and last name, date of birth,
 PESEL, REGON, tax office, nazwa skrócona, ZUS account and home address.
 
-Work Another Day works only from the invoices issued in it and the payments you record. Check its figures before you
-file or pay.
+Work Another Day works only from the invoices issued in it, the entries you add to the register and the payments you
+record. Check its figures before you file or pay.
 
 ![The tax year's Overview: Next due and the months](screenshot:taxes-year)
 
@@ -459,7 +459,12 @@ On page 10 of the [PIT-28(27) form](https://www.gov.pl/attachment/c556126b-8438-
 The ewidencja przychodów as a file, filed separately from the PIT-28 by the same deadline. Work Another Day reminds you
 of it from tax year 2027. You
 [must file it for 2026 too](https://www.gov.pl/web/kas/struktury-jpk-w-podatkach-dochodowych), and are reminded of it, if
-you were an active VAT payer on 1 January 2026, or on the day you started your business if that was later in 2026.
+you were an active VAT payer who files every month (JPK_V7M) on 1 January 2026, or on the day you started your business
+if that was later in 2026. If you file every quarter (JPK_V7K), you
+[start with 2027](https://eureka.mf.gov.pl/informacje/podglad/668277): ignore the reminder for 2026.
+
+For a year with nothing in the register there is no file to produce and no reminder, as a JPK_EWP needs at least one
+entry. The rules don't settle whether such a year needs one: ask your tax office.
 
 1. Once the year is over, select **Produce the file** on the year's JPK_EWP tab. **Produce a correction** makes a
    second file that corrects the first.
@@ -675,7 +680,8 @@ page.
   are przychód all the same.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
-- JPK_ST, the wykaz środków trwałych, due with JPK_EWP.
+- JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
+  [the years 2026-2028 are exempt](https://eli.gov.pl/eli/DU/2026/1697). You must still keep the wykaz itself.
 - Liniowy and skala.
 - A VAT-UE for a month with any of these. File it in e-Urząd Skarbowy instead:
   - an invoice issued or paid before the end of the period it bills;
@@ -706,12 +712,20 @@ page.
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
 - The ryczałt of a year whose register holds more than one [rate](#month-by-month).
+- The 12.5% rate on what you earn over 100 000 zł a year from the services that take 8.5% up to that amount (art. 12
+  ust. 1 pkt 4 of the ryczałt act). Work Another Day works out 8.5% on all of it, which is too little: once you pass
+  100 000 zł, work out the ryczałt yourself and file the PIT-28 and JPK_EWP elsewhere. These services are:
+  - research and development (PKWiU 72);
+  - accommodation (PKWiU 55), and residential social care (PKWiU 87);
+  - renting out and running your own or leased property (PKWiU 68.20.1);
+  - hiring out vehicles without a driver, containers, or intellectual property other than copyright works (parts of
+    PKWiU 77).
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
   - a home address abroad;
   - a correction claiming back more than 10 000 zł, which needs written reasons (art. 81 &sect; 2b of the
-    [Ordynacja podatkowa](https://api.sejm.gov.pl/eli/acts/DU/2026/846/text.pdf)). Record it under **Filed elsewhere**;
+    [Ordynacja podatkowa](https://eli.gov.pl/eli/DU/2026/846)). Record it under **Filed elsewhere**;
   - the adjustments in part H for unpaid invoices and purchases, or for an unpaid invoice deducted in an earlier year
     and paid since;
   - quarterly ryczałt;
