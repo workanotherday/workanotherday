@@ -1112,6 +1112,8 @@ MONDAY = _weekday(YEAR, 6, 0)
 TUESDAY = MONDAY + datetime.timedelta(days=1)
 SATURDAY = MONDAY + datetime.timedelta(days=5)
 
+INSTANCE = "wad.example.com"
+
 
 class PermissionTests(CallerMixin, TaxpayerTestCase):
     """What a token is offered follows whether it was created to change records."""
@@ -1232,6 +1234,149 @@ class PermissionTests(CallerMixin, TaxpayerTestCase):
         assert list(Invoice.objects.order_by("pk").values()) == invoices
         assert list(TaxPayment.objects.values()) == payments
         assert list(Purchase.objects.values()) == purchases
+
+
+class Recorded(dict):
+    """A tool's arguments, noting which of them the tool reads."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        super().__init__(*args, **kwargs)
+        self.read: set[str] = set()
+
+    def __getitem__(self, key: str) -> object:
+        self.read.add(key)
+        return super().__getitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        self.read.add(str(key))
+        return super().__contains__(key)
+
+    def get(self, key: object, default: Any = None) -> Any:  # noqa: ANN401
+        self.read.add(str(key))
+        return super().get(key, default)
+
+
+@override_settings(CANONICAL_HOST=INSTANCE)
+class ArgumentTests(CallerMixin, TaxpayerTestCase):
+    """What each tool takes: every argument it reads, and no other."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.authorise(can_write=True)
+        Seller.objects.filter(pk=self.seller.pk).update(
+            business_started_on=datetime.date(2025, 1, 1), vat_registered_from=datetime.date(2026, 2, 1)
+        )
+
+    def _arguments(self) -> dict[str, dict]:
+        """Every argument of each tool that takes any, with a value it accepts."""
+        hourly = make_contract(
+            self.user,
+            seller=self.seller,
+            unit=TimeUnit.HOUR,
+            start_date=datetime.date(YEAR, 1, 1),
+            end_date=datetime.date(YEAR, 12, 31),
+        )
+        draft = {"invoice_id": str(store_invoice(self.contract, month=month(6)).id)}
+        issued = {"invoice_id": str(self._issued(4).id)}
+        purchase = Purchase.objects.create(
+            seller=self.seller,
+            supplier_name="Cloud Inc.",
+            supplier_country="US",
+            invoice_number="INV-7",
+            invoice_date=datetime.date(YEAR, 3, 2),
+            service_end=datetime.date(YEAR, 3, 31),
+            amount=D(1),
+            currency="PLN",
+            deduct=True,
+        )
+        contract = {"contract_id": str(self.contract.id)}
+        seller = {"seller_id": str(self.seller.id)}
+        days = {"from_date": MONDAY.isoformat(), "to_date": TUESDAY.isoformat()}
+        month_of_tax = {**seller, "year": YEAR, "month": 4, "kind": "ryczalt"}
+        bought = {
+            **PurchaseToolTests.PURCHASE,
+            "supplier_vat_number": "",
+            "description": "Hosting",
+            "received_on": "2026-04-02",
+            "paid_on": "2026-04-03",
+        }
+
+        return {
+            "get_contract_year": {**contract, "year": YEAR},
+            "get_monthly_summary": {**contract, "year": YEAR},
+            "list_time_off": {**contract, **days},
+            "list_logged_hours": {"contract_id": str(hourly.id), **days},
+            "book_time_off": {**contract, "dates": [MONDAY.isoformat()], "half_day": True},
+            "remove_time_off": {**contract, "dates": [MONDAY.isoformat()]},
+            "log_hours": {"contract_id": str(hourly.id), "entries": [{"date": MONDAY.isoformat(), "hours": 8}]},
+            "list_holidays": {**contract, "year": YEAR},
+            "list_invoices": {**contract, **seller, "year": YEAR, "state": "draft"},
+            "get_invoice": issued,
+            "create_invoice_draft": {**contract, "year": YEAR, "month": 5},
+            "update_invoice_draft": {
+                **draft,
+                "number": "9/2026",
+                "currency": "EUR",
+                "due_date": last_day(6).isoformat(),
+                "vat_note": "Reverse charge",
+                "account_holder": "A",
+                "iban": "PL61109010140000071219812874",
+                "bic": "WBKPPLPP",
+                "payment_reference": "9",
+                "lines": [{"description": "Work", "quantity": 1, "price": 1}],
+            },
+            "delete_invoice_draft": draft,
+            "record_invoice_payment": {**issued, "paid_on": last_day(4).isoformat()},
+            "clear_invoice_payment": issued,
+            "get_tax_year": {**seller, "year": YEAR},
+            "get_month": {**seller, "year": YEAR, "month": 4},
+            "get_register": {**seller, "year": YEAR},
+            "list_deadlines": {**seller, "year": YEAR},
+            "list_filings": {**seller, "year": YEAR},
+            "list_payments": {**seller, "year": YEAR},
+            "record_tax_payment": {**month_of_tax, "paid_on": datetime.date(YEAR, 5, 15).isoformat(), "amount": 1},
+            "remove_tax_payment": month_of_tax,
+            "list_purchases": {**seller, "year": YEAR},
+            "create_purchase": {**seller, **bought},
+            "update_purchase": {"purchase_id": str(purchase.id), **bought},
+            "delete_purchase": {"purchase_id": str(purchase.id)},
+        }
+
+    def test_every_tool_takes_each_argument_it_reads(self) -> None:
+        """Its schema names all it reads, and `Tool.run` lets each of them through to it."""
+        arguments = self._arguments()
+
+        for tool in tools.catalogue():
+            with self.subTest(tool=tool.name):
+                given = Recorded(arguments.get(tool.name, {}))
+                declared = set(tool.schema["properties"])
+                assert set(given) == declared
+
+                try:
+                    tool.run(self.user, given)
+                except tools.ToolError as error:
+                    assert "does not take" not in str(error)  # noqa: PT017
+
+                assert given.read == declared
+
+    def test_an_argument_a_tool_does_not_name_is_refused(self) -> None:
+        for tool in tools.catalogue():
+            with self.subTest(tool=tool.name):
+                result = self.call(tool.name, {"nonsense": 1})
+
+                assert result["isError"] is True
+                assert result["content"][0]["text"].startswith(f"{tool.name} does not take nonsense.")
+
+    def test_a_misspelt_half_day_books_nothing(self) -> None:
+        arguments = {"contract_id": str(self.contract.id), "dates": [MONDAY.isoformat()], "halfday": True}
+
+        result = self.call("book_time_off", arguments)
+
+        assert result["isError"] is True
+        assert result["content"][0]["text"] == (
+            "book_time_off does not take halfday. It takes contract_id, dates and half_day."
+        )
+        assert not TimeOff.objects.exists()
 
 
 class TimeOffWriteTests(CallerMixin, TaxpayerTestCase):
@@ -1456,6 +1601,10 @@ class LogHoursWriteTests(CallerMixin, TaxpayerTestCase):
             ({"contract_id": contract_id, "entries": []}, "entries is required"),
             ({"contract_id": contract_id, "entries": [MONDAY.isoformat()]}, "an object with a date and hours"),
             ({"contract_id": contract_id, "entries": [{"hours": 8}]}, "Each entry's date must be a date"),
+            (
+                {"contract_id": contract_id, "entries": [{"date": MONDAY.isoformat(), "hours": 8, "note": "x"}]},
+                "An entry does not take note. It takes date and hours.",
+            ),
             ({"contract_id": contract_id, "entries": [{"date": "Monday", "hours": 8}]}, "YYYY-MM-DD"),
             (
                 {"contract_id": contract_id, "entries": [{"date": MONDAY.isoformat(), "hours": 8}] * 367},
@@ -1480,7 +1629,6 @@ class LogHoursWriteTests(CallerMixin, TaxpayerTestCase):
 
 # The host a draft's page is addressed at: the instance's, which a link handed out from outside a
 # request is built from.
-INSTANCE = "wad.example.com"
 
 
 @override_settings(CANONICAL_HOST=INSTANCE)
@@ -1792,8 +1940,11 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
     def test_malformed_arguments_are_returned_to_the_caller(self) -> None:
         """A field the tool does not change is named rather than passed over."""
         cases: list[tuple[dict[str, object], str]] = [
-            ({"issue_date": TODAY.isoformat()}, "issue_date cannot be changed here."),
-            ({"payment_terms": 30, "vat_rate": "23"}, "payment_terms and vat_rate cannot be changed here."),
+            ({"issue_date": TODAY.isoformat()}, "update_invoice_draft does not take issue_date."),
+            (
+                {"payment_terms": 30, "vat_rate": "23"},
+                "update_invoice_draft does not take payment_terms and vat_rate.",
+            ),
             ({"number": 7}, "number must be a string."),
             ({"lines": "Development"}, "lines must be a list of objects"),
             ({"lines": [{"description": "Development", "quantity": True, "price": 1}]}, "must be a number."),
@@ -2106,7 +2257,7 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
 
     def test_a_field_of_the_wrong_kind_or_unknown_is_refused(self) -> None:
         self._refused(self._create(deduct="yes"), "deduct must be true or false.")
-        self._refused(self._create(rate="4.2"), "rate cannot be set here.")
+        self._refused(self._create(rate="4.2"), "create_purchase does not take rate.")
 
     def test_a_seller_not_registered_is_refused(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=None)
