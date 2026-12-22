@@ -1304,7 +1304,13 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
 
     if request.method == "POST":
         seller, buyer = _contract_parties(request)
-        errors = _validate_contract_form(request.POST, contract, seller, buyer)
+        # Checked and saved under the database's write lock, taken as a transaction starts, so an
+        # assistant books no day off between the two in a length of day about to change.
+        with transaction.atomic():
+            contract.refresh_from_db()
+            errors = _validate_contract_form(request.POST, contract, seller, buyer)
+            if not errors:
+                _save_contract_form(request, contract, seller, buyer)
         if errors:
             return render(
                 request,
@@ -1317,24 +1323,6 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
                 },
             )
 
-        contract.name = request.POST["name"]
-        deletes = timekeeping.deletes_outside_term(
-            contract, _submitted_unit(request.POST, contract), int(_submitted_working_hours(request.POST, contract))
-        )
-        fields = (
-            _contract_dates(request.POST)
-            | _contract_time_fields(request, contract)
-            | _contract_party_fields(request, seller, buyer)
-            | _contract_rate_fields(request, seller)
-            | _contract_tax_fields(request, seller)
-            | _contract_message_fields(request, seller)
-        )
-        with transaction.atomic():
-            if deletes:
-                timekeeping.outside_term(contract).delete()
-            for field, value in fields.items():
-                setattr(contract, field, value)
-            contract.save()
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -1345,6 +1333,29 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         "wad/contract_form.html",
         {**context, **_contract_form_options(request, contract, submitted=False)},
     )
+
+
+def _save_contract_form(
+    request: AuthenticatedHttpRequest, contract: Contract, seller: Seller | None, buyer: Buyer | None
+) -> None:
+    """Save a contract as its form was submitted, with what that deletes outside its term
+    (`timekeeping.deletes_outside_term`). Validated before this is reached."""
+    unit = _submitted_unit(request.POST, contract)
+    if timekeeping.deletes_outside_term(contract, unit, int(_submitted_working_hours(request.POST, contract))):
+        timekeeping.outside_term(contract).delete()
+
+    contract.name = request.POST["name"]
+    fields = (
+        _contract_dates(request.POST)
+        | _contract_time_fields(request, contract)
+        | _contract_party_fields(request, seller, buyer)
+        | _contract_rate_fields(request, seller)
+        | _contract_tax_fields(request, seller)
+        | _contract_message_fields(request, seller)
+    )
+    for field, value in fields.items():
+        setattr(contract, field, value)
+    contract.save()
 
 
 @require_POST
@@ -1646,7 +1657,7 @@ def clear_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: in
         return refused
 
     _term_days(contract, year, month)
-    contract.logged_hours.filter(date__year=year, date__month=month).delete()
+    contract.logged_hours_in_term.filter(date__year=year, date__month=month).delete()
 
     return JsonResponse({"month": _logged_month(contract, year, month)})
 

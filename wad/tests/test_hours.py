@@ -222,6 +222,16 @@ class FillAndClearTests(HoursTestCase):
         assert self._logged() == {datetime.date(YEAR, 4, 1): D("8")}
         assert json.loads(response.content)["month"]["hours"] == "0"
 
+    def test_clear_keeps_the_hours_a_shortened_term_left_outside_it(self) -> None:
+        """The month doesn't show them, and extending the contract again brings them back."""
+        self._log(MONDAY, "8")
+        self._log(SATURDAY, "2")
+        Contract.objects.filter(pk=self.hourly.pk).update(end_date=MONDAY)
+
+        assert self._clear().status_code == 200
+
+        assert self._logged() == {SATURDAY: D("2")}
+
     def test_a_month_outside_the_term_is_not_found(self) -> None:
         assert self._fill(month=13).status_code == 404
         self.hourly.end_date = datetime.date(YEAR, 2, 28)
