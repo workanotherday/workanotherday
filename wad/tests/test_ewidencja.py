@@ -471,6 +471,48 @@ class FillingGapsTests(TaxpayerTestCase):
 
         assert later.revenue_pln is not None
 
+    def test_a_rate_nbp_never_published_holds_up_only_what_needs_it(self) -> None:
+        """NBP answering that it has no rate is not an outage, and it is asked about the day once."""
+        invoice = self._unconverted(12, year=YEAR - 1)
+        corrections = [self._unconverted(1), self._unconverted(1)]
+        for correction, corrected in zip(corrections, [invoice, corrections[0]], strict=True):
+            Invoice.objects.filter(pk=correction.pk).update(
+                corrects=corrected,
+                correction_cause=Invoice.CorrectionCause.LATER_EVENT,
+                issue_date=datetime.date(YEAR, 2, 10),
+            )
+        later = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+
+        response = self._open()
+        later.refresh_from_db()
+
+        assert later.revenue_pln is not None
+        assert {each.pk for each in response.context["unconverted"]} == {each.pk for each in corrections}
+        asked = self._asked_dates()
+        assert len(asked) == len(set(asked))
+
+    def test_a_payment_day_nbp_never_published_a_rate_for_holds_up_no_other_invoice(self) -> None:
+        paid = self._issued(3)
+        Invoice.objects.filter(pk=paid.pk).update(paid_on=datetime.date(YEAR, 5, 20))
+        later = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+
+        self._open()
+        later.refresh_from_db()
+
+        assert later.revenue_pln is not None
+
+    def test_a_correction_with_its_figures_costs_a_vat_return_no_query(self) -> None:
+        invoice, correction = self._issued(3), self._issued(4)
+        Invoice.objects.filter(pk=correction.pk).update(
+            corrects=invoice, correction_cause=Invoice.CorrectionCause.MISTAKE
+        )
+        sold = list(Invoice.objects.select_related("contract", "corrects__corrects"))
+
+        with self.assertNumQueries(0):
+            fill_gaps(sold, YEAR, payments=False)
+
     def test_a_payment_without_its_rate_holds_up_no_sale_of_a_vat_return(self) -> None:
         """A VAT return states no payment, so none is asked about."""
         paid = self._issued(3)

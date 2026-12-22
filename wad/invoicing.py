@@ -18,7 +18,7 @@ from wad.models import Seller as SellerRecord
 
 if TYPE_CHECKING:
     import datetime
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from django.contrib.auth.models import User
 
@@ -310,7 +310,7 @@ REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_
 PAYMENT_FIELDS = ("paid_on", "payment_pln", "payment_rate", "payment_rate_table", "payment_rate_date")
 
 
-def record_revenue(record: InvoiceRecord) -> None:
+def record_revenue(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None] | None = None) -> None:
     """Freeze what this invoice's revenue is worth in PLN.
 
     Art. 11a ust. 1 PIT converts it at the rate for the last working day before the revenue
@@ -331,10 +331,12 @@ def record_revenue(record: InvoiceRecord) -> None:
     The figure is written only where the invoice still converts from what it was worked out
     from. Where it does not, the edit that moved it converts the new figures itself, and a
     figure written now would put this one's amount beside that one's lines.
+
+    `convert` stands in for `converted` where many are converted at once (`fill_gaps`).
     """
     prefetch_related_objects([record], "lines")
     basis = _revenue_basis(record)
-    conversion = _revenue_conversion(record) if record.converts_to_pln else None
+    conversion = _revenue_conversion(record, convert or converted) if record.converts_to_pln else None
 
     with transaction.atomic():
         if _revenue_basis(InvoiceRecord.objects.get(pk=record.pk)) != basis:
@@ -352,12 +354,12 @@ def _revenue_basis(record: InvoiceRecord) -> tuple[object, ...]:
     return (record.converts_to_pln, record.net_total, record.currency, record.revenue_date)
 
 
-def _revenue_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
+def _revenue_conversion(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None]) -> nbp.Conversion | None:
     """What this document's revenue comes to in PLN, or nothing where it cannot be established."""
     if record.is_correction:
         return _correction_conversion(record)
 
-    return converted(record.net_total, record.currency, before=record.revenue_date)
+    return convert(record.net_total, record.currency, before=record.revenue_date)
 
 
 def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
@@ -441,18 +443,35 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = T
     A figure costs a request, so it is asked for where the answer can exist and the page asking
     needs it - the year being read, whose revenue dates have arrived. A year needs the revenue that
     arose in it, the payments made in it, and the revenue those are measured against. A VAT return
-    states no payment, and leaves them out with `payments` off. A request that cannot be answered
-    stops the rest: NBP unreachable for one invoice is NBP unreachable for the next, and walking a
-    whole history into the same timeout is how one page load holds the process for minutes. What is
-    left keeps its gap until the page is opened again.
+    states no payment, and leaves them out with `payments` off. NBP being out of reach stops the
+    rest: unreachable for one invoice is unreachable for the next, and walking a whole history into
+    the same timeout is how one page load holds the process for minutes. A currency and day it has
+    no rate for is asked about once, and holds up only what needs that rate. What is left keeps its
+    gap until the page is opened again.
     """
     today = today_in_poland()
     reachable = True
+    unpublished: set[tuple[str, datetime.date]] = set()
+
+    def convert(amount: decimal.Decimal, currency: str, *, before: datetime.date) -> nbp.Conversion | None:
+        if (currency, before) in unpublished:
+            return None
+
+        try:
+            return nbp.convert(amount, currency, before=before)
+        except nbp.NoTablePublishedError:
+            logger.warning("No NBP rate for %s before %s", currency, before, exc_info=True)
+            unpublished.add((currency, before))
+            return None
 
     # As they were stored: a correction takes its rate and its figure from the document it corrects,
     # which its number need not come after.
     for record in sorted(records, key=lambda record: record.created_at):
         if record.is_correction:
+            # It takes no payment of its own (`unsettleable_reason`).
+            if record.ryczalt_rate is not None and record.revenue_pln is not None:
+                continue
+
             # Read again, that document having been filled since it was read (`ewidencja.gaps`).
             record.refresh_from_db(fields=["corrects"])
 
@@ -461,34 +480,34 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = T
         if not reachable or not record.converts_to_pln:
             continue
 
-        paid_on = record.original.paid_on
-        paid_in_year = payments and paid_on is not None and paid_on.year == year
+        paid_on = record.original.paid_on if payments else None
+        paid_in_year = paid_on is not None and paid_on.year == year
 
         needed = paid_in_year or record.revenue_date.year == year
-        if needed and record.revenue_pln is None:
-            reachable = _fill_revenue(record, today)
+        try:
+            if needed and record.revenue_pln is None:
+                _fill_revenue(record, today, convert)
 
-        if reachable and paid_in_year and not record.is_correction and record.payment_pln is None:
-            convert_payment(record)
-            reachable = record.payment_pln is not None
+            if paid_in_year and not record.is_correction and record.payment_pln is None:
+                convert_payment(record, convert)
+        except nbp.RateUnavailableError:
+            logger.warning("NBP could not be asked for the rates of invoice %s", record.pk, exc_info=True)
+            reachable = False
 
 
-def _fill_revenue(record: InvoiceRecord, today: datetime.date) -> bool:
+def _fill_revenue(record: InvoiceRecord, today: datetime.date, convert: Callable[..., nbp.Conversion | None]) -> None:
     """Convert this document's revenue, after that of the documents it corrects, whichever year
-    theirs arose in. Says whether NBP can still be asked: not once it had no answer.
+    theirs arose in.
 
     Nothing is asked for revenue still to arise, which has no rate yet.
     """
     if record.original.revenue_date > today or record.revenue_date > today:
-        return True
+        return
 
-    corrected = record.corrects
-    if corrected is not None and corrected.revenue_pln is None and not _fill_revenue(corrected, today):
-        return False
+    if record.corrects is not None and record.corrects.revenue_pln is None:
+        _fill_revenue(record.corrects, today, convert)
 
-    record_revenue(record)
-
-    return record.revenue_pln is not None
+    record_revenue(record, convert)
 
 
 def unsettleable_reason(record: InvoiceRecord) -> str:
@@ -553,10 +572,12 @@ def record_payment(record: InvoiceRecord, paid_on: datetime.date | None) -> None
     Where NBP cannot be reached the date is recorded without the conversion, and the register
     names the invoice until it is filled in (`fill_gaps`).
     """
-    _store_payment(record, paid_on, _payment_conversion(record, paid_on))
+    _store_payment(record, paid_on, _payment_conversion(record, paid_on, converted))
 
 
-def _payment_conversion(record: InvoiceRecord, paid_on: datetime.date | None) -> nbp.Conversion | None:
+def _payment_conversion(
+    record: InvoiceRecord, paid_on: datetime.date | None, convert: Callable[..., nbp.Conversion | None]
+) -> nbp.Conversion | None:
     """What the invoice, as corrected, was worth in PLN on the day it was paid; nothing for no day.
 
     The rate NBP gave for the day already recorded is the day's rate still, so NBP is not asked for
@@ -569,19 +590,19 @@ def _payment_conversion(record: InvoiceRecord, paid_on: datetime.date | None) ->
     if paid_on == record.paid_on and record.payment_rate is not None and record.payment_rate_date is not None:
         return nbp.at_rate(total, nbp.Rate(record.payment_rate, record.payment_rate_table, record.payment_rate_date))
 
-    return converted(total, record.currency, before=paid_on)
+    return convert(total, record.currency, before=paid_on)
 
 
-def convert_payment(record: InvoiceRecord) -> None:
+def convert_payment(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None] | None = None) -> None:
     """Convert the payment recorded on this invoice again: one NBP could not be reached for when it
     was recorded, or one whose invoice a correction has moved since.
 
     Written only where the invoice still has the payment and the total it was worked out from, as
     `record_revenue` writes its figure, NBP being asked outside any transaction here too. Where no
-    rate can be had, what is stored stays.
+    rate can be had, what is stored stays. `convert` is as `record_revenue` takes it.
     """
     basis = _payment_basis(record)
-    conversion = _payment_conversion(record, record.paid_on)
+    conversion = _payment_conversion(record, record.paid_on, convert or converted)
     if conversion is None:
         return
 
