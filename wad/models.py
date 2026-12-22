@@ -1665,7 +1665,8 @@ class Buyer(models.Model):
     """Someone the user invoices.
 
     tax_id is the identifier sent as structured data: a VAT number without its country
-    prefix for an EU business, and whatever the buyer's own country issues otherwise.
+    prefix for an EU business, and whatever the buyer's own country issues otherwise. A private
+    person has none, and a business outside the EU may have none.
     """
 
     # The reverse relations Django adds at runtime, declared for the type checker.

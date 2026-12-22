@@ -8,7 +8,8 @@ KSeF accepts it.
 - Every business established in Poland,
   [from 1 April 2026](https://ksef.podatki.gov.pl/informacje-ogolne-ksef-20/zakres-obowiazkowego-ksef/), for invoices to
   other businesses, abroad included.
-- Not for invoices to consumers.
+- Not for invoices to private persons (art. 106ga ust. 2 pkt 4 of the
+  [VAT act](https://eli.gov.pl/eli/DU/2026/1263)).
 - Until the end of 2026,
   [a month's invoices up to 10&nbsp;000&nbsp;zł gross](https://ksef.podatki.gov.pl/ponizej-10-000-zl/) may stay outside
   it. Work Another Day sends them all.
@@ -43,8 +44,10 @@ reading invoices, revoke the token in KSeF.
 
 ## Sending {#sending}
 
-- An invoice is sent when a seller in Poland invoices a buyer with a tax number. A buyer without one is a consumer.
-- For a buyer in the EU, enter the VAT number without the country's prefix.
+- Every invoice of a seller in Poland is issued by sending it to KSeF. Work Another Day
+  [can't issue its invoices to private persons](/guide/invoices/#vat).
+- For a business in the EU, enter the VAT number without the country's prefix. If a business outside the EU has no tax
+  number, leave **Tax number** empty.
 - An invoice must be dated the day it is sent. If a draft has an earlier date, edit it and save it with today's date.
 - If KSeF cannot be reached, the invoice stays a draft. Send it later.
 - If KSeF rejects it, its reason is shown. Edit the invoice and send it again.

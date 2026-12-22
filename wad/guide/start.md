@@ -66,8 +66,8 @@ are in [Taxes](/guide/taxes/#dates).
 
 Not covered:
 
-- Invoices to buyers in Poland, which need [Polish VAT](/guide/invoices/#vat). Issue them elsewhere and
-  [add them to your register](/guide/taxes/#register).
+- Invoices to buyers in Poland, which need [Polish VAT](/guide/invoices/#vat), and to private persons, which usually do.
+  Issue them elsewhere and [add them to your register](/guide/taxes/#register).
 
 For what Taxes leaves out, see [Not covered](/guide/taxes/#not-covered).
 

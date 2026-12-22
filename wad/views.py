@@ -9331,9 +9331,9 @@ def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
     A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
-    it would get it issued. Any other is held up by a detail it lacks or a line priced 0, each named with where to
-    put it right; by whatever else stops it being issued; or, going to KSeF, by an issue date that
-    has passed, KSeF taking an invoice dated the day it is sent.
+    it would get it issued. Any other is held up by a detail it lacks or a line priced 0, each named
+    with where to put it right; by whatever else stops it being issued; or, going to KSeF, by an
+    issue date that has passed, KSeF taking an invoice dated the day it is sent.
     """
     if refusal := sale_refusal(record):
         return InvoiceStep("current", blocked=refusal)

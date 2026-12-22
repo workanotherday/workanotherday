@@ -24,8 +24,8 @@ A draft is updated when you change its seller's or buyer's details.
 
 ## Issuing {#issuing}
 
-- A seller in Poland issues an invoice to a business by sending it to [KSeF](/guide/ksef/).
-- Any other invoice is issued with **Mark as issued**.
+- A seller in Poland issues an invoice by sending it to [KSeF](/guide/ksef/).
+- Any other seller issues it with **Mark as issued**.
 
 You can't change or delete an issued invoice. A seller in Poland fixes it with a [correction](#corrections). Any other
 seller can't correct it in Work Another Day.
@@ -37,7 +37,8 @@ A seller in Poland must issue an invoice by the 15th of the month after the one 
 
 Work Another Day cannot add Polish VAT yet. A seller in Poland can use Work Another Day only for services to businesses
 abroad, which are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says **odwrotne
-obciążenie** (art. 106e ust. 1 pkt 18). To invoice a buyer in Poland, use another tool, then
+obciążenie** (art. 106e ust. 1 pkt 18). A service to a private person is usually taxed in Poland, wherever the person
+lives (art. 28c). To invoice a buyer in Poland or a private person, use another tool, then
 [add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
