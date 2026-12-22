@@ -824,7 +824,8 @@ class CalendarPageTests(TestCase):
     def test_a_country_with_no_holidays_published_is_named(self) -> None:
         """Rather than shown with an empty calendar, or as holidays that could not be loaded."""
         Buyer.objects.filter(contracts=self.contract).update(country="IN")
-        self.publisher.add_country_year("NL", 2026)
+        for year in (2026, 2027):
+            self.publisher.add_country_year("NL", year)
 
         page = self._page()
 

@@ -200,6 +200,7 @@ from wad.services import (
     get_overlapping_holidays,
     holiday_feed,
     holiday_year_refused,
+    holidays_as_in,
     holidays_in_year,
 )
 from wad.submission import (
@@ -264,7 +265,9 @@ class HolidayComparisonEntry(TypedDict):
     date_str: str
     date: datetime.date
     home_name: str
+    home_label: str
     client_name: str
+    client_label: str
     is_overlap: bool
     is_weekend: bool
     is_booked: bool
@@ -1466,7 +1469,8 @@ def _working_hours(post_data: QueryDict) -> int:
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
-    """The dates among these days of a year that a bulk book or clear covers.
+    """The dates among these days of a year that a bulk book or clear covers: public holidays of a
+    whole country, as one region's may be a working day for the client.
 
     Only the countries the mode names are asked for, and only for the year as the calendar reads it
     (`holidays_in_year`), a fetch where it is not cached. Raises Http404 for a mode with no meaning,
@@ -1477,7 +1481,11 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        return {h.date for h in holidays_in_year(contract, country, year).holidays if h.date in days}
+        return {
+            holiday.date
+            for holiday in holidays_in_year(contract, country, year).holidays
+            if holiday.is_nationwide and holiday.date in days
+        }
 
     match mode:
         case "home":
@@ -1584,8 +1592,8 @@ def log_hours(request: AuthenticatedHttpRequest, pk: str, date: str) -> HttpResp
 def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
     """Log a working day's hours on each weekday of a month that has none logged, up to today.
 
-    A holiday of either country is passed over, as a day nobody expects worked, and a day
-    already logged keeps what it holds. Days still to come are left for when they are worked.
+    A public holiday of the whole of either country is passed over, as a day nobody expects
+    worked, and a day already logged keeps what it holds. Days still to come are left for when they are worked.
 
     Nothing is filled while a country's holidays for the year cannot be had at all, nor for December
     or January those of the year beside it, whose list can hold a day of the month: filled in without
@@ -1607,7 +1615,7 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         if missing:
             error = f"Holidays for {country_name(country)} {min(missing)} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
-        off |= {holiday.date for holiday in found.holidays}
+        off |= {holiday.date for holiday in found.holidays if holiday.is_nationwide}
 
     logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
@@ -1722,7 +1730,12 @@ def _holiday_names(contract: Contract, dates: list[datetime.date]) -> tuple[dict
     """Each country's holiday names for the given dates, looked up in one query each, under the code
     its holidays are kept by (`holiday_feed`)."""
     return tuple(
-        {h.date: h.name for h in Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)}
+        {
+            holiday.date: holiday.labelled_name
+            for holiday in holidays_as_in(
+                country, Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)
+            )
+        }
         for country in (contract.home_country, contract.client_country)
     )
 
@@ -9891,19 +9904,23 @@ def _holiday_comparison_rows(
     booked_dates: set[str],
 ) -> list[HolidayComparisonEntry]:
     """The two countries' holidays laid side by side, a row per date either one marks."""
-    home_dates = {h.date.isoformat(): h.name for h in holidays.home}
-    client_dates = {h.date.isoformat(): h.name for h in holidays.client}
+    home_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.home}
+    client_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.client}
     overlapping = {d.isoformat() for d in get_overlapping_holidays(holidays.home, holidays.client)}
 
     rows: list[HolidayComparisonEntry] = []
     for date_str in sorted(set(home_dates) | set(client_dates)):
         date = datetime.date.fromisoformat(date_str)
+        home_name, home_label = home_dates.get(date_str, ("", ""))
+        client_name, client_label = client_dates.get(date_str, ("", ""))
         rows.append(
             {
                 "date_str": date_str,
                 "date": date,
-                "home_name": home_dates.get(date_str, ""),
-                "client_name": client_dates.get(date_str, ""),
+                "home_name": home_name,
+                "home_label": home_label,
+                "client_name": client_name,
+                "client_label": client_label,
                 "is_overlap": date_str in overlapping and not is_weekend(date),
                 "is_weekend": is_weekend(date),
                 "is_booked": date_str in booked_dates,

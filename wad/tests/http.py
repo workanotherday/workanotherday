@@ -21,6 +21,22 @@ CEIDG_API = "dane.biznes.gov.pl"
 VIES_API = "ec.europa.eu"
 
 
+def holiday_entry(
+    date: datetime.date,
+    name: str = "Public holiday",
+    regions: tuple[str, ...] = (),
+    types: tuple[str, ...] = ("Public",),
+) -> dict[str, object]:
+    """A holiday as the holiday API lists it: of the whole country, or of `regions` alone."""
+    return {
+        "date": date.isoformat(),
+        "localName": name,
+        "global": not regions,
+        "counties": list(regions) or None,
+        "types": list(types),
+    }
+
+
 class Publisher:
     """Stands in for every server the application talks to.
 
@@ -36,7 +52,7 @@ class Publisher:
     """
 
     def __init__(self) -> None:
-        self._holidays: dict[tuple[str, int], list[dict[str, str]]] = {}
+        self._holidays: dict[tuple[str, int], list[dict[str, object]]] = {}
         self._malformed: dict[tuple[str, int], object] = {}
         self._refused_years: set[int] = set()
         self._bad_requests: set[tuple[str, int]] = set()
@@ -50,11 +66,16 @@ class Publisher:
         self._hosts: dict[str, Callable[[httpx.Request], httpx.Response]] = {}
         self.requests: list[httpx.Request] = []
 
-    def add_holiday(self, country: str, date: datetime.date, name: str = "Public holiday") -> None:
-        """Register a holiday for the holiday API to report."""
-        self._holidays.setdefault((country, date.year), []).append(
-            {"date": date.isoformat(), "localName": name},
-        )
+    def add_holiday(
+        self,
+        country: str,
+        date: datetime.date,
+        name: str = "Public holiday",
+        regions: tuple[str, ...] = (),
+        types: tuple[str, ...] = ("Public",),
+    ) -> None:
+        """Register a holiday for the holiday API to report, as `holiday_entry` describes it."""
+        self._holidays.setdefault((country, date.year), []).append(holiday_entry(date, name, regions, types))
 
     def add_country_year(self, country: str, year: int) -> None:
         """Register a country-year the API knows about but has no holidays for."""
