@@ -317,9 +317,12 @@ def mail_invite(email: str, link: str) -> None:
 def current_invite(request: HttpRequest) -> Invite | None:
     """The invite this visitor arrived with, while it can still be taken up."""
     token_hash = request.session.get(SESSION_KEY)
-    if not token_hash:
-        return None
 
+    return _open_invite(token_hash) if token_hash else None
+
+
+def _open_invite(token_hash: str) -> Invite | None:
+    """The invite with this token, unless it was taken up or expired."""
     return Invite.objects.filter(token_hash=token_hash, used_at__isnull=True, expires_at__gt=now_in_poland()).first()
 
 
@@ -515,7 +518,12 @@ class InviteSignupView(SignupView):
     def dispatch(self, request: HttpRequest, *args: object, **kwargs: object) -> HttpResponseBase:
         token = request.GET.get("invite")
         if token:
-            request.session[SESSION_KEY] = hash_token(token)
+            found = _open_invite(hash_token(token))
+            # Only an open one is kept: anything else would store a session for every address made up.
+            if found is not None:
+                request.session[SESSION_KEY] = found.token_hash
+            else:
+                request.session.pop(SESSION_KEY, None)
 
         response = super().dispatch(request, *args, **kwargs)
         if response.status_code == HTTPStatus.TOO_MANY_REQUESTS:

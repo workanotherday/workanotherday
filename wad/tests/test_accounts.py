@@ -38,7 +38,7 @@ from wad.accounts import (
     InFlightError,
     invite,
 )
-from wad.calendar_utils import POLAND_TZ, today_in_poland
+from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.models import API_TOKEN_NAME_LENGTH, INVITE_LIFETIME, ApiToken, Invite, UserKey, hash_token
 from wad.sessions import SessionStore
 from wad.tests.clock import today_is
@@ -266,6 +266,30 @@ class ClosedSignupTests(TestCase):
 
         self.assertTemplateUsed(response, "account/signup_closed.html")
         assert "Invitation needed" in response.content.decode()
+
+    def test_only_an_open_invitation_is_kept_in_a_session(self) -> None:
+        for token in ("made-up", self._expired()):
+            response = self.client.get(_signup_url(token))
+
+            self.assertTemplateUsed(response, "account/signup_closed.html")
+            assert not Session.objects.exists()
+
+        self.client.get(_signup_url(invite(INVITED)))
+
+        assert Session.objects.count() == 1
+
+    def test_a_link_that_no_longer_works_does_not_open_the_invitation_followed_before(self) -> None:
+        self.client.get(_signup_url(invite(INVITED)))
+
+        response = self.client.get(_signup_url("made-up"))
+
+        self.assertTemplateUsed(response, "account/signup_closed.html")
+
+    def _expired(self) -> str:
+        token = invite("late@example.com")
+        Invite.objects.filter(token_hash=hash_token(token)).update(expires_at=now_in_poland())
+
+        return token
 
     def test_a_sign_up_without_an_invitation_makes_no_account(self) -> None:
         self.client.post(reverse("account_signup"), {"email": "anyone@example.com", "password1": PASSWORD})
