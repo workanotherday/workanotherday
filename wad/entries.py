@@ -83,6 +83,12 @@ LARGEST_AMOUNT = decimal.Decimal("999999999999.99")
 # any number of them would take any time and memory to show.
 MOST_ENTRIES = 5000
 
+# How long before the first day an earlier entry may be dated the import from KSeF reads, for an
+# invoice issued in advance: January's, issued in December. An invoice may be issued from the 60th
+# day before the service is done (art. 106i ust. 7 of the VAT act), or earlier still where it states
+# the period it bills (ust. 8), which is rare enough to be entered by hand.
+IN_ADVANCE = datetime.timedelta(days=60)
+
 # The rates the form offers, highest first, as the register's file takes them.
 ENTRY_RATES = tuple(sorted(RATES, reverse=True))
 
@@ -1185,9 +1191,10 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
     then by its number. The other tool's entry stands, its amount and rate being what was filed.
     A correction or an advance invoice is left to the seller to enter (`reading.ENTERED_KINDS`).
 
-    Read for the issue dates from the first day an entry may be dated to the end of the first
-    month: an invoice for a month kept elsewhere is issued by the 15th of the next (art. 106i ust. 1
-    of the VAT act).
+    Read for the issue dates from `IN_ADVANCE` before the first day an entry may be dated, but not
+    before the business started, to the end of the first month: an invoice for a month kept elsewhere
+    is issued by the 15th of the next (art. 106i ust. 1 of the VAT act). One issued before that first
+    day counts only where its revenue is dated from it on.
 
     Raises reading.ReadError where KSeF could not be read, and ImportRefusedError where nothing
     would be added or an invoice could not be entered, leaving the register as it was.
@@ -1200,7 +1207,12 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
 
     month_end = kept_from.replace(day=calendar.monthrange(kept_from.year, kept_from.month)[1])
     issued_to = min(month_end, today_in_poland())
-    sales = reading.sales(seller, ksef_token, issued_from=opens, issued_to=issued_to)
+    issued_from = max(opens - IN_ADVANCE, seller.business_started_on)  # ty: ignore[invalid-argument-type]
+    sales = [
+        sale
+        for sale in reading.sales(seller, ksef_token, issued_from=issued_from, issued_to=issued_to)
+        if sale.issued_on is None or sale.issued_on >= opens or (sale.entered and sale.revenue_date >= opens)  # ty: ignore[unsupported-operator]
+    ]
     if not sales:
         # Said only of the range KSeF was read for, which a start date or first month saved
         # meanwhile moves.
