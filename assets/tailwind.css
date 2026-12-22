@@ -192,11 +192,11 @@ select.field {
 /* A note under a field or a choice, in small grey text: what an answer means, or what to do with
    the field (.field-note). The same line says why a control is disabled (.reason), for every
    reader: a tip on hover never reaches a phone or a keyboard. A reason shows only while a control
-   in what holds it is disabled, or a link beside it or what holds it is (aria-disabled), as a
-   sidebar entry that cannot be opened is. */
+   in what holds it is disabled, or what holds it is (aria-disabled), as a sidebar entry that cannot
+   be opened is. */
 .field-note { @apply mt-1.5 block text-xs text-subtle; }
 .reason { @apply mt-1.5 block text-xs text-subtle; }
-:has(> .reason):not(:has(:disabled, > [role="link"][aria-disabled="true"]), [aria-disabled="true"]) > .reason { display: none; }
+:has(> .reason):not(:has(:disabled), [aria-disabled="true"]) > .reason { display: none; }
 /* The cross on a notice or a toast, in the text's own colour, so pointing at it shades the ground
    behind it instead. Its margins take it back to the height of a line, so a notice with a cross is
    no taller than one without, and the padding on the right is what is left above it, so the cross
@@ -751,8 +751,7 @@ button.htmx-request, [hx-post].htmx-request {
    payment; a month's DRA, składki and tax). A step's mark says where it stands: a pale ring for
    one to come, an ink dot for the one in hand (.step-current), a green tick once done
    (.step-done). Steps taken in any order, as Joining mid-year's, mark each step's own state
-   instead: an empty circle while not done (.step-open), a green tick once done, and a dashed
-   circle, greyed, where the step is not needed (.step-skipped). */
+   instead: an empty circle while not done (.step-open) and a green tick once done. */
 .steps { @apply flex list-none flex-col; }
 .step { @apply relative grid grid-cols-[20px_1fr] gap-x-3 pb-6; }
 .step:last-child { @apply pb-0; }
@@ -766,7 +765,6 @@ button.htmx-request, [hx-post].htmx-request {
   background-image: url("../img/step-done.svg");
 }
 .step-open .step-mark { border-color: var(--color-faint); }
-.step-skipped .step-mark { @apply border-dashed; }
 
 /* A copy button's tick, shown for a moment once its value is copied (static/js/ui.js). */
 [data-copies] [data-copied] { display: none; }

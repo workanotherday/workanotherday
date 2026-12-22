@@ -22,6 +22,7 @@ from wad.models import (
     ContributionDeclaration,
     ContributionHoliday,
     ContributionPayment,
+    Invoice,
     Seller,
     TaxPayment,
     TaxReturn,
@@ -238,6 +239,114 @@ class ProduceTests(TabTestCase):
 
         assert reverse("tax_return_download", kwargs={"pk": tax_return.pk}) in row
         assert 'data-opens="correction-dialog"' in row
+
+
+class SeveralRatesTests(TabTestCase):
+    """A year at several rates, whose PIT-28 is filed in e-Urząd Skarbowy."""
+
+    SAID = f"Przychód at more than one ryczałt rate in {FORM_YEAR}. File your PIT-28 in e-Urząd Skarbowy."
+    DURING_IT = datetime.date(FORM_YEAR, 12, 10)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._issued_in(3)
+        later = self._issued_in(4)
+        Invoice.objects.filter(pk=later.pk).update(ryczalt_rate=D("8.50"))
+
+    def test_the_tab_never_says_it_can_be_produced_later(self) -> None:
+        """Nor asks for what the return states of the seller."""
+        self.seller.kod_urzedu = ""
+        self.seller.save()
+
+        for on in (self.DURING_IT, AFTER_IT):
+            with self.subTest(on):
+                page = self._page(on=on)
+                self.assertContains(page, self.SAID)
+                self.assertNotContains(page, "From 1 January")
+
+    def test_the_overview_says_where_to_file_it(self) -> None:
+        for on, records in ((self.DURING_IT, False), (AFTER_IT, True)):
+            with self.subTest(on), today_is(on):
+                page = self.client.get(self._url("obligations"))
+                self.assertContains(page, "File it in e-Urząd Skarbowy.")
+                assert (
+                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Record filing</a>' in page.content.decode()
+                ) is records
+                assert (
+                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Produce the file</a>'
+                    not in page.content.decode()
+                )
+
+    def _produced_before(self, **fields: object) -> None:
+        """A return produced while the year had one rate."""
+        TaxReturn.objects.create(
+            seller=self.seller,
+            year=FORM_YEAR,
+            xml=b"<Deklaracja/>",
+            produced_at=datetime.datetime.now(datetime.UTC),
+            **fields,
+        )
+
+    def _return_note(self) -> str:
+        """What the calendar and an assistant are told of the return."""
+        schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=AFTER_IT)
+        return next(each.note for each in schedule.deadlines if each.kind == obligations.DeadlineKind.RETURN)
+
+    def _assert_note_warns(self) -> None:
+        note = self._return_note()
+        assert "may be filed already: check the year's PIT-28 tab before filing another" in note
+        assert "Twój e-PIT" not in note
+        assert "File it in" not in note
+
+    def test_a_return_produced_while_the_year_had_one_rate_is_deleted_first(self) -> None:
+        """The one filed elsewhere would otherwise be recorded against its file and its balance."""
+        self._produced_before()
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertContains(page, "not filed. Delete it and file your PIT-28 in e-Urząd Skarbowy.")
+        self.assertContains(page, "View the file</a>")
+        self.assertNotContains(page, "File it</a>")
+        self.assertContains(self._page(), f"Delete this return. {self.SAID}")
+        assert "File it in e-Urząd Skarbowy" in self._return_note()
+
+    def test_a_return_that_may_have_arrived_is_not_filed_a_second_time_elsewhere(self) -> None:
+        """Sent again as it is, it gets its UPO."""
+        self._produced_before(may_have_arrived=True)
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertNotContains(page, "file your PIT-28 in e-Urząd Skarbowy")
+        self.assertContains(page, "File it</a>")
+        self.assertContains(self._page(), 'id="send-form"')
+        self._assert_note_warns()
+
+    def test_a_return_refused_because_one_is_filed_is_looked_up_before_it_is_deleted(self) -> None:
+        """The one filed may be this one, whose file and balance deleting it would lose."""
+        self._produced_before(state=TaxReturn.State.REJECTED, error="Already filed (code 411). Find it.")
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertNotContains(page, "Delete it")
+        self.assertContains(page, "File it</a>")
+        tab = self._page()
+        self.assertContains(tab, "Already filed (code 411). Find it.")
+        self.assertNotContains(tab, "Delete this return")
+        self.assertNotContains(tab, 'id="send-form"')
+        self._assert_note_warns()
+
+    def test_a_return_being_sent_is_waited_for(self) -> None:
+        self._produced_before(state=TaxReturn.State.SENDING, reference_number="ref", sent_at=timezone.now())
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertContains(page, "View status</a>")
+        self.assertNotContains(page, "file your PIT-28 in")
+        self._assert_note_warns()
 
 
 class ProduceGuardTests(TabTestCase):

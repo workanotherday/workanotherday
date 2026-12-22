@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import decimal
+import hashlib
 import json
 import zipfile
 from typing import TYPE_CHECKING
@@ -34,8 +35,6 @@ D = decimal.Decimal
 
 # A month's ryczałt, worked out, for one invoice and nothing deducted.
 MONTHLY = D("4800.00")
-
-NOT_NEEDED = f"Not needed: {YEAR} has two ryczałt rates. File your PIT-28 in e-Urząd Skarbowy."
 
 
 class RyczaltTestCase(EarlierTestCase):
@@ -135,100 +134,68 @@ class WhoTests(RyczaltTestCase):
 
 
 class TwoRatesTests(RyczaltTestCase):
-    """A year at two rates states no monthly ryczałt and no PIT-28, which alone reads the total."""
+    """A year at two rates asks for the total as any other does: its balance takes it off."""
 
     def setUp(self) -> None:
         super().setUp()
 
         self._second_rate()
 
-    def test_the_hub_greys_it_with_why_and_does_not_count_it(self) -> None:
-        response = self._hub()
+    def test_it_is_asked_and_the_year_s_balance_takes_the_total_off(self) -> None:
+        """85 zł for February's 1 000 at 8.5%, beside March's and May's 4 800."""
+        response = self._step()
 
-        self.assertContains(
-            response,
-            '<div class="text-sm font-semibold text-subtle"><span role="link" aria-disabled="true">Ryczałt paid</span>'
-            f'<span class="reason font-normal">{NOT_NEEDED}</span></div>',
-        )
-        self.assertNotContains(response, f'href="{self._url()}"')
-        # Earlier revenue is in progress, the entry at the other rate dated in the months handled
-        # elsewhere not checked yet.
-        self.assertContains(response, "0 of 4 steps done")
-        step = next(step for step in joining.progress(self.seller).steps if step.url_name == "joining_ryczalt")
-        assert step.skipped
-        assert not step.optional
-        assert step.status is None
+        assert [month.tax for month in response.context["held"].months] == [0, 85, 4800, 0, 4800, 0]
 
-    def test_its_page_is_not_found_and_the_list_of_steps_greys_it(self) -> None:
-        response = self.client.get(self._url("joining_dras"))
-
-        assert self._step().status_code == 404
-        self.assertContains(
-            response,
-            '<div class="text-sm leading-7 text-subtle" role="link" aria-disabled="true">Ryczałt paid'
-            f'<span class="reason leading-normal">Not needed: two ryczałt rates in {YEAR}.</span></div>',
-        )
-        self.assertNotContains(response, f'href="{self._url()}"')
-
-    def test_check_dras_continues_past_it_to_the_done_page(self) -> None:
-        response = self.client.post(self._url("joining_dras"))
-
-        self.assertRedirects(response, self._url("joining_done"), fetch_redirect_response=False)
-
-    def test_a_save_from_a_page_drawn_before_is_refused(self) -> None:
-        """The second rate entered after the page was drawn."""
-        RegisterEntry.objects.filter(rate=D("8.5")).delete()
-        revision = self._revision()
-        self._second_rate()
-
-        response = self.client.post(self._url(), {"revision": revision, "paid": "yes"})
-
-        self.assertRedirects(response, self._url("joining"), fetch_redirect_response=False)
-        self.assertContains(self._hub(), f"Not saved: {YEAR} now has two ryczałt rates.")
-        assert self._stored() is None
-
-    def test_a_second_rate_entered_while_saving_still_opens_the_next_step(self) -> None:
-        """Entered once the total is saved, before the next step is worked out: the step's
-        navigation reads the months the save read, so Continue opens Check e-Urząd Skarbowy."""
-        RegisterEntry.objects.filter(rate=D("8.5")).delete()
-        atomic = transaction.atomic
-
-        @contextlib.contextmanager
-        def second_rate_after() -> Generator[None]:
-            with atomic():
-                yield
-            self._second_rate()
-
-        revision = self._revision()
-        with mock.patch.object(views.transaction, "atomic", second_rate_after):
-            response = self.client.post(self._url(), {"revision": revision, "paid": "yes"})
+        response = self._save(paid="yes")
 
         self.assertRedirects(response, self._url("joining_tax_office"), fetch_redirect_response=False)
-        assert self._stored() == 2 * MONTHLY
+        assert self._stored() == D(9685)
+        assert self._status() is joining.Status.DONE
+        assert self._schedule().balance == 0
 
-    def test_a_months_page_records_its_ryczalt_as_paid(self) -> None:
-        """With the step not needed, the month's page takes the ryczałt at the amount paid, as it
-        does for a month handled elsewhere of a seller the wizard isn't for."""
+    def test_a_second_rate_that_moves_no_earlier_month_leaves_it_done(self) -> None:
+        """A contract at 8.5% signed after the wizard was finished changes nothing it asked about."""
+        RegisterEntry.objects.filter(rate=D("8.5")).delete()
+        self._save(paid="yes")
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(8)
+
+        assert self._schedule().mixed_rates
+        assert self._status() is joining.Status.DONE
+
+    def test_the_total_is_saved_for_the_figures_a_release_before_saved_it_for(self) -> None:
+        """The digest stored for a year at one rate, as it was worked out before a year at several
+        had a ryczałt: another one would undo the step for everyone who has done it."""
+        RegisterEntry.objects.filter(rate=D("8.5")).delete()
+        months = [each for each in self._schedule().months if each.handled_elsewhere]
+        shown = repr(
+            (
+                self.seller.business_started_on,
+                self.seller.taxes_from,
+                False,
+                [(each.date, each.tax, each.paid, each.paid_on) for each in months],
+            )
+        )
+
+        assert joining.ryczalt_paid(self.seller, YEAR).figures == hashlib.sha256(shown.encode()).hexdigest()
+
+    def test_a_months_page_points_to_it(self) -> None:
         response = self._month_page(3)
 
-        self.assertContains(response, "Before your first month in Work Another Day.")
-        self.assertNotContains(response, f'href="{self._url()}"')
-        self.assertContains(response, 'id="ryczalt_amount"')
+        self.assertContains(response, f'href="{self._url()}"')
+        self.assertNotContains(response, 'id="ryczalt_amount"')
 
-        self._pay(3, obligations.Kind.RYCZALT, "4750.00", datetime.date(YEAR, 4, 20))
+    def test_a_ryczalt_recorded_on_a_months_page_stays_and_is_left_out_of_the_total(self) -> None:
+        """As it was while the step was not offered for such a year."""
+        self._paid_on_page(3, "4750.00")
+
+        self._save(paid="yes")
 
         assert TaxPayment.objects.get(seller=self.seller).amount == D("4750.00")
-        assert self._schedule().paid == D("4750.00")
-
-    def test_recording_one_clears_a_total_stored_before_the_second_rate(self) -> None:
-        """The total counted March as unpaid on its page, so the step asks again once it is
-        offered."""
-        self.seller.earlier_ryczalt_paid = 2 * MONTHLY
-        self.seller.save()
-
-        self._pay(3, obligations.Kind.RYCZALT, "4750.00", datetime.date(YEAR, 4, 20))
-
-        assert self._stored() is None
+        assert self._stored() == D(4885)
+        assert self._schedule().paid == D(9635)
 
 
 class PageTests(RyczaltTestCase):

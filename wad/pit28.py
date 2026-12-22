@@ -328,6 +328,11 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
         message = f"PIT-28 for {year} can't be produced here. File it in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
+    # Each rate has columns of its own on the form, and only one rate's are written here.
+    if schedule.mixed_rates:
+        message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
+        raise UnfilableError(message)
+
     missing = schedule.seller.missing_for_pit28
     if missing:
         message = f"Enter the seller's {listed(missing)}."
@@ -346,7 +351,7 @@ def _refuse_figures(schedule: Schedule) -> None:
     """Say which of the year's figures the form cannot state, whoever the taxpayer is."""
     year = schedule.year
 
-    # Art. 11 ust. 3 would apportion the deductions between the rates, which nothing here does.
+    # Each rate has columns of its own on the form, and only one rate's are written here.
     if schedule.mixed_rates:
         message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
         raise UnfilableError(message)
@@ -577,7 +582,7 @@ def _settlement(positions: _Positions, schedule: Schedule) -> None:
     # Q. Each month's ryczałt in whole złote, for every month the business ran, one that owed
     # nothing included.
     for month in schedule.months:
-        positions.whole(f"P_{FIRST_MONTH_POSITION + month.month - 1}", month.tax or ZERO, required=True)
+        positions.whole(f"P_{FIRST_MONTH_POSITION + month.month - 1}", month.tax, required=True)
 
 
 def _opp_request(positions: _Positions, due: decimal.Decimal, opp: Opp | None) -> None:

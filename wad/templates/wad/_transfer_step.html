@@ -11,11 +11,13 @@ here. Its ryczałt is entered in the joining mid-year wizard's Ryczałt paid, as
 months, while the wizard offers it (`ryczalt_paid`). Otherwise its payment is recorded at the
 amount paid (`elsewhere`), which starts at the figure worked out here, with no transfer details to
 copy. Its składki wait for its DRA's składka zdrowotna (`undeclared`), and without a figure for
-another reason are not recorded (`unstated`). The ryczałt of a year at more than one rate has no
-figure, and is recorded at the amount worked out by its payer (`typed`). A ryczałt never recorded
-as paid that the year's filed PIT-28 settles is not due (`returned`): a fold records it where it was
-paid before the filing (`return_filed_on`). One that return states otherwise, paid or not, goes into a
-correction (`awaits_correction`).
+another reason are not recorded (`unstated`). A ryczałt never recorded as paid that the year's filed
+PIT-28 settles is not due (`returned`): a fold records it where it was paid before the filing
+(`return_filed_on`). One that return states otherwise, paid or not, goes into a correction
+(`awaits_correction`).
+
+What was paid can differ from the figure: one that moved since, or, for the ryczałt of a year at
+several rates, one paid when it had no figure here and its payer worked the amount out.
 {% endcomment %}
 <div class="flex flex-col gap-3 min-w-0">
     <div>
@@ -26,7 +28,6 @@ correction (`awaits_correction`).
         <p class="text-sm {% if state == 'waiting' %}text-subtle{% else %}text-muted{% endif %}">
             {% if state == "done" %}{% if not obligation.owed or obligation.amount is None %}Paid <span class="money">{{ obligation.paid|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% else %}Paid {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% endif %}{% if obligation.awaits_correction %} {% include "wad/_correct_pit28.html" %}{% endif %}
             {% elif state == "open" %}{{ payee }}, by {{ month.due_on|date:"j M" }}.
-            {% elif state == "typed" %}{{ payee }}, by {{ month.due_on|date:"j M" }}. Work out the amount: your {{ month.year }} register has more than one rate.
             {% elif state == "elsewhere" or state == "unstated" or state == "ryczalt_paid" %}Before your first month in Work Another Day.{% if state == "ryczalt_paid" %} Enter what you paid in <a href="{% url 'joining_ryczalt' seller.pk %}" class="link">Ryczałt paid</a>.{% endif %}
             {% elif obligation.awaits_correction %}{% include "wad/_correct_pit28.html" %}
             {% elif state == "returned" %}Settled in PIT-28.
@@ -38,13 +39,13 @@ correction (`awaits_correction`).
     </div>
     {% if state == "done" %}
     {% if obligation.owed and obligation.paid != obligation.amount and obligation.amount is not None %}
-    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. New total: <span class="money">{{ obligation.amount|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall and not obligation.awaits_correction %} Settled in PIT-28.{% elif not obligation.shortfall %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
+    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. {% if kind == "ryczalt" and schedule.mixed_rates %}Worked out from your register{% else %}New total{% endif %}: <span class="money">{{ obligation.amount|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall and not obligation.awaits_correction %} Settled in PIT-28.{% elif not obligation.shortfall %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
     {% endif %}
     <form method="post" action="{% url 'payments_remove' pk=seller.pk year=month.year month=month.month kind=kind %}" novalidate>
         {% csrf_token %}
         <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
     </form>
-    {% elif state == "open" or state == "elsewhere" or state == "typed" or state == "returned" %}
+    {% elif state == "open" or state == "elsewhere" or state == "returned" %}
     {% if state == "open" %}<button type="button" class="btn btn-secondary self-start" data-opens="{{ dialog }}">Transfer details</button>{% endif %}
     {% with field=kind|add:"_paid_on" amount_field=kind|add:"_amount" %}
     {% if state == "returned" %}
@@ -62,7 +63,7 @@ correction (`awaits_correction`).
                    value="{% if kind == 'ryczalt' and return_filed_on %}{% typed field %}{% else %}{% typed field today|date:'Y-m-d' %}{% endif %}" {% invalid field %}>
             {% field_error field %}
         </div>
-        {% if state == "elsewhere" or obligation.typed %}
+        {% if state == "elsewhere" %}
         <div>
             <label for="{{ amount_field }}" class="form-label">Amount</label>
             <div class="flex">

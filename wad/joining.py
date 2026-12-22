@@ -22,7 +22,7 @@ from django.db import models
 from wad import contributions, entries, ewidencja, obligations, parties, ppe_import
 from wad.calendar_utils import today_in_poland
 from wad.feedback import listed
-from wad.models import ContributionPayment, RegisterEntry, SocialContributionYear
+from wad.models import RISING_RATE, ContributionPayment, RegisterEntry, RyczaltRate, SocialContributionYear
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -49,16 +49,12 @@ class Status(enum.StrEnum):
 class Step:
     """A step as the hub and the list of steps show it: its name, the URL name of its page, how
     far it has come, what the hub warns of while it is in progress, if anything, and whether it is
-    optional, which leaves it out of the count of steps done. A step that applies but is not
-    needed now has no status: it is greyed with why (`not_needed`, as the hub says it, and
-    `brief`, as the list of steps beside a step's page says it) and has no page."""
+    optional, which leaves it out of the count of steps done."""
 
     name: str
     url_name: str
-    status: Status | None
+    status: Status
     warning: str = ""
-    not_needed: str = ""
-    brief: str = ""
     optional: bool = False
 
     @property
@@ -70,12 +66,8 @@ class Step:
         return self.status == Status.IN_PROGRESS
 
     @property
-    def skipped(self) -> bool:
-        return bool(self.not_needed)
-
-    @property
     def required(self) -> bool:
-        return not self.optional and not self.skipped
+        return not self.optional
 
 
 @dataclass(frozen=True)
@@ -98,25 +90,24 @@ class Progress:
         return tuple(step for step in self.steps if step.required and not step.done)
 
     def after(self, url_name: str) -> str:
-        """The URL name of the page after the one named, which its Continue opens, passing over a
-        step not needed: the Done page's after the last step."""
+        """The URL name of the page after the one named, which its Continue opens: the Done page's
+        after the last step."""
         names = self._pages()
         following = names[names.index(url_name) + 1 :]
 
         return following[0] if following else HUB
 
     def before(self, url_name: str) -> str:
-        """The URL name of the page before the one named, which its Back opens, passing over a
-        step not needed: the hub's before the first step, the last step's before the Done page."""
+        """The URL name of the page before the one named, which its Back opens: the hub's before
+        the first step, the last step's before the Done page."""
         names = self._pages()
         preceding = names[: names.index(url_name)]
 
         return preceding[-1] if preceding else HUB
 
     def _pages(self) -> list[str]:
-        """The URL names of the pages in order: the steps', all but those not needed, then the Done
-        page."""
-        return [*(step.url_name for step in self.steps if not step.skipped), DONE]
+        """The URL names of the pages in order: the steps', then the Done page."""
+        return [*(step.url_name for step in self.steps), DONE]
 
 
 def applies(seller: Seller) -> bool:
@@ -148,9 +139,9 @@ def progress(seller: Seller, ryczalt: RyczaltPaid | None = None) -> Progress:
     ZUS, Check DRAs, Ryczałt paid and Check e-Urząd Skarbowy are left out for a first month in
     January, which leaves no month of its year handled elsewhere, and Paid for <year before> where
     the business did not run in the year before the first month's. Ryczałt paid and Check e-Urząd
-    Skarbowy say how far they have come, and whether they are needed, from the first month's
-    year's months (`ryczalt`), read from its schedule unless the caller has read them already, so
-    the step's page and its list of steps agree on them."""
+    Skarbowy say how far they have come from the first month's year's months (`ryczalt`), read from
+    its schedule unless the caller has read them already, so the step's page and its list of steps
+    agree on them."""
     steps = [Step("First month", "joining_first_month", _status(saved=seller.joining_first_month_confirmed))]
     if entries.takes_documents(seller):
         steps.append(_revenue_step(seller))
@@ -214,13 +205,15 @@ def revenue_revision(seller: Seller, register: list[ewidencja.Entry] | None = No
     or another answer, leave the step not done until it is passed again. An import of a DRA that
     declared another przychód takes the check back itself (`dra_import.import_dras`)."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
+    rising = [entry.pk for entry in earlier_entries(seller).filter(rate_rises=True).order_by("pk")]
     issued = [
         (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
         for row in (earlier_rows(seller) if register is None else register)
         if row.invoice_id is not None
     ]
     # Added only where there are any, so a check passed before they were part of it stays passed.
-    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *issued))
+    added = [*issued, *(["rising", *rising] if rising else [])]
+    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *added))
 
     return hashlib.sha256(shown.encode()).hexdigest()
 
@@ -243,13 +236,8 @@ RYCZALT_MOVED = "The ryczałt for your earlier months changed. Check the total p
 def _ryczalt_step(seller: Seller, held: RyczaltPaid) -> Step:
     """Ryczałt paid: done once its total is stored for the months as they stand
     (`RyczaltPaid.figures`), and in progress, with a warning, where it was stored for other figures,
-    as an earlier entry deleted since leaves it. Not needed while the first month's year holds
-    przychód at more than one rate, which states no monthly ryczałt to add up and no PIT-28 to read
-    the total (`pit28.refusal`)."""
+    as an earlier entry deleted since leaves it."""
     name = "Ryczałt paid"
-    if held.mixed_rates:
-        return _two_rates(name, "joining_ryczalt", held.year)
-
     if seller.earlier_ryczalt_paid is None:
         return Step(name, "joining_ryczalt", Status.NOT_STARTED)
 
@@ -261,26 +249,10 @@ def _ryczalt_step(seller: Seller, held: RyczaltPaid) -> Step:
 
 def _tax_office_step(seller: Seller, held: RyczaltPaid) -> Step:
     """Check e-Urząd Skarbowy, optional: done while Ryczałt paid's total stored and its months are
-    those the tax office's file set it for (`RyczaltPaid.revision_for`). Not needed while Ryczałt paid
-    isn't: it checks the ryczałt and the total paid, which only the PIT-28 reads."""
-    name = "Check e-Urząd Skarbowy"
-    if held.mixed_rates:
-        return _two_rates(name, "joining_tax_office", held.year)
-
+    those the tax office's file set it for (`RyczaltPaid.revision_for`)."""
     checked = seller.joining_tax_office_checked == held.revision_for(seller.earlier_ryczalt_paid)
 
-    return Step(name, "joining_tax_office", _status(saved=checked), optional=True)
-
-
-def _two_rates(name: str, url_name: str, year: int) -> Step:
-    """A step not needed while `year` holds przychód at more than one rate."""
-    return Step(
-        name,
-        url_name,
-        None,
-        not_needed=f"{year} has two ryczałt rates. File your PIT-28 in e-Urząd Skarbowy.",
-        brief=f"two ryczałt rates in {year}.",
-    )
+    return Step("Check e-Urząd Skarbowy", "joining_tax_office", _status(saved=checked), optional=True)
 
 
 # What the hub says while Paid for <year before> is in progress: składki paid in the first month's
@@ -788,15 +760,12 @@ def _next_month(month: datetime.date) -> datetime.date:
 
 @dataclass(frozen=True)
 class RyczaltPaid:
-    """What Ryczałt paid shows and saves: the first month's year, whether it holds przychód at
-    more than one rate, each month handled elsewhere as its schedule works it out, a digest of the
-    seller's dates and every figure the months show (`figures`), which the step's total is saved
-    for, and a digest of those and the stored total (`revision`). The latter is posted with the
-    form, so a save sent from a page drawn before any of them changed is told apart from one of
-    what is stored now."""
+    """What Ryczałt paid shows and saves: each month handled elsewhere as the first month's year's
+    schedule works it out, a digest of the seller's dates and every figure the months show
+    (`figures`), which the step's total is saved for, and a digest of those and the stored total
+    (`revision`). The latter is posted with the form, so a save sent from a page drawn before any of
+    them changed is told apart from one of what is stored now."""
 
-    year: int
-    mixed_rates: bool
     months: tuple[obligations.Month, ...]
     figures: str
     revision: str
@@ -815,7 +784,7 @@ class RyczaltPaid:
     @property
     def total(self) -> decimal.Decimal:
         """The ryczałt worked out for the months asked about, which Yes stores."""
-        return sum((month.tax or obligations.ZERO for month in self.asked), obligations.ZERO)
+        return sum((month.tax for month in self.asked), obligations.ZERO)
 
     def revision_for(self, stored: decimal.Decimal | None) -> str:
         """The digest `revision` is with `stored` as the total stored."""
@@ -832,15 +801,15 @@ def ryczalt_paid(seller: Seller, year: int) -> RyczaltPaid:
         (
             seller.business_started_on,
             seller.taxes_from,
-            schedule.mixed_rates,
+            # Nothing the step shows. The digests stored before a year at several rates had a
+            # ryczałt have it, and without it every one of them would read as changed.
+            False,
             [(month.date, month.tax, month.paid, month.paid_on) for month in months],
         )
     )
     figures = hashlib.sha256(shown.encode()).hexdigest()
 
     return RyczaltPaid(
-        year=year,
-        mixed_rates=schedule.mixed_rates,
         months=months,
         figures=figures,
         revision=_ryczalt_revision(figures, seller.earlier_ryczalt_paid),
@@ -1136,30 +1105,41 @@ class RateMismatch:
     with, each with the months holding it: those other than the year's contracts' rates, or every
     rate where there is no contract and the entries hold more than one."""
 
-    contract_rates: tuple[decimal.Decimal, ...]
+    contract_rates: tuple[RyczaltRate, ...]
     several_contracts: bool
-    rates: tuple[tuple[decimal.Decimal, tuple[datetime.date, ...]], ...]
+    rates: tuple[tuple[RyczaltRate, tuple[datetime.date, ...]], ...]
+
+    @property
+    def several_rates(self) -> bool:
+        """Whether the year is at several rates, which have no PIT-28 here, whatever its revenue:
+        not where they are 8.5% and the 8.5% that rises."""
+        return len({each.rate for each in (*self.contract_rates, *(rate for rate, _ in self.rates))}) > 1
 
     @property
     def held(self) -> tuple[tuple[str, str], ...]:
         """Each rate as the notice names it, 8.5%, with its months: March and May 2026."""
-        return tuple((_percent(rate), named(months)) for rate, months in self.rates)
+        return tuple((rate.percent, named(months)) for rate, months in self.rates)
 
     @property
     def contracts_at(self) -> str:
         """The contracts' rates as the notice names them: 12%, or 12% and 15%."""
-        return listed([_percent(rate) for rate in sorted(self.contract_rates)])
+        return listed([rate.percent for rate in sorted(self.contract_rates)])
 
 
 def rate_mismatch(seller: Seller) -> RateMismatch | None:
     """Where the entries of the months handled elsewhere, however they came in, leave the year at
-    two rates, which neither the ryczałt nor the PIT-28 is worked out at here (`pit28.refusal`):
-    the rates and the months holding them. Nothing where they don't."""
-    held: dict[decimal.Decimal, set[datetime.date]] = collections.defaultdict(set)
-    for revenue_date, rate in earlier_entries(seller).values_list("revenue_date", "rate"):
-        held[rate].add(revenue_date.replace(day=1))
+    two rates, which the PIT-28 is not produced for here (`pit28.refusal`):
+    the rates and the months holding them. Nothing where they don't. So are 8.5% and the 8.5% that
+    rises, one of which is likely wrong."""
+    held: dict[RyczaltRate, set[datetime.date]] = collections.defaultdict(set)
+    for entry in earlier_entries(seller):
+        held[entry.taxed_at].add(entry.revenue_date.replace(day=1))
 
     contracts = entries.year_contracts(seller)
+    if RISING_RATE in (*held, *contracts.rates):
+        # The part over the limit of the same services, entered at 12.5% already.
+        held.pop(RyczaltRate(ewidencja.RATE_OVER_LIMIT), None)
+
     contract_rates = contracts.rates
     if contract_rates:
         outside = {rate: months for rate, months in held.items() if rate not in contract_rates}
@@ -1175,19 +1155,18 @@ def rate_mismatch(seller: Seller) -> RateMismatch | None:
     )
 
 
-def _percent(rate: decimal.Decimal) -> str:
-    return f"{rate.normalize():f}%"
-
-
 def named(months: tuple[datetime.date, ...]) -> str:
     """Months of one year in a sentence: March and May 2026."""
     return f"{listed([f'{month:%B}' for month in months])} {months[-1]:%Y}"
 
 
-def entries_rate(seller: Seller) -> decimal.Decimal | None:
+def entries_rate(seller: Seller) -> RyczaltRate | None:
     """The one rate the entries of the months handled elsewhere hold, which a first contract is
-    offered at. Nothing where they hold none, or several."""
-    rates = set(earlier_entries(seller).values_list("rate", flat=True))
+    offered at. Nothing where they hold none, or several, the 8.5% that rises and the 12.5% it
+    rises to being one."""
+    rates = {entry.taxed_at for entry in earlier_entries(seller)}
+    if RISING_RATE in rates:
+        rates.discard(RyczaltRate(ewidencja.RATE_OVER_LIMIT))
 
     return rates.pop() if len(rates) == 1 else None
 
@@ -1418,7 +1397,7 @@ def tax_office(held: RyczaltPaid, statement: ppe_import.Statement) -> TaxOffice 
 
     rows: list[Difference] = []
     for month in held.months:
-        worked_out = month.tax or obligations.ZERO
+        worked_out = month.tax
         if month.date in due:
             rows.append(_difference(month.date, "Ryczałt", due[month.date], worked_out, RYCZALT_DIFFERS))
 
@@ -1437,7 +1416,7 @@ def tax_office(held: RyczaltPaid, statement: ppe_import.Statement) -> TaxOffice 
             return obligations.ZERO
 
         if len(payments) != 1:
-            return month.tax or obligations.ZERO
+            return month.tax
 
         ppe_import.check_booked(payments[0])
         return payments[0].amount

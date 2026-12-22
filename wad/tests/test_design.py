@@ -184,28 +184,22 @@ class DesignPageTests(TestCase):
     def test_steps_in_any_order_mark_each_steps_own_state(self) -> None:
         """Done steps ticked, steps not done an empty circle, each saying so in words for a screen
         reader, which the marks are hidden from, an optional one saying it is optional; the one in
-        hand bold and current; and a step not needed greyed, not a link, saying why under its name."""
+        hand bold and current."""
         page = self.client.get("/design/").content.decode()
         steps = page.split('<h3 class="mt-8 text-[15px] font-semibold">Steps in any order</h3>')[1].split("</ol>")[0]
 
         assert steps.count('<li class="step step-done">') == 2
-        assert steps.count('<li class="step step-open">') == 3
-        assert steps.count('<li class="step step-skipped">') == 2
+        assert steps.count('<li class="step step-open">') == 5
         assert steps.count('<span class="sr-only">, done</span></a>') == 2
-        assert steps.count('<span class="sr-only">, not done</span></a>') == 2
+        assert steps.count('<span class="sr-only">, not done</span></a>') == 3
         assert (
             'class="text-sm leading-7 font-semibold text-ink" aria-current="step">'
             'Check DRAs<span class="sr-only">, optional</span></a>'
         ) in steps
-        assert (
-            '<div class="text-sm leading-7 text-subtle" role="link" aria-disabled="true">Ryczałt paid'
-            '<span class="reason leading-normal">Not needed: two ryczałt rates in 2026.</span></div>'
-        ) in steps
 
     @override_settings(DEBUG=True)
     def test_the_hubs_rows_carry_each_steps_status(self) -> None:
-        """Done, in progress with its warning under it, not started, optional with no status, and
-        not needed with its reason."""
+        """Done, in progress with its warning under it, not started, and optional with no status."""
         page = _between_tags(self.client.get("/design/").content.decode())
         hub = page.split('<ul class="mt-6 card max-w-[44rem] divide-y divide-line">')[1].split("</ul>")[0]
 
@@ -213,7 +207,6 @@ class DesignPageTests(TestCase):
         assert '<span class="chip chip-draft">In progress</span></div><p class="mt-3 notice">' in hub
         assert '<span class="chip chip-none">Not started</span>' in hub
         assert 'Check DRAs</a><span class="chip chip-quiet">Optional</span></li>' in hub
-        assert '<span class="reason font-normal">Not needed: 2026 has two ryczałt rates.' in hub
 
     @override_settings(DEBUG=True)
     def test_a_file_read_on_the_page_sits_beside_its_button_with_the_result_under_it(self) -> None:

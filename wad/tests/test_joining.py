@@ -597,10 +597,8 @@ class DoneTests(JoiningTestCase):
 
         self.assertNotContains(self._done(), what)
 
-    def test_in_a_year_at_two_rates_it_lists_the_ryczalt_recorded_on_the_months_pages(self) -> None:
-        """Ryczałt paid is not needed, as the list of steps beside the card says, so the ryczałt
-        is recorded on each month's page instead, and the card adds those payments up, with a total
-        stored before the year had two rates, which the year still counts."""
+    def test_in_a_year_at_two_rates_it_adds_up_the_months_pages_and_the_total_stored(self) -> None:
+        """The ryczałt recorded on a month's page, and Ryczałt paid's total beside it."""
         self._entry(3, "1000.00")
         self._entry(5, "2500.00", rate="8.5")
         TaxPayment.objects.create(
@@ -615,7 +613,6 @@ class DoneTests(JoiningTestCase):
         assert response.context["brought"].ryczalt == D("332.50")
         self.assertContains(response, '<td class="py-2 w-full text-muted">Ryczałt paid</td>')
         self.assertContains(response, money(D("332.50")))
-        self.assertContains(response, f"two ryczałt rates in {YEAR}.")
 
         Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D(1000))
 
@@ -623,7 +620,6 @@ class DoneTests(JoiningTestCase):
 
         assert response.context["brought"].ryczalt == D("1332.50")
         self.assertContains(response, money(D("1332.50")))
-        self.assertContains(response, f"two ryczałt rates in {YEAR}.")
 
     def test_a_first_month_in_january_lists_only_the_year_before(self) -> None:
         """Earlier revenue, Paid to ZUS and Ryczałt paid are left out, so are their parts; the year
@@ -771,9 +767,8 @@ class EntryPointTests(JoiningTestCase):
         assert (found.done, found.required) == (4, 5)
         assert [step.name for step in found.left] == ["First month"]
 
-    def test_a_second_rate_after_finishing_leaves_it_finished(self) -> None:
-        """Ryczałt paid is then not needed, and the other steps are done, Earlier revenue's check
-        passed again for the entries."""
+    def test_a_second_rate_in_the_earlier_months_asks_for_the_total_again(self) -> None:
+        """The other steps are done, Earlier revenue's check passed again for the entries."""
         self._finish()
         for number, rate in ((2, D(12)), (3, D("8.5"))):
             RegisterEntry.objects.create(
@@ -781,14 +776,18 @@ class EntryPointTests(JoiningTestCase):
                 entered_on=month(number),
                 revenue_date=datetime.date(YEAR, number, 28),
                 document=f"FV/{number}",
-                amount=D(1000),
+                amount=D(20000),
                 rate=rate,
             )
         self._pass_check()
         self.seller.refresh_from_db()
 
-        assert joining.unfinished(self.seller) is None
-        assert joining.progress(self.seller).steps[-2].skipped
+        unfinished = joining.unfinished(self.seller)
+
+        assert unfinished is not None
+        assert [(step.url_name, step.warning) for step in unfinished.left] == [
+            ("joining_ryczalt", joining.RYCZALT_MOVED)
+        ]
 
     def test_the_welcome_page_has_the_card_too(self) -> None:
         """A seller set up without a contract lands there."""

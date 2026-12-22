@@ -221,6 +221,7 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
         "contracts": [
             {
                 **_contract(contract),
+                "rate_rises": contract.rate_rises,
                 "gtu_12": contract.gtu_12,
                 "invoice_email_subject": contract.invoice_email_subject,
                 "invoice_email_body": contract.invoice_email_body,
@@ -274,6 +275,7 @@ def _invoice(invoice: Invoice, name: str, zipped: zipfile.ZipFile) -> dict:
         "frozen_at": invoice.frozen_at,
         "sent_at": invoice.sent_at,
         "settled_at": invoice.settled_at,
+        "conversion": {**detail["conversion"], "rate_rises": invoice.rate_rises},
         "deliveries": [
             {**_delivery(delivery), "message_id": delivery.message_id, "pdf_sha256": delivery.pdf_sha256}
             for delivery in invoice.deliveries.all()
@@ -479,6 +481,7 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
                 "buyer_tax_id": entry.buyer_tax_id,
                 "amount": entry.amount,
                 "rate": entry.rate,
+                "rate_rises": entry.rate_rises,
                 "note": entry.note,
                 "currency": entry.currency,
                 "currency_amount": entry.currency_amount,

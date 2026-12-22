@@ -183,6 +183,7 @@ from wad.models import (
     PurchaseFile,
     RecordableDocument,
     RegisterEntry,
+    RyczaltRate,
     Seller,
     SocialContributionYear,
     TaxDocument,
@@ -2184,6 +2185,7 @@ def _correction_fields(corrected: Invoice, reason: str, cause: str) -> dict[str,
         "buyer_tax_id": corrected.buyer_tax_id,
         "buyer_tax_ids": corrected.buyer_tax_ids,
         "ryczalt_rate": corrected.ryczalt_rate,
+        "rate_rises": corrected.rate_rises,
         "vat_note": corrected.vat_note,
         "account_holder": corrected.account_holder,
         "iban": corrected.iban,
@@ -2820,7 +2822,7 @@ def ewidencja_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> Htt
             # invoice in KSeF.
             "uploads_entries": entries.offered_in(seller, year) and entries.takes_documents(seller),
             "rates": _entry_rates(),
-            "import_rate": _rate_value(offered) if offered else "",
+            "import_rate": ryczalt_rate_value(offered),
             **_tax_year_header(request, seller, year, "ewidencja"),
         },
     )
@@ -3027,7 +3029,19 @@ def _upload_entries(request: AuthenticatedHttpRequest, seller: Seller) -> str:
         rows = "row" if uploaded.left_out == 1 else "rows"
         said.append(f"Left out {uploaded.left_out} {rows} from other months or already in the register.")
 
+    if uploaded.rises:
+        said.append(RISES_SAID)
+    if uploaded.stopped_rising:
+        said.append(STOPPED_RISING_SAID)
+
     return " ".join(said) + _dropped_sentence(uploaded.payments_dropped)
+
+
+# What an upload says where it took the file's 8.5% as the rate that rises (`entries.upload`).
+RISES_SAID = "Entries at 8.5% are taxed at 12.5% over 100 000 zł a year. If that's wrong, change their rate."
+
+# What it says where it took them as the other 8.5%, in place of entries at the rate that rises.
+STOPPED_RISING_SAID = "Entries at 8.5% stay at 8.5% over 100 000 zł a year. If that's wrong, change their rate."
 
 
 def _dropped_sentence(documents: tuple[str, ...]) -> str:
@@ -3105,19 +3119,16 @@ def _named_year(request: AuthenticatedHttpRequest) -> int | None:
 
 def _entry_rates() -> list[tuple[str, str]]:
     """The rates an entry takes, as a choice's values and labels, highest first."""
-    return [(_rate_value(rate), f"{_rate_value(rate)}%") for rate in entries.ENTRY_RATES]
+    return [(ryczalt_rate_value(rate), rate.percent) for rate in entries.ENTRY_RATES]
 
 
-def _rate_value(rate: decimal.Decimal) -> str:
-    """A rate as a choice's value: 12, 8.5."""
-    return f"{rate.normalize():f}"
-
-
-def ryczalt_rates(kinds: Mapping[decimal.Decimal, str] = RYCZALT_RATES) -> list[tuple[str, str]]:
+def ryczalt_rates(kinds: Mapping[RyczaltRate, str] = RYCZALT_RATES) -> list[tuple[str, str]]:
     """The statutory rates `kinds` names, a contract's unless told otherwise, as a choice's values
     and labels, highest first, each label naming the kind of service the rate is for: 8.5% · Other
     services."""
-    return [(str(rate), f"{_rate_value(rate)}% · {kind}") for rate, kind in sorted(kinds.items(), reverse=True)]
+    return [
+        (ryczalt_rate_value(rate), f"{rate.percent} · {kind}") for rate, kind in sorted(kinds.items(), reverse=True)
+    ]
 
 
 def _register_entry_form(
@@ -3164,7 +3175,7 @@ def _register_entry_form(
             if entry and entry.currency and entry.currency not in CURRENCY_CODES
             else CURRENCIES,
             "rates": _entry_rates(),
-            "selected_rate": _rate_value(entry.rate if entry else RYCZALT_RATE),
+            "selected_rate": ryczalt_rate_value(entry.taxed_at if entry else RyczaltRate(RYCZALT_RATE)),
             "earliest": entries.earliest(seller),
             "kept_from": kept_from,
             # The days of the register kept elsewhere a document may be dated in, for the date's hint.
@@ -3838,11 +3849,13 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
         return ""
 
     # One that may already be with the Ministry goes again as it is, to get its UPO: what it
-    # stated, filed, is put right by a correction.
-    if tax_return.may_have_arrived:
+    # stated, filed, is put right by a correction. One refused because a return is filed may be that
+    # return, and its refusal says what to do.
+    if tax_return.may_have_arrived or edeklaracje.refused_as_filed(tax_return):
         return ""
 
-    if unconverted:
+    # A year at several rates is filed elsewhere whatever it comes to, as said below.
+    if unconverted and not schedule.mixed_rates:
         return OUTDATED_RETURN
 
     stored = bytes(tax_return.xml)
@@ -3851,7 +3864,7 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     except pit28.ReasonsNeededError as error:
         return f"Delete this return. {error}"
     except pit28.UnfilableError as error:
-        return str(error)
+        return f"Delete this return. {error}" if schedule.mixed_rates else str(error)
 
     return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
@@ -3917,8 +3930,9 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
     if unlisted:
         return unlisted
 
+    # A year at several rates can't be produced once it is over either.
     if not _year_is_over(year):
-        return f"From 1 January {year + 1}."
+        return pit28.refusal(schedule) if schedule.mixed_rates else f"From 1 January {year + 1}."
 
     # What the gateway makes of a return in flight decides whether the next one is a correction.
     if seller.tax_returns.filter(year=year, state=TaxReturn.State.SENDING).exists():
@@ -5659,6 +5673,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     # year's page to find out - February being spent on last year, for the return.
     unpublished_year = today.year if today.year != year and not obligations.is_published(today.year) else None
 
+    tax_return = seller.tax_returns.filter(year=year).first()
     application = schedule.holiday_application
     december = seller.contribution_payments.filter(covers=datetime.date(year, obligations.DECEMBER, 1))
 
@@ -5677,6 +5692,11 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_overpaid": _return_overpaid(schedule, filed),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
+            # Whether the year's return is still to file elsewhere. One produced while the year held a
+            # single rate no longer states it, and is to be deleted first (`_outdated`).
+            "files_elsewhere": schedule.mixed_rates
+            and (tax_return is None or not tax_return.is_filed)
+            and not obligations.return_unsettled(seller, year),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": filed is not None and obligations.return_paid(seller, year, filed).corrected,
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
@@ -5689,7 +5709,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
                 else None
             ),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
-            "tax_return": seller.tax_returns.filter(year=year).first(),
+            "tax_return": tax_return,
             # The file that stands for the year, the newest of its files, and the day the last of
             # them to go was filed, which a correction produced since is shown beside.
             "filing": seller.filings.filter(year=year).first(),
@@ -5805,7 +5825,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "return_filed_on": obligations.return_filed_on(seller, year),
             "skladki": skladki,
             "steps": steps,
-            "primary": next((name for name, state in steps.items() if state in {"open", "typed"}), ""),
+            "primary": next((name for name, state in steps.items() if state == "open"), ""),
             "dra_refusal": dra.refusal(due, seller, today=today, settlement=settlement) if dra_owed else "",
             "settlement": settlement if isinstance(settlement, dra.Settlement) else None,
             # The ryczałt's symbol and title, the title for a bank with no tax transfer form, and each transfer's amount
@@ -5854,9 +5874,6 @@ def _transfer_step(
     with no figure for another reason, such as a year whose wages aren't entered, are not recorded
     (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
 
-    The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
-    recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
-
     A ryczałt never recorded as paid that the year's filed PIT-28 settles is not due (`returned`),
     but one paid before the filing can still be recorded.
     """
@@ -5869,13 +5886,13 @@ def _transfer_step(
     if not obligation.owed and (state := _elsewhere_step(obligation, due, in_wizard=in_wizard)):
         return state
 
-    if not obligation.amount and not obligation.typed:
+    if not obligation.amount:
         return "none"
 
     if waiting or today < due.date:
         return "waiting"
 
-    return "typed" if obligation.typed else "open"
+    return "open"
 
 
 def _elsewhere_step(obligation: obligations.Obligation, due: obligations.Month, *, in_wizard: bool) -> str:
@@ -5965,7 +5982,7 @@ def payments_record(request: AuthenticatedHttpRequest, pk: str, year: int, month
         seller = taxpayer(request, pk)
         page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
         due = _taxpayer_month(seller, year, month)
-        if tax_payments.asks_amount(due, paying):
+        if due.handled_elsewhere:
             typed[amount_field] = str(request.POST.get("amount", "")).strip()
 
         try:
@@ -7640,7 +7657,7 @@ def _revenue_url(seller: Seller, way: str, request: AuthenticatedHttpRequest | N
     """The address of Earlier revenue's way in for one of its answers (`ENTRY_WAYS`), and the rate
     the request sent where it is one the menu holds, so coming back keeps the rate chosen."""
     url = f"{reverse('joining_revenue_entries', kwargs={'pk': seller.pk})}?from={way}"
-    rate = ryczalt_rate_value(entries.chosen_rate(request.POST.get("rate")), ENTRY_RYCZALT_RATES) if request else ""
+    rate = ryczalt_rate_value(entries.chosen_rate(request.POST.get("rate"))) if request else ""
 
     return f"{url}&rate={rate}" if rate else url
 
@@ -7661,9 +7678,9 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
     way = way or str(request.GET.get("from", "")) or seller.joining_register_kept
     way = way if way in ENTRY_WAYS else ""
     contracts = entries.year_contracts(seller)
-    offered = ryczalt_rate_value(contracts.rate, ENTRY_RYCZALT_RATES)
+    offered = ryczalt_rate_value(contracts.rate)
     sent = request.POST.get("rate") if request.method == "POST" else request.GET.get("rate")
-    chosen = ryczalt_rate_value(entries.chosen_rate(sent), ENTRY_RYCZALT_RATES)
+    chosen = ryczalt_rate_value(entries.chosen_rate(sent))
     first = seller.taxes_from
     brought_over = joining.entries_brought_over(seller)
     without_tax_id = brought_over.filter(kind=RegisterEntry.Kind.DOCUMENT, buyer_tax_id="").exclude(
@@ -7686,7 +7703,7 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
         "ryczalt_rates": ryczalt_rates(ENTRY_RYCZALT_RATES),
         "selected_ryczalt_rate": chosen or offered,
         "offered_rate": offered,
-        "offered_percent": f"{_rate_value(contracts.rates[0])}%" if len(contracts.rates) == 1 else "",
+        "offered_percent": contracts.rates[0].percent if len(contracts.rates) == 1 else "",
         "other_rate": bool(chosen) and chosen != offered,
         "ksef_app_url": KSEF_APPS[settings.KSEF_ENVIRONMENT],
         "today": today_in_poland(),
@@ -7695,13 +7712,13 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
     }
 
 
-def ryczalt_rate_value(rate: decimal.Decimal | None, kinds: Mapping[decimal.Decimal, str] = RYCZALT_RATES) -> str:
-    """A rate as the menu of the rates `kinds` names takes it (`ryczalt_rates`), a contract's
-    unless told otherwise: 12.00. Nothing for no rate, or one the menu does not hold."""
+def ryczalt_rate_value(rate: RyczaltRate | None, kinds: Mapping[RyczaltRate, str] = ENTRY_RYCZALT_RATES) -> str:
+    """A rate as the menus of rates send it, which `entries.chosen_rate` reads: 12.00, or
+    8.50-rising. Nothing for no rate, or one `kinds`, an entry's unless told otherwise, does not hold."""
     if rate is None or rate not in kinds:
         return ""
 
-    return str(rate.quantize(GROSZ))
+    return f"{rate.rate.quantize(GROSZ)}{entries.RISING if rate.rises else ''}"
 
 
 def _revenue_joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:
@@ -8101,7 +8118,7 @@ def joining_zus_month(request: AuthenticatedHttpRequest, pk: str, month: int) ->
     seller = _owned(request, Seller, pk)
     year = joining.earlier_year(seller) if joining.applies(seller) else None
     if year is None:
-        return _zus_gone(request, seller)
+        return _step_gone(request, seller)
 
     held = joining.paid_to(seller, year)
     offered = any(each.month.month == month and each.editable for each in held.months)
@@ -8156,7 +8173,7 @@ def _save_zus(request: AuthenticatedHttpRequest, pk: str, *, answer: bool | None
                 seller.save(update_fields=["joining_zus_answer"])
 
     if year is None:
-        return _zus_gone(request, seller)
+        return _step_gone(request, seller)
 
     if held.reason or stale:
         feedback.refuse_here(request, feedback.not_done("saved", held.reason) if held.reason else FIGURES_CHANGED)
@@ -8171,9 +8188,9 @@ def _save_zus(request: AuthenticatedHttpRequest, pk: str, *, answer: bool | None
     return redirect(joining.progress(seller).after("joining_zus"), pk=seller.pk)
 
 
-def _zus_gone(request: AuthenticatedHttpRequest, seller: Seller) -> HttpResponse:
-    """Paid to ZUS sent once it no longer applies: back to the hub, or the dashboard where the
-    wizard is gone."""
+def _step_gone(request: AuthenticatedHttpRequest, seller: Seller) -> HttpResponse:
+    """A step sent once it no longer applies: back to the hub, or the dashboard where the wizard
+    is gone."""
     if joining.applies(seller):
         return feedback.refuse(request, STEP_GONE, joining.HUB, pk=seller.pk)
 
@@ -8361,11 +8378,9 @@ def _zus_page(  # noqa: PLR0913
     return page
 
 
-# Why Ryczałt paid refuses a save sent from a page drawn before what it shows changed, one sent once
-# the first month's year holds przychód at two rates, which leaves the step not needed, and what it
+# Why Ryczałt paid refuses a save sent from a page drawn before what it shows changed, and what it
 # says of a question or a total left unanswered.
 RYCZALT_CHANGED = "Not saved: the ryczałt changed since you opened this page. Check it again."
-RYCZALT_NOT_NEEDED = "Not saved: {year} now has two ryczałt rates."
 CHOOSE_YES_OR_NO = "Choose Yes or No."
 TOTAL_REFUSED = "Enter the total paid, such as 1234.56."
 TOTAL_TOO_LARGE = f"Not saved: the total can be at most {drafting.grouped(tax_payments.MAX_PAYMENT)}."
@@ -8379,8 +8394,7 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     no payment recorded on their page, which is stored (`Seller.earlier_ryczalt_paid`) and counts
     towards the PIT-28's ryczałt paid (P_236). A month whose payment is recorded is shown as
     recorded and left out of the total, which the year counts already. Not found for a first month
-    in January, which leaves no month handled elsewhere, nor while the first month's year holds
-    przychód at more than one rate, when the step is not needed.
+    in January, which leaves no month handled elsewhere.
 
     Asked as Yes, paid as shown, which stores the total worked out, or No, which opens one Total
     paid field, filled in with the total stored or, before one is, the one worked out. The answer
@@ -8401,7 +8415,7 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         seller = _owned(request, Seller, pk)
         year = joining.earlier_year(seller) if joining.applies(seller) else None
         held = joining.ryczalt_paid(seller, year) if year is not None else None
-        if held is not None and not held.mixed_rates:
+        if held is not None:
             total, errors = _ryczalt_total(held, request.POST)
             unchanged = (
                 total is not None
@@ -8414,11 +8428,8 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
                 seller.joining_ryczalt_checked = held.figures
                 seller.save(update_fields=["earlier_ryczalt_paid", "joining_ryczalt_checked"])
 
-    if held is None or held.mixed_rates:
-        gone = STEP_GONE if held is None else RYCZALT_NOT_NEEDED.format(year=held.year)
-        if joining.applies(seller):
-            return feedback.refuse(request, gone, joining.HUB, pk=seller.pk)
-        return feedback.refuse(request, gone, "index")
+    if held is None:
+        return _step_gone(request, seller)
 
     if stale:
         feedback.refuse_here(request, RYCZALT_CHANGED)
@@ -8437,18 +8448,13 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 def _ryczalt_joiner(request: AuthenticatedHttpRequest, pk: str) -> tuple[Seller, joining.RyczaltPaid]:
     """The seller of this user's with that id, where the joining mid-year wizard asks it for
-    Ryczałt paid, and the step's months: it has months handled elsewhere, and their year holds
-    przychód at no more than one rate."""
+    Ryczałt paid, and the step's months: it has months handled elsewhere."""
     seller = _joiner(request, pk)
     year = joining.earlier_year(seller)
     if year is None:
         raise Http404
 
-    held = joining.ryczalt_paid(seller, year)
-    if held.mixed_rates:
-        raise Http404
-
-    return seller, held
+    return seller, joining.ryczalt_paid(seller, year)
 
 
 def _ryczalt_total(held: joining.RyczaltPaid, post: QueryDict) -> tuple[decimal.Decimal | None, dict[str, str]]:
@@ -8516,8 +8522,7 @@ def joining_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
     it received for the months handled elsewhere (`joining.tax_office`). The file's Ryczałt and
     Wpłata for each month are drawn beside Work Another Day's in the answer, which the browser's tab
     keeps (`_kept_differences.html`); nothing else of the file is stored. Not found where Ryczałt
-    paid isn't: for a first month in January, and while the first month's year holds przychód at
-    more than one rate.
+    paid isn't: for a first month in January.
 
     Import sends the step's form with the file. Continue sends it without, and opens the next step.
     The file is read first, then compared and the total stored under the write lock; an import sent
@@ -8544,7 +8549,7 @@ def _import_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
         year = joining.earlier_year(seller) if joining.applies(seller) else None
         held = joining.ryczalt_paid(seller, year) if year is not None else None
         checked: joining.TaxOffice | str | None = None
-        if held is not None and not held.mixed_rates and not isinstance(statement, str):
+        if held is not None and not isinstance(statement, str):
             checked = _checked_statement(seller, held, statement)
             if isinstance(checked, joining.TaxOffice):
                 seller.earlier_ryczalt_paid = checked.total
@@ -8554,11 +8559,8 @@ def _import_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
                     update_fields=["earlier_ryczalt_paid", "joining_ryczalt_checked", "joining_tax_office_checked"]
                 )
 
-    if held is None or held.mixed_rates:
-        gone = STEP_GONE if held is None else RYCZALT_NOT_NEEDED.format(year=held.year)
-        if joining.applies(seller):
-            return feedback.refuse(request, gone, joining.HUB, pk=seller.pk)
-        return feedback.refuse(request, gone, "index")
+    if held is None:
+        return _step_gone(request, seller)
 
     page = _tax_office_page(seller, held)
     if isinstance(statement, str):
@@ -10213,9 +10215,9 @@ def _validate_contract_form(
     return errors
 
 
-def _submitted_ryczalt_rate(post_data: QueryDict) -> decimal.Decimal | None:
+def _submitted_ryczalt_rate(post_data: QueryDict) -> RyczaltRate | None:
     """The statutory ryczałt rate a contract form chose, or nothing where it chose none of them."""
-    rate = figures.read(str(post_data.get("ryczalt_rate", "")))
+    rate = entries.chosen_rate(post_data.get("ryczalt_rate"))
 
     return rate if rate in RYCZALT_RATES else None
 
@@ -10322,7 +10324,7 @@ def _first_contract_rate(seller: Seller) -> str:
     if seller.contracts.exists():
         return ""
 
-    return ryczalt_rate_value(joining.entries_rate(seller))
+    return ryczalt_rate_value(joining.entries_rate(seller), RYCZALT_RATES)
 
 
 def _contract_form_options(
@@ -10349,9 +10351,10 @@ def _contract_form_options(
     if submitted:
         rate = request.POST.get("ryczalt_rate")
     elif contract is not None:
-        rate = str(contract.ryczalt_rate or RYCZALT_RATE)
+        rate = ryczalt_rate_value(RyczaltRate(contract.ryczalt_rate or RYCZALT_RATE, contract.rate_rises))
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
+    this_year = today_in_poland().year
     unit_locked = contract.unit_lock_reason if contract is not None else ""
     day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
@@ -10370,6 +10373,7 @@ def _contract_form_options(
         "currencies": CURRENCIES,
         "ryczalt_rates": ryczalt_rates(),
         "selected_ryczalt_rate": rate,
+        "limit_misses_in": this_year if contract and ewidencja.issued_at_plain_rate(contract, this_year) else "",
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
         # Changing it corrects the months already filed, whose files state each invoice with it.
         "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
@@ -10554,7 +10558,11 @@ def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | Non
     if seller is None or not seller.on_ryczalt:
         return {}
 
-    fields: dict[str, object] = {"ryczalt_rate": _submitted_ryczalt_rate(request.POST)}
+    chosen = _submitted_ryczalt_rate(request.POST)
+    fields: dict[str, object] = {
+        "ryczalt_rate": chosen.rate if chosen else None,
+        "rate_rises": chosen is not None and chosen.rises,
+    }
     if seller.keeps_vat:
         fields["gtu_12"] = "gtu_12" in request.POST
 

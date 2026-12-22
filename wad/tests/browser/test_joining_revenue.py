@@ -11,7 +11,7 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad.models import RegisterEntry, Seller
+from wad.models import Seller
 from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back
 from wad.tests.factories import make_contract
 
@@ -60,7 +60,7 @@ def test_closing_the_other_rate_puts_the_contracts_rate_back(logged_in: Page, se
     fold = page.locator("[data-rate-fold] > summary")
 
     fold.click()
-    choose(page, "rate", "8.5%")
+    choose(page, "rate", "8.5% · Other services")
     expect(page.locator("#rate")).to_have_value("8.50")
 
     fold.click()
@@ -106,7 +106,7 @@ def test_a_rate_chosen_before_leaving_is_the_one_shown_after_back(logged_in: Pag
     """The browser puts the rate back, which the fold, closed as the page opens, would hide."""
     page = _way_in(logged_in, seller, "ksef")
     page.locator("[data-rate-fold] > summary").click()
-    choose(page, "rate", "8.5%")
+    choose(page, "rate", "8.5% · Other services")
 
     leave_and_come_back(page)
 
@@ -126,24 +126,3 @@ def test_add_entry_asks_for_the_currency_s_fields_after_back(logged_in: Page, se
     expect(page.locator("#currency")).to_have_value("EUR")
     expect(dropdown(page, "currency")).to_contain_text("EUR")
     expect(page.get_by_role("dialog").locator("#paid_on")).to_be_enabled()
-
-
-def test_the_hub_says_why_a_step_is_not_needed(logged_in: Page, seller: Seller) -> None:
-    """Under the name of each step two ryczałt rates rule out, the terms marked where the card first has them."""
-    for month, rate in ((1, "12"), (2, "8.5")):
-        RegisterEntry.objects.create(
-            seller=seller,
-            entered_on=datetime.date(2025, month, 28),
-            revenue_date=datetime.date(2025, month, 28),
-            document=f"FV/{month}",
-            amount=decimal.Decimal(1000),
-            rate=decimal.Decimal(rate),
-        )
-
-    logged_in.goto(reverse("joining", kwargs={"pk": seller.pk}))
-
-    reasons = logged_in.locator(".card .reason")
-    expect(reasons).to_have_count(2)
-    for reason in reasons.all():
-        expect(reason).to_be_visible()
-    expect(reasons.first.locator(".term-button").first).to_be_visible()
