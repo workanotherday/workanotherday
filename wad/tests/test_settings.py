@@ -390,27 +390,61 @@ class DemoTests(SimpleTestCase):
 
 
 class ErrorReportingTests(SimpleTestCase):
-    """Whether errors go to Sentry, and under which environment. What they send is test_error_reports.py's."""
+    """Which process reports errors to Sentry, and under which environment. What an error sends is
+    test_error_reports.py's."""
 
-    def test_an_instance_given_no_project_reports_nothing(self) -> None:
+    DSN = "https://public@o1.ingest.de.sentry.io/1"
+
+    def _reports_as(self, start: str, **environment: str) -> str:
+        """The environment a process started by `start` reports under, or nothing where it reports none."""
+        code = f"{start}\nimport sentry_sdk; client = sentry_sdk.get_client(); "
+        code += "print(client.options['environment'] if client.is_active() else '')"
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=SETTINGS_PATH.parent.parent,
+            env={
+                "PATH": os.environ["PATH"],
+                "DJANGO_SETTINGS_MODULE": "config.settings",
+                "SENTRY_AGENT_HINTS": "0",
+                **DEPLOYED,
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        return done.stdout.splitlines()[-1]
+
+    def test_the_site_reports_as_production_and_the_demo_as_the_demo(self) -> None:
+        """To the same project, where they are told apart."""
+        assert self._reports_as("import config.wsgi", WAD_SENTRY_DSN=self.DSN) == "production"
+        assert self._reports_as("import config.wsgi", WAD_SENTRY_DSN=self.DSN, WAD_DEMO="1") == "demo"
+
+    def test_the_site_given_no_project_reports_nothing(self) -> None:
         """Nor to the one in SENTRY_DSN, which the SDK reads when it is started without any."""
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1")
+        assert not self._reports_as("import config.wsgi", SENTRY_DSN=self.DSN)
 
-        start.assert_not_called()
+    def test_a_command_reports_but_not_the_shell(self) -> None:
+        """A command can run with nobody watching, as the migrations do when the container starts.
+        Whoever types in the shell sees the error, whose text can name a person."""
+        for command, reports_as in (("migrate", "production"), ("shell", "")):
+            with self.subTest(command=command):
+                start = f"import sys, manage; sys.argv = ['manage.py', '{command}', '--help']\n"
+                start += "try: manage.main()\nexcept SystemExit: pass"
 
-    def test_a_deployment_reports_as_production(self) -> None:
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(WAD_SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1")
+                assert self._reports_as(start, WAD_SENTRY_DSN=self.DSN) == reports_as
 
-        start.assert_called_once_with("https://public@o1.ingest.de.sentry.io/1", environment="production")
+    def test_a_script_reports_nothing(self) -> None:
+        """Whoever runs it sees its error."""
+        assert not self._reports_as("import django; django.setup()", WAD_SENTRY_DSN=self.DSN)
 
-    def test_the_demo_reports_as_the_demo(self) -> None:
-        """To the same project, where its errors are told apart from production's."""
-        with mock.patch("wad.error_reports.start") as start:
-            _settings(WAD_SENTRY_DSN="https://public@o1.ingest.de.sentry.io/1", WAD_DEMO="1")
+    def test_settings_that_stop_the_process_are_reported(self) -> None:
+        start = "from django.core.exceptions import ImproperlyConfigured\n"
+        start += "import sys, manage; sys.argv = ['manage.py', 'migrate']\n"
+        start += "try: manage.main()\nexcept ImproperlyConfigured: pass"
 
-        start.assert_called_once_with("https://public@o1.ingest.de.sentry.io/1", environment="demo")
+        assert self._reports_as(start, WAD_SENTRY_DSN=self.DSN, WAD_KSEF_ENVIRONMENT="") == "production"
 
 
 class ClientIpHeaderTests(SimpleTestCase):

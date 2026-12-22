@@ -1,4 +1,4 @@
-"""What an error sends to Sentry, which config/settings.py starts when WAD_SENTRY_DSN names a project.
+"""What an error sends to Sentry, which config/errors.py starts when WAD_SENTRY_DSN names a project.
 
 Errors only: an exception a request or a command raised, and a log record at ERROR or above, which
 includes Django's of a response answered with a 5xx. No traces, logs or profiles. An event carries

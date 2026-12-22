@@ -243,7 +243,7 @@
 {% include "wad/_dialog.html" with dialog_id="remove-calendar-dialog" dialog_title="Remove the calendar address?" content_template="wad/_confirm.html" text="Calendars subscribed to it stop updating." action=remove_calendar_url confirm="Remove" %}
 {% endif %}
 {% url 'account_delete' as delete_account_url %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete your account?" content_template="wad/_delete_account.html" text="Everything in your account is deleted from the site. Any backups made before then keep it. You must keep Polish invoices for five years, so download the export first." email=user.email action=delete_account_url %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete your account?" content_template="wad/_delete_account.html" text="Everything in your account is deleted from the site. Any backups made before then keep it. You must keep your tax records for five years, so download the export first." email=user.email action=delete_account_url %}
 
 {% if api_token or calendar_url or errors %}
 {% comment %}

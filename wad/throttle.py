@@ -97,8 +97,8 @@ def _counted_as(address: str) -> str:
 
 
 def exceeded(request: HttpRequest, action: str, limit: int, *, user: User | None = None) -> bool:
-    """Count this attempt, and say whether the caller has now had too many: the account the request
-    is known to come from (`user`), or the visitor at its address.
+    """Count this attempt, and say whether the caller has now had too many this hour of the clock
+    (`_hour`): the account the request is known to come from (`user`), or the visitor at its address.
 
     Backed by the default local-memory cache, which is per process: with one worker that
     is the whole instance, and with more it becomes a per-worker limit rather than no
@@ -107,7 +107,7 @@ def exceeded(request: HttpRequest, action: str, limit: int, *, user: User | None
     acceptable for something whose job is to stop a flood, not to be exact.
     """
     caller = f"user:{user.pk}" if user is not None else _counted_as(client_ip(request))
-    key = f"throttle:{action}:{caller}"
+    key = f"throttle:{action}:{_hour()}:{caller}"
     attempts = cache.get(key, 0) + 1
     cache.set(key, attempts, WINDOW_SECONDS)
 
@@ -133,11 +133,15 @@ def count_refused(request: HttpRequest) -> None:
 
 
 def _refused_key(request: HttpRequest) -> str:
-    """The count for this address and this hour of the clock. Each hour starts from nothing, where a
-    count kept going by every request would fill up over days on an address many users share."""
-    hour = int(time.time()) // WINDOW_SECONDS
+    """The count for this address and this hour of the clock (`_hour`)."""
+    return f"throttle:refused:{_hour()}:{_counted_as(client_ip(request))}"
 
-    return f"throttle:refused:{hour}:{_counted_as(client_ip(request))}"
+
+def _hour() -> int:
+    """The hour of the clock, which a count is for. Each hour starts from nothing, where a count kept
+    going by every request would stay used up for as long as the caller kept asking, and fill up over
+    days on an address many users share."""
+    return int(time.time()) // WINDOW_SECONDS
 
 
 def too_many_wrong_codes(user: AbstractBaseUser) -> bool:
