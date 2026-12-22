@@ -1,7 +1,8 @@
 {% load wad_filters %}{% comment %}
 The two countries' holidays side by side over the contract's term, a row per date either one
 marks, in the Compare holidays dialog (wad/views.py, holiday_comparison). A holiday on a weekend
-says so; one booked off says that.
+says so; one booked off says that. Under the name of one that is not a public holiday of the whole
+country stands what it is, with the regions it is a holiday in.
 {% endcomment %}
 {% if holidays_stale %}
 <div class="notice mb-4">Holidays may be out of date.</div>
@@ -21,8 +22,8 @@ says so; one booked off says that.
             {% for h in holiday_comparison %}
             <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
                 <td class="py-2.5 pr-4 font-medium">{{ h.date|short_date }}</td>
-                <td class="py-2.5 px-4 text-muted">{{ h.home_name }}</td>
-                <td class="py-2.5 px-4 text-muted">{{ h.client_name }}</td>
+                <td class="py-2.5 px-4 text-muted">{{ h.home_name }}{% if h.home_label %}<div class="text-xs text-subtle whitespace-normal">{{ h.home_label }}</div>{% endif %}</td>
+                <td class="py-2.5 px-4 text-muted">{{ h.client_name }}{% if h.client_label %}<div class="text-xs text-subtle whitespace-normal">{{ h.client_label }}</div>{% endif %}</td>
                 <td class="py-2.5 pl-4">{% if h.is_weekend %}<span class="text-subtle">Weekend</span>{% elif h.is_booked %}<span class="chip chip-quiet">Booked off</span>{% endif %}</td>
             </tr>
             {% endfor %}

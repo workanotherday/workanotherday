@@ -28,6 +28,8 @@ What the application does not do, where that is not obvious. The README lists th
   tested there again.
 - **FX differences on your own currency** (art. 24c ust. 2 pkt 3), when it is sold or spent, are not computed. They need
   the bank's records.
+- **A price cut larger than the whole year's revenue** is not carried into the next year. Within the year, the rest of
+  one larger than its month's revenue comes off the months after it (art. 6 ust. 1e of the ryczałt act).
 - **A payment the bank converts to PLN on receipt** should use the bank's rate. Only NBP's is used, and there is no field
   for another.
 - **Every line of an invoice is in the contract's unit.** An expense is stated, and sent to KSeF, as days or hours.
@@ -40,3 +42,10 @@ What the application does not do, where that is not obvious. The README lists th
 - **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but
   hold only what is in the register. Add such an invoice with Add entry. Both can also be produced before Earlier revenue
   in Joining mid-year is done.
+- **A client's region can't be chosen.** A holiday of some regions only, such as Easter Monday in England or Good Friday
+  in most of Switzerland, is labelled with them and left out of Book off, Clear days off and Fill weekdays. Northern
+  Ireland is chosen as a country, so its own holidays count.
+- **Holidays are what date.nager.at lists, mistakes included.** Known in December 2026: it lists Midsummer Eve, Christmas
+  Eve and New Year's Eve as public holidays in Sweden, which they are not (lag 1989:253), and Scotland's 2 January 2027
+  on that Saturday, not on Monday 4 January, when it is observed. Ukraine's are listed though they are working days
+  under martial law (Law 2136-IX, art. 6(6)).

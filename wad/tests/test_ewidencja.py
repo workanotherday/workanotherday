@@ -17,10 +17,11 @@ from django.urls import reverse
 from lxml import etree
 
 from wad import ewidencja, jpk
+from wad.invoicing import fill_gaps
 from wad.models import RYCZALT_RATE, ContributionPayment, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
-from wad.tests.factories import store_invoice
-from wad.tests.http import no_network
+from wad.tests.factories import store_correction, store_invoice
+from wad.tests.http import NBP_API, no_network
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
 
 D = decimal.Decimal
@@ -221,6 +222,89 @@ class EntryTests(TaxpayerTestCase):
         assert ewidencja.register(self.seller, YEAR).entries == ()
 
 
+class MissingPaymentRateTests(TaxpayerTestCase):
+    """A payment recorded while NBP was out of reach: its difference is missing until it is filled."""
+
+    PAID_ON = datetime.date(YEAR, 5, 20)
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self.record = self._issued(3)
+        self.publisher.unreachable(NBP_API)
+        self.client.post(
+            reverse("invoice_payment", kwargs={"pk": self.record.pk}), {"paid_on": self.PAID_ON.isoformat()}
+        )
+        self.record.refresh_from_db()
+        assert (self.record.paid_on, self.record.payment_pln) == (self.PAID_ON, None)
+
+    def _nbp_answers(self) -> None:
+        self.publisher._unreachable.clear()
+        self._rate(self.PAID_ON, "4.2000")
+
+    def test_the_register_names_the_invoice_until_nbp_answers(self) -> None:
+        page = reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": YEAR})
+
+        self.assertContains(self.client.get(page), "FX difference: NBP's rate could not be fetched.")
+
+        self._nbp_answers()
+        self.assertNotContains(self.client.get(page), "could not be fetched")
+        assert ewidencja.register(self.seller, YEAR).entries[-1].amount == D("2000.00")
+
+    def test_the_year_s_file_waits_for_it(self) -> None:
+        self.client.post(reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR}))
+
+        assert not self.seller.filings.exists()
+
+    def test_the_invoice_s_page_fills_it(self) -> None:
+        self._nbp_answers()
+
+        self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk}))
+        self.record.refresh_from_db()
+
+        assert self.record.exchange_difference == D("2000.00")
+
+    def test_a_year_with_nothing_but_the_payment_is_known(self) -> None:
+        """Paid after New Year, it is a row the next year's register is short, not this one's."""
+        Invoice.objects.filter(pk=self.record.pk).update(paid_on=datetime.date(YEAR + 1, 1, 5))
+        missing = ewidencja.incomplete(self.seller)
+
+        assert YEAR + 1 in ewidencja.years(self.seller)
+        assert ewidencja.unconverted(missing, YEAR) == []
+        assert ewidencja.unconverted(missing, YEAR + 1) == [self.record]
+
+
+class ContractRateTests(TaxpayerTestCase):
+    """A ryczałt rate corrected on the contract reaches the drafts, and nothing issued."""
+
+    def test_saving_the_contract_sets_its_rate_on_its_drafts(self) -> None:
+        issued = self._issued(3)
+        self._rate(last_day(4), "4.0000")
+        draft = store_invoice(self.contract, month=month(4), lines=[("Work", D(10), D("1000.00"))])
+        correction = store_invoice(self.contract, month=month(3), lines=[("Work", D(9), D("1000.00"))])
+        Invoice.objects.filter(pk=correction.pk).update(corrects=issued)
+
+        response = self.client.post(
+            reverse("contract_settings", kwargs={"pk": self.contract.pk}),
+            {
+                "name": "FENNWERK",
+                "start_date": self.contract.start_date.isoformat(),
+                "end_date": self.contract.end_date.isoformat(),
+                "seller": str(self.seller.pk),
+                "buyer": str(self.buyer.pk),
+                "invoicing_enabled": "1",
+                "rate": "1000",
+                "currency": "CHF",
+                "ryczalt_rate": "8.50",
+            },
+        )
+
+        assert response.status_code == 302, response.content
+        for record, rate in ((draft, D("8.50")), (issued, RYCZALT_RATE), (correction, RYCZALT_RATE)):
+            record.refresh_from_db()
+            assert record.ryczalt_rate == rate
+
+
 class MissingRateTests(TaxpayerTestCase):
     """An invoice stored before its contract was on ryczalt states no rate, and without one it
     is absent from the register whatever its revenue says."""
@@ -331,6 +415,118 @@ class FillingGapsTests(TaxpayerTestCase):
 
         assert len(self._asked_dates()) == 1
 
+    def test_a_correction_is_filled_with_the_invoice_it_follows(self) -> None:
+        """However the two are numbered: the user's own numbers can sort after a correction's."""
+        for each, number in ((3, f"{YEAR}03-1"), (4, "FV-1")):
+            with self.subTest(number):
+                invoice, correction = self._unconverted(each), self._unconverted(each)
+                Invoice.objects.filter(pk=invoice.pk).update(number=number, ryczalt_rate=None)
+                Invoice.objects.filter(pk=correction.pk).update(
+                    number=f"{YEAR}0{each}-KOR-2",
+                    corrects=invoice,
+                    correction_cause=Invoice.CorrectionCause.MISTAKE,
+                    ryczalt_rate=None,
+                )
+                self._rate(last_day(each), "4.0000")
+
+                assert self._open().context["unconverted"] == []
+
+    def test_a_correction_is_filled_after_the_documents_it_follows(self) -> None:
+        """Those of another year included, and however many digits their numbers have. What comes
+        after them is filled too."""
+        invoice = self._unconverted(12, year=YEAR - 1)
+        previous = invoice
+        for sequence in (9, 10):
+            correction = self._unconverted(1)
+            Invoice.objects.filter(pk=correction.pk).update(
+                number=f"{YEAR - 1}12-KOR-{sequence}",
+                corrects=previous,
+                correction_cause=Invoice.CorrectionCause.LATER_EVENT,
+                issue_date=datetime.date(YEAR, 2, sequence),
+            )
+            previous = correction
+        self._unconverted(4)
+        self._rate(datetime.date(YEAR - 1, 12, 31), "4.0000")
+        self._rate(last_day(4), "4.0000")
+
+        response = self._open()
+
+        assert response.context["unconverted"] == []
+        assert len(response.context["register"].entries) == 3
+
+    def test_a_correction_of_revenue_still_to_arise_leaves_the_rest_to_be_filled(self) -> None:
+        """An invoice issued before its month is over has no rate yet, which is no outage."""
+        ahead, correction = self._unconverted(3), self._unconverted(3)
+        Invoice.objects.filter(pk=ahead.pk).update(period_end=TODAY + datetime.timedelta(days=30))
+        Invoice.objects.filter(pk=correction.pk).update(
+            corrects=ahead,
+            correction_cause=Invoice.CorrectionCause.LATER_EVENT,
+            issue_date=datetime.date(YEAR, 3, 10),
+        )
+        later = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+
+        self._open()
+        later.refresh_from_db()
+
+        assert later.revenue_pln is not None
+
+    def test_a_rate_nbp_never_published_holds_up_only_what_needs_it(self) -> None:
+        """NBP answering that it has no rate is not an outage, and it is asked about the day once."""
+        invoice = self._unconverted(12, year=YEAR - 1)
+        corrections = [self._unconverted(1), self._unconverted(1)]
+        for correction, corrected in zip(corrections, [invoice, corrections[0]], strict=True):
+            Invoice.objects.filter(pk=correction.pk).update(
+                corrects=corrected,
+                correction_cause=Invoice.CorrectionCause.LATER_EVENT,
+                issue_date=datetime.date(YEAR, 2, 10),
+            )
+        later = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+
+        response = self._open()
+        later.refresh_from_db()
+
+        assert later.revenue_pln is not None
+        assert {each.pk for each in response.context["unconverted"]} == {each.pk for each in corrections}
+        asked = self._asked_dates()
+        assert len(asked) == len(set(asked))
+
+    def test_a_payment_day_nbp_never_published_a_rate_for_holds_up_no_other_invoice(self) -> None:
+        paid = self._issued(3)
+        Invoice.objects.filter(pk=paid.pk).update(paid_on=datetime.date(YEAR, 5, 20))
+        later = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+
+        self._open()
+        later.refresh_from_db()
+
+        assert later.revenue_pln is not None
+
+    def test_a_correction_with_its_figures_costs_a_vat_return_no_query(self) -> None:
+        invoice, correction = self._issued(3), self._issued(4)
+        Invoice.objects.filter(pk=correction.pk).update(
+            corrects=invoice, correction_cause=Invoice.CorrectionCause.MISTAKE
+        )
+        sold = list(Invoice.objects.select_related("contract", "corrects__corrects"))
+
+        with self.assertNumQueries(0):
+            fill_gaps(sold, YEAR, payments=False)
+
+    def test_a_payment_without_its_rate_holds_up_no_sale_of_a_vat_return(self) -> None:
+        """A VAT return states no payment, so none is asked about."""
+        paid = self._issued(3)
+        Invoice.objects.filter(pk=paid.pk).update(paid_on=datetime.date(YEAR, 5, 20))
+        paid.refresh_from_db()
+        sale = self._unconverted(4)
+        self._rate(last_day(4), "4.0000")
+        self.publisher.requests.clear()
+
+        fill_gaps([paid, sale], YEAR, payments=False)
+
+        assert (paid.payment_pln, sale.revenue_pln is None) == (None, False)
+        assert all(asked.month == 4 for asked in self._asked_dates())
+
     def test_what_could_not_be_filled_is_named_on_the_page(self) -> None:
         """The rows the register is short are the rows it reports, and they are the ones just
         asked about rather than a second reading of the database."""
@@ -436,6 +632,22 @@ class ExchangeDifferenceEntryTests(TaxpayerTestCase):
 
 
 class AnnualFiguresTests(TaxpayerTestCase):
+    def test_a_correction_of_no_amount_at_another_rate_leaves_the_year_at_one_rate(self) -> None:
+        """Last year's invoice at 8.5% with a description changed this year: a row, and nothing to tax."""
+        invoice = self._issued(3)
+        self._issued(4)
+        Invoice.objects.filter(pk=invoice.pk).update(period_end=datetime.date(YEAR - 1, 12, 31), ryczalt_rate=D("8.50"))
+        invoice.refresh_from_db()
+        store_correction(
+            invoice, "0.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(YEAR, 2, 10)
+        )
+
+        register = ewidencja.register(self.seller, YEAR)
+
+        assert [entry.rate for entry in register.entries] == [D("8.50"), RYCZALT_RATE]
+        assert register.rates == (RYCZALT_RATE,)
+        assert register.tax == D(4800)
+
     def test_revenue_is_the_total_of_the_entries(self) -> None:
         self._issued(3)
         self._issued(4)
