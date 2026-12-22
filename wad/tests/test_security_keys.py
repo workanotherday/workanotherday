@@ -456,6 +456,24 @@ class AddTests(KeyTestCase):
         assert sent.body.startswith("A security key was added to your Work Another Day account on ")
         assert addresses_of(html_of(sent)) == [reset, reset]
 
+    @override_settings(SUPPORT_EMAIL="help@example.com")
+    def test_the_email_about_the_first_says_who_to_write_to(self) -> None:
+        """It turned two-factor authentication on, which a new password does not log in past. A second
+        key changes nothing for whoever has the first."""
+        self.client.post(reverse("account_reauthenticate"), {"password": PASSWORD})
+
+        _add_through_page(self.client)
+
+        (sent,) = [message for message in mail.outbox if message.subject == "Security key added"]
+        assert sent.body.endswith("If you still can't log in, write to help@example.com.")
+
+        mail.outbox.clear()
+        self._touch_again(Authenticator.objects.get(type=Authenticator.Type.WEBAUTHN))
+        _add_through_page(self.client)
+
+        (sent,) = [message for message in mail.outbox if message.subject == "Security key added"]
+        assert "help@example.com" not in sent.body
+
     def test_a_second_is_offered_the_next_name(self) -> None:
         key = _add_key(self.user, "Security key")
         self._touch_again(key)

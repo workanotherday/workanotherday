@@ -251,8 +251,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WORKING_HOURS = 8
 
-# The most hours a month can hold, which a monthly cap above would never be reached by.
+# The most hours a month can hold, and the most days a year can: a cap above would never be reached.
 HOURS_IN_A_MONTH = HOURS_IN_A_DAY * 31
+DAYS_IN_A_YEAR = 366
 
 # The most months one records PDF covers: a three-year contract, about 40 invoices. The
 # document is rendered whole in the worker, and about 130 invoices in one need more than
@@ -1321,7 +1322,13 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
 
     if request.method == "POST":
         seller, buyer = _contract_parties(request)
-        errors = _validate_contract_form(request.POST, contract, seller, buyer)
+        # Checked and saved under the database's write lock, taken as a transaction starts, so an
+        # assistant books no day off between the two in a length of day about to change.
+        with transaction.atomic():
+            contract.refresh_from_db()
+            errors = _validate_contract_form(request.POST, contract, seller, buyer)
+            if not errors:
+                _save_contract_form(request, contract, seller, buyer)
         if errors:
             return render(
                 request,
@@ -1334,20 +1341,6 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
                 },
             )
 
-        contract.name = request.POST["name"]
-        fields = (
-            _contract_dates(request.POST)
-            | _contract_time_fields(request, contract)
-            | _contract_party_fields(request, seller, buyer)
-            | _contract_rate_fields(request, seller)
-            | _contract_tax_fields(request, seller)
-            | _contract_message_fields(request, seller)
-        )
-        for field, value in fields.items():
-            setattr(contract, field, value)
-        with transaction.atomic():
-            contract.save()
-            refresh_draft_rates(contract)
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -1358,6 +1351,30 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         "wad/contract_form.html",
         {**context, **_contract_form_options(request, contract, submitted=False)},
     )
+
+
+def _save_contract_form(
+    request: AuthenticatedHttpRequest, contract: Contract, seller: Seller | None, buyer: Buyer | None
+) -> None:
+    """Save a contract as its form was submitted, with what that deletes outside its term
+    (`timekeeping.deletes_outside_term`). Validated before this is reached."""
+    unit = _submitted_unit(request.POST, contract)
+    if timekeeping.deletes_outside_term(contract, unit, int(_submitted_working_hours(request.POST, contract))):
+        timekeeping.outside_term(contract).delete()
+
+    contract.name = request.POST["name"]
+    fields = (
+        _contract_dates(request.POST)
+        | _contract_time_fields(request, contract)
+        | _contract_party_fields(request, seller, buyer)
+        | _contract_rate_fields(request, seller)
+        | _contract_tax_fields(request, seller)
+        | _contract_message_fields(request, seller)
+    )
+    for field, value in fields.items():
+        setattr(contract, field, value)
+    contract.save()
+    refresh_draft_rates(contract)
 
 
 @require_POST
@@ -1455,7 +1472,7 @@ def _contract_time_fields(request: AuthenticatedHttpRequest, contract: Contract 
         "unit": unit,
         "max_working_days": _optional_count(request.POST, "max_working_days") if in_days else None,
         "max_hours_per_month": None if in_days else _optional_count(request.POST, "max_hours_per_month"),
-        "working_hours_per_day": _working_hours(request.POST),
+        "working_hours_per_day": int(_submitted_working_hours(request.POST, contract)),
     }
 
 
@@ -1479,9 +1496,15 @@ def _optional_count(post_data: QueryDict, field: str) -> int | None:
     return int(count) if count else None
 
 
-def _working_hours(post_data: QueryDict) -> int:
-    """What a full working day means for a contract. Validated before this is reached."""
-    return int(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS)
+def _submitted_working_hours(post_data: QueryDict, contract: Contract | None) -> str:
+    """The hours in a working day a contract form states.
+
+    A form that sends none, the field greyed once a day off is booked, keeps the contract's, and a
+    new contract starts at the default.
+    """
+    kept = contract.working_hours_per_day if contract is not None else DEFAULT_WORKING_HOURS
+
+    return str(post_data.get("working_hours_per_day") or kept)
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
@@ -1563,7 +1586,7 @@ def _bookable_holidays(request: AuthenticatedHttpRequest, contract: Contract) ->
 def export_calendar(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
 
-    time_off_entries = list(contract.time_off.all())
+    time_off_entries = list(contract.time_off_in_term)
     ics_content = export_time_off(contract, time_off_entries)
 
     # Quoted and encoded by Django, because a contract name may hold the very characters
@@ -1658,7 +1681,7 @@ def clear_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: in
         return refused
 
     _term_days(contract, year, month)
-    contract.logged_hours.filter(date__year=year, date__month=month).delete()
+    contract.logged_hours_in_term.filter(date__year=year, date__month=month).delete()
 
     return JsonResponse({"month": _logged_month(contract, year, month)})
 
@@ -6460,8 +6483,9 @@ def _mail_invitation(email: str, link: str) -> bool:
 
     try:
         accounts.mail_invite(email, link)
-    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-    except OSError as error:
+    # SMTP's refusals are OSErrors, as are a timeout and a connection that fails. Django refuses an
+    # address with a ValueError.
+    except (OSError, ValueError) as error:
         logger.error("An invitation email was not sent: %s", type(error).__name__)  # noqa: TRY400
         return False
 
@@ -10064,11 +10088,21 @@ def _validate_contract_form(
     # A day of no hours divides into every statistic the calendar shows, so a contract
     # that got one would be created and then be unopenable for good.
     try:
-        hours = int(str(post_data.get("working_hours_per_day") or DEFAULT_WORKING_HOURS))
+        hours = int(_submitted_working_hours(post_data, contract))
     except ValueError:
         hours = 0
     if not 1 <= hours <= HOURS_IN_A_DAY:
         errors["working_hours_per_day"] = f"Enter hours from 1 to {HOURS_IN_A_DAY}."
+    elif contract is not None and hours != contract.working_hours_per_day and contract.day_length_lock_reason:
+        errors["working_hours_per_day"] = "You can't change this once a day off is booked."
+
+    # The form asks before a change that deletes records, and sends back what it named. One opened
+    # before those records were outside the term named nothing, or something else.
+    if contract is not None and not errors.keys() & {"unit", "working_hours_per_day"}:
+        named = contract_page.deleted_outside_term(contract)
+        if timekeeping.deletes_outside_term(contract, unit, hours) and post_data.get("deletes") != named:
+            field = "unit" if unit != contract.unit else "working_hours_per_day"
+            errors[field] = f"{named} Save again to confirm."
 
     # Offered from a fixed list, so anything else did not come from the form.
     if seller.on_ryczalt and _submitted_ryczalt_rate(post_data) is None:
@@ -10136,7 +10170,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
     if unit == TimeUnit.HOUR:
         field, label, most = "max_hours_per_month", "Hours a month", HOURS_IN_A_MONTH
     else:
-        field, label, most = "max_working_days", "Working days", None
+        field, label, most = "max_working_days", "Working days", DAYS_IN_A_YEAR
 
     cap = str(post_data.get(field, "")).strip()
     if not cap:
@@ -10149,7 +10183,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
 
     if count <= 0:
         return {field: f"{label} must be a whole number above 0."}
-    if most is not None and count > most:
+    if count > most:
         return {field: f"{label} must be at most {most}."}
 
     return {}
@@ -10233,6 +10267,7 @@ def _contract_form_options(
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     unit_locked = contract.unit_lock_reason if contract is not None else ""
+    day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
     return {
         "sellers": sellers,
@@ -10271,6 +10306,13 @@ def _contract_form_options(
         else (contract.unit if contract else TimeUnit.DAY),
         # Greyed, with why, once anything is recorded in the unit: days off, hours or an invoice.
         "unit_locked": unit_locked,
+        # The stored hours wherever they are greyed, as for the unit.
+        "working_hours": request.POST.get("working_hours_per_day", "")
+        if submitted and not day_length_locked
+        else (contract.working_hours_per_day if contract else DEFAULT_WORKING_HOURS),
+        "day_length_locked": day_length_locked,
+        # What a change of either deletes, which the form asks about first.
+        "deletes": contract_page.deleted_outside_term(contract) if contract is not None else "",
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),
@@ -10315,16 +10357,17 @@ def _contract_parties(request: AuthenticatedHttpRequest) -> tuple[Seller | None,
     """The seller and the buyer a submitted contract form names.
 
     Both parties are chosen rather than typed, so each identity lives in one place and is
-    reused by every contract billing under it. A choice that is not this user's resolves
-    to nothing, the same as choosing none.
+    reused by every contract billing under it. A choice that is not this user's, or not an id,
+    resolves to nothing, the same as choosing none.
     """
-    seller_id = request.POST.get("seller", "").strip()
-    buyer_id = request.POST.get("buyer", "").strip()
 
-    return (
-        Seller.objects.filter(pk=seller_id, user=request.user).first() if seller_id else None,
-        Buyer.objects.filter(pk=buyer_id, user=request.user).first() if buyer_id else None,
-    )
+    def chosen[Party: (Seller, Buyer)](model: type[Party], field: str) -> Party | None:
+        try:
+            return model.objects.filter(pk=request.POST.get(field, "").strip(), user=request.user).first()
+        except ValidationError:
+            return None
+
+    return chosen(Seller, "seller"), chosen(Buyer, "buyer")
 
 
 def _contract_party_fields(

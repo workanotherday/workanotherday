@@ -19,6 +19,7 @@ from wad.countries import EU_COUNTRY_CODES
 from wad.regions import region_name
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
     from django_stubs_ext.db.models.manager import RelatedManager
 
 # An API token is in GitHub's classic format: the prefix, random base62 characters, and their CRC32
@@ -1759,7 +1760,7 @@ class Contract(models.Model):
     # the contract's unit applies, and the other is kept empty.
     max_hours_per_month = models.PositiveIntegerField(null=True, blank=True)
     # A day's work: what a half or a full day off takes off in days, and what Fill weekdays
-    # logs on each weekday in hours.
+    # logs on each weekday in hours. Fixed once a day off is booked (`day_length_lock_reason`).
     working_hours_per_day = models.PositiveIntegerField(default=8)
     start_date = models.DateField()
     end_date = models.DateField()
@@ -1823,6 +1824,26 @@ class Contract(models.Model):
         return self.unit == TimeUnit.HOUR
 
     @property
+    def time_off_in_term(self) -> QuerySet[TimeOff]:
+        """The days off booked inside the term. A term edited inward leaves those outside it behind,
+        which no page shows and nothing counts."""
+        return self.time_off.filter(date__range=(self.start_date, self.end_date))
+
+    @property
+    def logged_hours_in_term(self) -> QuerySet[LoggedHours]:
+        """The hours logged inside the term, as `time_off_in_term` gives the days off."""
+        return self.logged_hours.filter(date__range=(self.start_date, self.end_date))
+
+    @property
+    def day_length_lock_reason(self) -> str:
+        """What fixes the hours in a working day, as the form says it. Empty while nothing does.
+
+        A day off is stored in hours, so another length of day would change how much of a day each
+        one booked takes off, and the days invoiced with it.
+        """
+        return "Days off are booked on this contract." if self.time_off_in_term.exists() else ""
+
+    @property
     def has_records(self) -> bool:
         """Whether anything is recorded in its unit, which fixes the unit.
 
@@ -1835,9 +1856,9 @@ class Contract(models.Model):
     @property
     def unit_lock_reason(self) -> str:
         """What is recorded that fixes the unit, as the form says it under the greyed choice. Empty while nothing is."""
-        if self.time_off.exists():
-            return "Days off are booked on this contract."
-        if self.logged_hours.exists():
+        if self.day_length_lock_reason:
+            return self.day_length_lock_reason
+        if self.logged_hours_in_term.exists():
             return "Hours are logged on this contract."
         if self.invoices.exists():
             return "This contract has invoices."

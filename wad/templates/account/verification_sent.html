@@ -2,9 +2,8 @@
 {% comment %}
 What allauth shows once it has mailed an address its confirmation link: after a sign-up without
 an invitation, and after logging in with an address not yet confirmed. A toast names
-the address. A sign-up with an address that has an account shows it too, the email then saying
-so, so the page tells nobody whether an address has an account. An instance without a mail server
-prints the email to its log, so whoever runs it has the link.
+the address. A sign-up with an address that has an account shows it too, the email then saying so.
+An instance without a mail server prints the email to its log, so whoever runs it has the link.
 {% endcomment %}
 {% block head_title %}{% if mail_available %}Check your email{% else %}Email is not available{% endif %}{% endblock head_title %}
 {% block content %}
