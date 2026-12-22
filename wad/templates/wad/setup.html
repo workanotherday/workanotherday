@@ -185,9 +185,11 @@ anything was (`data-entered` on a form sent back).
             reliefs' boxes, which are sent out of sight (static/js/setup.js); the months they come to
             are drawn under the questions (`setup_reliefs`) once the answers settle them. Continue asks
             for the answer until then. Each case names the time before the start date it is about, and
-            counts only what Polish social insurance covered: ZUS has ruled that a business, or
-            employment, abroad under another country's does not count. The answers are not stored; a
-            seller whose case fits neither ticks the boxes on the seller's page.
+            leaves out what does not count under another country's social insurance: a business in the EU,
+            the EEA or Switzerland, as ZUS's guide for the self-employed says, and a job for any employer
+            abroad, as its decisions DI/100000/43/164/2022 and DI/100000/43/1329/2022 say. Neither speaks
+            of a business elsewhere, so the question names it and the hint sends its owner to ZUS. The
+            answers are not stored; a seller whose case fits neither ticks the boxes on the seller's page.
             {% endcomment %}
             <section data-card data-page="zus" data-step="zus" data-skippable hidden><div class="card">
                 <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">ZUS</h2></div>
@@ -198,9 +200,9 @@ anything was (`data-entered` on a form sent back).
                     </div>
                     <div class="flex flex-col gap-5">
                         <div>
-                            <div class="field-head"><span id="excluded-label">Does either of these apply to you?</span>{% hint "hint-reliefs_excluded" about="About these questions" %}Abroad, under another country's social insurance, doesn't count.{% endhint %}</div>
+                            <div class="field-head"><span id="excluded-label">Does either of these apply to you?</span>{% hint "hint-reliefs_excluded" about="About these questions" %}A job abroad, or a business in the EU, the EEA or Switzerland, doesn't count if another country's social insurance covered it. If you ran a business elsewhere abroad, ask ZUS before you answer.{% endhint %}</div>
                             <ul id="excluded-cases" class="mb-3 flex list-disc flex-col gap-1 pl-5 text-sm text-muted">
-                                <li>You ran another business in Poland in the 60 months before <span data-started-on>your start date</span>.</li>
+                                <li>You ran another business in Poland, or outside the EU, the EEA and Switzerland, in the 60 months before <span data-started-on>your start date</span>.</li>
                                 <li><span data-employment-window>Before your start date, in that year or the year before</span>, you were employed in Poland by a client you now do the same work for.</li>
                             </ul>
                             {% kept "reliefs_excluded" "" as reliefs_excluded %}
