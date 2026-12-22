@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import html
 import itertools
 from unittest import mock
 
@@ -726,7 +727,7 @@ class BuyerWithoutANumberTests(CorrectionTestCase):
 
         self._answered(business=True)
 
-        assert "The buyer has no type." in waiting
+        assert "Choose whether the buyer is a business or a private person." in waiting
         assert 'data-opens="send-dialog"' not in waiting
         assert 'data-opens="send-dialog"' in self._page(correction)
         invoice.refresh_from_db()
@@ -741,11 +742,27 @@ class BuyerWithoutANumberTests(CorrectionTestCase):
 
         assert 'data-opens="send-dialog"' in self._page(self._correction_of(invoice))
 
-    def test_one_to_a_private_person_is_refused(self) -> None:
+    def test_one_to_a_private_person_is_refused_before_it_is_drawn_up(self) -> None:
+        """The invoice's page says how to correct it instead."""
         invoice = self._issued(3)
         self._answered(business=False)
+        reason = (
+            "nvoices to private persons can't be issued here. To correct this one, issue the correction "
+            "elsewhere, then add it on the Register tab."
+        )
 
-        page = self._page(self._correction_of(invoice))
+        page = self._page(invoice)
+        response = self.client.get(reverse("invoice_correct", kwargs={"pk": invoice.pk}))
+
+        assert f"I{html.escape(reason)}" in page
+        assert "Issue a correction" not in page
+        assert refused(response, to=reverse("invoice_detail", kwargs={"pk": invoice.pk})) == f"Not corrected: i{reason}"
+
+    def test_one_drawn_up_before_its_buyer_was_said_to_be_a_private_person_is_refused(self) -> None:
+        correction = self._correction_of(self._issued(3))
+
+        self._answered(business=False)
+        page = self._page(correction)
 
         assert "Invoices to private persons can&#x27;t be issued here." in page
         assert 'data-opens="send-dialog"' not in page

@@ -115,7 +115,7 @@ class SendAuthorizationTests(KsefViewTestCase):
         self.buyer.save()
         log_in(self.client, self.owner, self.data_key)
 
-        assert self._not_sent(self._send()) == "Not sent: the buyer has no type."
+        assert self._not_sent(self._send()) == "Not sent: choose whether the buyer is a business or a private person."
 
     def test_a_contract_without_a_credential_refuses_to_send(self) -> None:
         self.seller.ksef_token_sealed = b""

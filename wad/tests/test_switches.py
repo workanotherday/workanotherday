@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import html
 import re
 
 from django.conf import settings
@@ -505,7 +506,22 @@ class IssueRefusalTests(TestCase):
         go to KSeF, so the draft waits for the answer."""
         for country in ("US", "DE"):
             with self.subTest(country):
-                self._held_up(self._without_a_number(country, business=None), "The buyer has no type.")
+                self._held_up(
+                    self._without_a_number(country, business=None),
+                    "Choose whether the buyer is a business or a private person.",
+                )
+
+    def test_a_token_is_asked_for_only_once_the_buyer_is_a_business(self) -> None:
+        """A private person's invoice needs none, so the type comes first."""
+        record = self._without_a_number("US", business=None)
+        Seller.objects.update(ksef_token_sealed=b"")
+        unanswered = self._detail(record)
+
+        Buyer.objects.update(is_business=True)
+        refresh_drafts(Buyer.objects.get(pk=record.buyer_id))
+
+        assert '<p class="notice">Choose whether the buyer is a business or a private person.</p>' in unanswered
+        assert '<p class="notice">The seller has no KSeF token.</p>' in self._detail(record)
 
     def test_a_business_in_the_eu_needs_its_vat_number(self) -> None:
         self._held_up(self._without_a_number("DE", business=True), "The buyer has no VAT number.")
@@ -846,7 +862,7 @@ class PolishBuyerTests(TestCase):
                 )
                 issued = self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
 
-                assert f'<p class="notice">{self.REASON.replace("'", "&#x27;")}</p>' in body
+                assert f'<p class="notice">{html.escape(self.REASON)} Issue this one elsewhere.</p>' in body
                 for dialog in ('data-opens="send-dialog"', "data-rehearsal=", 'data-opens="issue-dialog"'):
                     assert dialog not in body
                 assert refused(sent, to=page, field="issue") == f"Not sent: {reason}"
@@ -995,7 +1011,7 @@ class PrivateBuyerTests(TestCase):
         issued = self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
         form = self.client.post(reverse("invoice_edit", kwargs={"pk": record.pk}), draft_form(record, vat_rate="23"))
 
-        assert "Invoices to private persons can&#x27;t be issued here." in body
+        assert f'<p class="notice">{html.escape(self.REASON)} Issue this one elsewhere.</p>' in body
         for dialog in ('data-opens="send-dialog"', "data-rehearsal=", 'data-opens="issue-dialog"'):
             assert dialog not in body
         assert refused(sent, to=page, field="issue") == f"Not sent: {reason}"
@@ -1004,6 +1020,15 @@ class PrivateBuyerTests(TestCase):
         assert form.context["errors"] == {"vat_rate": f"VAT rate must be 0. {self.REASON}"}
         record.refresh_from_db()
         assert record.state == Invoice.State.DRAFT
+
+    def test_a_draft_goes_to_the_register_where_taxes_are_kept_here(self) -> None:
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        record = store_invoice(self.contract, month=LAST_MONTH)
+
+        body = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+        assert "Issue this one elsewhere, then add it on the Register tab." in body
 
     def test_the_dashboard_leaves_its_months_to_be_invoiced_elsewhere(self) -> None:
         store_invoice(self.contract, month=LAST_MONTH)

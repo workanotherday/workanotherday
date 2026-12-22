@@ -106,6 +106,7 @@ from wad.invoicing import (
     Missing,
     NumberTakenError,
     PaymentDateError,
+    correction_refusal,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -2048,6 +2049,14 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+def _elsewhere(record: Invoice) -> str:
+    """Where a document that can't be issued here goes: another tool, and then the register where
+    the seller's taxes are kept here and read it (`entries.typed_in`)."""
+    keeps_taxes = record.seller is not None and record.seller.keeps_taxes
+
+    return "elsewhere, then add it on the Register tab" if keeps_taxes else "elsewhere"
+
+
 def _correctable(record: Invoice) -> str:
     """Why this document cannot be corrected. Empty when it can.
 
@@ -2060,6 +2069,9 @@ def _correctable(record: Invoice) -> str:
     And only the last document in a chain. A correction states the state it found and the state
     it leaves, so two drawn up against the same state would each undo the other's arithmetic
     and the second one issued would restate a figure that had already moved.
+
+    Nor one whose correction can't be issued here (`correction_refusal`), which is said before it is
+    drawn up, with what to do instead.
     """
     if not record.is_issued:
         return f"Invoice {record.number} {record.state_phrase}."
@@ -2068,7 +2080,8 @@ def _correctable(record: Invoice) -> str:
 
     existing = record.corrections.first()
     if existing is None:
-        return ""
+        refusal = correction_refusal(record)
+        return f"{refusal} To correct this one, issue the correction {_elsewhere(record)}." if refusal else ""
 
     if existing.is_issued:
         return f"{record.number} is already corrected by {existing.number}. Correct that correction instead."
@@ -9335,12 +9348,12 @@ def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
     A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
-    it would get it issued. Any other is held up by a detail it lacks or a line at 0, each named with
-    where to put it right; by whatever else stops it being issued; or by an issue date that has
-    passed, an invoice being dated the day it is issued.
+    it would get it issued, and says where to issue it instead. Any other is held up by a detail it
+    lacks or a line at 0, each named with where to put it right; by whatever else stops it being
+    issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """
     if refusal := sale_refusal(record):
-        return InvoiceStep("current", blocked=refusal)
+        return InvoiceStep("current", blocked=f"{refusal} Issue this one {_elsewhere(record)}.")
 
     missing = tuple(draft_missing(record))
     at_zero = lines_at_zero(record)

@@ -138,6 +138,8 @@ A seller in Poland fixes an issued invoice with a correction.
 
 - A correction shows each line before and after. To cancel the invoice, withdraw every line.
 - If an invoice already has a correction, correct that correction instead.
+- A correction to a buyer in Poland or a private person can't be issued here. Issue it elsewhere, then
+  [add it to your register](/guide/taxes/#register).
 
 The month a correction counts in depends on its cause (art. 14 ust. 1m of the PIT act):
 

@@ -24,7 +24,7 @@ from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
 from wad.countries import bare_vat_number
-from wad.invoicing import Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
+from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
     POLAND,
@@ -536,7 +536,8 @@ def fix(missing: tuple[Missing, ...], seller: Seller, buyer: Buyer) -> Action:
     url = reverse(f"{party}_edit", kwargs={"pk": seller.pk if party == "seller" else buyer.pk})
 
     if len(missing) == 1:
-        return Action(f"Add {missing[0].detail}", url, primary=True)
+        verb = "Choose" if missing[0] == BUYER_TYPE else "Add"
+        return Action(f"{verb} {missing[0].detail}", url, primary=True)
 
     return Action(f"Open {party}", url, primary=True)
 

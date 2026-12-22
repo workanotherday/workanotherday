@@ -141,17 +141,25 @@ class Missing(NamedTuple):
         return f"the {self.party}'s {self.detail}"
 
 
+# Whether the buyer is a business or a private person: chosen rather than added, and named in full,
+# as "type" says nothing away from the buyer's form.
+BUYER_TYPE = Missing("buyer", "type")
+
+
 def missing_sentence(missing: Sequence[Missing], at_zero: str = "") -> str:
     """What is missing, a sentence for each that lacks something: "The seller has no NIP or KSeF token."
 
-    Then the lines at 0, as `lines_at_zero` names them, where a draft has any.
+    Then the buyer's type, where it was never chosen, and the lines at 0, as `lines_at_zero` names
+    them, where a draft has any.
     """
     sentences = []
     for party in ("seller", "buyer", "invoice"):
-        details = [each.detail for each in missing if each.party == party]
+        details = [each.detail for each in missing if each.party == party and each != BUYER_TYPE]
         if details:
             listed = ", ".join(details[:-1]) + " or " + details[-1] if len(details) > 1 else details[0]
             sentences.append(f"The {party} has no {listed}.")
+    if BUYER_TYPE in missing:
+        sentences.append("Choose whether the buyer is a business or a private person.")
 
     return " ".join([*sentences, at_zero] if at_zero else sentences)
 
@@ -162,8 +170,9 @@ def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: b
     Asked of the parties as `party_snapshot` copies them onto an invoice. An invoice states both
     parties' addresses, and a Polish seller's NIP. A Polish seller's goes to KSeF with the seller's
     token, unless its buyer is a private person, so a buyer abroad without a tax number has to be
-    said to be one or a business. A business in the EU is identified by its VAT number, and one
-    elsewhere may have none. Each is named, being something its owner can go and add.
+    said to be one or a business. The token waits for that answer, as an invoice to a private person
+    needs none. A business in the EU is identified by its VAT number, and one elsewhere may have
+    none. Each is named, being something its owner can go and add.
 
     A correction is not held to the VAT number: it restates the buyer of the invoice it corrects,
     which may have been issued without one.
@@ -172,13 +181,13 @@ def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: b
     business = parties["buyer_is_business"]
     unidentified = polish and parties["buyer_country"] != POLAND and not parties["buyer_tax_id"]
     in_eu = parties["buyer_country"] in EU_COUNTRY_CODES
-    to_ksef = polish and (bool(parties["buyer_tax_id"]) or business is not False)
+    to_ksef = polish and (bool(parties["buyer_tax_id"]) or business is True)
     needed = (
         (Missing("seller", "address"), not parties["seller_address"]),
         (Missing("buyer", "address"), not parties["buyer_address"]),
         (Missing("seller", "NIP"), polish and not parties["seller_nip"]),
         (Missing("seller", "KSeF token"), to_ksef and not token),
-        (Missing("buyer", "type"), unidentified and business is None),
+        (BUYER_TYPE, unidentified and business is None),
         (Missing("buyer", "VAT number"), unidentified and business is True and in_eu and not correction),
     )
 
@@ -309,6 +318,15 @@ def restated_business(corrected: InvoiceRecord) -> bool | None:
         return corrected.buyer_is_business
 
     return corrected.buyer.business
+
+
+def correction_refusal(corrected: InvoiceRecord) -> str:
+    """Why no correction of `corrected`, issued by a seller in Poland, can be issued here: it bills
+    the same buyer. Empty when one can be."""
+    if corrected.domestic:
+        return POLISH_BUYER_REFUSAL
+
+    return PRIVATE_BUYER_REFUSAL if restated_business(corrected) is False else ""
 
 
 def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
