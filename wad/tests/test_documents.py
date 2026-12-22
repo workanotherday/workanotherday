@@ -262,7 +262,7 @@ class TaxNumberTests(DocumentTestCase):
 
         assert "NIP 5206611611" in printed
         assert "VAT ID PL" not in printed
-        assert "odwrotne obci\u0105\u017cenie" not in printed
+        assert "odwrotne" not in printed
 
     def test_an_invoice_sent_prints_the_seller_s_number_its_file_states(self) -> None:
         """An invoice sent before the file stated the prefix keeps its NIP without one."""
