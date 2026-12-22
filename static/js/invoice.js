@@ -1,9 +1,9 @@
 // An invoice's page (wad/templates/wad/invoice_detail.html). While KSeF has the invoice, the
 // page asks after it every few seconds and reloads once KSeF has answered, the server drawing
 // the page for what came back. Once accepted, an invoice whose UPO KSeF had not issued yet has it
-// asked for again on each visit, the page showing nothing of it. And Test in KSeF demo puts the draft through KSeF demo, saying
-// what it made of it in place: nothing about a test is kept. The bell's Remind buyer opens the
-// reminder's dialog.
+// asked for again on each visit, the page showing nothing of it. And Test in KSeF demo puts the
+// draft through KSeF demo, saying what it made of it in place: nothing about a test is kept. The
+// bell's Remind buyer opens the reminder's dialog.
 (() => {
     const ASKED_EVERY = 3000;
     const ASKED_AT_MOST = 20;
