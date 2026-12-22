@@ -338,6 +338,22 @@ class StepDoneTests(RevenueTestCase):
         self.assertContains(self.client.post(self._url(), {"revision": drawn}), views.ENTRIES_CHANGED)
         assert self._status() is joining.Status.IN_PROGRESS
 
+    def test_an_invoice_issued_here_since_asks_the_check_again(self) -> None:
+        """Issued after the check was drawn, it is refused; after it was passed, the step is in
+        progress until it is passed again."""
+        self._entry()
+        drawn = self._check().context["revision"]
+        self._issued(5)
+
+        self.assertContains(self.client.post(self._url(), {"revision": drawn}), views.ENTRIES_CHANGED)
+
+        self._continue()
+        assert self._status() is joining.Status.DONE
+
+        self._issued(4)
+
+        assert self._status() is joining.Status.IN_PROGRESS
+
     def test_continue_from_a_check_drawn_for_other_months_is_refused(self) -> None:
         """The first month moved since the check was drawn: the check is drawn again for the months
         handled elsewhere now."""

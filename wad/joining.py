@@ -208,11 +208,18 @@ CHECKED_COLUMNS = (
 def revenue_revision(seller: Seller) -> str:
     """A digest of what Earlier revenue's check is of: the start date, the first month, the answer
     to where the register was kept, and the columns of every entry dated in the months handled
-    elsewhere (`CHECKED_COLUMNS`). Posted with the check and stored once it is passed, so an entry
+    elsewhere (`CHECKED_COLUMNS`), and of every row the register has there of an invoice issued
+    here. Posted with the check and stored once it is passed, so an entry
     added, changed or deleted since, other months, or another answer, leave the step not done until
     it is passed again."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
-    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows))
+    issued = [
+        (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
+        for row in _earlier_rows(seller)
+        if row.invoice_id is not None
+    ]
+    # Added only where there are any, so a check passed before they were part of it stays passed.
+    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *issued))
 
     return hashlib.sha256(shown.encode()).hexdigest()
 
