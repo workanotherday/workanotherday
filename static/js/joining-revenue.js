@@ -35,6 +35,7 @@
     };
     const follow = () => {
         const difference = value.value === '1';
+        for (const each of kind.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value.value));
         for (const part of form.querySelectorAll('[data-kind]')) show(part, (part.dataset.kind === 'difference') === difference);
         for (const part of form.querySelectorAll('[data-foreign]')) show(part, !difference && currency.value !== 'PLN');
         // An FX difference is in PLN, which sits joined to the amount, as an amount in a fixed currency does.
@@ -44,7 +45,6 @@
     kind.addEventListener('click', event => {
         const button = event.target.closest('[data-value]');
         if (!button) return;
-        for (const each of kind.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each === button));
         value.value = button.dataset.value;
         follow();
     });

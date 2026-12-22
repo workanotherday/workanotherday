@@ -617,6 +617,11 @@
     // what the answer chosen means, and tells what follows from it with "change" on that field.
     // An answer takes away the question's "Choose Yes or No." at once, and gives back what the
     // question was described by (data-describes) in its place.
+    const showAnswer = choice => {
+        const { value } = byId(choice.dataset.answers);
+        for (const each of choice.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
+        for (const line of choice.parentElement.querySelectorAll('[data-means]')) line.hidden = line.dataset.means !== value;
+    };
     const answer = (choice, value) => {
         const field = byId(choice.dataset.answers);
         if (choice.getAttribute('aria-invalid') === 'true') {
@@ -625,9 +630,8 @@
             if (choice.dataset.describes) choice.setAttribute('aria-describedby', choice.dataset.describes);
             else choice.removeAttribute('aria-describedby');
         }
-        for (const each of choice.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
         field.value = value;
-        for (const line of choice.parentElement.querySelectorAll('[data-means]')) line.hidden = line.dataset.means !== value;
+        showAnswer(choice);
         field.dispatchEvent(new Event('change', { bubbles: true }));
     };
     for (const choice of form.querySelectorAll('[data-answers]')) {
@@ -802,8 +806,10 @@
     show(refused ? pageOf(refused) : pages()[0], { focus: false });
 
     // A page come back to: what the browser puts back in the fields (static/js/dropdown.js) decides
-    // what the page asks. The questions of Yes or No are back at what they open with.
+    // what the page asks, and what its questions of Yes or No show.
     window.addEventListener('pageshow', () => {
+        for (const choice of form.querySelectorAll('[data-answers]')) showAnswer(choice);
+        form.querySelector('[data-ulga-question]').hidden = excluded.value !== 'no';
         sync();
         joining();
         listReliefs();

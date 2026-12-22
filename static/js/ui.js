@@ -235,6 +235,14 @@
         }
     });
 
+    // On a page come back to, some browsers put back a hidden field too, whose group then shows it.
+    window.addEventListener('pageshow', () => {
+        for (const group of document.querySelectorAll('[data-sets]')) {
+            const { value } = byId(group.dataset.sets);
+            for (const each of group.querySelectorAll(':scope > [data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
+        }
+    });
+
     // On a page come back to, a select holds what was chosen before leaving it. One that goes to
     // its choice held the page left for, so it is put back on the page it is on.
     window.addEventListener('pageshow', () => {

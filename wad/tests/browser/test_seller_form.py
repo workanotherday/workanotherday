@@ -60,3 +60,15 @@ def test_the_taxes_fields_follow_the_box_put_back(form: Page) -> None:
     expect(form.get_by_label("Enable taxes")).not_to_be_checked()
     expect(form.locator("#business_started_on")).to_be_hidden()
     expect(form.locator("#business_started_on")).to_be_disabled()
+
+
+def test_the_vat_answer_shown_is_the_one_put_back(form: Page) -> None:
+    """Some browsers put a hidden field back too, which Chromium does not: the field is set here."""
+    form.evaluate("""() => {
+        document.getElementById('vat_registered').value = '1';
+        window.dispatchEvent(new Event('pageshow'));
+    }""")
+
+    expect(form.get_by_role("button", name="Active VAT payer")).to_have_attribute("aria-current", "true")
+    expect(form.get_by_role("button", name="Not registered")).to_have_attribute("aria-current", "false")
+    expect(form.locator("#vat_registered_from")).to_be_visible()
