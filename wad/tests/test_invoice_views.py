@@ -12,7 +12,7 @@ from django.urls import resolve, reverse
 
 from wad import nbp
 from wad.calendar_utils import today_in_poland, worked_in
-from wad.invoicing import record_revenue
+from wad.invoicing import record_revenue, refresh_drafts
 from wad.ksef.submission import claim_for_sending, freeze, record_acceptance, record_rejection
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, InvoiceLine, Seller
 from wad.templatetags.money import money
@@ -290,6 +290,27 @@ class ReverseChargeAnnotationTests(InvoiceViewTestCase):
         content = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
 
         assert "VAT reverse charge" not in content
+
+    def test_a_private_person_is_left_no_tax_to_settle(self) -> None:
+        self.buyer.tax_id = ""
+        self.buyer.is_business = False
+        self.buyer.save()
+
+        assert "VAT reverse charge" not in self._detail(self._draft())
+
+    def test_an_invoice_issued_before_the_buyer_was_asked_about_keeps_it(self) -> None:
+        self.buyer.tax_id = ""
+        self.buyer.save()
+        record = self._draft()
+        issue_outside_ksef(record)
+        self.buyer.is_business = False
+        self.buyer.save()
+        refresh_drafts(self.buyer)
+
+        assert "VAT reverse charge" in self._detail(record)
+
+    def _detail(self, record: Invoice) -> str:
+        return self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
 
 
 class VatPresentationTests(InvoiceViewTestCase):

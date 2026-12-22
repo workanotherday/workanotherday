@@ -294,6 +294,27 @@ class RenderEuInvoiceTests(TestCase):
         assert _text(xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne/fa:NrVatUE") == "123456789"
 
 
+class RenderBuyerWithoutANumberTests(TestCase):
+    """A business outside the EU may have no tax number, and a correction restates a buyer in the EU
+    invoiced without one: the invoice then says it carries none, and stays a sale to a business."""
+
+    def test_it_is_stated_as_having_none(self) -> None:
+        for buyer, designation in ((SWISS_BUYER, "np I"), (GERMAN_BUYER, "np II")):
+            unnumbered = _invoice(buyer=dataclasses.replace(buyer, tax_id=""))
+            correction = dataclasses.replace(unnumbered, lines=_days(16), correction=CORRECTION)
+            for invoice in (unnumbered, correction):
+                with self.subTest(buyer=buyer.country, correction=invoice.correction is not None):
+                    xml = fa3.render(invoice, CREATED_AT)
+
+                    validate(xml)
+                    identity = _find(xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne")
+                    assert identity is not None
+                    assert [etree.QName(child).localname for child in identity] == ["BrakID", "Nazwa"]
+                    assert _text(xml, "fa:Podmiot2/fa:Adres/fa:KodKraju") == buyer.country
+                    assert _text(xml, "fa:Fa/fa:FaWiersz/fa:P_12") == designation
+                    assert _text(xml, "fa:Fa/fa:Adnotacje/fa:P_18") == "1"
+
+
 class CorrectionTests(TestCase):
     def test_a_correction_without_a_reason_is_refused(self) -> None:
         """FA(3) leaves the reason optional; a document that does not say why does not go out."""

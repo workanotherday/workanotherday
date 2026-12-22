@@ -78,7 +78,8 @@ class Buyer:
     """The business being invoiced, established outside Poland.
 
     tax_id is the buyer's VAT number without its country prefix for an EU business, and
-    whatever identifier its own country issues otherwise.
+    whatever identifier its own country issues otherwise. Empty for a business outside the EU
+    without one, and on a correction of an invoice that was issued without one.
     """
 
     name: str

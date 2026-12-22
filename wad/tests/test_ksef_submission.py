@@ -11,6 +11,7 @@ from django.test import TestCase
 
 from wad.invoicing import next_number, refresh_drafts, to_domain
 from wad.ksef import fa3, validation
+from wad.ksef.invoice import UnsupportedSaleError
 from wad.ksef.submission import (
     InvoiceStateError,
     claim_for_sending,
@@ -460,6 +461,18 @@ class ContractDeletionTests(InvoiceTestCase):
         assert refused(response, to=edit_url) == f"Not deleted: {self.contract.name} has invoices."
         self.assertContains(self.client.get(edit_url), f"Not deleted: {self.contract.name} has invoices.")
         assert Contract.objects.filter(pk=self.contract.pk).exists()
+
+
+class BuyerMappingTests(InvoiceTestCase):
+    def test_an_invoice_to_a_private_person_is_not_rendered(self) -> None:
+        """Such a sale is usually taxed in Poland, which FA(3) as rendered here never states."""
+        self.buyer.tax_id = ""
+        self.buyer.is_business = False
+        self.buyer.save()
+        record = self._draft()
+
+        with pytest.raises(UnsupportedSaleError, match="private persons"):
+            to_domain(record)
 
 
 class PaymentMappingTests(InvoiceTestCase):

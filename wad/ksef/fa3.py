@@ -209,9 +209,18 @@ def _identify_buyer(builder: InvoiceBuilder, invoice: Invoice) -> InvoiceBuilder
     """Identify the buyer the way its country requires.
 
     The EU VAT block is reserved for buyers in other member states; everyone else is
-    identified by whatever number their own country issues.
+    identified by whatever number their own country issues. A buyer without a number is given
+    none, and the builder then states BrakID, which says the invoice carries none.
     """
     line_1, line_2 = _address_lines(invoice.buyer.address)
+
+    if not invoice.buyer.tax_id:
+        return builder.buyer(
+            name=invoice.buyer.name,
+            country_code=invoice.buyer.country,
+            address_line_1=line_1,
+            address_line_2=line_2,
+        )
 
     if invoice.tax_treatment.identifies_buyer_by_eu_vat_number:
         # An EU VAT number is supplied with its country prefix attached, which the
