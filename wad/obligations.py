@@ -610,7 +610,7 @@ class Month:
         if self.carried_in and self.opens_schedule:
             sources.append((self.carried_in, f"from payments before {self.date:%B}"))
         elif self.carried_in:
-            sources.append((self.carried_in, f"from {self._previous}"))
+            sources.append((self.carried_in, f"from {self.previous_name}"))
 
         if self.deductible:
             sources.append((self.deductible, f"from payments in {self.date:%B}"))
@@ -628,14 +628,14 @@ class Month:
         """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it."""
         sources: list[tuple[decimal.Decimal | None, str]] = []
         if self.cut:
-            sources.append((self.cut + self.cut_left if self.cut_left else None, f"from {self._previous}"))
+            sources.append((self.cut + self.cut_left if self.cut_left else None, f"from {self.previous_name}"))
         if self.cut_left:
             sources.append((self.cut_left, self._moves_to))
 
         return tuple(sources)
 
     @property
-    def _previous(self) -> str:
+    def previous_name(self) -> str:
         """The name of the month before."""
         return f"{self.date - datetime.timedelta(days=1):%B}"
 

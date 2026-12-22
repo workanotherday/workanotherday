@@ -130,12 +130,13 @@ class Year:
 
     @property
     def rates(self) -> tuple[decimal.Decimal, ...]:
-        """Every rate the year's entries were taxed at.
+        """Every rate the year's revenue was taxed at. A correction that moves no amount has none to
+        tax, so its rate, the corrected invoice's, does not count.
 
         PIT-28 splits revenue by rate, so a year is only a single figure when it holds a
         single rate. Ordered highest first, as the return lists them.
         """
-        return tuple(sorted({entry.rate for entry in self.entries}, reverse=True))
+        return tuple(sorted({entry.rate for entry in self.entries if entry.amount}, reverse=True))
 
     def revenue_at(self, rate: decimal.Decimal) -> decimal.Decimal:
         """The year's revenue taxed at one rate."""

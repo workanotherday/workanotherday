@@ -471,6 +471,8 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
 
+If the year's register changes after producing the file, delete the file and produce it again.
+
 <div class="off-demo" markdown>
 
 Or download the file, send it with [Klient JPK_WEB](https://e-mikrofirma.mf.gov.pl/jpk-client), and record its UPO.

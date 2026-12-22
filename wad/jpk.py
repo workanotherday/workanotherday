@@ -105,6 +105,22 @@ def purpose_of(xml: bytes) -> str:
     return root.findtext(f"{{{NAMESPACE}}}Naglowek/{{{NAMESPACE}}}CelZlozenia") or ""
 
 
+def states(xml: bytes, year: Year) -> bool:
+    """Whether a file's entries are the year's as the register now holds them."""
+    if any(entry.rate not in RATES for entry in year.entries):
+        return False
+
+    current = etree.Element("current")
+    for entry in year.entries:
+        _row(current, entry)
+
+    return _rows(etree.fromstring(xml, schema.parser())) == _rows(current)
+
+
+def _rows(root: etree._Element) -> list[list[tuple[str, str | None]]]:
+    return [[(str(field.tag), field.text) for field in row] for row in root.iterfind(f"{{{NAMESPACE}}}EWPWiersz")]
+
+
 def filename(nip: str, year: int) -> str:
     """What the file is called, both on the way to a browser and on the way to the gateway.
 

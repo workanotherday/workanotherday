@@ -381,7 +381,9 @@ def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
     rate = nbp.Rate(corrected.revenue_rate, corrected.revenue_rate_table, corrected.revenue_rate_date)
     after = nbp.at_rate(record.net_total, rate)
 
-    return after._replace(amount=after.amount - booked)
+    # One that moves no amount books none, though corrections converted each on its own may have
+    # left what is booked a grosz off.
+    return after._replace(amount=after.amount - booked if record.difference else decimal.Decimal(0))
 
 
 def record_ryczalt_rate(record: InvoiceRecord) -> None:
@@ -412,7 +414,7 @@ def record_ryczalt_rate(record: InvoiceRecord) -> None:
     record.save(update_fields=["ryczalt_rate"])
 
 
-def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
+def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = True) -> None:
     """Give these invoices whatever the register needs of them and they can still be given.
 
     Called where the register is read rather than leaving it to somebody to open each invoice in
@@ -424,10 +426,11 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
 
     A figure costs a request, so it is asked for where the answer can exist and the page asking
     needs it - the year being read, whose revenue dates have arrived. A year needs the revenue that
-    arose in it, the payments made in it, and the revenue those are measured against. A request that
-    cannot be answered stops the rest: NBP unreachable for one invoice is NBP unreachable for the
-    next, and walking a whole history into the same timeout is how one page load holds the process
-    for minutes. What is left keeps its gap until the page is opened again.
+    arose in it, the payments made in it, and the revenue those are measured against. A VAT return
+    states no payment, and leaves them out with `payments` off. A request that cannot be answered
+    stops the rest: NBP unreachable for one invoice is NBP unreachable for the next, and walking a
+    whole history into the same timeout is how one page load holds the process for minutes. What is
+    left keeps its gap until the page is opened again.
     """
     today = today_in_poland()
     reachable = True
@@ -445,16 +448,33 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
             continue
 
         paid_on = record.original.paid_on
-        paid_in_year = paid_on is not None and paid_on.year == year
+        paid_in_year = payments and paid_on is not None and paid_on.year == year
 
         needed = paid_in_year or record.revenue_date.year == year
-        if needed and record.revenue_pln is None and record.revenue_date <= today:
-            record_revenue(record)
-            reachable = record.revenue_pln is not None
+        if needed and record.revenue_pln is None:
+            reachable = _fill_revenue(record, today)
 
         if reachable and paid_in_year and not record.is_correction and record.payment_pln is None:
             convert_payment(record)
             reachable = record.payment_pln is not None
+
+
+def _fill_revenue(record: InvoiceRecord, today: datetime.date) -> bool:
+    """Convert this document's revenue, after that of the documents it corrects, whichever year
+    theirs arose in. Says whether NBP can still be asked: not once it had no answer.
+
+    Nothing is asked for revenue still to arise, which has no rate yet.
+    """
+    if record.original.revenue_date > today or record.revenue_date > today:
+        return True
+
+    corrected = record.corrects
+    if corrected is not None and corrected.revenue_pln is None and not _fill_revenue(corrected, today):
+        return False
+
+    record_revenue(record)
+
+    return record.revenue_pln is not None
 
 
 def unsettleable_reason(record: InvoiceRecord) -> str:

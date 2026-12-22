@@ -3123,7 +3123,9 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
     waiting = seller.filings.filter(year=year, state=Filing.State.SENDING).first()
     filing = waiting or (filings[0] if filings else None)
 
-    produce_reason = _produce_reason(seller, year, register, ewidencja.unconverted(incomplete, year))
+    unconverted = ewidencja.unconverted(incomplete, year)
+    produce_reason = _produce_reason(seller, year, register, unconverted)
+    outdated = filing is not None and _filing_outdated(filing, register, unconverted)
 
     # The day the return and the file fall due, moved off a weekend or a holiday as every date is.
     holidays, stale = get_holidays_for_years(POLAND, [year + 1])
@@ -3139,6 +3141,7 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             "register": register,
             "filing": filing,
             "purpose": _purpose(filing) if filing else "",
+            "outdated": OUTDATED_FILING if outdated else "",
             # The gateway's acceptance is the one a file cannot be taken back from here; a filing
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": filing is not None and filing.is_filed and not filing.is_accepted,
@@ -3446,7 +3449,32 @@ def filing_send(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """
     filing = _taxpayers_filing(request, pk)
 
-    return _send_document(request, filing, lambda revenue: gateway.send(filing, revenue=revenue))
+    return _send_document(
+        request, filing, lambda revenue: gateway.send(filing, revenue=revenue, refusal=_filing_outdated_refusal)
+    )
+
+
+_YEAR_MOVED = "The year's figures changed after you produced this {noun}. Delete it and produce it again."
+OUTDATED_FILING = _YEAR_MOVED.format(noun="file")
+OUTDATED_RETURN = _YEAR_MOVED.format(noun="return")
+
+
+def _filing_outdated(filing: Filing, register: ewidencja.Year, unconverted: list[Invoice]) -> bool:
+    """Whether a file not yet filed states other entries than the register now holds, or the register
+    is short one that has no PLN figure yet (`unconverted`), as `_outdated` asks of a return."""
+    if not filing.is_sendable:
+        return False
+
+    return bool(unconverted) or not jpk.states(bytes(filing.xml), register)
+
+
+def _filing_outdated_refusal(filing: Filing) -> str:
+    """What stops a file from being sent because the register moved since it was produced, or
+    nothing, read under the lock that claims the send (`gateway.send`)."""
+    register = ewidencja.register(filing.seller, filing.year)
+    unconverted = ewidencja.unconverted(ewidencja.incomplete(filing.seller), filing.year)
+
+    return OUTDATED_FILING if _filing_outdated(filing, register, unconverted) else ""
 
 
 @require_POST
@@ -3682,9 +3710,6 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             **_tax_year_header(request, seller, year, "tax_return_list"),
         },
     )
-
-
-OUTDATED_RETURN = "The year's figures changed after you produced this return. Delete it and produce it again."
 
 
 def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> bool:
@@ -4565,7 +4590,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
 
     # A PLN figure that NBP has already published a rate for is filled in on the way, as the
     # register's page fills it, so a month is not refused for a gap nobody has to decide on.
-    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year)
+    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year, payments=False)
 
     release_lapsed_claims(VatUeReturn, seller.pk, year=year, month=month)
     read = vatue.month(seller, year, month)
@@ -5276,7 +5301,7 @@ def _fill_vat_gaps(seller: Seller, year: int, month: int) -> None:
     """Convert the month's invoices and purchases without a PLN amount, where NBP has a rate by now.
     Asks NBP, so never inside a transaction."""
     sold = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year).get(month, [])
-    fill_gaps([invoice for invoice in sold if invoice.is_issued], year)
+    fill_gaps([invoice for invoice in sold if invoice.is_issued], year, payments=False)
     purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.tax_point.month == month])
 
 

@@ -456,6 +456,19 @@ class RevenueTests(CorrectionTestCase):
 
         assert ewidencja.register(self.seller, YEAR).revenue == D(0)
 
+    def test_a_correction_of_a_description_books_nothing_where_a_grosz_was_left_over(self) -> None:
+        """Corrections once converted each on its own: 10.00 cut to 5.00 at 4.3333 was booked at
+        -21.67, a grosz off what 5.00 comes to."""
+        self._rate(last_day(3), "4.3333")
+        invoice = store_invoice(self.contract, month=month(3), lines=[("Work", D(1), D("10.00"))])
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+        first = self._issue(self._correction_of(invoice, days=["1"], rate=["5.00"]))
+        Invoice.objects.filter(pk=first.pk).update(revenue_pln=D("-21.67"))
+
+        second = self._correction_of(first, description=["Consulting"], days=["1"], rate=["5.00"])
+
+        assert second.revenue_pln == D(0)
+
     def test_a_correction_takes_the_rate_of_the_document_it_corrects(self) -> None:
         """Not the contract's, which may have moved onto another rate since."""
         invoice = self._issued(3)
