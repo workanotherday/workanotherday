@@ -339,8 +339,13 @@ class SaleOutsideTheRowsTests(VatUeTestCase):
         self._entry("", "DE253821484", document="X/1")
         self._entry("", "FR 24365542273", document="X/2")
         self._entry("", "ATU12345675", document="X/3")
+        self._entry("", "de-253821484", document="X/4")
+        self._entry("", "ATU 12345675", document="X/5")
+        self._entry("", "FR AB 123456789", document="X/6")
+        self._entry("", "GR094259216", document="X/7")
 
-        assert len(vatue.month(self.seller, YEAR, NOVEMBER).elsewhere) == 3
+        assert len(vatue.month(self.seller, YEAR, NOVEMBER).elsewhere) == 7
+        assert vatue.applies(self.seller)
 
     def test_an_entry_a_vat_ue_does_not_report_refuses_nothing(self) -> None:
         """One with no VAT number, to a buyer outside the EU or in Poland, an FX difference, or a
@@ -348,6 +353,7 @@ class SaleOutsideTheRowsTests(VatUeTestCase):
         self._entry("DE", "")
         self._entry("", "5206611611")
         self._entry("", "SIREN 552 100 554")
+        self._entry("", "HRB12345")
         self._entry("CH", "CHE-123.456.789")
         self._entry("PL", "5206611611")
         self._entry(*GERMAN, kind=RegisterEntry.Kind.DIFFERENCE)
@@ -690,6 +696,35 @@ class ViesTests(VatUeTestCase):
         vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
 
         assert [asked["countryCode"] for asked in self._asked()] == ["DE", "EL"]
+
+    def test_a_number_is_asked_for_only_as_long_as_the_month_has_left(self) -> None:
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        self._sale(self._contract(*GREEK), NOVEMBER, "70.00")
+
+        with (
+            mock.patch("wad.vatue.time") as time,
+            mock.patch("wad.vies.ask", return_value=ViesResult.VALID) as ask,
+        ):
+            time.monotonic.side_effect = [0, 0, vies.TIMEOUT - 1]
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
+
+        assert ask.call_args_list == [mock.call("DE", "253821484", vies.TIMEOUT), mock.call("EL", "092395199", 1)]
+
+    def test_an_answer_kept_while_vies_was_asked_about_another_number_stays(self) -> None:
+        """By another request, such as the buyer's form."""
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        greek = self._sale(self._contract(*GREEK), NOVEMBER, "70.00")
+
+        def answered(*_: object) -> ViesResult:
+            self._checked(greek, ViesResult.NOT_VALID)
+            return ViesResult.VALID
+
+        with mock.patch("wad.vatue.time") as time, mock.patch("wad.vies.ask", side_effect=answered):
+            time.monotonic.side_effect = [0, 0, vies.TIMEOUT]
+            vatue.recheck(vatue.month(self.seller, YEAR, NOVEMBER).lines)
+
+        assert _buyer_of(greek).vies_result == ViesResult.NOT_VALID
+        assert vatue.month(self.seller, YEAR, NOVEMBER).unconfirmed
 
     def test_a_number_answered_today_is_not_asked_again(self) -> None:
         invoice = self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")

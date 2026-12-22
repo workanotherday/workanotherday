@@ -40,17 +40,23 @@ from django.db.models import Q
 from lxml import etree
 
 from wad import schema, vies
-from wad.countries import EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal, vat_prefix
+from wad.countries import (
+    EU_COUNTRY_CODES,
+    bare_vat_number,
+    is_prefixed_vat_number,
+    vat_number_refusal,
+    vat_prefix,
+)
 from wad.ewidencja import whole_zlote
 from wad.feedback import listed
-from wad.models import POLAND, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
+from wad.models import POLAND, Buyer, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
 
 if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Sequence
 
     from django.db.models import QuerySet
 
-    from wad.models import Buyer, Seller
+    from wad.models import Seller
 
 
 class Form(NamedTuple):
@@ -116,10 +122,6 @@ MONACO: Final = "MC"
 
 # The countries of the buyers a month has to report or refuse.
 REPORTED: Final = MEMBER_STATES | {MONACO}
-
-# A tax number that begins as a VAT number of a member state does: its prefix, and a digit within the
-# next three characters.
-PREFIXED: Final = rf"^({'|'.join(sorted(map(vat_prefix, MEMBER_STATES)))}) ?[0-9A-Z]{{0,2}}[0-9]"
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's VAT-UE in e-Urząd Skarbowy."
@@ -283,7 +285,7 @@ def applies(seller: Seller) -> bool:
         seller.vat_ue_registered_from is not None
         or seller.vat_ue_returns.exists()
         or _sold(seller).filter(state__in=Invoice.ISSUED_STATES).exists()
-        or _to_eu_businesses(issued_elsewhere(seller)).exists()
+        or bool(_entries_to_eu_businesses(seller))
     )
 
 
@@ -332,7 +334,8 @@ def recheck(rows: Iterable[Line]) -> None:
 
     Run outside any transaction: VIES may take seconds to answer. Once it has taken `vies.TIMEOUT` in
     all, the rest are kept as not answered, so a month of many buyers does not hold one of the few
-    threads that answer everyone for that long each.
+    threads that answer everyone for that long each. A buyer saved or checked by another request
+    meanwhile keeps what that one stored.
     """
     until = time.monotonic() + vies.TIMEOUT
     for line in rows:
@@ -342,13 +345,18 @@ def recheck(rows: Iterable[Line]) -> None:
 
         # The one with VIES's last answer, which no answer now may leave standing (`vies.check`).
         first = line.vies_check if line.vies_check in holders else holders[0]
-        others = [buyer for buyer in holders if buyer != first]
-        vies.check(first, in_time=time.monotonic() < until)
-        first.save(update_fields=vies.FIELDS)
-        for buyer in others:
-            for field in vies.FIELDS:
-                setattr(buyer, field, getattr(first, field))
-            buyer.save(update_fields=vies.FIELDS)
+        unchanged = [_as_read(buyer) for buyer in holders]
+        vies.check(first, within=until - time.monotonic())
+        answer = {field: getattr(first, field) for field in vies.FIELDS}
+        for buyer in unchanged:
+            buyer.update(**answer)
+
+
+def _as_read(buyer: Buyer) -> QuerySet[Buyer]:
+    """The buyer, as long as its tax number and VIES's answer are the ones it was read with."""
+    read = {field: getattr(buyer, field) for field in ("country", "tax_id", *vies.FIELDS)}
+
+    return Buyer.objects.filter(pk=buyer.pk, **read)
 
 
 def changes(filed: Iterable[Row], now: Iterable[Row]) -> tuple[Change, ...]:
@@ -618,15 +626,18 @@ def _taxed_in(invoices: QuerySet[Invoice], start: datetime.date, end: datetime.d
 
 
 def _sold(seller: Seller) -> QuerySet[Invoice]:
-    return _to_eu_businesses(Invoice.objects.filter(seller=seller, seller_country=POLAND))
+    """The seller's invoices and corrections to businesses in the EU, whatever their state."""
+    sold = Invoice.objects.filter(seller=seller, seller_country=POLAND, buyer_country__in=REPORTED)
+
+    return sold.exclude(buyer_tax_id="")
 
 
-def _to_eu_businesses[Sale: (Invoice, RegisterEntry)](sales: QuerySet[Sale]) -> QuerySet[Sale]:
-    """Those to a business in the EU, by its country and tax number, or by the number's prefix for a
-    register entry kept without a country."""
-    prefixed = Q(buyer_country="", buyer_tax_id__iregex=PREFIXED)
+def _entries_to_eu_businesses(seller: Seller) -> list[RegisterEntry]:
+    """The invoices `issued_elsewhere` to businesses in the EU, by the buyer's country, or by its VAT
+    number for an entry kept without one, from before the form asked for it."""
+    entries = issued_elsewhere(seller).filter(buyer_country__in=(*REPORTED, "")).exclude(buyer_tax_id="")
 
-    return sales.filter(Q(buyer_country__in=REPORTED) | prefixed).exclude(buyer_tax_id="")
+    return [entry for entry in entries if entry.buyer_country or is_prefixed_vat_number(entry.buyer_tax_id)]
 
 
 def issued_elsewhere(seller: Seller) -> QuerySet[RegisterEntry]:
@@ -646,8 +657,9 @@ def _entered(seller: Seller, year: int) -> dict[int, list[str]]:
     by month. Nothing for a seller whose taxes are not kept here."""
     entered: dict[int, list[str]] = defaultdict(list)
     if seller.keeps_taxes:
-        for entry in _to_eu_businesses(issued_elsewhere(seller)).filter(revenue_date__year=year):
-            entered[entry.revenue_date.month].append(entry.document)
+        for entry in _entries_to_eu_businesses(seller):
+            if entry.revenue_date.year == year:
+                entered[entry.revenue_date.month].append(entry.document)
 
     return entered
 

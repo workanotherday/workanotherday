@@ -399,6 +399,18 @@ VAT_NUMBER_FORMATS = {
 }
 
 
+def is_prefixed_vat_number(number: str) -> bool:
+    """Whether a tax number typed with no country is a VAT number of a member state other than Poland:
+    its prefix, Greece's as GR too, then a number built as that state's are, however it is spaced."""
+    typed = VAT_FORMATTING.sub("", number).upper()
+
+    return any(
+        typed.startswith(prefix) and built.pattern.fullmatch(typed[len(prefix) :])
+        for country, built in VAT_NUMBER_FORMATS.items()
+        for prefix in (vat_prefix(country), country)
+    )
+
+
 def vat_number_refusal(country: str, number: str, *, of: str = "buyer") -> str:
     """Why a number is not a VAT number of a business in this member state, or nothing where it
     has the structure the Commission gives for one. Taken without its prefix, spacing and
