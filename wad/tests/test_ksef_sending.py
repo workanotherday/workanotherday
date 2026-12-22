@@ -27,7 +27,7 @@ from wad.fakes.ksef import (
     Outcome,
     token_digest,
 )
-from wad.ksef.sending import SEND_LAPSES, _accepted_number, error_message, rehearse, resolve, send
+from wad.ksef.sending import SEND_LAPSES, _accepted_number, error_message, fetch_missing_upo, rehearse, resolve, send
 from wad.ksef.submission import InvoiceStateError, claim_for_sending, freeze
 from wad.ksef.verification import verification_url
 from wad.models import Buyer, Contract, Invoice, KsefEnvironment, Seller
@@ -386,6 +386,25 @@ class RehearsalTests(TestCase):
         assert again.accepted
         assert again.ksef_number == first.ksef_number
 
+    def _edited(self) -> None:
+        """Change the draft, as saving its form does: the bytes frozen for the last rehearsal go."""
+        Invoice.objects.filter(pk=self.record.pk).update(
+            vat_note="Reverse charge", xml=None, xml_sha256="", frozen_at=None
+        )
+        self.record.refresh_from_db()
+
+    def test_an_edited_draft_is_not_reported_accepted_for_what_it_was(self) -> None:
+        """KSeF refuses it by its number, without judging it."""
+        with talking_to():
+            first = rehearse(self.record, KsefEnvironment.DEMO, "demo-token")
+            self._edited()
+            again = rehearse(self.record, KsefEnvironment.DEMO, "demo-token")
+
+        assert not again.accepted
+        assert again.error == (
+            f"KSeF demo already has a different invoice {self.record.number}, KSeF number {first.ksef_number}."
+        )
+
     def test_the_send_that_follows_sends_the_bytes_that_were_rehearsed(self) -> None:
         """Otherwise the rehearsal proved something about a different document."""
         with talking_to() as ksef:
@@ -509,6 +528,75 @@ class ResolveTests(TestCase):
         assert self.ksef.invoices()[0].status == "duplicate"
         assert self.record.state == Invoice.State.ACCEPTED
         assert self.record.ksef_number == original.ksef_number
+        assert not self.record.awaits_upo
+
+    def _number_taken(self) -> str:
+        """Have KSeF hold a different invoice under this one's number, and send this one. Gives that
+        invoice's KSeF number."""
+        original = rehearse(self.record, KsefEnvironment.TEST, TOKEN)
+        Invoice.objects.filter(pk=self.record.pk).update(
+            vat_note="Reverse charge", xml=None, xml_sha256="", frozen_at=None
+        )
+        self.record.refresh_from_db()
+        self._sent()
+
+        return original.ksef_number
+
+    def test_an_invoice_whose_number_ksef_holds_for_another_is_rejected(self) -> None:
+        """KSeF compares the seller, the kind and the number alone, so its duplicate can be an invoice
+        issued elsewhere, and this one was never issued."""
+        taken_by = self._number_taken()
+
+        assert resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.REJECTED
+        assert self.record.ksef_number == ""
+        assert self.record.error == (
+            f"KSeF already has a different invoice {self.record.number}, KSeF number {taken_by}."
+        )
+
+    def test_a_token_that_cannot_read_the_original_says_so(self) -> None:
+        taken_by = self._number_taken()
+        self.ksef.answer_next(Outcome.REFUSE_READ)
+
+        assert resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.REJECTED
+        assert self.record.error == (
+            f"KSeF already has an invoice {self.record.number}, KSeF number {taken_by}. "
+            "Your token can't read it to check that it is this one."
+        )
+
+    def test_an_original_that_could_not_be_downloaded_leaves_the_invoice_in_flight(self) -> None:
+        self._number_taken()
+        self.ksef.answer_next(Outcome.UNREACHABLE)
+
+        with pytest.raises(KSeFTransportError):
+            resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.SENDING
+
+    def test_a_duplicate_within_its_own_session_is_accepted_unread(self) -> None:
+        """Only this invoice was sent in it, so the original is this one whatever the token can read."""
+        self._sent()
+        reported = _reported(
+            ksef_number=None,
+            code=440,
+            extensions={
+                "originalKsefNumber": "5206611611-20260813-5F4E3D2C1B0A-34",
+                "originalSessionReferenceNumber": self.record.session_reference,
+            },
+        )
+
+        with mock.patch.object(Ksef, "status", return_value=reported):
+            assert resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.ACCEPTED
+        assert self.record.ksef_number == "5206611611-20260813-5F4E3D2C1B0A-34"
 
     def test_an_invoice_still_being_processed_is_left_alone(self) -> None:
         """Returning False is what lets a caller poll rather than settle it early."""
@@ -557,6 +645,11 @@ class ResolveTests(TestCase):
         assert settled
         assert self.record.state == Invoice.State.ACCEPTED
         assert self.record.upo == ""
+
+        fetch_missing_upo(self.record, TOKEN)
+
+        assert self.record.ksef_number in self.record.upo
+        assert not self.record.awaits_upo
 
     def test_an_invoice_whose_answer_was_lost_is_found_in_its_session(self) -> None:
         """KSeF took it and the answer never came back, so there is no reference to ask about.

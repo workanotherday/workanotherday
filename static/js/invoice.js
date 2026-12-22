@@ -1,6 +1,7 @@
 // An invoice's page (wad/templates/wad/invoice_detail.html). While KSeF has the invoice, the
 // page asks after it every few seconds and reloads once KSeF has answered, the server drawing
-// the page for what came back. And Test in KSeF demo puts the draft through KSeF demo, saying
+// the page for what came back. Once accepted, an invoice whose UPO KSeF had not issued yet has it
+// asked for again on each visit, the page showing nothing of it. And Test in KSeF demo puts the draft through KSeF demo, saying
 // what it made of it in place: nothing about a test is kept. The bell's Remind buyer opens the
 // reminder's dialog.
 (() => {
@@ -49,6 +50,9 @@
         };
         setTimeout(ask, ASKED_EVERY);
     }
+
+    const awaitsUpo = document.querySelector('[data-awaits-upo]');
+    if (awaitsUpo) fetch(awaitsUpo.dataset.awaitsUpo).catch(() => {});
 
     // The bell's Remind buyer leads here with #remind, which opens the reminder's dialog, pressed
     // on this page as well as on another. The mark is taken off the address, so a reload does not
