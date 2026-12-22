@@ -71,7 +71,7 @@ ZLOTY: Final = D(1)
 KSEF_FROM: Final = datetime.date(2026, 4, 1)
 
 # The health contribution: 9 percent of a base set by the przychód so far less the social
-# contributions paid, which steps up past each threshold (art. 81 ust. 2e of the health act).
+# contributions paid, which steps up past each threshold (art. 81 ust. 2f of the health act).
 HEALTH_RATE: Final = D(9)
 THRESHOLDS: Final = (D(60_000), D(300_000))
 LOWER, MIDDLE, UPPER = 0, 1, 2

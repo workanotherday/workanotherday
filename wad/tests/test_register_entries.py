@@ -491,6 +491,26 @@ class FormTests(EntriesTestCase):
             self.assertContains(response, message)
         assert not RegisterEntry.objects.exists()
 
+    def test_a_tax_number_on_an_invoice_issued_elsewhere_needs_its_country(self) -> None:
+        """Which says whether the invoice belongs in a VAT-UE. One of an earlier month needs none, the
+        VAT-UE of that month being filed already."""
+        july = f"{YEAR}-07-31"
+        refusal = "Choose the buyer&#x27;s country."
+
+        self.assertContains(self._post(revenue_date=july, buyer_tax_id="DE253821484"), refusal)
+        assert self._post(revenue_date=july, buyer_tax_id="DE253821484", buyer_country="DE").status_code == 302
+        assert self._post(revenue_date=july, document="FV/8").status_code == 302
+        assert self._post(document="FV/9", buyer_tax_id="DE253821484").status_code == 302
+
+    def test_a_character_no_file_can_hold_is_refused(self) -> None:
+        """Pasted with the text, where no page shows it."""
+        for field in ("document", "buyer_tax_id", "note"):
+            with self.subTest(field=field):
+                response = self._post(**{field: "FV\x02 9"})
+
+                assert response.context["errors"] == {field: "Remove the hidden character, or type the text again."}
+        assert not RegisterEntry.objects.exists()
+
     def test_an_amount_that_is_not_one_is_refused(self) -> None:
         """A part of a grosz is refused rather than rounded into the column."""
         for typed in ("1e5", "12.345", "abc"):

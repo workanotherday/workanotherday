@@ -82,7 +82,7 @@ month kept here does.
                             </div>
                             {% if month.is_declared %}
                             {% if month.health_differs %}
-                            <p class="notice">Now <span class="money">{{ month.health_worked_out|money }}</span>: 9% of <span class="money">{{ month.bracket.base|money }}</span>, przychód for the band <span class="money">{{ month.declared_revenue|money }}</span>. If that's right, file a corrected DRA and enter its składka zdrowotna.</p>
+                            <p class="notice">Now <span class="money">{{ month.health_worked_out|money }}</span>: 9% of <span class="money">{{ month.bracket.base|money }}</span>, przychód for the band <span class="money">{{ month.declared_revenue|money }}</span>. If that's right, file a corrected DRA by {{ month.correct_by|date:"j F Y" }} and enter its składka zdrowotna.</p>
                             {% endif %}
                             <form method="post" action="{% url 'declaration_health' pk=seller.pk year=month.year month=month.month %}" class="flex flex-wrap items-end gap-3" novalidate>
                                 {% csrf_token %}
@@ -207,8 +207,15 @@ month kept here does.
                                     <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">{% if month.revenue_entries %}={% endif %}</td>
                                     <td class="py-2 text-right money whitespace-nowrap">{{ month.revenue|money }}</td>
                                 </tr>
+                                {% if month.cut_sources %}
                                 <tr>
-                                    <td class="py-2 text-muted">Odliczenia{% if month.deduction_sources %}<div class="text-xs text-subtle mt-0.5">{% for amount, source in month.deduction_sources %}{% if amount is not None %}<span class="money">{{ amount|money }}</span> {{ source }}{% else %}{{ source|capfirst }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
+                                    <td class="py-2 text-muted">Corrections{% include "wad/_amount_sources.html" with sources=month.cut_sources %}</td>
+                                    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
+                                    <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.cut|money }}</td>
+                                </tr>
+                                {% endif %}
+                                <tr>
+                                    <td class="py-2 text-muted">Odliczenia{% include "wad/_amount_sources.html" with sources=month.deduction_sources %}</td>
                                     <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
                                     <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.deducted|money }}</td>
                                 </tr>

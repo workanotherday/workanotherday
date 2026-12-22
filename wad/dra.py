@@ -289,7 +289,8 @@ def _incomplete(seller: Seller, year: obligations.Schedule) -> str:
     A year listing no months was kept elsewhere, the one before the seller's first month's, and
     its DRA is filled in by hand (`UNSETTLED`). Otherwise a signed declaration takes the figures
     at face value, so the year has to be complete:
-    - every issued invoice of it converted to PLN, which its przychód would otherwise leave out;
+    - every issued invoice of it, and every payment made in it, converted to PLN, which its
+      przychód would otherwise leave out;
     - where months of it were handled elsewhere, their przychód brought over in Joining mid-year;
     - przychód recorded for it. A year with none, as for a business that used another tool for
       it, is filled in by hand;

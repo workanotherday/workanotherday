@@ -89,9 +89,13 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
             <section data-needs-ryczalt>
                 <div class="card"><div class="card-head"><h2>Taxes</h2></div><div class="p-5 flex flex-col gap-5">
                     {% include "wad/_ryczalt_rate.html" %}
-                    <div data-needs-vat class="flex items-center gap-1.5">
-                        <label class="choice"><input type="checkbox" class="check" id="gtu_12" name="gtu_12" value="1"{% if gtu_12 %} checked{% endif %}>Consulting or management services (GTU_12)</label>
-                        {% hint "hint-gtu_12" about="About GTU_12" %}PKWiU 62.02.1, 62.02.2 and 62.03. Programming isn't included.{% endhint %}
+                    <div data-needs-vat>
+                        <div class="flex items-center gap-1.5">
+                            <label class="choice"><input type="checkbox" class="check" id="gtu_12" name="gtu_12" value="1"{% if gtu_12 %} checked{% endif %}>Services marked GTU_12</label>
+                            {% url 'guide_chapter' 'taxes' as guide_taxes %}
+                            {% hint "hint-gtu_12" about="About GTU_12" guide=guide_taxes|add:"#vat-gtu-12" %}Consulting, management, legal, accounting, marketing, market research, R&amp;D and training. Programming isn't included.{% endhint %}
+                        </div>
+                        {% if gtu_12_filed %}<span class="field-note">If you change this, correct the months already filed.</span>{% endif %}
                     </div>
                 </div></div>
             </section>

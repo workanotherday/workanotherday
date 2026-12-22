@@ -401,13 +401,15 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
 
 def _registration_note(registration: obligations.Deadline, opens_on: datetime.date) -> str:
     """What a reminder email says under a change's forms, which state no amount: the relief that
-    ended the day before the change on `opens_on`, or for another change its day, and where they
-    are filed."""
+    ended the day before the change on `opens_on`, or for another change its day, where they
+    are filed, and the family members to register again."""
     leaves, joins = registration.leaves, registration.joins
     if (leaves is Regime.ULGA and joins is not Regime.ULGA) or (leaves is Regime.PREFERENTIAL and joins is Regime.FULL):
-        return f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}. To file in eZUS."
+        changed = f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}."
+    else:
+        changed = f"Your ZUS insurance changed on {written(opens_on)}."
 
-    return f"Your ZUS insurance changed on {written(opens_on)}. To file in eZUS."
+    return f"{changed} To file in eZUS. {obligations.FAMILY_AGAIN}"
 
 
 def _overdue(user: User, today: datetime.date, *, several: bool) -> list[Notification]:

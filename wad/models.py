@@ -1562,7 +1562,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
 class HealthContributionYear(models.Model):
     """The three monthly bases a year's health contribution is worked out from.
 
-    Art. 81 ust. 2e of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
+    Art. 81 ust. 2f of the ustawa o świadczeniach opieki zdrowotnej sets the base at 60, 100
     or 180 percent of the average wage, according to revenue accumulated from the start of
     the year. The percentages and the two revenue thresholds are in the act; the wage they
     are taken from is announced every January, so these three figures change annually.
@@ -1575,7 +1575,7 @@ class HealthContributionYear(models.Model):
     National figures, so one row per year for the whole instance rather than one per seller.
     """
 
-    # The percentages of the wage art. 81 ust. 2e sets the bases at, in the order revenue reaches
+    # The percentages of the wage art. 81 ust. 2f sets the bases at, in the order revenue reaches
     # them.
     SHARES: ClassVar = (60, 100, 180)
 
@@ -1792,8 +1792,10 @@ class Contract(models.Model):
     # the engagement settles once; each invoice keeps its own copy of it.
     ryczalt_rate = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
 
-    # Whether the services billed are consulting or management ones (PKWiU 62.02.1, 62.02.2, 62.03),
-    # which an active VAT payer's JPK_V7M marks GTU_12 on each sale. Programming is not.
+    # Whether the services billed are ones an active VAT payer's JPK_V7M marks GTU_12 on each sale:
+    # consulting, management, legal, marketing and others, by their PKWiU (par. 10 ust. 3 pkt 2 lit. b
+    # of the JPK_VAT regulation, Dz.U. 2021 poz. 1179; the guide's VAT section lists them).
+    # Programming is not one.
     gtu_12 = models.BooleanField(default=False)
 
     # What the covering message says when an invoice for this contract is mailed to the buyer.
