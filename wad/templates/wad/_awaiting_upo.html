@@ -1,2 +1,7 @@
-{# What a File step says while the Ministry has the document, until filing.js learns what it made of it. #}
+{% load tz %}
+{% comment %}
+What a File step says while the Ministry has the `document`, until filing.js learns what it made of it.
+One it has held for a day or more (`waited_long`) names its reference and says where to `check` for it.
+{% endcomment %}
 <p class="text-sm text-muted inline-flex items-center gap-2" id="gateway-status">{% include "wad/_spinner.html" with id="gateway-spinner" spinning=True %}<span>Sent. Waiting for the UPO.</span></p>
+{% if waited_long %}<p class="mt-1 text-sm text-muted">Sent {{ document.sent_at|timezone:"Europe/Warsaw"|date:"j M" }} with reference <span class="figures">{{ document.reference_number }}</span>. {{ check|default:"Check e-Urząd Skarbowy." }}</p>{% endif %}

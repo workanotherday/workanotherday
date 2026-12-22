@@ -209,12 +209,12 @@ from wad.services import (
 from wad.submission import (
     DOCUMENTS,
     EDEKLARACJE_DOCUMENTS,
-    LONG_WAIT,
     FilingStateError,
-    before_now,
     is_correction,
+    record_long_wait,
     release_lapsed_claims,
     reread,
+    waited_long,
 )
 from wad.tax_offices import TAX_OFFICES, VOIVODESHIPS
 from wad.templatetags.money import money
@@ -3201,6 +3201,8 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             "filed_elsewhere": filing is not None and filing.is_filed and not filing.is_accepted,
             "earlier": [(each, _purpose(each)) for each in filings if each != filing],
             "upo_title": f"UPO for JPK_EWP {year}",
+            # A file the gateway has held this long may be settled by hand.
+            "waited_long": filing is not None and waited_long(filing),
             "produce_reason": produce_reason,
             "due_on": due_on,
             "holidays_stale": stale,
@@ -3548,12 +3550,6 @@ def filing_status(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     return _ask_after(filing, lambda: gateway.resolve(filing))
 
 
-def _waited_long(document: EdeklaracjeDocument) -> bool:
-    """Whether the gateway has held a document for longer than any send should take to settle
-    (`LONG_WAIT`), which is when the reader may settle it by hand from what the Ministry shows."""
-    return document.is_in_flight and document.sent_at is not None and document.sent_at < before_now(LONG_WAIT)
-
-
 def _awaiting_reference(document: Sendable) -> bool:
     """Whether a document's send is still waiting for the gateway to give it a reference, which is
     nothing to ask about yet but still something to wait for: a tab opened meanwhile, in another
@@ -3601,62 +3597,65 @@ def filing_record(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     The Ministry's own client can send it too, and a UPO that came back from there is the same
     proof of filing. Refused while the gateway is holding the document: what it made of that
-    submission is not this to say. Refused too once the gateway has accepted it: the date and the
-    UPO are the Ministry's, and a file put back to unfiled could be sent again, or leave the next
-    file a first filing.
+    submission is not this to say; but one it has held for longer than `submission.LONG_WAIT` may be
+    recorded as filed or as not sent, as `tax_return_record` records a PIT-28. Refused too once the
+    gateway has accepted it: the date and the UPO are the Ministry's, and a file put back to unfiled
+    could be sent again, or leave the next file a first filing.
     """
     filing = _taxpayers_filing(request, pk)
-    if filing.is_in_flight:
-        return feedback.refuse(request, IN_FLIGHT_FILING, "filing_list", pk=filing.seller.pk, year=filing.year)
+    page: dict[str, Any] = {"pk": filing.seller.pk, "year": filing.year}
+
+    # The long-wait form names the send it was drawn for by its reference.
+    sent = str(request.POST.get("reference", "")).strip()
+    if filing.is_in_flight and not (sent and waited_long(filing)):
+        return feedback.refuse(request, IN_FLIGHT_FILING, "filing_list", **page)
 
     if filing.is_accepted:
-        return feedback.refuse(request, ACCEPTED_FILING, "filing_list", pk=filing.seller.pk, year=filing.year)
+        return feedback.refuse(request, ACCEPTED_FILING, "filing_list", **page)
 
+    # No date takes the filing off again, but from the long-wait form, where only Mark as not sent
+    # does (`unrecord`): its Record filing with the date cleared must not.
     typed = {"filed_on": str(request.POST.get("filed_on", "")).strip()}
-    try:
-        filed_on = _optional_date(typed["filed_on"])
-    except ValueError:
-        return feedback.refuse(
-            request,
-            "Enter a valid date.",
-            "filing_list",
-            pk=filing.seller.pk,
-            year=filing.year,
-            field="filed_on",
-            typed=typed,
-        )
+    filed_on = None
+    if typed["filed_on"] or (sent and request.POST.get("unrecord") is None):
+        filed_on, refusal = _filing_date(typed["filed_on"], _produced_on(filing))
+        if refusal:
+            return feedback.refuse(request, refusal, "filing_list", **page, field="filed_on", typed=typed)
 
-    if filed_on and not _produced_on(filing) <= filed_on <= today_in_poland():
-        return feedback.refuse(
-            request,
-            f"Enter a date from {_produced_on(filing):%-d %B %Y} to today.",
-            "filing_list",
-            pk=filing.seller.pk,
-            year=filing.year,
-            field="filed_on",
-            typed=typed,
-        )
+    upo = str(request.POST.get("upo", "")).strip()[:MAX_UPO_LENGTH]
+    refusal = _record_filing(filing, sent=sent, filed_on=filed_on, upo=upo)
+    if refusal:
+        return feedback.refuse(request, refusal, "filing_list", **page)
 
-    # Conditional on the state, so a send that claimed the file since the check above, or the
-    # gateway's acceptance of it, is not overwritten: a file marked unsent while the gateway holds
-    # it could be sent a second time.
+    return redirect("filing_list", **page)
+
+
+def _record_filing(filing: Filing, *, sent: str, filed_on: datetime.date | None, upo: str) -> str:
+    """Record a file as filed elsewhere, or as not filed after all, or say why not. One the gateway has
+    held for longer than `submission.LONG_WAIT` is settled only by the form drawn for that send, which
+    names it by its reference (`sent`)."""
+    if sent:
+        if record_long_wait(filing, sent=sent, filed_on=filed_on, upo=upo):
+            return ""
+
+        return f"Not recorded: {filing.title} has changed since you opened this page. Check it and try again."
+
+    # Conditional on the state, so a send that claimed the file since it was read, or the gateway's
+    # acceptance of it, is not overwritten: a file marked unsent while the gateway holds it could be
+    # sent a second time.
     recorded = (
         Filing.objects.filter(pk=filing.pk)
         .exclude(state=Filing.State.SENDING)
         .exclude(Filing.accepted())
-        .update(
-            filed_on=filed_on,
-            upo=str(request.POST.get("upo", "")).strip()[:MAX_UPO_LENGTH],
-            state=Filing.State.FILED if filed_on else Filing.State.PRODUCED,
-        )
+        .update(filed_on=filed_on, upo=upo, state=Filing.State.FILED if filed_on else Filing.State.PRODUCED)
     )
-    if not recorded:
-        # Sent, accepted or deleted meanwhile, from another tab.
-        now = Filing.objects.filter(pk=filing.pk).first()
-        refusal = DELETED_FILING if now is None else ACCEPTED_FILING if now.is_accepted else IN_FLIGHT_FILING
-        return feedback.refuse(request, refusal, "filing_list", pk=filing.seller.pk, year=filing.year)
+    if recorded:
+        return ""
 
-    return redirect("filing_list", pk=filing.seller.pk, year=filing.year)
+    # Sent, accepted or deleted meanwhile, from another tab.
+    now = Filing.objects.filter(pk=filing.pk).first()
+
+    return DELETED_FILING if now is None else ACCEPTED_FILING if now.is_accepted else IN_FLIGHT_FILING
 
 
 @require_POST
@@ -3676,19 +3675,46 @@ def filing_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     return redirect("filing_list", **page)  # ty: ignore[no-matching-overload]
 
 
-def _discard_file(file: Filing | VatReturn) -> str:
+def _discard_file(file: TaxDocument, noun: str = "file", **holds: object) -> str:
     """Delete a file produced by mistake, or say why not, the whole sentence: one filed or with the
-    Ministry is kept."""
+    Ministry is kept. `holds` is what else must still be so of it."""
     if file.is_filed:
-        return "Not deleted: this file has been filed."
+        return f"Not deleted: this {noun} has been filed."
 
     if file.is_in_flight:
-        return "Not deleted: the Ministry is still processing this file."
+        return f"Not deleted: the Ministry is still processing this {noun}."
 
     # Conditional on the state, so a file sent or filed since the checks above is kept.
-    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES).delete()
+    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES, **holds).delete()
 
-    return "" if deleted else "Not deleted: this file has been sent."
+    return "" if deleted else f"Not deleted: this {noun} has been sent."
+
+
+MAY_HAVE_ARRIVED = "Tick the box to confirm e-Urząd Skarbowy doesn't show this return."
+SENT_AGAIN = "Not deleted: this return was sent again. Check e-Urząd Skarbowy again."
+
+
+def _delete_return(
+    request: AuthenticatedHttpRequest, document: EdeklaracjeDocument, to: str, page: dict[str, Any]
+) -> HttpResponse:
+    """Discard a return as `_discard_file` does, and go back to the page `to` and `page` name.
+
+    One a send may have delivered (`EdeklaracjeDocument.may_have_arrived`) may be the return filed
+    for its period, so it goes only once the reader confirms that it is not, on a page drawn since the
+    last send (`EdeklaracjeDocument.sends`).
+    """
+    if document.is_sendable and document.may_have_arrived:
+        if request.POST.get("confirmed") is None:
+            return feedback.refuse(request, MAY_HAVE_ARRIVED, to, **page, field="confirmed")
+
+        if request.POST.get("sends") != str(document.sends):
+            return feedback.refuse(request, SENT_AGAIN, to, **page, field="confirmed")
+
+    # Only as it was read: a send since then may have lost its answer.
+    if refusal := _discard_file(document, "return", sends=document.sends):
+        return feedback.refuse(request, refusal, to, **page)
+
+    return redirect(to, **page)
 
 
 @require_GET
@@ -3760,7 +3786,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
                 seller, tax_return if tax_return and (tax_return.is_sendable or tax_return.is_in_flight) else None, year
             ),
             # A return the gateway has held this long may be settled by hand.
-            "waited_long": tax_return is not None and _waited_long(tax_return),
+            "waited_long": tax_return is not None and waited_long(tax_return),
             **_tax_year_header(request, seller, year, "tax_return_list"),
         },
     )
@@ -4061,39 +4087,12 @@ def tax_return_download(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     return response
 
 
-MAY_HAVE_ARRIVED = "Not deleted: the return may have reached the Ministry. Send it again to get the UPO."
-
-
 @require_POST
 def tax_return_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `filing_delete` discards a file: never one filed
-    or with the Ministry, and never one a send may have delivered (`TaxReturn.may_have_arrived`),
-    whose bytes may be the return filed for the year."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     tax_return = _taxpayers_return(request, pk)
-    page = {"pk": tax_return.seller.pk, "year": tax_return.year}
 
-    if tax_return.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    if tax_return.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "tax_return_list",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if tax_return.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = TaxReturn.objects.filter(
-        pk=tax_return.pk, state__in=TaxReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("tax_return_list", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, tax_return, "tax_return_list", {"pk": tax_return.seller.pk, **tax_return.period})
 
 
 @require_POST
@@ -4160,7 +4159,7 @@ def tax_return_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     # return in flight.
     sent = str(request.POST.get("reference", "")).strip()
     if tax_return is not None and (
-        (tax_return.is_in_flight and not (sent and _waited_long(tax_return))) or tax_return.is_accepted
+        (tax_return.is_in_flight and not (sent and waited_long(tax_return))) or tax_return.is_accepted
     ):
         refusal = IN_FLIGHT_RETURN if tax_return.is_in_flight else ACCEPTED_RETURN
         return feedback.refuse(request, refusal, "tax_return_list", **page)
@@ -4270,7 +4269,7 @@ def _record_return(
             )
 
         if sent:
-            if not _record_long_wait(tax_return, sent=sent, filed_on=filed_on, upo=upo):
+            if not record_long_wait(tax_return, sent=sent, filed_on=filed_on, upo=upo):
                 return (
                     f"Not recorded: PIT-28 for {tax_return.year} has changed since you opened this page. "
                     "Check it and try again."
@@ -4296,36 +4295,6 @@ def _record_return(
 
     # Claimed for sending, or accepted, before the lock was taken.
     return ACCEPTED_RETURN if TaxReturn.objects.get(pk=tax_return.pk).is_accepted else IN_FLIGHT_RETURN
-
-
-def _record_long_wait(document: EdeklaracjeDocument, *, sent: str, filed_on: datetime.date | None, upo: str) -> bool:
-    """Settle by hand a return the gateway has held for longer than `LONG_WAIT`: filed, as e-Urząd
-    Skarbowy shows it, or not sent, to send again. Only the send the form was drawn for, which it
-    names by its reference (`sent`), and only while it is still held. Says whether it was settled.
-
-    What the gateway may still answer for the send is no longer asked about: the record is the
-    reader's now, as a return sent elsewhere is.
-    """
-    model = type(document)
-
-    return bool(
-        model.objects.filter(
-            pk=document.pk,
-            state=model.State.SENDING,
-            reference_number=sent,
-            sent_at__lt=before_now(LONG_WAIT),
-        ).update(
-            filed_on=filed_on,
-            upo=upo,
-            state=model.State.FILED if filed_on else model.State.PRODUCED,
-            reference_number="",
-            sent_at=None,
-            error="",
-            # The gateway gave it a reference, so it has the return: one marked as not sent goes
-            # again to learn what became of it, rather than being deleted.
-            may_have_arrived=filed_on is None,
-        )
-    )
 
 
 # What a seller registers for before the first service to an EU business, at biznes.gov.pl.
@@ -4695,7 +4664,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
             # The year the authorising figure comes from, two before the one the return is sent in.
             "authorising_year": today.year - 2,
             # A return the gateway has held this long may be settled by hand.
-            "waited_long": document is not None and _waited_long(document),
+            "waited_long": document is not None and waited_long(document),
             "earliest_filed_on": _month_earliest_filed_on(document, standing.filed, read),
             # A return filed elsewhere is recorded once the month is over, while one is owed, none
             # produced here stands unfiled, and no invoice is still to be issued, deleted or given a
@@ -4936,33 +4905,10 @@ def vat_ue_download(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 @require_POST
 def vat_ue_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `tax_return_delete` discards a PIT-28: never one
-    filed or with the Ministry, and never one a send may have delivered."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     document = _taxpayers_vat_ue(request, pk)
-    page = {"pk": document.seller.pk, "year": document.year, "month": document.month}
 
-    if document.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    if document.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "vat_ue_month",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if document.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = VatUeReturn.objects.filter(
-        pk=document.pk, state__in=VatUeReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("vat_ue_month", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, document, "vat_ue_month", {"pk": document.seller.pk, **document.period})
 
 
 @require_POST
@@ -5030,7 +4976,7 @@ def vat_ue_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: 
     # return in flight.
     sent = str(request.POST.get("reference", "")).strip()
     if document is not None and (
-        (document.is_in_flight and not (sent and _waited_long(document))) or document.is_accepted
+        (document.is_in_flight and not (sent and waited_long(document))) or document.is_accepted
     ):
         refusal = IN_FLIGHT_RETURN if document.is_in_flight else ACCEPTED_RETURN
         return feedback.refuse(request, refusal, "vat_ue_month", **page)
@@ -5188,7 +5134,7 @@ def _record_vat_ue(
             return _vat_ue_changed(vatue.Month(document.year, document.month))
 
         if sent:
-            if not _record_long_wait(document, sent=sent, filed_on=filed_on, upo=upo):
+            if not record_long_wait(document, sent=sent, filed_on=filed_on, upo=upo):
                 return _vat_ue_changed(vatue.Month(document.year, document.month))
             return ""
 
@@ -5308,6 +5254,8 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             "document": document,
             "form_name": _vat_form(document) if document else "",
             "outdated": _vat_outdated_notice(document, read, filed) if document else "",
+            # A file the gateway has held this long may be settled by hand.
+            "waited_long": document is not None and waited_long(document),
             # The year the authorising figure comes from, two before the one the file is sent in.
             "authorising_year": today.year - 2,
             "produce_reason": produce_reason,
@@ -5489,8 +5437,9 @@ def vat_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     """Record by hand that a month's JPK_V7M was filed elsewhere, and the UPO that came back.
 
     Naming a file produced here (`vat_return`) records that one, or with `unrecord` takes the record
-    off it. Naming none records a file filed elsewhere, the month's first or a correction, with the
-    VAT carried in, to pay and carried over it stated.
+    off it, or marks as not sent one the gateway has held for longer than `submission.LONG_WAIT`, whose
+    send the form names (`reference`). Naming none records a file filed elsewhere, the month's first
+    or a correction, with the VAT carried in, to pay and carried over it stated.
     """
     seller = _vat_payer(request, pk)
     _month_exists(month)
@@ -5529,7 +5478,8 @@ def vat_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             **amounts,
         )
     else:
-        refusal = vat.record_filed(document, drawn_beside=drawn_beside, filed_on=filed_on, upo=upo)
+        sent = str(request.POST.get("reference", "")).strip()
+        refusal = vat.record_filed(document, drawn_beside=drawn_beside, sent=sent, filed_on=filed_on, upo=upo)
 
     if refusal:
         return feedback.refuse(request, refusal, "vat_month", **page)
@@ -5656,6 +5606,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     """
     seller = taxpayer(request, pk)
 
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
+
     today = today_in_poland()
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
@@ -5743,6 +5696,9 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     month they cover.
     """
     seller = taxpayer(request, pk)
+
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
 
     today = today_in_poland()
     schedule, due, stale = _scheduled_month(seller, year, month, today)
