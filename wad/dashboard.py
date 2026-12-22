@@ -775,11 +775,11 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
 
     This one, and each past year with its return, or its file where one applies, not recorded,
     with a month whose DRA or składki are not recorded, with a month's VAT-UE or JPK_V7M, or the
-    correction of one, left to file, or its VAT left to pay, with what the filed return leaves to pay
-    not recorded as paid, or with a change of regime whose ZUS ZWUA and ZUS ZUA are not recorded as
-    filed; the filed return settles the year's ryczałt. A year with all of them recorded is done, so
-    the years settled before the first still open are not read again on every visit. `returned` are the
-    years whose PIT-28 is filed.
+    correction of one, left to file, or its VAT left to pay, with a filed return that needs a
+    correction or leaves something to pay not recorded as paid, or with a change of regime whose ZUS
+    ZWUA and ZUS ZUA are not recorded as filed; the filed return settles the year's ryczałt. A year
+    with all of them recorded is done, so the years settled before the first still open are not read
+    again on every visit. `returned` are the years whose PIT-28 is filed.
     """
     kept_from = seller.taxes_from
     if kept_from is None:
@@ -794,6 +794,7 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
             and _months_recorded(seller, year, kept_from)
             and not vatue.owes(seller, year, today)
             and not vat_payments.owes(seller, year, today)
+            and not obligations.needs_correction(seller, year)
             and _return_paid(seller, year, today)
             and _registrations_recorded(seller, year)
         )
@@ -864,8 +865,8 @@ def days_late(day: datetime.date, today: datetime.date) -> int:
 
 
 def year_dates(schedule: obligations.Schedule, today: datetime.date) -> list[DateDue]:
-    """The wakacje składkowe application, the return and the file still to go for a year the
-    business ran in, what its filed return leaves to pay where that is not recorded as paid, last
+    """The wakacje składkowe application, the return, or its correction, and the file still to go for a
+    year the business ran in, what its filed return leaves to pay where that is not recorded as paid, last
     year's health settlement where it is a payment not recorded, and the re-registrations not
     recorded as filed."""
     found = []
@@ -881,20 +882,18 @@ def year_dates(schedule: obligations.Schedule, today: datetime.date) -> list[Dat
     kinds = {obligations.DeadlineKind.RETURN, obligations.DeadlineKind.FILING}
     open_dates = [deadline for deadline in schedule.deadlines if deadline.kind in kinds and not deadline.is_settled]
 
-    # The return and the file fall on the same day, so both still to go are one line.
-    if len(open_dates) == len(kinds) and open_dates[0].on == open_dates[1].on:
+    # The return and the file fall on the same day, so both still to go are one line. A correction is
+    # due at once.
+    if len(open_dates) == len(kinds) and not any(deadline.correction for deadline in open_dates):
         on = open_dates[0].on
         found.append(
             DateDue(what=f"PIT-28 and JPK_EWP for {schedule.year}", on=on, sellers=(), late_days=days_late(on, today))
         )
     else:
-        found.extend(
-            DateDue(what=deadline.what, on=deadline.on, sellers=(), late_days=days_late(deadline.on, today))
-            for deadline in open_dates
-        )
+        found.extend(_date_due(deadline, today) for deadline in open_dates)
 
     found.extend(
-        DateDue(what=deadline.what, on=deadline.on, sellers=(), late_days=days_late(deadline.on, today))
+        _date_due(deadline, today)
         for deadline in schedule.deadlines
         if deadline.kind is obligations.DeadlineKind.RETURN_PAYMENT and not deadline.is_settled
     )
@@ -918,17 +917,18 @@ def _monthly_dates(schedule: obligations.Schedule, today: datetime.date) -> list
     """Each month's VAT-UE, and an active VAT payer's JPK_V7M and VAT, not filed or paid yet once the
     month is over, and each correction a filed month needs, which is due at once and so never late."""
     return [
-        DateDue(
-            what=deadline.what,
-            on=today if deadline.correction else deadline.on,
-            due_now=deadline.correction,
-            sellers=(),
-            late_days=0 if deadline.correction else days_late(deadline.on, today),
-        )
+        _date_due(deadline, today)
         for month in schedule.months
         for deadline in month.deadlines
         if not deadline.is_settled and today >= month.declarable_from
     ]
+
+
+def _date_due(deadline: obligations.Deadline, today: datetime.date) -> DateDue:
+    """An open date as the dashboard lists it: a correction as due today, and so never late."""
+    on = today if deadline.correction else deadline.on
+
+    return DateDue(what=deadline.what, on=on, due_now=deadline.correction, sellers=(), late_days=days_late(on, today))
 
 
 def last_years_settlement(schedule: obligations.Schedule, today: datetime.date) -> obligations.Deadline | None:

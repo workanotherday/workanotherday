@@ -483,6 +483,11 @@ the rest the same way.
 This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. If you paid
 one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
 
+If the year changes after you file, for example because you add an invoice, or a payment you made before filing, the
+PIT-28 tab and the Overview ask for a correction and say how much more or less it leaves to pay. Select **Produce a
+correction** and send it. If it can't be produced here, file it in e-Urząd Skarbowy and record it under **Filed
+elsewhere**. Until you file it, pay what the filed return states. After a return filed elsewhere, changes are not noticed.
+
 ### Pouczenia {#pouczenia}
 
 A PIT-28 states these in Polish, worded by the year's form, under Pouczenia on its last page. In English:

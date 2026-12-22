@@ -3728,6 +3728,8 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
     produce_reason = _return_reason(seller, schedule, unconverted)
     outdated = _outdated(tax_return, schedule, unconverted) if tax_return is not None else ""
     figures = None if pit28.refusal(schedule) else pit28.figures_of(schedule)
+    deadlines = {deadline.kind: deadline for deadline in schedule.deadlines}
+    return_deadline = deadlines.get(obligations.DeadlineKind.RETURN)
 
     return render(
         request,
@@ -3739,6 +3741,12 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             # A return whose figures the year no longer has is not offered for sending, nor one
             # refused because a return for the year is filed, which can only be refused again.
             "outdated": outdated,
+            # Whether the return the tab is about is filed and the year has changed since. One produced
+            # to correct it takes its place.
+            "return_deadline": return_deadline,
+            "needs_correction": tax_return is not None
+            and return_deadline is not None
+            and return_deadline.corrects == str(tax_return.pk),
             "refused_as_filed": tax_return is not None and edeklaracje.refused_as_filed(tax_return),
             "purpose": _return_purpose(tax_return) if tax_return else "",
             # The gateway's acceptance is the one a return cannot be taken back from here; one
@@ -5609,6 +5617,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
     deadlines = {deadline.kind: deadline for deadline in schedule.deadlines}
     settlement_payments = list(seller.contribution_payments.filter(settles_year=year))
+    filed = obligations.filed_return(seller, year)
 
     # The year being paid for right now, when it is not the year on the page. ZUS publishes
     # its bases each January and nothing here goes and fetches them, so an instance can be
@@ -5629,10 +5638,13 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             # None of them for a year with no months, which the page says instead of listing them.
             "return_deadline": deadlines.get(obligations.DeadlineKind.RETURN),
             "return_payment": deadlines.get(obligations.DeadlineKind.RETURN_PAYMENT),
+            # The return that stands, which a correction produced since is shown beside.
+            "return_filed": filed,
+            "return_overpaid": _return_overpaid(schedule, filed),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
             # A correction recorded by hand since, which a further payment is offered for.
-            "return_corrected": _return_corrected(seller, year),
+            "return_corrected": filed is not None and obligations.return_paid(seller, year, filed).corrected,
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
             "settlement_deadline": deadlines.get(obligations.DeadlineKind.SETTLEMENT),
             # What is recorded as paid of the settlement, and how much more that is than it comes to.
@@ -5680,12 +5692,20 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     )
 
 
-def _return_corrected(seller: Seller, year: int) -> bool:
-    """Whether the year's PIT-28 was corrected by hand after its payment was recorded
-    (`obligations.ReturnPaid.corrected`)."""
-    filed = obligations.filed_return(seller, year)
+def _return_overpaid(schedule: obligations.Schedule, filed: TaxReturn | None) -> decimal.Decimal | None:
+    """How much more was paid than the year's filed PIT-28, `filed`, comes to: the refund it claims, and
+    what was paid of its balance, which a correction may lower. Nothing where it is not known: a return
+    recorded by hand states no balance, and what is recorded as paid of it is the taxpayer's own figure."""
+    if filed is None:
+        return None
 
-    return filed is not None and obligations.return_paid(seller, year, filed).corrected
+    paid = obligations.return_paid(schedule.seller, schedule.year, filed)
+    if filed.balance is None and paid.paid_on is not None:
+        return None
+
+    balance = schedule.balance if filed.balance is None else filed.balance
+
+    return None if balance is None else max(paid.amount - balance, decimal.Decimal(0))
 
 
 @require_GET

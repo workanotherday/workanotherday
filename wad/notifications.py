@@ -127,7 +127,7 @@ class Stage(enum.StrEnum):
 
     SOON = "soon"
     LATE = "late"
-    # A month's VAT-UE or JPK_V7M filed, and the month changed since: its correction, due at once.
+    # A VAT-UE, JPK_V7M or PIT-28 filed, and its month or year changed since: its correction, due at once.
     CORRECTION = "correction"
 
 
@@ -324,13 +324,7 @@ def _monthly(
                 if not deadline.correction and today < deadline.on - dashboard.LEAD:
                     continue
 
-                # A correction is keyed by the filed document it corrects, so one owed after another
-                # was filed is new on the bell and emailed again.
-                if deadline.correction:
-                    stage, due = f"{Stage.CORRECTION}-{deadline.corrects}", today
-                else:
-                    stage, due = (Stage.LATE if today > deadline.on else Stage.SOON), deadline.on
-
+                stage, due = _stage(deadline, today)
                 kind = MONTHLY_KINDS[deadline.kind]
                 found.append(
                     Notification(
@@ -349,14 +343,26 @@ def _monthly(
     return found
 
 
+def _stage(deadline: obligations.Deadline, today: datetime.date) -> tuple[str, datetime.date]:
+    """The stage a date's key carries, and the day it is due. A correction is due today, and keyed by
+    the filed document it corrects, so one owed after another was filed is new on the bell and emailed
+    again."""
+    if deadline.correction:
+        return f"{Stage.CORRECTION}-{deadline.corrects}", today
+
+    return Stage.LATE if today > deadline.on else Stage.SOON, deadline.on
+
+
 def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: str) -> list[Notification]:
     """The year's PIT-28 and JPK_EWP, what the filed PIT-28 leaves to pay, last year's health
     settlement where it is a payment, each from
-    `dashboard.LEAD` before its date until it is settled; and the re-registrations from the day the change
+    `dashboard.LEAD` before its date until it is settled; the correction a filed PIT-28 needs, as due at
+    once; and the re-registrations from the day the change
     takes effect until they are recorded as filed, keyed by the regimes they move between as well as the day,
     so a change made another one by a start date or reliefs entered differently is new again."""
     pk = schedule.seller.pk
     page = reverse("obligations", kwargs={"pk": pk, "year": schedule.year})
+    correction_page = reverse("tax_return_list", kwargs={"pk": pk, "year": schedule.year})
     settlement = dashboard.last_years_settlement(schedule, today)
 
     found = []
@@ -364,18 +370,19 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
         kind = DEADLINE_KINDS.get(deadline.kind) if deadline.kind else None
         if kind is None or (kind is Kind.SETTLEMENT and deadline is not settlement):
             continue
-        if deadline.is_settled or today < deadline.on - dashboard.LEAD:
+        if deadline.is_settled or (not deadline.correction and today < deadline.on - dashboard.LEAD):
             continue
 
-        stage = Stage.LATE if today > deadline.on else Stage.SOON
+        stage, due = _stage(deadline, today)
         found.append(
             Notification(
                 key=f"{kind}:{pk}:{schedule.year}:{stage}",
                 kind=kind,
                 title=deadline.what,
-                url=page,
-                due=deadline.on,
-                late_days=dashboard.days_late(deadline.on, today),
+                url=correction_page if deadline.correction else page,
+                due=due,
+                due_now=deadline.correction,
+                late_days=dashboard.days_late(due, today),
                 seller=seller,
                 note=ical.stated(deadline),
             )
