@@ -31,7 +31,7 @@ from wad.edeklaracje import sending
 from wad.fakes import edeklaracje as fake
 from wad.fakes.edeklaracje import Outcome
 from wad.mcp import tools
-from wad.models import Filing, Invoice, Seller, TaxPayment, TaxReturn, VatReturn, VatUeReturn
+from wad.models import Buyer, Filing, Invoice, Seller, TaxPayment, TaxReturn, VatReturn, VatUeReturn, ViesResult
 from wad.tests import edeklaracje
 from wad.tests.clock import NOON, today_is
 from wad.tests.pages import refused
@@ -1520,6 +1520,22 @@ class VatUeSendTests(VatUeSendTestCase):
                 assert response.json()["error"] == views.OUTDATED_VAT_UE_ELSEWHERE
                 assert self.gateway.requests == []
                 paid.delete()
+
+    def test_a_vat_ue_is_not_sent_once_vies_says_a_number_is_not_valid(self) -> None:
+        """Asked again since, as the month's JPK_V7M was produced or its buyer saved."""
+        for line in vatue.month(self.seller, YEAR, NOVEMBER).lines:
+            for invoice in line.invoices:
+                Buyer.objects.filter(pk=invoice.buyer_id).update(
+                    vies_number=f"{line.row.country}{line.row.number}",
+                    vies_result=ViesResult.NOT_VALID,
+                    vies_checked_on=TODAY,
+                )
+
+        response = self._send()
+
+        assert response.status_code == 409
+        assert response.json()["error"] == views.OUTDATED_VAT_UE_ELSEWHERE
+        assert self.gateway.requests == []
 
     def test_a_vat_uek_whose_baseline_was_superseded_is_not_sent(self) -> None:
         correction = self._filed_then_corrected()

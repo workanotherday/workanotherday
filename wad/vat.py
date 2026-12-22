@@ -33,7 +33,7 @@ from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
 from wad.feedback import not_done
-from wad.models import POLAND, Contract, Invoice, RegisterEntry, Seller, VatReturn
+from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
 
 if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Sequence
@@ -42,9 +42,6 @@ if TYPE_CHECKING:
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
-
-# What the form states for a supplier with no tax number.
-NO_NUMBER: Final = "BRAK"
 
 UNCONFIRMED_REFUSAL: Final = "Tick the box to confirm there is nothing else to report."
 
@@ -81,8 +78,11 @@ class Month:
     """A month's sales and purchases that can be stated, and what stops its file from being produced.
 
     `waits` go once something is done here: an invoice issued, a PLN amount found, the month before
-    filed. `elsewhere` stay, and send the month to be filed elsewhere. `carried_in` is the VAT the
-    month takes over, or nothing while it is not known.
+    filed. `elsewhere` stay, and send the month to be filed elsewhere. `unconfirmed` send it there
+    too, for a VAT number of an EU buyer that VIES does not confirm, as the VAT-UE of the month goes
+    (`vatue.Month`): K_12 states only what a VAT-UE does (art. 100 ust. 1 pkt 4 of the VAT act). They
+    come from what VIES says now, so they do not unsettle a month filed as it stands. `carried_in` is
+    the VAT the month takes over, or nothing while it is not known.
     """
 
     year: int
@@ -92,6 +92,7 @@ class Month:
     carried_in: int | None = None
     waits: tuple[str, ...] = ()
     elsewhere: tuple[str, ...] = ()
+    unconfirmed: tuple[str, ...] = ()
 
     @property
     def date(self) -> datetime.date:
@@ -111,7 +112,12 @@ class Month:
     @property
     def refusals(self) -> tuple[str, ...]:
         """Everything that stands in the way, what is waited for first."""
-        return (*self.waits, *self.elsewhere)
+        return (*self.waits, *self.elsewhere, *self.unconfirmed)
+
+    @property
+    def goes_elsewhere(self) -> tuple[str, ...]:
+        """Why the month is filed elsewhere, or nothing: what does not go by waiting."""
+        return (*self.elsewhere, *self.unconfirmed)
 
     @property
     def sales_rows(self) -> tuple[SalesRow, ...]:
@@ -214,10 +220,7 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     for purchase in purchases.in_year(seller, year):
         bought[purchase.tax_point.month].append(purchase)
     elsewhere: dict[int, list[str]] = defaultdict(list)
-    entries = seller.register_entries.filter(
-        kind=RegisterEntry.Kind.DOCUMENT, issued_elsewhere=True, revenue_date__year=year
-    )
-    for entry in entries:
+    for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
         elsewhere[entry.revenue_date.month].append(entry.document)
     carried = _carried_over(seller, year)
 
@@ -240,11 +243,19 @@ def month(seller: Seller, year: int, number: int) -> Month:
 
 
 def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
-    """The contracts with a buyer abroad that ran in the month, invoice here, and have no invoice for
-    it."""
-    contracts = Contract.objects.filter(seller=seller).exclude(buyer__country=POLAND)
+    """The contracts that ran in the month, invoice here, and have no invoice for it. One with a buyer
+    in Poland, whose invoices are issued elsewhere, is among them until its invoice is added to the
+    register, which sends the month elsewhere."""
+    return vatue.without_invoice(Contract.objects.filter(seller=seller), read.date, read.ends)
 
-    return vatue.without_invoice(contracts, read.date, read.ends)
+
+def is_filed_for(contract: Contract) -> bool:
+    """Whether a JPK_V7M produced here and filed is of a month an invoice of the contract is in."""
+    filed = contract.seller.vat_returns.filter(state=VatReturn.State.FILED).exclude(xml=b"")
+    months_filed = set(filed.values_list("year", "month"))
+    issued = contract.invoices.filter(state__in=Invoice.ISSUED_STATES).select_related("corrects__corrects")
+
+    return any((invoice.revenue_date.year, invoice.revenue_date.month) in months_filed for invoice in issued)
 
 
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
@@ -344,7 +355,7 @@ def latest_filed(documents: Iterable[VatReturn]) -> VatReturn | None:
     return max(filed, key=lambda document: (document.filed_on, document.created_at), default=None)
 
 
-def refusal(seller: Seller, read: Month, documents: Sequence[VatReturn]) -> str:  # noqa: PLR0911
+def refusal(seller: Seller, read: Month, documents: Sequence[VatReturn]) -> str:
     """Why the month's next file cannot be produced now, or nothing where it can."""
     if not covers(seller, read.date):
         return f"JPK_V7M for {read.name} can't be produced here."
@@ -359,13 +370,10 @@ def refusal(seller: Seller, read: Month, documents: Sequence[VatReturn]) -> str:
     if filed is not None and filed.is_recorded_by_hand:
         return "File any correction elsewhere."
 
-    if reason := jpk_v7m.unfilable(seller, read) or next(iter(read.refusals), ""):
-        return reason
-
-    if filed is not None and not any(changed(read, filed)):
+    if filed is not None and not read.waits and not read.elsewhere and not any(changed(read, filed)):
         return "Already filed, and nothing has changed since."
 
-    return ""
+    return jpk_v7m.unfilable(seller, read) or next(iter(read.refusals), "")
 
 
 def produce(  # noqa: PLR0913
@@ -600,7 +608,7 @@ def _month(  # noqa: PLR0913
     if carried_in is None:
         waits.append(_carry_wait(seller, day))
 
-    refused += [f"Invoice {document} was issued elsewhere. {FILE_ELSEWHERE}" for document in elsewhere]
+    refused += [vatue.issued_elsewhere_reason(document, FILE_ELSEWHERE) for document in elsewhere]
     if split := _split(seller, day):
         refused.append(split)
 
@@ -612,6 +620,7 @@ def _month(  # noqa: PLR0913
         carried_in=carried_in,
         waits=tuple(waits),
         elsewhere=tuple(refused),
+        unconfirmed=vatue.unconfirmed(vatue.lines(stated), FILE_ELSEWHERE),
     )
 
 
@@ -722,11 +731,12 @@ def _deduction(purchase: Purchase) -> PurchaseRow:
 
 def _stated_number(country: str, number: str) -> tuple[str, str]:
     """A business's country and tax number as the form takes them: a member state's as the VAT-UE
-    states it, and another's in capitals with its prefix, letters and digits alone."""
+    states it, and another's in capitals, letters and digits alone. How the form
+    writes a British number, or none, is its own (`jpk_v7m._identity`)."""
     if country in EU_COUNTRY_CODES:
         return vatue.stated_number(country, number)
 
-    return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or NO_NUMBER
+    return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or jpk_v7m.NO_NUMBER
 
 
 def _digest(part: object) -> str:

@@ -4618,8 +4618,8 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
             ),
             # Shown beside Produce, which a return leaving out a buyer would be false data without.
             "uninvoiced": vatue.uninvoiced(seller, read) if not produce_reason else [],
-            # A month with rows owed a registration before its first service.
-            "unregistered": bool(read.rows) and (registered_from is None or registered_from >= read.ends),
+            # A month with a sale to an EU business owed a registration before its first service.
+            "unregistered": read.sold and (registered_from is None or registered_from >= read.ends),
             "registration_url": VAT_UE_REGISTRATION_URL,
             "vies_url": VIES_URL,
             # Not offered again once refused because a return for the month is filed, which a send
@@ -4688,12 +4688,13 @@ def _hand_label(document: VatUeReturn | VatReturn, documents: Sequence[VatUeRetu
 
 def _vat_ue_outdated(document: VatUeReturn, read: vatue.Month) -> bool:
     """Whether a document not yet filed no longer states what the month needs: its rows are not
-    the month's now, or an invoice without a row has come to send the month elsewhere, or it corrects
-    a filed document another has superseded since, or it is a first return and one is filed since."""
+    the month's now, or an invoice without a row or VIES's answer has come to send the month
+    elsewhere, or it corrects a filed document another has superseded since, or it is a first
+    return and one is filed since."""
     if not document.is_sendable or document.is_recorded_by_hand or document.may_have_arrived:
         return False
 
-    if vatue.kept(document.rows) != read.rows or read.elsewhere:
+    if vatue.kept(document.rows) != read.rows or read.goes_elsewhere:
         return True
 
     if is_correction(document):
@@ -4707,7 +4708,7 @@ def _vat_ue_outdated_notice(document: VatUeReturn, read: vatue.Month) -> str:
     if not _vat_ue_outdated(document, read):
         return ""
 
-    return OUTDATED_VAT_UE_ELSEWHERE if read.elsewhere else OUTDATED_VAT_UE
+    return OUTDATED_VAT_UE_ELSEWHERE if read.goes_elsewhere else OUTDATED_VAT_UE
 
 
 def _vat_ue_reason(seller: Seller, read: vatue.Month, documents: list[VatUeReturn]) -> str:
@@ -4769,7 +4770,7 @@ def vat_ue_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: 
     # No answer does not stop the return: VIES and the member states' registers are down for hours at a
     # time, and the 25th does not move for them.
     if not _vat_ue_reason(seller, read, documents):
-        vatue.recheck(read)
+        vatue.recheck(read.lines)
 
     complete = request.POST.get("complete") is not None
     refusal = _store_vat_ue(
@@ -5226,13 +5227,18 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             # without.
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
+            "lines": vatue.lines(read.invoices),
+            "vies_url": VIES_URL,
             "asks_carry": vat.asks_carry(seller, read),
             "before": read.date - datetime.timedelta(days=1),
             "carry_moved": carry_moved,
             # Filing elsewhere is what is left to do, and not producing: not before the month is over,
             # nor before the VAT it takes over is known, which Produce asks for.
             "files_elsewhere": (
-                today >= read.ends and read.carried_in is not None and (bool(read.elsewhere) or carry_moved)
+                today >= read.ends
+                and read.carried_in is not None
+                and not standing.is_settled
+                and (bool(read.goes_elsewhere) or carry_moved)
             ),
             # What the dialog deleting a record made by hand sends.
             "unrecords": {"vat_return": document.pk, "after": document.pk, "unrecord": 1} if document else {},
@@ -5281,12 +5287,14 @@ def _vat_form(document: VatReturn) -> str:
 
 def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, str, int]]:
     """The declaration's fields, each with its words and its amount: as recorded for a month filed
-    elsewhere, otherwise as the month stands, and none while something stands in the way."""
+    elsewhere, otherwise as the month stands, and none while something stands in the way. What VIES
+    says of a buyer since does not take a filed month's away."""
     if filed is not None and filed.is_recorded_by_hand:
         recorded = {"P_39": filed.carried_in, "P_51": filed.to_pay, "P_62": filed.carried_over}
         stated = {field: amount for field, amount in recorded.items() if amount or field == "P_51"}
     else:
-        stated = {} if read.refusals else read.declaration
+        in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
+        stated = {} if in_the_way else read.declaration
 
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
@@ -5301,7 +5309,7 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
     if not document.is_sendable or document.is_recorded_by_hand:
         return ""
 
-    if read.elsewhere:
+    if read.goes_elsewhere:
         return OUTDATED_VAT_ELSEWHERE
 
     superseded = document.based_on_id != (filed.pk if filed else None)
@@ -5314,12 +5322,19 @@ def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn 
 
 @require_POST
 def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
-    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`)."""
+    """Produce the month's next JPK_V7M, its first or a correction (`vat.produce`).
+
+    The VAT number of each buyer in the EU is checked in VIES again first, as `vat_ue_create` does."""
     seller = _vat_payer(request, pk)
     _month_exists(month)
     page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
 
     release_lapsed_claims(VatReturn, seller.pk)
+    documents = list(seller.vat_returns.filter(year=year, month=month))
+    read = vat.month(seller, year, month)
+    if not vat.refusal(seller, read, documents):
+        vatue.recheck(vatue.lines(read.invoices))
+
     try:
         refusal = vat.produce(
             seller,
@@ -10178,6 +10193,8 @@ def _contract_form_options(
         "ryczalt_rates": ryczalt_rates(),
         "selected_ryczalt_rate": rate,
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
+        # Changing it corrects the months already filed, whose files state each invoice with it.
+        "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
         # Both on for a new contract. A box left unticked is not submitted at all.
         "invoicing_enabled": (
             "invoicing_enabled" in request.POST if submitted else (contract is None or contract.invoicing_enabled)

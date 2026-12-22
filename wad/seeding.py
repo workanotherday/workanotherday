@@ -445,7 +445,7 @@ def pay_contributions(seller: Seller, today: datetime.date) -> None:
 
     Written in two passes because the health contribution, which the DRA declares and the payment
     carries, depends on what is already recorded.
-    Art. 81 ust. 2e reads the band off revenue accumulated less social contributions paid, so
+    Art. 81 ust. 2f reads the band off revenue accumulated less social contributions paid, so
     the social half goes in first and the schedule is asked what band that leaves - which is how
     a taxpayer arrives at the figure too.
 
