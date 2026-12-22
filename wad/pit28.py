@@ -293,14 +293,14 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
         message = f"PIT-28 for {year} can't be produced here. File it in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
-    missing = schedule.seller.missing_for_pit28
-    if missing:
-        message = f"Enter the seller's {listed(missing)}."
-        raise UnfilableError(message)
-
     # Each rate has columns of its own on the form, and only one rate's are written here.
     if schedule.mixed_rates:
         message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
+        raise UnfilableError(message)
+
+    missing = schedule.seller.missing_for_pit28
+    if missing:
+        message = f"Enter the seller's {listed(missing)}."
         raise UnfilableError(message)
 
     if schedule.rate is not None and schedule.rate not in RATES:

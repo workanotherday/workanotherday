@@ -3881,8 +3881,9 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
     if unlisted:
         return unlisted
 
+    # A year at several rates can't be produced once it is over either.
     if not _year_is_over(year):
-        return f"From 1 January {year + 1}."
+        return pit28.refusal(schedule) if schedule.mixed_rates else f"From 1 January {year + 1}."
 
     # What the gateway makes of a return in flight decides whether the next one is a correction.
     if seller.tax_returns.filter(year=year, state=TaxReturn.State.SENDING).exists():

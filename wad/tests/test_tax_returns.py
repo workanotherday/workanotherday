@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from wad import pit28, views
 from wad.calendar_utils import POLAND_TZ
-from wad.models import Seller, TaxReturn
+from wad.models import Invoice, Seller, TaxReturn
 from wad.tests.clock import today_is
 from wad.tests.pages import button_disabled, confirm_unrecord, refused
 from wad.tests.test_pit28 import AFTER_IT, FORM_YEAR, ReturnTestCase
@@ -227,6 +227,43 @@ class ProduceTests(TabTestCase):
 
         assert reverse("tax_return_download", kwargs={"pk": tax_return.pk}) in row
         assert 'data-opens="correction-dialog"' in row
+
+
+class SeveralRatesTests(TabTestCase):
+    """A year at several rates, whose PIT-28 is filed in e-Urząd Skarbowy."""
+
+    SAID = f"Przychód at more than one ryczałt rate in {FORM_YEAR}. File your PIT-28 in e-Urząd Skarbowy."
+    DURING_IT = datetime.date(FORM_YEAR, 12, 10)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._issued_in(3)
+        later = self._issued_in(4)
+        Invoice.objects.filter(pk=later.pk).update(ryczalt_rate=D("8.50"))
+
+    def test_the_tab_never_says_it_can_be_produced_later(self) -> None:
+        """Nor asks for what the return states of the seller."""
+        self.seller.kod_urzedu = ""
+        self.seller.save()
+
+        for on in (self.DURING_IT, AFTER_IT):
+            with self.subTest(on):
+                page = self._page(on=on)
+                self.assertContains(page, self.SAID)
+                self.assertNotContains(page, "From 1 January")
+
+    def test_the_overview_says_where_to_file_it(self) -> None:
+        for on, records in ((self.DURING_IT, False), (AFTER_IT, True)):
+            with self.subTest(on), today_is(on):
+                page = self.client.get(self._url("obligations"))
+                self.assertContains(page, "File it in e-Urząd Skarbowy.")
+                assert (
+                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Record filing</a>' in page.content.decode()
+                ) is records
+                assert (
+                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Produce the file</a>'
+                    not in page.content.decode()
+                )
 
 
 class ProduceGuardTests(TabTestCase):
