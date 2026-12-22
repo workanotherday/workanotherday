@@ -501,6 +501,26 @@ class RefusalTests(GatewayTestCase):
 
         self._refused_as_outdated()
 
+    def test_a_file_is_refused_after_an_entry_no_file_can_state(self) -> None:
+        """A control character has no form in XML. The file can be deleted still, and producing it
+        again names the entry."""
+        self.seller.register_entries.create(
+            entered_on=datetime.date(YEAR, 2, 1),
+            revenue_date=datetime.date(YEAR, 2, 1),
+            document="FV/9",
+            amount=D("100.00"),
+            rate=D(12),
+            note="Pasted\x02note",
+        )
+
+        self._refused_as_outdated()
+
+        self.filing.delete()
+        create = reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR})
+        response = self.client.post(create, follow=True)
+        self.assertContains(response, "entry FV/9 contains a hidden character that JPK_EWP does not accept.")
+        assert not Filing.objects.exists()
+
     def test_a_file_in_flight_is_not_sent_a_second_time(self) -> None:
         """The claim is one conditional update, so two requests arriving together cannot both
         submit the same period."""

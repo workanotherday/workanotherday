@@ -110,15 +110,14 @@ def states(xml: bytes, year: Year) -> bool:
     if any(entry.rate not in RATES for entry in year.entries):
         return False
 
-    current = etree.Element("current")
-    for entry in year.entries:
-        _row(current, entry)
+    root = etree.fromstring(xml, schema.parser())
+    stated = [
+        [(etree.QName(field).localname, field.text) for field in row]
+        for row in root.iterfind(f"{{{NAMESPACE}}}EWPWiersz")
+    ]
 
-    return _rows(etree.fromstring(xml, schema.parser())) == _rows(current)
-
-
-def _rows(root: etree._Element) -> list[list[tuple[str, str | None]]]:
-    return [[(str(field.tag), field.text) for field in row] for row in root.iterfind(f"{{{NAMESPACE}}}EWPWiersz")]
+    # Compared as text, since an entry changed since may hold what no XML can (`schema.UNWRITABLE`).
+    return stated == [_fields(entry) for entry in year.entries]
 
 
 def filename(nip: str, year: int) -> str:
@@ -162,6 +161,12 @@ def _refuse_unfilable(year: Year) -> None:
         rates = listed([f"{rate.normalize()}%" for rate in unexpressible])
         message = f"JPK_EWP does not accept revenue at {rates}."
         raise UnfilableError(message)
+
+    for entry in year.entries:
+        if any(schema.UNWRITABLE.search(text) for _, text in _fields(entry)):
+            document = schema.UNWRITABLE.sub("", entry.document)
+            message = f"Entry {document} contains a hidden character that JPK_EWP does not accept."
+            raise UnfilableError(message)
 
 
 def _element(parent: etree._Element, name: str, text: str, *, namespace: str = NAMESPACE) -> etree._Element:
@@ -209,26 +214,34 @@ def _taxpayer(root: etree._Element, year: Year) -> None:
 
 def _row(root: etree._Element, entry: Entry) -> None:
     row = etree.SubElement(root, f"{{{NAMESPACE}}}EWPWiersz")
+    for name, text in _fields(entry):
+        _element(row, name, text)
 
-    _element(row, "K_1", str(entry.position))
-    _element(row, "K_2", entry.entered_on.isoformat())
-    _element(row, "K_3", entry.revenue_date.isoformat())
-    _element(row, "K_4", entry.document)
+
+def _fields(entry: Entry) -> list[tuple[str, str]]:
+    """The columns of an entry's row and what each states, in the schema's order."""
+    fields = [
+        ("K_1", str(entry.position)),
+        ("K_2", entry.entered_on.isoformat()),
+        ("K_3", entry.revenue_date.isoformat()),
+        ("K_4", entry.document),
+    ]
 
     # Optional, and each is left out entirely rather than written empty: the schema gives
     # them no empty form, and an absent element is what "not stated" looks like.
     if entry.ksef_number:
-        _element(row, "K_5", entry.ksef_number)
+        fields.append(("K_5", entry.ksef_number))
     if entry.counterparty_country:
-        _element(row, "K_6", entry.counterparty_country)
+        fields.append(("K_6", entry.counterparty_country))
     if entry.counterparty_tax_id:
-        _element(row, "K_7", entry.counterparty_tax_id)
+        fields.append(("K_7", entry.counterparty_tax_id))
 
-    _element(row, "K_8", _amount(entry.amount))
-    _element(row, "K_9", RATES[entry.rate])
+    fields += [("K_8", _amount(entry.amount)), ("K_9", RATES[entry.rate])]
 
     if entry.note:
-        _element(row, "K_10", entry.note)
+        fields.append(("K_10", entry.note))
+
+    return fields
 
 
 def _totals(root: etree._Element, year: Year) -> None:
