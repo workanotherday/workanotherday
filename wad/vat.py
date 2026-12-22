@@ -579,8 +579,8 @@ def _month(  # noqa: PLR0913
             unconverted.append(invoice.number)
         elif not invoice.is_correction or invoice.revenue_pln:
             # A correction of nothing but an item's name, or of a quantity and a price that come to
-            # the same, moves none of what the records state (art. 109 ust. 3), and so gives a
-            # month already filed nothing to correct (ust. 3e).
+            # the same, moves nothing the file states, which has no field for either, and so gives a
+            # month already filed nothing to correct (art. 109 ust. 3e).
             stated.append(invoice)
 
     if unconverted:

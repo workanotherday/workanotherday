@@ -424,10 +424,10 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
 
     A figure costs a request, so it is asked for where the answer can exist and the page asking
     needs it - the year being read, whose revenue dates have arrived. A year needs the revenue that
-    arose in it, the payments made in it, and the revenue those are measured against. A request that cannot be
-    answered stops the rest: NBP unreachable for one invoice is NBP unreachable for the next, and
-    walking a whole history into the same timeout is how one page load holds the process for
-    minutes. What is left keeps its gap until the page is opened again.
+    arose in it, the payments made in it, and the revenue those are measured against. A request that
+    cannot be answered stops the rest: NBP unreachable for one invoice is NBP unreachable for the
+    next, and walking a whole history into the same timeout is how one page load holds the process
+    for minutes. What is left keeps its gap until the page is opened again.
     """
     today = today_in_poland()
     reachable = True

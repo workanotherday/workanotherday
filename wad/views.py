@@ -3174,9 +3174,9 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
     if refusal:
         return refusal
 
-    # An issued invoice with no PLN figure is a row the register is short, and a file produced
-    # without it would state a smaller year than the one that happened - silently, since the
-    # file validates either way.
+    # An issued invoice, or its payment, with no PLN figure is a row the register is short, and a
+    # file produced without it would state another year than the one that happened - silently,
+    # since the file validates either way.
     if unconverted:
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
@@ -3694,8 +3694,8 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
     it would state the year as it stood on the day it was produced. Every position is compared,
     not the year's totals alone: revenue moved from one month to another changes part Q and
-    no total. An invoice issued since with no PLN figure (`unconverted`) is revenue the return
-    cannot yet state, and a year that can no longer be stated is not the one it states either.
+    no total. An invoice issued or paid since with no PLN figure (`unconverted`) is revenue the
+    return cannot yet state, and a year that can no longer be stated is not the one it states either.
     """
     if not tax_return.is_sendable or tax_return.is_recorded_by_hand:
         return False
@@ -3738,7 +3738,7 @@ def _return_year(
     seller: Seller, year: int, holidays: set[datetime.date], *, fill: bool = True
 ) -> tuple[obligations.Schedule, list[Invoice]]:
     """The year as its return would be produced from it, and the issued invoices still without a
-    PLN figure.
+    PLN figure for their revenue or their payment.
 
     Gaps that can still be filled are filled first, as `_fill_filing_gaps` fills them for a file:
     the rate comes off the contract and the figure off a rate NBP has already published, so

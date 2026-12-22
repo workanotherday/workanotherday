@@ -1538,8 +1538,8 @@ def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tu
 
     A price cut, a correction for a later event (art. 14 ust. 1m PIT), larger than the revenue of
     its month is taken off the months after it (art. 6 ust. 1e of the ryczałt act). It is compared
-    with the revenue before exchange losses, which ust. 1c lets reduce the revenue and nothing
-    carries over.
+    with the revenue before exchange losses, which ust. 1c gives no such carry. What the year's
+    last month leaves is not carried into the next year: the PIT-28 takes it off the whole year.
     """
     revenue = _grouped(
         (entry.revenue_date.month, entry.amount)

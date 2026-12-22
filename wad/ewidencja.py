@@ -468,9 +468,9 @@ def years(seller: Seller) -> list[int]:
     A year earns its place two ways: an invoice whose revenue arose in it, or a difference on
     the receivable realised in it, one still to be worked out (`gaps`) included. Neither implies
     the other - the last invoice of an engagement, paid after New Year, puts revenue into a year no
-    invoice period touches, and
-    that year still owes a register and a file. An entry carried over from elsewhere puts its
-    own year in, and the year it was paid in where its difference is worked out here.
+    invoice period touches, and that year still owes a register and a file. An entry carried over
+    from elsewhere puts its own year in, and the year it was paid in where its difference is worked
+    out here.
     """
     invoices = Invoice.objects.filter(
         seller=seller,

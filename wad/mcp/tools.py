@@ -717,7 +717,8 @@ def _schedule(seller: Seller, year: int) -> tuple[obligations.Schedule, bool]:
 
 
 def _missing_revenue(seller: Seller, year: int, month: int | None = None) -> list[dict]:
-    """Issued invoices of a year whose revenue the register - and so the schedule - is without.
+    """Issued invoices of a year whose revenue, or the exchange difference on whose payment, the
+    register - and so the schedule - is without.
 
     An invoice with no PLN figure is left out of the register, and everything downstream is a
     sum over what the register holds, so a month whose only invoice is unconverted states no
@@ -1044,8 +1045,8 @@ def get_register(user: User, arguments: dict) -> dict:
             }
             for entry in register.entries
         ],
-        # Issued invoices the register has no row for, each of which is revenue the year is
-        # understating until it is dealt with.
+        # Issued invoices the register is short a row for, their revenue or the exchange difference
+        # on their payment, which the year is without until it is dealt with.
         "missing_rows": [
             {"id": invoice.id, "number": invoice.number, "reason": _why_short(invoice)} for invoice in short
         ],
@@ -2145,8 +2146,12 @@ TOOLS: tuple[Tool, ...] = (
             "has been recorded as paid and the day the month's ZUS DRA was recorded as filed. "
             "Then the year itself - its revenue, the balance the return settles, and the "
             "annual health settlement due the following May. Check revenue_complete: where it "
-            "is false, missing_revenue names issued invoices the register has no row for, and "
-            "every figure here understates the year by them. A month before the seller's "
+            "is false, missing_revenue names issued invoices the register is short a row for, their "
+            "revenue or the exchange difference on their payment, and every figure here is without it. "
+            "A price cut agreed after the invoice (a correction for a later event) that is larger than "
+            "its month's revenue is taken off the months after it, so a month's taxable can be less than "
+            "revenue minus deducted. What December leaves of it, the return takes off. "
+            "A month before the seller's "
             "first_month was handled elsewhere (handled_elsewhere) and owes nothing here, and a "
             "year before it has no months and no dates. Such a month's health is the one its DRA "
             "declared, or the one its band gives where it was left unpaid with no DRA figure entered, "
@@ -2169,7 +2174,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "A single month of a taxpayer's year, with the ZUS contributions broken into the "
             "components that make them up, each against the rate that charged it, and the "
-            "accounts both transfers go to, and where the month's VAT-UE stands: its due date, "
+            "accounts both transfers go to. taxable is revenue less deducted, less what an earlier "
+            "month left of a price cut larger than its revenue. Also where the month's VAT-UE stands: its due date, "
             "when it was filed, and whether the month changed since and needs a VAT-UEK. " + VAT_FIELDS
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR, "month": MONTH}, required=["seller_id", "month"]),
@@ -2186,7 +2192,8 @@ TOOLS: tuple[Tool, ...] = (
             "and corrections, exchange differences on payment, and the entries kept elsewhere before the seller's "
             "first_month, typed in by the user (kind earlier, or difference with no invoice_id). "
             "Also names any issued invoice the register is short a row "
-            "for, which is revenue the year understates until it is dealt with."
+            "for (missing_rows), its revenue or the exchange difference on its payment, which the "
+            "year is without until it is dealt with."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=get_register,

@@ -290,7 +290,7 @@ class DeclarationTests(VatTestCase):
         assert self._status() is vatue.Status.CORRECTION
 
     def test_a_mistake_that_moves_no_amount_leaves_the_month_as_filed(self) -> None:
-        """A description put right is nothing the records state (art. 109 ust. 3)."""
+        """A description put right is nothing the file states."""
         invoice = self._sale(GERMAN, "1000.00")
         self._filed()
         self._correct(invoice, "0.00", Invoice.CorrectionCause.MISTAKE)
