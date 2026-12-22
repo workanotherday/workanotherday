@@ -243,6 +243,23 @@ class TaxDateTests(RemindersTestCase):
             "ZUS ZWUA and ZUS ZUA due 8 July 2026\nPreferencyjne składki ended on 30 June 2026. To file in eZUS. "
         )
 
+    def test_the_registration_after_a_suspension_says_when_the_business_resumed(self) -> None:
+        """Ulga na start from January 2026 ended while suspended, so ZUS, which took the seller off
+        itself, has only the ZUS ZUA to be sent, and nothing to be told of the family."""
+        self.seller.business_started_on = datetime.date(2026, 1, 1)
+        self.seller.ulga_na_start = True
+        self.seller.save()
+        self.seller.suspensions.create(suspended_on=datetime.date(2026, 6, 1), resumed_on=datetime.date(2026, 9, 1))
+
+        self._run(datetime.date(2026, 9, 1))
+
+        page = reverse("obligations", kwargs={"pk": self.seller.pk, "year": 2026})
+        assert self._sent().body.startswith(
+            "ZUS ZUA due 8 September 2026\n"
+            "Your business resumed on 1 September 2026. To file in eZUS.\n"
+            f"{HOST}{page}\n\n"
+        )
+
     def test_the_seller_is_named_where_the_account_keeps_taxes_for_several(self) -> None:
         """First in each line, so two sellers' lines for the same month read apart, and in the
         subject, which is the first line's."""

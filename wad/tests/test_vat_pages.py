@@ -302,6 +302,44 @@ class MonthPageTests(PageTestCase):
         assert field(page, "filed_on") == TODAY.isoformat()
 
 
+class SuspensionTests(PageTestCase):
+    """The business suspended from 10 November to the end of January 2027, December whole."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seller.suspensions.create(suspended_on=datetime.date(2026, 11, 10), resumed_on=datetime.date(2027, 2, 1))
+
+    def test_a_month_suspended_whole_says_no_file_is_due(self) -> None:
+        self._record_filing(carried_in="0", to_pay="0", carried_over="0")
+
+        page = self._page(DECEMBER)
+
+        assert self._chip(page) == "Suspended"
+        assert "Suspended all month, so no JPK_V7M is due." in page
+        assert "Nothing to pay." in page
+        assert "25 Jan" not in page
+        assert current_step(page) is None
+        assert offers(page, "Produce JPK_V7M")
+
+    def test_a_month_suspended_in_part_is_due_as_usual(self) -> None:
+        page = self._page()
+
+        assert "28 Dec 2026" in page
+        assert "Suspended" not in page
+
+    def test_the_tab_leaves_the_month_out_and_says_why(self) -> None:
+        page = html.unescape(self.client.get(self._url("vat_list")).content.decode())
+
+        assert "Not for a month your business was suspended all of, with nothing to report." in page
+        assert self._url(month=NOVEMBER) in page
+        assert self._url(month=DECEMBER) not in page
+
+    def test_a_year_without_a_suspended_month_does_not_mention_one(self) -> None:
+        self.seller.suspensions.all().delete()
+
+        assert "suspended" not in self.client.get(self._url("vat_list")).content.decode()
+
+
 class ProduceTests(PageTestCase):
     def test_producing_keeps_a_file_to_download(self) -> None:
         self._purchase("1000.00")

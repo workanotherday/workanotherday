@@ -5445,7 +5445,11 @@ class SuspensionTests(PageTestCase):
 
         assert (august.dra_total, august.owes_declaration, august.is_open, august.dra_reason) == (0, False, False, "")
         assert self._month(6).owes_declaration
-        self.assertContains(self._month_page(8), "None owed while suspended")
+        page = self._month_page(8)
+        self.assertContains(page, "None owed while suspended")
+        self.assertContains(page, "Suspended</span>")
+        # Its status says so already.
+        self.assertNotContains(page, "suspended all month")
         assert self._page().status_code == 200
 
     def test_without_bases_or_reliefs_a_suspended_month_still_owes_nothing(self) -> None:
@@ -5626,6 +5630,7 @@ class SuspensionTests(PageTestCase):
         assert (april.owes_declaration, april.what, april.dra_total) == (True, f"DRA for April {YEAR}", 0)
         assert april.due_on == obligations.working_day(datetime.date(YEAR, 5, 20), set())
         page = self._month_page(4)
+        self.assertContains(page, "suspended all month")
         self.assertContains(page, f"file a DRA with only the rozliczenie składki zdrowotnej for {YEAR - 1}.")
         self.assertNotContains(page, 'name="health"')
 
@@ -5647,7 +5652,7 @@ class SuspensionTests(PageTestCase):
         page = self._month_page(8)
 
         self.assertNotContains(page, "9% of")
-        self.assertContains(page, "suspended all month")
+        self.assertContains(page, "Suspended</span>")
         self.assertContains(page, "Mark as not filed")
 
     def test_the_page_of_a_year_suspended_whole_lists_no_settlement(self) -> None:

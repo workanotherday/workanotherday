@@ -31,7 +31,7 @@ its correction: the next month takes over the excess it carries.
 
         <aside class="lg:order-2">
             <ol class="card p-5 steps">
-                <li class="step{% if document and not document.is_filed or standing.is_settled %} step-done{% elif not files_elsewhere %} step-current{% endif %}">
+                <li class="step{% if document and not document.is_filed or standing.is_settled %} step-done{% elif not files_elsewhere and not idle %} step-current{% endif %}">
                     <span class="step-mark" aria-hidden="true"></span>
                     <div class="flex flex-col gap-3 min-w-0">
                         <div>
@@ -85,7 +85,7 @@ its correction: the next month takes over the excess it carries.
                             {% elif standing.filed %}
                             <p class="text-sm text-muted">Filed {{ standing.filed.filed_on|date:"j M" }}.</p>
                             {% elif idle %}
-                            <p class="text-sm text-muted">Suspended all month, so no JPK_V7M is due.</p>
+                            <p class="text-sm text-muted">Not due.</p>
                             {% else %}
                             <p class="text-sm text-muted">By {{ standing.due_on|date:"j M Y" }}.</p>
                             {% endif %}
@@ -203,6 +203,9 @@ its correction: the next month takes over the excess it carries.
             <section>
                 <div class="card"><div class="card-head flex items-center justify-between gap-3"><h2>JPK_V7M for {{ month.name }}</h2>
                     <span class="chip {{ chip.chip }}">{{ chip.chip_text }}</span></div>
+                    {% if idle %}
+                    <p class="px-5 py-4 text-sm text-muted">Suspended all month, so no JPK_V7M is due.</p>
+                    {% endif %}
                     {% if figures %}
                     <div class="overflow-x-auto">
                     <table class="w-full border-collapse text-sm">
@@ -224,7 +227,7 @@ its correction: the next month takes over the excess it carries.
                         </tbody>
                     </table>
                     </div>
-                    {% else %}
+                    {% elif not idle %}
                     <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
                     {% endif %}
                 </div>

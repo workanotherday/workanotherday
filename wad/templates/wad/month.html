@@ -25,7 +25,7 @@ month kept here does.
         <h1 class="text-[28px] font-bold tracking-tight leading-tight">{{ month.date|date:"F Y" }}</h1>
         {% include "wad/_month_status.html" %}
     </div>
-    <p class="text-sm text-subtle mt-1"><span data-unmarked>{{ seller.name }}</span>{% if not month.handled_elsewhere and month.has_dues %} &middot; due {{ month.due_on|date:"l j F" }}{% endif %}{% if month.suspended %} &middot; suspended all month{% endif %}</p>
+    <p class="text-sm text-subtle mt-1"><span data-unmarked>{{ seller.name }}</span>{% if not month.handled_elsewhere and month.has_dues %} &middot; due {{ month.due_on|date:"l j F" }}{% endif %}{% if month.suspended %}{% if month.has_dues or month.handled_elsewhere or month.settled_on %} &middot; suspended all month{% endif %}{% endif %}</p>
     {% include "wad/_notices.html" with class="mt-4" %}
 
     {% include "wad/_holidays_stale.html" %}

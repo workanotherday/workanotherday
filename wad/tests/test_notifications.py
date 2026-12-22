@@ -333,6 +333,16 @@ class SuspensionTests(NotificationsTestCase):
         assert line.title == f"DRA for April {april.year}"
         assert "only the rozliczenie" in line.note
 
+    def test_the_month_not_issued_is_not_asked_for_unless_it_has_a_draft(self) -> None:
+        february, april = self.january.replace(month=2), self.january.replace(month=4)
+        key = f"unissued:{self.contract.pk}:{february.year}-"
+
+        assert f"{key}02" not in self._keys(february.replace(month=3))
+        assert f"{key}05" in self._keys(april.replace(month=6))
+
+        self._issued(february, state=Invoice.State.DRAFT)
+        assert f"{key}02" in self._keys(february.replace(month=3))
+
 
 class ClosedYearTests(NotificationsTestCase):
     """A past year whose PIT-28 is filed is done once its DRAs and składki are recorded: the return
