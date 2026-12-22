@@ -40,7 +40,7 @@ from wad import keys, throttle
 from wad.accounts import TOO_MANY_CODES, AccountAdapter, ResetPasswordKeyForm
 from wad.models import Seller, WrongCodes
 from wad.tests.clock import today_is
-from wad.tests.emails import addresses_of, html_of
+from wad.tests.emails import addresses_of, html_of, words_of
 from wad.tests.factories import seal_token
 from wad.tests.http import no_network
 from wad.tests.test_keys import EMAIL, PASSWORD, TOKEN, _halves_open, _owner
@@ -138,6 +138,15 @@ class SecondFactorTests(TwoFactorTestCase):
         self._log_in()
 
         assert self._logged_in()
+
+    def test_the_page_asking_for_the_code_says_who_to_write_to(self) -> None:
+        """Where the instance has an address for it (SUPPORT_EMAIL)."""
+        self._log_in()
+
+        with override_settings(SUPPORT_EMAIL="help@example.com"):
+            self.assertContains(self.client.get(reverse("mfa_authenticate")), "Write to help@example.com.")
+        with override_settings(SUPPORT_EMAIL=""):
+            self.assertNotContains(self.client.get(reverse("mfa_authenticate")), "Write to")
 
     def test_the_page_asking_for_the_code_is_the_applications(self) -> None:
         """In the application's layout, with its controls, and a way back out."""
@@ -755,6 +764,16 @@ class CodesJustMadeTests(TransactionTestCase):
         assert "IP address" not in sent.body
         reset = f"http://testserver{reverse('account_reset_password')}"
         assert addresses_of(html_of(sent)) == [reset, reset]
+
+    @override_settings(SUPPORT_EMAIL="help@example.com")
+    def test_the_email_that_it_was_turned_on_says_who_to_write_to(self) -> None:
+        """A new password does not log in past two-factor authentication somebody else turned on."""
+        self.client.get(reverse("mfa_activate_totp"))
+        self.client.post(reverse("mfa_activate_totp"), {"code": _code(_pending(self.client))})
+
+        sent = next(message for message in mail.outbox if message.subject == "Two-factor authentication turned on")
+        assert sent.body.endswith("If you still can't log in, write to help@example.com.")
+        assert "If you still can't log in, write to help@example.com." in words_of(html_of(sent))
 
 
 @override_settings(MFA_TOTP_TOLERANCE=1)

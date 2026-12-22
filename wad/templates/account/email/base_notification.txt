@@ -5,4 +5,4 @@ wad.accounts.AccountAdapter.send_notification_mail; no address or browser is nam
 {% endcomment %}{% block content %}{% block notification_message %}{% endblock notification_message %}
 
 If this was not you, {% block not_you %}reset {% block reset_what %}your password{% endblock reset_what %} now{% endblock not_you %}:
-{{ password_reset_url }}{% endblock content %}
+{{ password_reset_url }}{% block then %}{% endblock then %}{% endblock content %}

@@ -1,0 +1,6 @@
+{% load sites %}{% comment %}
+Who to write to, in the email about the app or the key that turned two-factor authentication on: a new
+password alone does not log in past it.
+{% endcomment %}{% support_email as support %}{% if support and second_factors == 1 %}
+
+If you still can't log in, write to {{ support }}.{% endif %}

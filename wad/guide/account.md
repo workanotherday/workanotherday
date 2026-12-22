@@ -153,7 +153,8 @@ One zip of everything in your account:
 - `tax_returns/`: every PIT-28 produced here, with its UPO, and the UPOs of those filed elsewhere;
 - `vat_ue/`: every VAT-UE and VAT-UEK produced here, with its UPO;
 - `jpk_v7m/`: every JPK_V7M produced here, with its UPO;
-- `records.json`: sellers, buyers, contracts, days off and hours, invoices and payments{{ addons account-export-records }}.
+- `records.json`: sellers, buyers, contracts, days off and hours, invoices, payments, and your email reminder and
+  calendar choices{{ addons account-export-records }}.
 
 Left out: KSeF and API tokens, the calendar address, and two-factor authentication.
 
@@ -168,8 +169,9 @@ Everything in your account is deleted from the site at once.
 {{ addons account-deleting }}
 Invoices sent to KSeF stay in KSeF.
 
-You must keep Polish invoices for five years from the end of the year their tax was due, so
-[download the export](#export) first.
+You must keep your tax records for five years from the end of the year the tax was due, so
+[download the export](#export) first. It has no copies of your DRAs:
+[keep those from ePłatnik](/guide/taxes/#dra).
 
 </div>
 
