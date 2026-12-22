@@ -796,7 +796,7 @@ class ContributionHoliday(models.Model):
 
     Dated rather than derived, unlike everything on the seller: which month is claimed is a
     choice made in an application ZUS grants or refuses, and no rule produces it. One a year is
-    the statutory limit and a month under ulga na start cannot be claimed at all, both of which
+    the statutory limit and a month owing no social contributions cannot be claimed at all, both of which
     are checked where the month is recorded; the schema carries only the per-month uniqueness.
     """
 
@@ -876,13 +876,14 @@ class ContributionDeclaration(models.Model):
 
 
 class ZusRegistration(models.Model):
-    """The ZUS ZWUA and ZUS ZUA a change of regime asks for, recorded as filed: the change, by the
-    day it takes effect and the regimes it moves from and to, and the day the forms went.
+    """The ZUS ZWUA, with ZUS ZUA or ZUS ZZA, a change of regime or of kod tytułu ubezpieczenia asks
+    for, recorded as filed: the change, by the day it takes effect and the regimes it moves from and
+    to, and the day the forms went.
 
     Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes as
-    well as the day: a start date or reliefs entered differently after the forms went can change
-    the regime left or the one joined that same day, which takes a ZUS ZWUA or a ZUS ZUA under
-    another kod tytułu ubezpieczenia, and the forms recorded no longer stand for that change.
+    well as the day: a start date or reliefs entered differently after the forms went can change the
+    regime left or the one joined that same day, which takes forms under another kod tytułu
+    ubezpieczenia, and the forms recorded no longer stand for that change.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -906,7 +907,7 @@ class ZusRegistration(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"ZUS ZWUA and ZUS ZUA {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
+        return f"ZUS registration {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
 
 
 class TaxPayment(models.Model):

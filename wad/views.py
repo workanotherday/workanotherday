@@ -7048,7 +7048,7 @@ def settlement_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
 
 @require_POST
 def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Record that the ZUS ZWUA and ZUS ZUA a change of regime asks for were filed, and on which day.
+    """Record that the ZUS forms a change of regime asks for were filed, and on which day.
 
     Pressed on the year's Overview straight after filing them in eZUS, as a month's DRA is on its
     page. The change is the one the year carries (`obligations.registration_changes`) as the page
@@ -7067,13 +7067,13 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             request, "Not recorded: the forms due have changed. Check them and record again.", "obligations", **page
         )
 
-    typed = {"registration_filed_on": str(request.POST.get("filed_on", "")).strip()}
+    # The date's field as the page names it for this change, one of several there may be.
+    field = f"registration_filed_on-{change.on:%Y-%m-%d}"
+    typed = {field: str(request.POST.get("filed_on", "")).strip()}
     try:
-        filed_on = datetime.date.fromisoformat(typed["registration_filed_on"])
+        filed_on = datetime.date.fromisoformat(typed[field])
     except ValueError:
-        return feedback.refuse(
-            request, "Enter a valid date.", "obligations", **page, field="registration_filed_on", typed=typed
-        )
+        return feedback.refuse(request, "Enter a valid date.", "obligations", **page, field=field, typed=typed)
 
     if not change.on <= filed_on <= today_in_poland():
         return feedback.refuse(
@@ -7081,7 +7081,7 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             f"Enter a date from {change.on:%-d %B %Y} to today.",
             "obligations",
             **page,
-            field="registration_filed_on",
+            field=field,
             typed=typed,
         )
 
@@ -7098,7 +7098,7 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
 
 @require_POST
 def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Take a change's ZUS ZWUA and ZUS ZUA off as filed again, where they were recorded by mistake.
+    """Take a change's ZUS forms off as filed again, where they were recorded by mistake.
 
     The change as the page showed it, by its day and its regimes, so forms recorded for another
     change that day stay.

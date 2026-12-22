@@ -10,6 +10,8 @@ What the application does not do, where that is not obvious. The README lists th
   calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
   not count towards the health contribution. Here every month is counted as active, so the dues and the health
   settlement of a suspended business come out too high.
+- **One job or pension beside the business is kept.** After a break, a second job's dates take the first's place, which
+  changes the first's months: they are then worked out with składki społeczne. What was recorded as paid stays.
 - **VAT covers only services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods, credit notes,
   partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
 - **The DRA is not sent.** ZUS's web service takes only a qualified signature or a Polish e-dowód's, and Profil

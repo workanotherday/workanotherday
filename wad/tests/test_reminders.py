@@ -214,6 +214,19 @@ class TaxDateTests(RemindersTestCase):
             f"{HOST}{page}\n\n"
         )
 
+    def test_the_re_registration_as_a_job_starts_says_the_insurance_changed(self) -> None:
+        """No relief ended. While the job lasts the form is ZUS ZZA, for the składka zdrowotna alone."""
+        self.seller.business_started_on = datetime.date(2026, 1, 1)
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(2026, 7, 1)
+        self.seller.save()
+
+        self._run(datetime.date(2026, 7, 1))
+
+        assert self._sent().body.startswith(
+            "ZUS ZWUA and ZUS ZZA due 8 July 2026\nYour ZUS insurance changed on 1 July 2026. To file in eZUS.\n"
+        )
+
     def test_the_re_registration_names_the_relief_that_ended(self) -> None:
         """Ulga na start from January 2024 and then preferencyjne składki for 24 months, so full
         contributions from 1 July 2026, ZWUA and ZUA due 8 July."""

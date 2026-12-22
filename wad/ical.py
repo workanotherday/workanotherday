@@ -122,7 +122,7 @@ def export_user_calendar(
     Two kinds of entry, and the second is the reason this feed is worth subscribing to: a date
     computed on a page has to be gone and looked at. The ryczałt, the ZUS DRA and the składki
     fall due every month, and the return, the file that goes with it, the health settlement and the RWS come
-    round once a year, the RWS during one particular month or not at all. The ZWUA and ZUA a
+    round once a year, the RWS during one particular month or not at all. The forms a
     change of regime asks for come round once or twice in the life of the business.
 
     Which of the two the reader asked for is theirs to say, the days off and the dates going to
