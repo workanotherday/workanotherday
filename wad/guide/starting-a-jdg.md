@@ -38,8 +38,7 @@ Since 1 November 2026, a foreigner needs a PESEL to register a JDG (art. 4 ust. 
 [same act](https://eli.gov.pl/eli/DU/2026/1313)). If you have no PESEL, but have an electronic ID from another EU
 country, its identifier also counts.
 
-If you don't have a PESEL, there are [two ways to get one](https://www.gov.pl/web/gov/uzyskaj-numer-pesel-dla-cudzoziemcow),
-both free:
+There are [two ways to get a PESEL](https://www.gov.pl/web/gov/uzyskaj-numer-pesel-dla-cudzoziemcow), both free:
 
 - Register your address in Poland (zameldowanie) for more than 30 days. You get the number without asking for it.
 - If you can't register an address, apply at any urząd gminy. The form asks for the legal basis for needing a PESEL. For
@@ -47,15 +46,13 @@ both free:
 
 ### Profil Zaufany {#profil-zaufany}
 
-You sign the application, and later your filings, with Profil Zaufany. You can sign the application with a qualified
-signature (podpis kwalifikowany) instead, if you have one.
-
-Profil Zaufany is free, and you need a PESEL to
+You sign the application, and later your filings, with Profil Zaufany. It is free, and you need a PESEL to
 [set it up](https://www.gov.pl/web/profilzaufany/najczesciej-zadawane-pytania2):
 
 - **Through your bank**, if it is on the list you see after choosing to set up a profile.
 - **In person**: apply online, then show your passport or residence card at any punkt potwierdzający.
-- **With a qualified certificate**, if you have one.
+- **With a qualified signature** (podpis kwalifikowany), if you have one. You can also sign the application with it,
+  without Profil Zaufany.
 
 The other two ways, a video call and the e-dowód, need a Polish identity document. If you only have a foreign phone
 number, call +48 42 253 54 50 first to have it checked.
@@ -101,10 +98,10 @@ Ryczałt is a tax on your przychód, what you earn from your clients. You can't 
   [ryczałt act](https://eli.gov.pl/eli/DU/2025/843)). It is 12% for services connected with software, advice on hardware
   and software, and managing networks and IT systems. Other work can have another rate, such as 15% for management
   consulting and advertising, or 14% for engineering and specialised design.
-- **When to choose it.** If you did not choose ryczałt in CEIDG-1, you have until the 20th of the month after the month
-  of your first przychód, or until 31 December if that month is December (art. 9 ust. 1). If you bill by
-  the month, its przychód arises on [the last day of that month](/guide/invoices/#pln), not when you invoice it. After
-  the deadline, the year is taxed on income instead (art. 9 ust. 3).
+- **If you did not choose ryczałt in CEIDG-1**, you have until the 20th of the month after the month of your first
+  przychód, or until 31 December if that month is December (art. 9 ust. 1). If you bill by the month, a month's przychód
+  is dated [its last day](/guide/invoices/#pln), not the day you invoice it. After the deadline, the year is taxed on
+  income instead (art. 9 ust. 3).
 - **Working for an employer.** You lose ryczałt for the rest of the year if you invoice a former or current
   employer for the same work you did for them as an employee, this year or last year (art. 8 ust. 2).
 
@@ -132,9 +129,9 @@ then become more than four times higher.
 | **Preferencyjne składki** | The next 24 months | 469.85 zł | ZUS ZUA |
 | **Pełne składki** | From then on | 2&nbsp;052.15 zł | ZUS ZUA |
 
-The amounts are at today's rates. They include chorobowe, which is voluntary, and the pełne składki include FP and FS.
-They come from [the minimum wage](https://eli.gov.pl/eli/DU/2026/1213) and
-[the forecast average wage](https://eli.gov.pl/eli/MP/2026/1098), and change every January.
+Both amounts include chorobowe, which is voluntary, and the pełne składki include FP and FS. They change every January
+with [the minimum wage](https://eli.gov.pl/eli/DU/2026/1213) and
+[the forecast average wage](https://eli.gov.pl/eli/MP/2026/1098).
 
 For example, if you start on 5 May 2027, ulga na start ends on 30 November 2027, and preferencyjne składki run until
 30 November 2029. You pay pełne składki from December 2029.
@@ -150,10 +147,17 @@ You can use ulga na start and preferencyjne składki only if both are true (art.
 [Prawo przedsiębiorców](https://eli.gov.pl/eli/DU/2026/1484) and art. 18a of the
 [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)):
 
-- you have not run a business in the last 60 months. One in another EU country, under its social insurance, doesn't
-  count. If you ran one outside the EU, ask ZUS;
+- you have not run a business in the last 60 months;
 - you don't do the same work for a former or current employer that you did for them as an employee before the business
   started, in that year or the year before.
+
+Work abroad under another country's social insurance does not count:
+
+- a business in the EU, Iceland, Liechtenstein, Norway or Switzerland (page 37 of
+  [ZUS's guide](https://www.zus.pl/documents/10182/167567/Poradnik_pozarolnicza_dzialalnosc.pdf/253af031-8550-40d2-b261-29e5fe81769c?t=1770898984692));
+- a job for an employer abroad (ZUS's decision DI/100000/43/164/2022).
+
+If you ran a business in any other country, ask ZUS: +48 22 560 16 00.
 
 ### When to ask ZUS first {#zus-foreigners}
 
@@ -184,7 +188,7 @@ are in business.
 
 ### Registering for VAT-UE {#vat-ue}
 
-Register before the first of these (art. 97 ust. 3):
+[Register](https://podatki.gov.pl/podatki-firmowe/vat/informacje-podstawowe) before the first of these (art. 97 ust. 3):
 
 - a service to a business in another EU country;
 - buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting.
@@ -192,18 +196,17 @@ Register before the first of these (art. 97 ust. 3):
 You stay exempt from VAT. If all your clients are outside the EU and you buy no services from abroad, you don't need
 VAT-UE.
 
-The form is VAT-R, and [it is free](https://www.biznes.gov.pl/pl/portal/ou305). You need a NIP to file it. If you got
-your NIP by registering the business, file VAT-R once the NIP is in your CEIDG entry.
+The form is VAT-R, and [it is free](https://www.biznes.gov.pl/pl/portal/ou305). File it once your CEIDG entry shows your
+NIP.
 
 ### Buying services from abroad {#vat-purchases}
 
 You owe Polish VAT on services you buy for the business from suppliers abroad, even if you are exempt (art. 17 ust. 1
-pkt 4). It is usually 23% of the price. Services taxed where they take place, such as hotels and restaurants, are
-different: you don't owe Polish VAT on those abroad.
+pkt 4). It is usually 23% of the price. You don't owe it on a hotel or a restaurant abroad.
 
-File [VAT-9M](https://eli.gov.pl/eli/DU/2026/1636) and pay the VAT by the 25th of the month after the one the
-[purchase is taxed in](/guide/taxes/#vat-purchases) (art. 99 ust. 9 and art. 103 ust. 1). If you stated on VAT-R that you
-will buy goods from other EU countries, file VAT-8 instead.
+File [VAT-9M](https://eli.gov.pl/eli/DU/2026/1636) and pay the VAT by the 25th of the next month (art. 99 ust. 9 and
+art. 103 ust. 1). The [month a purchase counts in](/guide/taxes/#vat-purchases) does not depend on the date of its
+invoice. If you stated on VAT-R that you will buy goods from other EU countries, file VAT-8 instead.
 
 **In Work Another Day:** enter the date on the seller's page under **Registered for VAT-UE from**. Each month's
 [VAT-UE](/guide/taxes/#vat-ue) is then produced from your invoices. VAT-9M is
@@ -217,8 +220,7 @@ will buy goods from other EU countries, file VAT-8 instead.
 - **Report it.** You must [enter in CEIDG](https://www.biznes.gov.pl/pl/portal/ou736) each account you open or close for
   the business.
 - **For your taxes.** You pay them to your own mikrorachunek podatkowy.
-  [Look up its number](https://www.podatki.gov.pl/mikrorachunek-podatkowy) with your NIP, not your PESEL. You don't have
-  to open it.
+  [Look up its number](https://www.podatki.gov.pl/mikrorachunek-podatkowy) with your NIP, not your PESEL.
 
 **In Work Another Day:** the month's page shows [what to type into your bank](/guide/taxes/#paying) for each payment.
 
