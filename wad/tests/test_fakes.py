@@ -156,8 +156,8 @@ class FakeKsefTests(FakeKsefTestCase):
 
     def test_reading_fails_as_ksef_fails_once_for_each_answer_of_readings(self) -> None:
         """Refuse reading with a 403, Unreachable with the transport error `ksef2` raises, and Limit
-        requests with the 429 and its Retry-After; each applies to the next export or metadata
-        query, once."""
+        requests with the 429 and its Retry-After; each applies to the next export, metadata
+        query or download, once."""
         day = datetime.datetime(2027, 3, 1, tzinfo=datetime.UTC)
         filters = InvoicesFilter(role="seller", date_type="issue_date", date_from=day, date_to=day, amount_type="netto")
         failures = {
@@ -167,8 +167,11 @@ class FakeKsefTests(FakeKsefTestCase):
         }
         assert set(failures) == READING
         with self.ksef.client("TEST") as client:
+            self._send(_invoice("FV/1"))
+            [accepted] = self.ksef.invoices()
             invoices = client.authentication.with_token(ksef_token="token", nip=NIP).invoices
             reads = {
+                "download": lambda: invoices.download(accepted.ksef_number),
                 "search": lambda: invoices.search(filters).first_response(),
                 "export": lambda: invoices.export(filters),
             }
