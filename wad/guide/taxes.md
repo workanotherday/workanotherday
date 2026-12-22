@@ -115,9 +115,10 @@ If you paid too much:
 
 - For 2026, eZUS prepares a refund claim (RZS-R). If you don't send it by 1 June 2027, the overpayment goes towards later
   składki.
-- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time and ZUS has your
-  bank account number (art. 1 pkt 25 of the [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise
-  the overpayment goes towards later składki.
+- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time, ZUS has your bank
+  account number and you owe ZUS nothing (art. 1 pkt 25 of the
+  [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise the overpayment goes towards what you owe
+  or later składki.
 
 ## Wakacje składkowe {#wakacje}
 
@@ -686,9 +687,10 @@ page.
 - FX differences on your own funds, when you sell currency you were paid in
   ([różnice kursowe od środków własnych](https://poradnikprzedsiebiorcy.pl/-roznice-kursowe-od-srodkow-wlasnych)). They
   are przychód all the same.
-- A job or a pension beside the business. With a job paying at least the minimum wage, or an emerytura or renta, you may
-  owe only the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki
-  społeczne, so the składki come out too high and the ryczałt too low.
+- A job or a pension beside the business. With a job paying at least the minimum wage, an emerytura or a renta rodzinna,
+  you may owe only the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki
+  społeczne, so the składki come out too high and the ryczałt too low. With a renta z tytułu niezdolności do pracy, you
+  owe them (art. 9 ust. 4c).
 - Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.

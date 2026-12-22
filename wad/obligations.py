@@ -62,8 +62,8 @@ CORRECTION_DUE = (6, 30)
 
 # The last year whose overpaid health contribution has to be claimed. Dz.U. 2026 poz. 1713 art. 1
 # pkt 25, in force from September 2027, has ZUS refund it unasked where the DRA was on time, ZUS has
-# a bank account to send it to, and it is over ten times the 16 zł a reminder costs (art. 81 ust.
-# 2m-2qa; Dz.U. 2021 poz. 67).
+# a bank account to send it to, nothing is owed to ZUS, and it is over ten times the 16 zł a reminder
+# costs (art. 81 ust. 2m-2qa; Dz.U. 2021 poz. 67).
 LAST_CLAIMED_YEAR = 2026
 
 # The annual health settlement rides in the DRA for April, so it falls due on 20 May.
