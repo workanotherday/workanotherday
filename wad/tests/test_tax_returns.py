@@ -816,6 +816,52 @@ class CorrectionDueTests(TabTestCase):
         assert not obligations.needs_correction(self.seller, FORM_YEAR)
         assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).is_settled
 
+    def _paid_on_the_filing_day(self, amount: str, *, hour: int) -> TaxPayment:
+        """A payment for March made the day the return is produced and filed, recorded at `hour` that day."""
+        with now_is(datetime.datetime.combine(AFTER_IT, datetime.time(hour), tzinfo=POLAND_TZ)):
+            return TaxPayment.objects.create(
+                seller=self.seller, covers=datetime.date(FORM_YEAR, 3, 1), paid_on=AFTER_IT, amount=D(amount)
+            )
+
+    def test_a_payment_the_return_took_off_recorded_again_needs_none(self) -> None:
+        """Taken off by mistake and entered as it was, it is still what the return states as paid."""
+        TaxReturn.objects.all().delete()
+        payment = self._paid_on_the_filing_day("300.40", hour=1)
+        self._file()
+        payment.delete()
+        self._paid_on_the_filing_day("300.40", hour=22)
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).amount == D(500)
+
+        self._paid_on_the_filing_day("200.00", hour=23)
+
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).amount == D(300)
+
+    def test_a_payment_the_return_took_off_recorded_again_at_another_amount_needs_one(self) -> None:
+        TaxReturn.objects.all().delete()
+        payment = self._paid_on_the_filing_day("300.00", hour=1)
+        self._file()
+        payment.delete()
+        self._paid_on_the_filing_day("350.00", hour=22)
+
+        assert self._deadline().corrects
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def test_a_payment_made_later_does_not_stand_in_for_one_the_return_took_off(self) -> None:
+        """The return cannot have taken off a payment made after it was produced."""
+        TaxPayment.objects.all().delete()
+        with today_is(self.SINCE):
+            TaxPayment.objects.create(
+                seller=self.seller, covers=datetime.date(FORM_YEAR, 3, 1), paid_on=self.SINCE, amount=D(4000)
+            )
+
+        assert self._deadline().amount == D(4000)
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+
     def test_contributions_paid_in_the_next_year_need_none(self) -> None:
         """December's składki paid in January and the health settlement paid in spring come off the
         year they were paid in."""
@@ -981,6 +1027,20 @@ class CorrectionDueTests(TabTestCase):
 
         assert "settled in PIT-28" not in self._overview()
         assert '<div class="text-sm mt-1 text-subtle">PIT-28 correction</div>' in self._overview()
+
+    def test_the_dashboard_and_next_due_do_not_call_a_changed_month_paid(self) -> None:
+        # The dashboard lists the earliest month left open, which this makes March.
+        self.seller.first_month = datetime.date(FORM_YEAR, 1, 1)
+        self.seller.save()
+        self._issued_in(3, days="1")
+        self._settle([month for month in self._schedule().months if month.month != 3])
+        with today_is(AFTER_IT):
+            home = self.client.get(reverse("index"))
+
+        for page in (self._overview(), " ".join(home.content.decode().split())):
+            assert (
+                '<div class="label">Ryczałt</div> <div class="text-sm mt-1 text-subtle">PIT-28 correction</div>' in page
+            )
 
     def test_the_overview_does_not_call_every_month_settled(self) -> None:
         self._settle(self._schedule().months)

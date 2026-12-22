@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from django.db.models import Min
 
 from wad import contributions, ewidencja, vatue
-from wad.calendar_utils import is_weekend, today_in_poland
+from wad.calendar_utils import POLAND_TZ, is_weekend, today_in_poland
 from wad.ewidencja import GROSZ, PERCENT
 from wad.feedback import listed
 from wad.models import (
@@ -1337,8 +1337,7 @@ def needs_correction(seller: Seller, year: int) -> bool:
         return False
 
     register = ewidencja.register(seller, year)
-    settled, _ = _tax_paid(seller, year)
-    paid = sum(settled.values(), _earlier_paid(seller, year)) - _paid_since(seller, year, tax_return)
+    paid = _paid_for_months(seller, year) - _paid_since(seller, year, tax_return)
 
     return (register.revenue, register.tax, ewidencja.whole_zlote(paid)) != (
         tax_return.revenue,
@@ -1400,12 +1399,32 @@ def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list
     balance would otherwise have taken them off. One made that day is taken to have paid the balance,
     as the day does not say which came first and a return is often paid the day it is filed. The
     month's page records none made later once the filing is recorded, but one recorded before then can
-    turn out to be one."""
-    filed_on = return_filed_on(seller, year)
+    turn out to be one.
 
-    return list(
+    Not those the return took off already, removed and recorded again since: made by the day it was
+    produced, and with the rest coming to exactly what it states as paid.
+    """
+    filed_on = return_filed_on(seller, year)
+    since = list(
         seller.tax_payments.filter(covers__year=year, paid_on__gte=filed_on, created_at__gt=tax_return.created_at)
     )
+    produced_on = tax_return.created_at.astimezone(POLAND_TZ).date()
+    again = [payment for payment in since if payment.paid_on <= produced_on]
+    if not again or tax_return.ryczalt is None or tax_return.balance is None:
+        return since
+
+    stated = tax_return.ryczalt - tax_return.balance
+    paid = _paid_for_months(seller, year) - sum(payment.amount for payment in since)
+    taken_off = set()
+    for payment in sorted(again, key=lambda payment: payment.amount, reverse=True):
+        if ewidencja.whole_zlote(paid + payment.amount) <= stated:
+            paid += payment.amount
+            taken_off.add(payment.pk)
+
+    if ewidencja.whole_zlote(paid) != stated:
+        return since
+
+    return [payment for payment in since if payment.pk not in taken_off]
 
 
 def _paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> decimal.Decimal:
@@ -1830,6 +1849,13 @@ def _earlier_paid(seller: Seller, year: int) -> decimal.Decimal:
         return ZERO
 
     return seller.earlier_ryczalt_paid
+
+
+def _paid_for_months(seller: Seller, year: int) -> decimal.Decimal:
+    """The ryczałt paid for a year's months, which its PIT-28 takes off the year's (`Schedule.paid`)."""
+    settled, _ = _tax_paid(seller, year)
+
+    return sum(settled.values(), _earlier_paid(seller, year))
 
 
 def _settled(
