@@ -18,11 +18,11 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from wad import notifications, obligations
+from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
 from wad.invoicing import refresh_drafts
-from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.notifications import Kind
 from wad.tests.factories import (
     chosen_parties,
@@ -379,19 +379,28 @@ class TaxedSellerTests(TestCase):
         contract.refresh_from_db()
         assert contract.invoicing_enabled
 
-    def test_turning_taxes_on_enters_the_invoices_issued_before_in_the_register(self) -> None:
-        """Each takes its contract's rate, without the Register tab being opened."""
-        invoice = store_invoice(self._contract(), month=LAST_MONTH)
-        Invoice.objects.filter(pk=invoice.pk).update(
-            state=Invoice.State.ACCEPTED, revenue_pln=decimal.Decimal("40000.00")
-        )
+    def test_the_year_counts_invoices_issued_before_taxes_at_the_rate_the_contract_has_by_then(self) -> None:
+        """Turning taxes on gives the contract the usual rate, which its form can still change first."""
+        contract = self._contract()
+        Contract.objects.filter(pk=contract.pk).update(ryczalt_rate=None)
+        invoice = store_invoice(contract, month=LAST_MONTH)
+        issued = Invoice.objects.filter(pk=invoice.pk)
+        issued.update(state=Invoice.State.ACCEPTED, revenue_pln=decimal.Decimal("40000.00"))
 
         self._turn_taxes_on()
 
-        self.seller.refresh_from_db()
-        schedule = obligations.schedule(self.seller, LAST_MONTH.year, set())
-        assert schedule.revenue == decimal.Decimal("40000.00")
-        assert schedule.tax
+        contract.refresh_from_db()
+        assert contract.ryczalt_rate == RYCZALT_RATE
+        assert issued.get().ryczalt_rate is None
+
+        Contract.objects.filter(pk=contract.pk).update(ryczalt_rate=decimal.Decimal("8.50"))
+        year = {"pk": self.seller.pk, "year": LAST_MONTH.year}
+        for page in (reverse("obligations", kwargs=year), reverse("month", kwargs={**year, "month": LAST_MONTH.month})):
+            with self.subTest(page=page):
+                issued.update(ryczalt_rate=None)
+
+                assert self.client.get(page).context["schedule"].revenue == decimal.Decimal("40000.00")
+                assert issued.get().ryczalt_rate == decimal.Decimal("8.50")
 
     def test_without_taxes_a_contract_may_turn_invoicing_off(self) -> None:
         """Only a taxed seller holds the box on."""

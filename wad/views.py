@@ -5515,6 +5515,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     """
     seller = taxpayer(request, pk)
 
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
+
     today = today_in_poland()
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
@@ -5602,6 +5605,9 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     month they cover.
     """
     seller = taxpayer(request, pk)
+
+    # Filled in on the way, as the Register fills them.
+    fill_gaps(ewidencja.incomplete(seller), year)
 
     today = today_in_poland()
     schedule, due, stale = _scheduled_month(seller, year, month, today)

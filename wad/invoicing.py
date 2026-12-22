@@ -411,7 +411,7 @@ def record_ryczalt_rate(record: InvoiceRecord) -> None:
 def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
     """Give these invoices whatever the register needs of them and they can still be given.
 
-    Called where the register is read rather than leaving it to somebody to open each invoice in
+    Called where the register or what it comes to is read rather than leaving it to somebody to open each invoice in
     turn. Nothing here needs a decision: the rate comes off the contract, and the figure comes
     off a rate NBP published on a day that has already been.
 
