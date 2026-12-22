@@ -337,8 +337,8 @@ def _submitted_lines(payload: QueryDict, errors: dict[str, str]) -> list[DraftLi
         lines.append(
             DraftLine(
                 description,
-                _submitted_amount(quantity, f"line-{position}-quantity", QUANTITY, errors),
-                _submitted_amount(price, f"line-{position}-price", PRICE, errors),
+                submitted_amount(quantity, f"line-{position}-quantity", QUANTITY, errors),
+                submitted_amount(price, f"line-{position}-price", PRICE, errors),
             )
         )
 
@@ -391,7 +391,7 @@ def submitted_number(value: object, field: str, *, maximum: decimal.Decimal | No
     return number
 
 
-def _submitted_amount(value: str, field: str, amount: Amount, errors: dict[str, str]) -> decimal.Decimal:
+def submitted_amount(value: str, field: str, amount: Amount, errors: dict[str, str]) -> decimal.Decimal:
     """A line's quantity or price as the form sent it, nothing where it is refused."""
     value = value.strip()
     if not value:

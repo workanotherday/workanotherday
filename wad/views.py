@@ -106,6 +106,7 @@ from wad.invoicing import (
     Missing,
     NumberTakenError,
     PaymentDateError,
+    convert_payment,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -113,6 +114,7 @@ from wad.invoicing import (
     next_number,
     record_revenue,
     record_ryczalt_rate,
+    refresh_draft_rates,
     refresh_drafts,
     restate_payment,
     settle,
@@ -1331,7 +1333,9 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         )
         for field, value in fields.items():
             setattr(contract, field, value)
-        contract.save()
+        with transaction.atomic():
+            contract.save()
+            refresh_draft_rates(contract)
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -2057,6 +2061,10 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+class NotCorrectableError(Exception):
+    """Raised when an invoice can't be corrected, saying why (`_correctable`)."""
+
+
 def _correctable(record: Invoice) -> str:
     """Why this document cannot be corrected. Empty when it can.
 
@@ -2211,16 +2219,19 @@ def _corrected_lines(payload: QueryDict) -> list[CorrectedLine]:
         raise InvoiceInputError(message)
 
     withdrawn = _withdrawn(payload)
+    errors: dict[str, str] = {}
     lines = [
         CorrectedLine(
             position=int(position),
             description=description.strip(),
-            quantity=drafting.submitted_number(quantity, "Quantity", maximum=drafting.MAX_QUANTITY),
-            unit_net_price=drafting.submitted_number(price, "Price", maximum=drafting.MAX_UNIT_PRICE),
+            quantity=drafting.submitted_amount(quantity, f"line-{position}-quantity", drafting.QUANTITY, errors),
+            unit_net_price=drafting.submitted_amount(price, f"line-{position}-price", drafting.PRICE, errors),
         )
         for position, description, quantity, price in zip(positions, descriptions, quantities, prices, strict=True)
         if int(position) not in withdrawn
     ]
+    if errors:
+        raise InvoiceInputError(next(iter(errors.values())))
 
     if any(not line.description for line in lines):
         message = "Every line needs a description."
@@ -2337,20 +2348,33 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     XML goes with it where anything changed: what it holds is a document nobody has now agreed to.
     Unchanged, it is kept, as `drafting.save` keeps an invoice's.
 
-    Written inside a transaction because a correction that changes nothing is only discovered
-    to change nothing once its lines are stored, that being where the difference is worked out.
-    What the refusal has to leave behind is nothing at all: a number spent on a document nobody
-    drew up would be a gap in the series with no document to explain it.
+    A change to any line is a correction, one that leaves the total as it was included: art. 106j
+    ust. 1 pkt 5 of the VAT act asks for one for a mistake in any item of the invoice.
 
-    Raises InvoiceInputError for anything a correction cannot mean.
+    Whether the invoice can still be corrected is asked again, and the number taken, inside the
+    transaction, which takes the write lock as it begins: two submitted at once cannot both find
+    the invoice uncorrected or read the same number as the next.
+
+    Raises InvoiceInputError for anything a correction cannot mean, and NotCorrectableError where
+    the invoice was corrected meanwhile.
     """
-    fields = _correction_fields(corrected, _correction_reason(payload), _correction_cause(payload))
+    reason, cause = _correction_reason(payload), _correction_cause(payload)
     # An invoice stored with more lines than one is saved with can still be corrected.
     if len(payload.getlist("position")) > max(drafting.MAX_LINES, corrected.lines.count()):
         raise InvoiceInputError(drafting.TOO_MANY_LINES)
     lines = _corrected_lines(payload)
+    if set(lines) == {
+        CorrectedLine(line.position, line.description, line.quantity, line.unit_net_price)
+        for line in corrected.lines.all()
+    }:
+        message = "Nothing changed. Change or withdraw a line."
+        raise InvoiceInputError(message)
 
     with transaction.atomic():
+        if editing is None and (refusal := _correctable(corrected)):
+            raise NotCorrectableError(refusal)
+
+        fields = _correction_fields(corrected, reason, cause)
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.
@@ -2382,10 +2406,6 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
         # document came to.
         record_revenue(record)
 
-        if record.difference == 0:
-            message = "Nothing changed. Change or withdraw a line."
-            raise InvoiceInputError(message)
-
     return record
 
 
@@ -2402,6 +2422,8 @@ def invoice_correct(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     try:
         record = _store_correction(corrected, request.POST)
+    except NotCorrectableError as error:
+        return feedback.refuse(request, feedback.not_done("corrected", error), "invoice_detail", pk=corrected.pk)
     except (InvoiceInputError, UnsupportedSaleError) as error:
         return _correction_form(request, corrected, errors=[str(error)])
 
@@ -3175,9 +3197,9 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
     if refusal:
         return refusal
 
-    # An issued invoice with no PLN figure is a row the register is short, and a file produced
-    # without it would state a smaller year than the one that happened - silently, since the
-    # file validates either way.
+    # An issued invoice, or its payment, with no PLN figure is a row the register is short, and a
+    # file produced without it would state another year than the one that happened - silently,
+    # since the file validates either way.
     if unconverted:
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
@@ -3741,8 +3763,8 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
     it would state the year as it stood on the day it was produced. Every position is compared,
     not the year's totals alone: revenue moved from one month to another changes part Q and
-    no total. An invoice issued since with no PLN figure (`unconverted`) is revenue the return
-    cannot yet state, and a year that can no longer be stated is not the one it states either.
+    no total. An invoice issued or paid since with no PLN figure (`unconverted`) is revenue the
+    return cannot yet state, and a year that can no longer be stated is not the one it states either.
     """
     if not tax_return.is_sendable or tax_return.is_recorded_by_hand:
         return False
@@ -3785,7 +3807,7 @@ def _return_year(
     seller: Seller, year: int, holidays: set[datetime.date], *, fill: bool = True
 ) -> tuple[obligations.Schedule, list[Invoice]]:
     """The year as its return would be produced from it, and the issued invoices still without a
-    PLN figure.
+    PLN figure for their revenue or their payment.
 
     Gaps that can still be filled are filled first, as `_fill_filing_gaps` fills them for a file:
     the rate comes off the contract and the figure off a rate NBP has already published, so
@@ -4555,7 +4577,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
 
     # A PLN figure that NBP has already published a rate for is filled in on the way, as the
     # register's page fills it, so a month is not refused for a gap nobody has to decide on.
-    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year)
+    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year, payments=False)
 
     release_lapsed_claims(VatUeReturn, seller.pk, year=year, month=month)
     read = vatue.month(seller, year, month)
@@ -5245,7 +5267,7 @@ def _fill_vat_gaps(seller: Seller, year: int, month: int) -> None:
     """Convert the month's invoices and purchases without a PLN amount, where NBP has a rate by now.
     Asks NBP, so never inside a transaction."""
     sold = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year).get(month, [])
-    fill_gaps([invoice for invoice in sold if invoice.is_issued], year)
+    fill_gaps([invoice for invoice in sold if invoice.is_issued], year, payments=False)
     purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.tax_point.month == month])
 
 
@@ -9224,6 +9246,8 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # it is missing: one already frozen stays frozen, which is the whole point of freezing it.
     if record.converts_to_pln and record.revenue_pln is None:
         record_revenue(record)
+    if record.is_paid and record.payment_pln is None:
+        convert_payment(record)
 
     # And the rate, for an invoice stored before its contract was on ryczalt. Both are what
     # the register needs of an invoice, and this is the only screen either can be filled in

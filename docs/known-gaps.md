@@ -28,6 +28,8 @@ What the application does not do, where that is not obvious. The README lists th
   tested there again.
 - **FX differences on your own currency** (art. 24c ust. 2 pkt 3), when it is sold or spent, are not computed. They need
   the bank's records.
+- **A price cut larger than the whole year's revenue** is not carried into the next year. Within the year, the rest of
+  one larger than its month's revenue comes off the months after it (art. 6 ust. 1e of the ryczałt act).
 - **A payment the bank converts to PLN on receipt** should use the bank's rate. Only NBP's is used, and there is no field
   for another.
 - **Every line of an invoice is in the contract's unit.** An expense is stated, and sent to KSeF, as days or hours.

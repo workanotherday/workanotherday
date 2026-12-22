@@ -29,15 +29,16 @@ from django.urls import reverse
 from django.utils import timezone
 from lxml import etree
 
-from wad import ewidencja, jpk, submission
+from wad import jpk, submission
 from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.ewidencja import Entry, EntryKind, Year
 from wad.fakes.gateway import OPEN, RECEIVED, STORAGE, Gateway, Outcome
 from wad.jpk_gateway import metadata, payload
 from wad.jpk_gateway import sending as gateway_sending
-from wad.models import Filing, Seller
+from wad.models import Filing, Invoice, Seller
 from wad.tests import gateway
 from wad.tests.clock import now_is
+from wad.tests.http import NBP_API
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
 from wad.views import AUTHORISING_REFUSED, OUTDATED_FILING, _authorising_revenue
@@ -461,38 +462,6 @@ class LongWaitTests(GatewayTestCase):
         assert self._reload().is_in_flight
 
 
-class OutdatedTests(GatewayTestCase):
-    def _refused(self) -> None:
-        """Send is refused before anything goes, and the tab says why in place of the form."""
-        response = self._send()
-
-        assert (response.status_code, response.json()["error"]) == (409, OUTDATED_FILING)
-        assert not self.gateway.requests
-        assert self._reload().is_sendable
-        page = self.client.get(self._tab_url())
-        self.assertContains(page, OUTDATED_FILING, html=True)
-        self.assertNotContains(page, 'id="send-form"')
-
-    def test_a_file_the_register_moved_on_from_is_not_sent(self) -> None:
-        self._issued(4)
-
-        self._refused()
-
-    def test_a_file_is_not_sent_while_an_invoice_issued_since_has_no_pln_figure(self) -> None:
-        invoice = self._issued(4)
-        type(invoice).objects.filter(pk=invoice.pk).update(revenue_pln=None)
-
-        response = self._send()
-
-        assert response.json()["error"] == OUTDATED_FILING
-        assert not self.gateway.requests
-
-    def test_a_file_that_states_the_register_is_not_outdated(self) -> None:
-        """Whenever it was produced, and as a correction too."""
-        assert jpk.states(bytes(self.filing.xml), ewidencja.register(self.seller, YEAR))
-        self.assertNotContains(self.client.get(self._tab_url()), OUTDATED_FILING, html=True)
-
-
 class PageTests(GatewayTestCase):
     """The File step of the year's JPK_EWP tab, which sends the file through the gateway."""
 
@@ -610,6 +579,44 @@ class PanelTests(GatewayTestCase):
 
 
 class RefusalTests(GatewayTestCase):
+    def _refused_as_outdated(self) -> None:
+        response = self._send()
+
+        assert response.status_code == 409
+        assert response.json()["error"] == OUTDATED_FILING
+        assert not self.gateway.requests
+
+        page = self.client.get(self._tab_url())
+        self.assertContains(page, OUTDATED_FILING, html=True)
+        self.assertNotContains(page, 'id="send-form"')
+
+    def test_a_file_the_register_has_moved_on_from_is_refused(self) -> None:
+        self._paid(Invoice.objects.get(), datetime.date(YEAR, 5, 20), "4.2000")
+
+        self._refused_as_outdated()
+
+    def test_a_file_is_refused_while_a_payment_since_has_no_pln_figure(self) -> None:
+        self.publisher.unreachable(NBP_API)
+        self.client.post(
+            reverse("invoice_payment", kwargs={"pk": Invoice.objects.get().pk}), {"paid_on": f"{YEAR}-05-20"}
+        )
+
+        self._refused_as_outdated()
+
+    def test_a_hidden_character_holds_up_no_file(self) -> None:
+        """XML has no form for a control character, and the texts of an issued invoice can no longer
+        be changed, so the file is produced without it."""
+        invoice = Invoice.objects.get()
+        invoice.lines.update(description="Pasted\x02 service")
+
+        self._refused_as_outdated()
+
+        self.filing.delete()
+        self.client.post(reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR}))
+        self.filing = Filing.objects.get()
+        assert b"<jpk:K_10>Pasted service</jpk:K_10>" in bytes(self.filing.xml)
+        assert self._send().status_code == 200
+
     def test_a_file_in_flight_is_not_sent_a_second_time(self) -> None:
         """The claim is one conditional update, so two requests arriving together cannot both
         submit the same period."""
