@@ -1,7 +1,7 @@
 {% load feedback %}
 {% comment %}
-The day a VAT-UE or a JPK_V7M was filed and its UPO, as each form recording one asks for them
-(vat_ue_month.html, vat_month.html). Two of those forms can be on the page at once, so each names its fields'
+The day a document was filed and its UPO, as the forms recording one ask for them (_long_wait.html,
+vat_ue_month.html, vat_month.html). Two of those forms can be on the page at once, so each names its fields'
 ids with its own `prefix`; the names the server reads are the same in both.
 {% endcomment %}
 {% with filed_id=prefix|add:"filed_on" upo_id=prefix|add:"upo" %}

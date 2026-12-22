@@ -580,6 +580,7 @@ ACCESS = "What the site lets the account do, which ends with the account."
 DIGEST = "The SHA-256 of the stored XML, which is in the zip."
 MONTH_DIGEST = "A hash of what the file states, which says whether the month has changed since: the site's bookkeeping."
 INTERNAL_KEY = "A key nothing refers to: the record is stated under what it belongs to."
+SENDS = "How many times the return was sent, which tells a page opened before the last send: the site's bookkeeping."
 WRITTEN = "When the row was written, which is the site's bookkeeping: the record's own dates are stated."
 
 # Every field the export leaves out of the models it holds, and why.
@@ -633,8 +634,9 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     VatPayment: {"created_at": WRITTEN},
     RegisterEntry: {"created_at": WRITTEN},
     Filing: {"xml_sha256": DIGEST},
-    TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN},
+    TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN, "sends": SENDS},
     VatUeReturn: {
+        "sends": SENDS,
         "xml_sha256": DIGEST,
         "created_at": WRITTEN,
         "based_on": (

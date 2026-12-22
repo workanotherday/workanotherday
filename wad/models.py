@@ -1372,6 +1372,11 @@ class EdeklaracjeDocument(RecordableDocument):
     # to check which before deleting.
     may_have_arrived = models.BooleanField(default=False)
 
+    # How many times the return was claimed for sending. Unlike `sent_at`, a lost answer doesn't clear
+    # it, so a page confirming that e-Urząd Skarbowy doesn't show the return names the send it was
+    # drawn after, and a later one is not deleted by it.
+    sends = models.PositiveIntegerField(default=0)
+
     class Meta:
         abstract = True
 

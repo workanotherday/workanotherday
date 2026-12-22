@@ -14,7 +14,7 @@ import datetime
 from typing import TYPE_CHECKING
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef
 
 from wad import jpk, jpk_v7m, pit28, vatue
 from wad.calendar_utils import POLAND_TZ, now_in_poland
@@ -119,6 +119,7 @@ def claim_for_sending(record: TaxDocument) -> None:
     correction = is_correction(record)
 
     claim = {"state": model.State.SENDING, "sent_at": now_in_poland(), "reference_number": "", "error": ""}
+    counted = {"sends": F("sends") + 1} if issubclass(model, EdeklaracjeDocument) else {}
     with transaction.atomic():
         record.seller.refresh_from_db()  # ty: ignore[missing-attribute]
         claimed = (
@@ -126,7 +127,7 @@ def claim_for_sending(record: TaxDocument) -> None:
             .exclude(Exists(others.filter(state=model.State.SENDING)))
             .filter(filed if correction else ~filed)
             .filter(record.claim_condition(correction=correction))
-            .update(**claim)
+            .update(**claim, **counted)
         )
 
     if not claimed:

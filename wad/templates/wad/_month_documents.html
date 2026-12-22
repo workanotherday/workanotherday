@@ -43,7 +43,7 @@ is called where it was filed elsewhere; `download` and `delete` are the routes' 
 {% if document.is_sendable %}
 {% url delete pk=document.pk as deletes %}
 {% with delete_title="Delete "|add:form_name|add:" for "|add:month.name|add:"?" %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." tick=document.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," action=deletes confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." tick=document.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," ticked_after=document.sends action=deletes confirm="Delete" %}
 {% endwith %}
 {% endif %}
 {% endif %}

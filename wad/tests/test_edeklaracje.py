@@ -512,10 +512,27 @@ class BrokenConversationTests(SendTestCase):
         assert 'data-opens="delete-dialog"' in page
         assert 'aria-describedby="confirmed-error"' in page
 
-        response = self.client.post(delete, {"confirmed": "on"})
+        response = self.client.post(delete, {"confirmed": "on", "sends": "1"})
 
         self.assertRedirects(response, tab)
         assert not TaxReturn.objects.exists()
+
+    def test_a_box_ticked_before_a_later_send_lost_its_answer_deletes_nothing(self) -> None:
+        """The page was opened after the first send, and e-Urząd Skarbowy checked before the second."""
+        with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
+            self._send()
+            page = self._page()
+            self._send()
+
+        assert '<input type="hidden" name="sends" value="1">' in page
+        response = self.client.post(
+            reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}), {"confirmed": "on", "sends": "1"}
+        )
+
+        tab = reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
+        assert refused(response, to=tab, field="confirmed") == views.SENT_AGAIN
+        assert TaxReturn.objects.filter(pk=self.tax_return.pk).exists()
+        assert '<input type="hidden" name="sends" value="2">' in self._page()
 
     def test_a_return_sent_again_is_not_deleted_once_confirmed(self) -> None:
         """The box ticked on a page opened before the return went again says nothing of that send."""
@@ -524,7 +541,7 @@ class BrokenConversationTests(SendTestCase):
         self._send()
 
         response = self.client.post(
-            reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}), {"confirmed": "on"}
+            reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}), {"confirmed": "on", "sends": "1"}
         )
 
         tab = reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
@@ -1433,7 +1450,10 @@ class VatUeSendTests(VatUeSendTestCase):
         with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
             self._send()
 
-        response = self.client.post(reverse("vat_ue_delete", kwargs={"pk": self.document.pk}), {"confirmed": "on"})
+        assert '<input type="hidden" name="sends" value="1">' in self._page()
+        response = self.client.post(
+            reverse("vat_ue_delete", kwargs={"pk": self.document.pk}), {"confirmed": "on", "sends": "1"}
+        )
 
         self.assertRedirects(response, self._url())
         assert not VatUeReturn.objects.exists()

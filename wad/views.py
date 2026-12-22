@@ -3617,6 +3617,7 @@ def _discard_file(file: TaxDocument, noun: str = "file", **holds: object) -> str
 
 
 MAY_HAVE_ARRIVED = "Tick the box to confirm e-Urząd Skarbowy doesn't show this return."
+SENT_AGAIN = "Not deleted: this return was sent again. Check e-Urząd Skarbowy again."
 
 
 def _delete_return(
@@ -3625,14 +3626,18 @@ def _delete_return(
     """Discard a return as `_discard_file` does, and go back to the page `to` and `page` name.
 
     One a send may have delivered (`EdeklaracjeDocument.may_have_arrived`) may be the return filed
-    for its period, so it goes only once the reader confirms that it is not.
+    for its period, so it goes only once the reader confirms that it is not, on a page drawn since the
+    last send (`EdeklaracjeDocument.sends`).
     """
-    arrived = document.may_have_arrived
-    if document.is_sendable and arrived and request.POST.get("confirmed") is None:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, to, **page, field="confirmed")
+    if document.is_sendable and document.may_have_arrived:
+        if request.POST.get("confirmed") is None:
+            return feedback.refuse(request, MAY_HAVE_ARRIVED, to, **page, field="confirmed")
+
+        if request.POST.get("sends") != str(document.sends):
+            return feedback.refuse(request, SENT_AGAIN, to, **page, field="confirmed")
 
     # Only as it was read: a send since then may have lost its answer.
-    if refusal := _discard_file(document, "return", may_have_arrived=arrived):
+    if refusal := _discard_file(document, "return", sends=document.sends):
         return feedback.refuse(request, refusal, to, **page)
 
     return redirect(to, **page)

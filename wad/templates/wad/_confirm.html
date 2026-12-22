@@ -8,7 +8,8 @@ label and `confirm_class` its kind, btn-danger when none is given:
 
 With `echoes` (wad/_dialog.html), it sends the value of the field it names on the page, under that
 field's name, as it stood when the dialog was opened. With `sends`, it sends each value there under
-its name. `tick`, when given, is a box to tick first, sent as `confirmed`.
+its name. `tick`, when given, is a box to tick first, sent as `confirmed` with `ticked_after`, how many
+times the return had been sent when the page was drawn, under `sends`.
 {% endcomment %}
 <p class="text-sm text-muted">{{ text }}</p>
 <form method="post" action="{{ action }}" class="mt-5 flex flex-wrap justify-end gap-3" novalidate>
@@ -16,6 +17,7 @@ its name. `tick`, when given, is a box to tick first, sent as `confirmed`.
     {% if echoes %}<input type="hidden" data-echoes="{{ echoes }}">{% endif %}
     {% for name, value in sends.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     {% if tick %}
+    <input type="hidden" name="sends" value="{{ ticked_after }}">
     <div class="w-full">
         <label class="choice"><input type="checkbox" id="confirmed" name="confirmed" class="check" {% invalid "confirmed" %}><span>{{ tick }}</span></label>
         {% field_error "confirmed" %}
