@@ -800,4 +800,13 @@
     listReliefs();
     const refused = form.querySelector('[aria-invalid="true"]');
     show(refused ? pageOf(refused) : pages()[0], { focus: false });
+
+    // A page come back to: what the browser puts back in the fields (static/js/dropdown.js) decides
+    // what the page asks. The questions of Yes or No are back at what they open with.
+    window.addEventListener('pageshow', () => {
+        sync();
+        joining();
+        listReliefs();
+        show(leftOut(current.dataset.step) ? pages()[0] : current, { focus: false });
+    });
 })();

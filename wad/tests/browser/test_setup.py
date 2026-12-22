@@ -11,7 +11,7 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad.tests.browser.conftest import choose, dropdown, option
+from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back, option
 from wad.tests.test_ceidg import CORRESPONDENCE_ADDRESS, KEY, NIP, OTHER_NIP, business_entry
 
 if TYPE_CHECKING:
@@ -181,3 +181,23 @@ def test_the_tax_offices_are_those_of_the_home_address_s_wojewodztwo(setup: Page
     dropdown(setup, "kod_urzedu").click()
     expect(option(setup, OPOLE_OFFICE)).to_be_visible()
     expect(option(setup, WARSAW_OFFICE)).to_have_count(0)
+
+
+def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page) -> None:
+    """The browser puts the country back once the page has opened as Poland's: a business abroad is
+    asked no NIP, and goes on to Invoicing."""
+    setup.on("dialog", lambda dialog: dialog.accept())
+    choose(setup, "country", "Germany")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill("Hauptstrasse 1")
+
+    leave_and_come_back(setup)
+
+    expect(dropdown(setup, "country")).to_contain_text("Germany")
+    expect(setup.locator("#nip")).to_be_hidden()
+    expect(setup.locator("#name")).to_have_value("Modrzewiak IT")
+    expect(setup.locator(".steps [data-step=taxes]")).to_be_hidden()
+
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Invoicing")).to_be_focused()

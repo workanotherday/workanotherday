@@ -33,4 +33,5 @@
 
     follow();
     leaves();
+    window.addEventListener('pageshow', leaves);
 })();
