@@ -44,6 +44,7 @@ from django.utils.text import capfirst
 from wad import (
     accounts,
     addons,
+    contributions,
     dashboard,
     ical,
     obligations,
@@ -410,7 +411,11 @@ def _change_key(registration: obligations.Deadline, opens_on: datetime.date) -> 
 def _registration_note(registration: obligations.Deadline, opens_on: datetime.date) -> str:
     """What a reminder email says under a change's forms, which state no amount: the relief that
     ended the day before the change on `opens_on`, or for another change its day, where they
-    are filed, and the family members to register again."""
+    are filed, and the family members to register again. On resuming after a suspension the day and
+    where to file alone: ZUS took the family off itself."""
+    if registration.resumes:
+        return f"Your business resumed on {written(opens_on)}. To file in eZUS."
+
     leaves, joins = registration.leaves, registration.joins
     if (leaves is Regime.ULGA and joins is not Regime.ULGA) or (leaves is Regime.PREFERENTIAL and joins is Regime.FULL):
         changed = f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}."
@@ -500,7 +505,8 @@ def _rejected(user: User, *, several: bool) -> list[Notification]:
 def _unissued(user: User, today: datetime.date) -> list[Notification]:
     """Each contract whose month just over is worked and not issued, from the first day after the
     month, as its dashboard card says: not invoiced yet, or a draft. An ended contract's card is
-    about its last month, so that month is listed until it is issued. It leads to the calendar
+    about its last month, so that month is listed until it is issued. A month the business was
+    suspended for whole is not asked for, unless it has a draft. It leads to the calendar
     at the month, or to the draft."""
     month_over = (today.replace(day=1) - DAY).replace(day=1)
 
@@ -510,6 +516,9 @@ def _unissued(user: User, today: datetime.date) -> list[Notification]:
             continue
 
         contract = card.contract
+        if card.state == "not_started" and contributions.suspended_throughout(contract.seller, card.month):
+            continue
+
         page = (
             reverse("invoice_detail", kwargs={"pk": card.invoice.pk})
             if card.invoice is not None

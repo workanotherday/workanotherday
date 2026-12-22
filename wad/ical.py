@@ -232,7 +232,7 @@ def _deadline_events(user: User, base_url: str, today: datetime.date) -> list[st
 
             for month in schedule.months:
                 month_page = page_url(base_url, "month", pk=seller.pk, year=month.year, month=month.month)
-                if not month.handled_elsewhere:
+                if not month.handled_elsewhere and month.has_dues:
                     dated.append((month.due_on, _month_to_vevent(seller, month, month_page)))
 
                 dated.extend(
@@ -413,6 +413,8 @@ def month_note(month: obligations.Month) -> str:
     filed_on = month.dra_filed_on
     if not month.owes_declaration:
         sentences = []
+    elif month.settlement_only and not filed_on:
+        sentences = [f"DRA to file in eZUS with only the rozliczenie składki zdrowotnej for {month.year - 1}"]
     elif filed_on:
         sentences = [f"DRA filed {filed_on.day} {filed_on:%B %Y}"]
     else:
@@ -423,6 +425,10 @@ def month_note(month: obligations.Month) -> str:
     nothing = []
     for obligation in month.obligations:
         label = obligation.kind.label
+        # A month suspended whole owes no składki, which its name already leaves out.
+        if month.suspended and obligation.kind is obligations.Kind.SKLADKI and not obligation.paid:
+            continue
+
         # A ryczałt typed in for a year at more than one rate has no figure, but what was paid.
         if obligation.amount is None and obligation.is_settled:
             paid.append(f"{label} {money(obligation.paid)}")

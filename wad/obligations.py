@@ -429,6 +429,9 @@ class Month:
     # Whether the business was suspended all month. It owes no składki, no DRA and no monthly ryczałt
     # meanwhile, but stays listed: revenue can fall in it, whose ryczałt is due later (`_month_due`).
     suspended: bool = False
+    # Whether it is an April suspended whole that owes a DRA all the same, with nothing but the health
+    # settlement of the year before (`settles_alone`).
+    settlement_only: bool = False
 
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
@@ -587,8 +590,20 @@ class Month:
     @property
     def owes_declaration(self) -> bool:
         """Whether the month owes a DRA of its own here, which every insured month has since 2022
-        but one handled elsewhere. One suspended whole owes none (art. 36a ust. 3 ustawy o sus)."""
-        return not self.handled_elsewhere and not self.suspended and self.date >= DRA_REQUIRED_FROM
+        but one handled elsewhere. One suspended whole owes none (art. 36a ust. 3 ustawy o sus), unless
+        it is an April that settles the year before (`settlement_only`)."""
+        if self.suspended and not self.settlement_only:
+            return False
+
+        return not self.handled_elsewhere and self.date >= DRA_REQUIRED_FROM
+
+    @property
+    def has_dues(self) -> bool:
+        """Whether anything falls due for the month at all: always, but for one suspended whole, which
+        may have a ryczałt to pay, or already paid, or its DRA with the settlement alone."""
+        ryczalt = self.obligations[0]
+
+        return not self.suspended or self.owes_declaration or ryczalt.is_payable or ryczalt.is_settled
 
     @property
     def is_declared(self) -> bool:
@@ -625,7 +640,11 @@ class Month:
     @property
     def owed(self) -> str:
         """What the month owes: the DRA and both transfers, or before 2022, when a month owed no
-        DRA of its own, the two transfers alone. For a month suspended whole, the ryczałt."""
+        DRA of its own, the two transfers alone. For a month suspended whole, the ryczałt, and the
+        DRA of an April that settles the year before."""
+        if self.suspended and self.owes_declaration:
+            return "Ryczałt and DRA" if self.obligations[0].is_payable or self.paid else "DRA"
+
         if self.suspended:
             return "Ryczałt"
 
@@ -739,6 +758,19 @@ class Schedule:
     def revenue(self) -> decimal.Decimal:
         """The year's revenue, exchange differences included."""
         return sum((month.revenue for month in self.months), ZERO)
+
+    @property
+    def suspended_revenue(self) -> decimal.Decimal:
+        """The part of `revenue` that arose on days the business was suspended on, which the PIT-28
+        states apart (`pit28`)."""
+        return sum(
+            (
+                entry.amount
+                for entry in self.register.entries
+                if contributions.suspended(self.seller, entry.revenue_date)
+            ),
+            ZERO,
+        )
 
     @property
     def funds_paid(self) -> decimal.Decimal:
@@ -1095,6 +1127,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 suspended=suspended,
+                settlement_only=settles_alone(seller, datetime.date(year, month, 1)),
                 returned=tax_return is not None,
                 correct_by=correct_by if day <= correct_by else None,
             )
@@ -1219,10 +1252,11 @@ def _month_due(seller: Seller, year: int, month: int) -> datetime.date:
     That is due by the 20th of the month after the one the business resumed in, and at the latest on
     20 January after the year, resumed by then or not (art. 21 ust. 1d and 1g-1k of the ryczałt act).
     A month suspended in part is paid whole on its usual day: the ryczałt of its suspended days may
-    wait too, but paid with the rest of the month it is never late.
+    wait too, but paid with the rest of the month it is never late. So is an April that owes the DRA
+    with the settlement, due on 20 May.
     """
     first = datetime.date(year, month, 1)
-    if not contributions.suspended_throughout(seller, first):
+    if not contributions.suspended_throughout(seller, first) or settles_alone(seller, first):
         return _payment_date(year, month)
 
     resumed = contributions.resumed_after(seller, _shifted(first, 1) - DAY)
@@ -1230,6 +1264,31 @@ def _month_due(seller: Seller, year: int, month: int) -> datetime.date:
         return _payment_date(year, DECEMBER)
 
     return _payment_date(resumed.year, resumed.month)
+
+
+def settles_year_before(seller: Seller, year: int) -> bool:
+    """Whether April's DRA of `year` carries the health settlement of the year before: where the
+    business insured the seller in it for a day at least. Not where it started in `year`, or was
+    suspended all of the year before."""
+    started = seller.business_started_on
+    before = year - 1
+    if started is None or started.year > before or before < FIRST_SETTLED_YEAR:
+        return False
+
+    return any(
+        not contributions.suspended_throughout(seller, datetime.date(before, number, 1))
+        for number in range(started.month if started.year == before else 1, DECEMBER + 1)
+    )
+
+
+def settles_alone(seller: Seller, month: datetime.date) -> bool:
+    """Whether a month, whose first day `month` is, is an April suspended whole whose DRA is owed
+    for the settlement of the year before alone (`_settlement_deadline`)."""
+    return (
+        month.month == APRIL
+        and contributions.suspended_throughout(seller, month)
+        and settles_year_before(seller, month.year)
+    )
 
 
 def return_due(year: int, holidays: Container[datetime.date]) -> datetime.date:

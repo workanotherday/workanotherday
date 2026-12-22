@@ -751,20 +751,23 @@ def tax_schedules(taxed: TaxedSeller, holidays: Container[datetime.date], today:
 
 
 def undone_months(taxed: TaxedSeller, schedules: list[Schedule]) -> list[obligations.Month]:
-    """Every month of the seller's open years with something left to do, earliest first.
+    """Every month of the seller's open years with something left to do, the first due first. That is
+    the earliest, but for one suspended whole, whose ryczałt can wait past later months.
 
     What `obligations.Month.is_open` asks: the DRA, or a transfer with a figure that is not
     recorded as paid, or not in full. A transfer with no figure has nothing to record. In a year
     whose PIT-28 is filed (`Month.returned`), the return settled the ryczałt, so only the DRA and
     the składki are asked for.
     """
-    return [
+    undone = [
         month
         for schedule in schedules
         if schedule.year in taxed.open_years
         for month in schedule.months
         if _undone(month)
     ]
+
+    return sorted(undone, key=lambda month: month.due_on)
 
 
 def _undone(month: obligations.Month) -> bool:
@@ -835,7 +838,7 @@ def _return_paid(seller: Seller, year: int, today: datetime.date) -> bool:
 def _months_recorded(seller: Seller, year: int, kept_from: datetime.date) -> bool:
     """Whether every month of a past year whose PIT-28 is filed has its DRA, where one is owed,
     and its składki recorded, from the seller's first month in Work Another Day. One suspended whole
-    owes neither.
+    owes neither, but the DRA of an April that settles the year before.
 
     Read as counts of the months each is recorded for. The monthly ryczałt is not asked for: the
     return settles the year's ryczałt, its balance being the year's tax less what was paid, and a
@@ -850,6 +853,9 @@ def _months_recorded(seller: Seller, year: int, kept_from: datetime.date) -> boo
         if not contributions.suspended_throughout(seller, datetime.date(year, month, 1))
     }
     owing = {month for month in months if datetime.date(year, month, 1) >= obligations.DRA_REQUIRED_FROM}
+    april = datetime.date(year, obligations.APRIL, 1)
+    if first <= april.month and obligations.settles_alone(seller, april):
+        owing.add(april.month)
 
     # A DRA filed elsewhere, entered for its health contribution alone, has no day and was not
     # filed here.

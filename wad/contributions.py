@@ -401,6 +401,15 @@ def resumed_after(seller: Seller, day: datetime.date) -> datetime.date | None:
     return resumed
 
 
+def days_ran(seller: Seller, first: datetime.date, last: datetime.date) -> tuple[datetime.date, datetime.date]:
+    """The first and the last of a stretch of days the business was not suspended on, or the stretch
+    itself where it was suspended on all of them."""
+    days = [first + DAY * number for number in range((last - first).days + 1)]
+    ran = [day for day in days if not suspended(seller, day)]
+
+    return (ran[0], ran[-1]) if ran else (first, last)
+
+
 def _ran_before(seller: Seller, day: datetime.date) -> datetime.date:
     """The last day before `day` the business was not suspended on."""
     suspensions = _suspensions(seller)

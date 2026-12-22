@@ -26,7 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from lxml import etree
 
-from wad import contributions, dra, dra_import, ewidencja, joining, nrb, obligations, tax_payments
+from wad import contributions, dra, dra_import, ewidencja, ical, joining, nrb, obligations, tax_payments
 from wad.calendar_utils import today_in_poland
 from wad.models import (
     ContributionDeclaration,
@@ -5503,7 +5503,8 @@ class SuspensionTests(PageTestCase):
         assert obligations.DeadlineKind.RETURN in kinds
         assert obligations.DeadlineKind.SETTLEMENT not in kinds
         assert not built.settlement_due
-        assert built.next_due is None
+        # The year before had insured months, so April's DRA settles it.
+        assert built.next_due == built.months[3]
 
     def test_the_settlement_of_a_suspended_april_takes_a_dra_of_its_own(self) -> None:
         self._suspend(datetime.date(YEAR, 11, 10))
@@ -5558,6 +5559,104 @@ class SuspensionTests(PageTestCase):
         assert registration.resumes
         assert "file ZUS ZUA for kod 05 10 00" in registration.note
         self.assertContains(self._page(), registration.what)
+
+    def test_a_year_suspended_from_10_may_to_20_august_worked_out_by_hand(self) -> None:
+        """Worked out on paper from the rules. The base is 5 652.00 x 9/31 = 1 640.90 in May and x 12/31
+        = 2 187.87 in August, whose insurances of 478.97 and 638.64 come off the band once paid.
+        May's 3 000 of a suspended day would cross the band, which August's 66 921.75 does."""
+        for month in (1, 2, 3, 4):
+            self._earns(datetime.date(YEAR, month, 5), "15000")
+        self._earns(datetime.date(YEAR, 5, 8), "4000")
+        self._earns(datetime.date(YEAR, 5, 25), "3000")
+        self._earns(datetime.date(YEAR, 6, 15), "1000")
+        self._earns(datetime.date(YEAR, 8, 31), "10000")
+        for month in (9, 10, 11, 12):
+            self._earns(datetime.date(YEAR, month, 5), "12000")
+        for month, social in ((2, "1649.82"), (3, "1649.82"), (4, "1649.82"), (5, "1649.82"), (6, "478.97")):
+            self._paid_zus(datetime.date(YEAR, month, 20), social=social, health="498.35")
+        for month, social in ((9, "638.64"), (10, "1649.82"), (11, "1649.82"), (12, "1649.82")):
+            self._paid_zus(datetime.date(YEAR, month, 20), social=social, health="830.58")
+        self._suspend(datetime.date(YEAR, 5, 10), datetime.date(YEAR, 8, 20))
+
+        built = self._schedule()
+        months = built.months
+
+        assert [month.social.total if month.social else None for month in months] == [
+            *[SOCIAL_TOTAL] * 4,
+            D("519.17"),
+            D(0),
+            D(0),
+            D("692.24"),
+            *[SOCIAL_TOTAL] * 4,
+        ]
+        assert [months[index].cumulative for index in (4, 6, 7)] == [D("57400.72"), D("56921.75"), D("66921.75")]
+        assert [month.health for month in months] == [*[LOWER_AMOUNT] * 5, D(0), D(0), *[MIDDLE_AMOUNT] * 5]
+        assert [month.month for month in months if not month.owes_declaration] == [6, 7]
+        assert [month.tax for month in months[:9]] == [1800, 1572, 1572, 1572, 612, 33, 0, 1200, 1314]
+        september = obligations.working_day(datetime.date(YEAR, 9, 20), set())
+        assert [month.due_on for month in months[5:8]] == [september] * 3
+        # Ten months at 9 228.64: 9% of 92 286.40, less 5 x 498.35 and 5 x 830.58.
+        assert (built.health_settled, built.health_provision) == (D("8305.78"), D("1661.13"))
+        assert (built.revenue, built.suspended_revenue) == (D(126_000), D(4000))
+
+    def test_an_invoice_for_the_month_a_suspension_starts_in_is_revenue_of_its_last_active_day(self) -> None:
+        self._suspend(datetime.date(YEAR, 5, 10), datetime.date(YEAR, 8, 20))
+
+        may, august = self._issued(5), self._issued(8)
+
+        assert may.revenue_date == datetime.date(YEAR, 5, 9)
+        assert (august.period_start, august.period_end) == (datetime.date(YEAR, 8, 20), datetime.date(YEAR, 8, 31))
+
+    def test_the_calendar_feed_leaves_out_a_suspended_month_with_nothing_due(self) -> None:
+        self._summer()
+        self._earns(datetime.date(YEAR, 7, 10), "50000")
+
+        feed = "\n".join(ical._deadline_events(self.user, "https://example.com", datetime.date(YEAR, 12, 1)))
+
+        assert f"Ryczałt for July {YEAR}" in feed
+        assert f"for August {YEAR}" not in feed
+        assert f"DRA for June {YEAR}" in feed
+
+    def test_an_april_suspended_whole_owes_the_dra_with_the_settlement_alone(self) -> None:
+        self._suspend(datetime.date(YEAR, 3, 1), datetime.date(YEAR, 6, 1))
+
+        march, april = self._month(3), self._month(4)
+
+        assert (march.owes_declaration, march.has_dues) == (False, False)
+        assert (april.owes_declaration, april.what, april.dra_total) == (True, f"DRA for April {YEAR}", 0)
+        assert april.due_on == obligations.working_day(datetime.date(YEAR, 5, 20), set())
+        page = self._month_page(4)
+        self.assertContains(page, f"file a DRA with only the rozliczenie składki zdrowotnej for {YEAR - 1}.")
+        self.assertNotContains(page, 'name="health"')
+
+        self.client.post(
+            reverse("declaration_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 4}),
+            {"filed_on": datetime.date(YEAR, 5, 4).isoformat()},
+        )
+
+        assert self._month(4).is_declared
+        assert not self._month(4).is_open
+        assert ContributionDeclaration.objects.get(month=datetime.date(YEAR, 4, 1)).health == 0
+        self.assertContains(self._month_page(4), "Mark as not filed")
+
+    def test_a_dra_filed_before_the_suspension_was_entered_can_be_taken_off(self) -> None:
+        self._declares(datetime.date(YEAR, 8, 1))
+        ContributionDeclaration.objects.update(health=LOWER_AMOUNT)
+        self._summer()
+
+        page = self._month_page(8)
+
+        self.assertNotContains(page, "9% of")
+        self.assertContains(page, "suspended all month")
+        self.assertContains(page, "Mark as not filed")
+
+    def test_the_page_of_a_year_suspended_whole_lists_no_settlement(self) -> None:
+        self._suspend(datetime.date(YEAR - 1, 12, 1))
+
+        page = self._page()
+
+        self.assertContains(page, "PIT-28")
+        self.assertNotContains(page, "Settlement, due")
 
     def test_wakacje_skladkowe_need_a_day_insured_two_months_before(self) -> None:
         self._summer()

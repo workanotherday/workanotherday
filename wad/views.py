@@ -5207,6 +5207,9 @@ def vat_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRespo
         {
             "seller": seller,
             "months": months,
+            "suspended": any(
+                contributions.suspended_throughout(seller, datetime.date(year, number, 1)) for number in range(1, 13)
+            ),
             "holidays_stale": stale,
             "today": today,
             **_tax_year_header(request, seller, year, "vat_list"),
@@ -5251,6 +5254,8 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
     # A month recorded by hand is not read here again, but for the VAT it takes over.
     carry_moved = filed is not None and filed.is_recorded_by_hand and standing.status is vatue.Status.CORRECTION
     owing = vat_payments.owed(read, standing, seller.vat_payments.filter(covers=read.date))
+    # Suspended all month with nothing to state: no file is due, though one can be filed.
+    idle = vat.is_idle(seller, read.date)
 
     return render(
         request,
@@ -5305,7 +5310,12 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
                 "amount": f"{owing.rest:.2f}" if owing.rest else "",
             },
             "documents": [(each, _vat_form(each), _hand_label(each, documents)) for each in documents],
-            "chip": _month_chip(standing, today, correction=VAT_CORRECTION),
+            "chip": (
+                {"chip": "chip-quiet", "chip_text": "Suspended"}
+                if idle
+                else _month_chip(standing, today, correction=VAT_CORRECTION)
+            ),
+            "idle": idle,
             "holidays_stale": stale,
             "today": today,
             **_tax_year_header(request, seller, year, "vat_list"),
@@ -5658,6 +5668,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
                 .values_list("filed_on", flat=True)
                 .first()
             ),
+            # Whether every ZUS registration listed is made on resuming after a suspension, of one form.
+            "one_form_each": all(each.resumes for each in schedule.registrations),
+            "settles_alone": obligations.settles_alone(seller, datetime.date(year + 1, obligations.APRIL, 1)),
             # The month the wakacje składkowe application claims, the one after its last day.
             "holiday_month": application.on + datetime.timedelta(days=1) if application else None,
             "holiday_taken": seller.contribution_holidays.filter(month__year=year).first(),
@@ -5726,7 +5739,11 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     # health contribution it declared.
     if due.handled_elsewhere:
         steps["dra"] = "done" if due.health_declared is not None else "elsewhere"
-    elif not due.owes_declaration:
+        # One suspended whole filed none.
+        if due.suspended and due.health_declared is None:
+            del steps["dra"]
+    # A DRA filed before the suspension was entered still shows, to be taken off.
+    elif not due.owes_declaration and not (due.suspended and due.is_declared):
         del steps["dra"]
 
     # April's DRA carries the year before's health settlement, which its file states where the
@@ -5810,7 +5827,8 @@ def _transfer_step(
     if obligation.is_settled:
         return "done"
 
-    if not obligation.owed:
+    none_owed = due.suspended and obligation.kind is obligations.Kind.SKLADKI
+    if not obligation.owed and not none_owed:
         if obligation.kind is obligations.Kind.RYCZALT or obligation.amount is not None:
             return "ryczalt_paid" if obligation.kind is obligations.Kind.RYCZALT and in_wizard else "elsewhere"
 
@@ -6042,7 +6060,8 @@ def declaration_record(request: AuthenticatedHttpRequest, pk: str, year: int, mo
             typed=typed,
         )
 
-    health = tax_payments.read_paid_amount(typed["dra_health"])
+    # The DRA of a suspended April has the settlement alone, and no contribution of its own.
+    health = decimal.Decimal(0) if declares.settlement_only else tax_payments.read_paid_amount(typed["dra_health"])
     if health is None:
         return feedback.refuse(request, DECLARED_REFUSED, "month", **page, field="dra_health", typed=typed)
 

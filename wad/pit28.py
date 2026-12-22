@@ -522,7 +522,8 @@ def _ryczalt_due(positions: _Positions, schedule: Schedule, deducted: decimal.De
 
 
 def _settlement(positions: _Positions, schedule: Schedule) -> None:
-    """Parts P and Q: what was paid towards the ryczałt, what is left or overpaid, and the months."""
+    """Parts P to R: what was paid towards the ryczałt, what is left or overpaid, the months, and the
+    revenue of a suspension."""
     figures = figures_of(schedule)
 
     # P. One of the two, to pay or overpaid; to pay where it comes to nothing.
@@ -536,6 +537,10 @@ def _settlement(positions: _Positions, schedule: Schedule) -> None:
     # nothing included.
     for month in schedule.months:
         positions.whole(f"P_{FIRST_MONTH_POSITION + month.month - 1}", month.tax or ZERO, required=True)
+
+    # R. The revenue of the days the business was suspended on, stated again out of part D's, which
+    # the ryczałt is on already. It takes no minus.
+    positions.amount("P_251", min(max(schedule.suspended_revenue, ZERO), schedule.revenue))
 
 
 def _opp_request(positions: _Positions, due: decimal.Decimal, opp: Opp | None) -> None:

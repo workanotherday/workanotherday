@@ -84,6 +84,8 @@ its correction: the next month takes over the excess it carries.
                             <p class="text-sm text-muted">{% if standing.filed %}Due now.{% else %}By {{ standing.due_on|date:"j M Y" }}.{% endif %}</p>
                             {% elif standing.filed %}
                             <p class="text-sm text-muted">Filed {{ standing.filed.filed_on|date:"j M" }}.</p>
+                            {% elif idle %}
+                            <p class="text-sm text-muted">Suspended all month, so no JPK_V7M is due.</p>
                             {% else %}
                             <p class="text-sm text-muted">By {{ standing.due_on|date:"j M Y" }}.</p>
                             {% endif %}
@@ -150,6 +152,7 @@ its correction: the next month takes over the excess it carries.
                             </div>
                             <p class="text-sm text-muted">
                                 {% if owing.payments %}Paid on {{ owing.paid_on|date:"j M" }}.
+                                {% elif idle %}Nothing to pay.
                                 {% elif owing.to_pay is None %}Amount not known yet. Due {{ standing.due_on|date:"j M" }}.
                                 {% elif owing.rest %}To the tax office, by {{ standing.due_on|date:"j M" }}.
                                 {% else %}Nothing to pay{% if today < month.ends %} so far{% endif %}.{% endif %}

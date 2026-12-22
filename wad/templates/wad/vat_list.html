@@ -16,7 +16,7 @@ current one, with its VAT to pay and where its filing and its payment stand. Eac
 
     <section class="mt-6">
         <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>VAT for {{ year }}</h2>
-            {% hint "hint-vat" about="About VAT" guide=guide_taxes|add:"#vat" %}File a JPK_V7M for every month, even with nothing to report.{% endhint %}</div></div>
+            {% hint "hint-vat" about="About VAT" guide=guide_taxes|add:"#vat" %}File a JPK_V7M for every month, even with nothing to report.{% if suspended %} Not for a month your business was suspended all of, with nothing to report.{% endif %}{% endhint %}</div></div>
             {% if months %}
             <div class="overflow-x-auto">
             <table class="w-full border-collapse text-sm whitespace-nowrap">

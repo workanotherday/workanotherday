@@ -336,6 +336,26 @@ class RenderTests(ReturnTestCase):
         assert self._schedule().annual_tax == D(1)
 
 
+class SuspensionTests(ReturnTestCase):
+    def test_the_revenue_of_a_suspension_is_stated_apart_and_moves_no_tax(self) -> None:
+        self._issued_in(3)
+        self._issued_in(5)
+        before = _positions(self._render())
+        assert "P_251" not in before
+        self.seller.suspensions.create(
+            suspended_on=datetime.date(FORM_YEAR, 5, 1), resumed_on=datetime.date(FORM_YEAR, 6, 1)
+        )
+        self.seller.refresh_from_db()
+
+        xml = self._render()
+
+        pit28.validate(xml)
+        after = _positions(xml)
+        [may] = [month.revenue for month in self._schedule().months if month.month == 5]
+        assert after.pop("P_251") == f"{may:.2f}"
+        assert after == before
+
+
 class OppTests(ReturnTestCase):
     def test_the_most_the_act_allows_is_asked_for(self) -> None:
         """1.5% of 4 554 zł is 68.31 zł, rounded down to tens of groszy."""

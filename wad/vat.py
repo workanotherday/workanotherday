@@ -276,6 +276,12 @@ def _idle(seller: Seller, year: int) -> frozenset[datetime.date]:
     return frozenset(found)
 
 
+def is_idle(seller: Seller, day: datetime.date) -> bool:
+    """Whether the month whose first day `day` is has no JPK_V7M, the business suspended for all of it
+    (`_idle`)."""
+    return seller.keeps_vat and day in _idle(seller, day.year)
+
+
 def month(seller: Seller, year: int, number: int) -> Month:
     """One month, and what stops its file from being produced."""
     return months(seller, year, [number])[number]

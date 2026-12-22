@@ -17,7 +17,7 @@ from django.conf import settings
 from django.db import transaction
 from django.http import QueryDict
 
-from wad import figures, lengths
+from wad import contributions, figures, lengths
 from wad.calendar_utils import today_in_poland, worked_in
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import (
@@ -564,7 +564,9 @@ def _invoiceable_period(contract: Contract, year: int, month: int) -> tuple[date
         message = f"{month_start:%B %Y} is not over yet."
         raise InvoiceInputError(message)
 
-    return max(month_start, contract.start_date), min(last, contract.end_date)
+    # Work done before a suspension is revenue of the day the period ends (art. 14 ust. 1e PIT), so
+    # one ending at the month's end would make it revenue of the suspension.
+    return contributions.days_ran(contract.seller, max(month_start, contract.start_date), min(last, contract.end_date))
 
 
 def _month_start(year: int, month: int) -> datetime.date:

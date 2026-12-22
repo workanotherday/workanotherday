@@ -309,6 +309,31 @@ class MonthTests(NotificationsTestCase):
         assert self._line(NOVEMBER_LISTED + datetime.timedelta(days=1), key).due == datetime.date(2026, 12, 22)
 
 
+class SuspensionTests(NotificationsTestCase):
+    """The business, started in November, suspended from 1 January to 30 April."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.january = datetime.date(NOVEMBER.year + 1, 1, 1)
+        self.seller.suspensions.create(suspended_on=self.january, resumed_on=self.january.replace(month=5))
+
+    def test_a_month_suspended_whole_asks_for_nothing(self) -> None:
+        keys = self._keys(self.january.replace(month=3, day=18))
+
+        assert not [key for key in keys if f":{self.january.year}-0" in key]
+
+    def test_the_dra_of_a_suspended_april_is_asked_for(self) -> None:
+        for month in (NOVEMBER, NOVEMBER.replace(month=12)):
+            self._declared(month)
+            self._contributed(month)
+        april = self.january.replace(month=4)
+
+        line = self._line(april.replace(month=5, day=15), self._month_key(april, "soon"))
+
+        assert line.title == f"DRA for April {april.year}"
+        assert "only the rozliczenie" in line.note
+
+
 class ClosedYearTests(NotificationsTestCase):
     """A past year whose PIT-28 is filed is done once its DRAs and składki are recorded: the return
     settles the year's ryczałt."""

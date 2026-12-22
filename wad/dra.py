@@ -23,17 +23,18 @@ would arrive at.
 from __future__ import annotations
 
 import dataclasses
-import datetime
 import decimal
 from typing import TYPE_CHECKING, Final
 
 from lxml import etree
 
-from wad import VERSION, contributions, ewidencja, joining, obligations, schema
+from wad import VERSION, ewidencja, joining, obligations, schema
 from wad.feedback import listed
 from wad.models import GROSZ
 
 if TYPE_CHECKING:
+    import datetime
+
     from wad.contributions import Social
     from wad.models import Seller
     from wad.obligations import Bracket, Month
@@ -211,7 +212,7 @@ def _untimely(month: Month, today: datetime.date) -> str:
     01 as one it already holds.
     """
     if not month.owes_declaration:
-        return "No DRA is owed for this month."
+        return "Suspended all month, so no DRA is owed." if month.suspended else "No DRA is owed for this month."
 
     if month.is_declared:
         return "Already filed. To correct it, use ePłatnik's wizard."
@@ -225,6 +226,9 @@ def _untimely(month: Month, today: datetime.date) -> str:
 
 def _uncovered(month: Month, seller: Seller, settlement: Settlement | str) -> str:
     """Why the file cannot state this month: figures unknown, or a DRA it does not cover."""
+    if month.settlement_only:
+        return f"In ePłatnik, file a DRA with only the rozliczenie składki zdrowotnej for {month.year - 1}."
+
     if month.social is None or month.health is None:
         return (
             month.dra_reason
@@ -250,18 +254,7 @@ def settles(month: Month, seller: Seller) -> bool:
     this year, or suspended all of the year before, has no year before to settle, and its April DRA
     is an ordinary one.
     """
-    started = seller.business_started_on
-
-    return (
-        month.month == obligations.APRIL
-        and month.year - 1 >= obligations.FIRST_SETTLED_YEAR
-        and started is not None
-        and started.year < month.year
-        and any(
-            not contributions.suspended_throughout(seller, datetime.date(month.year - 1, number, 1))
-            for number in range(started.month if started.year == month.year - 1 else 1, 13)
-        )
-    )
+    return month.month == obligations.APRIL and obligations.settles_year_before(seller, month.year)
 
 
 def settlement(month: Month, seller: Seller, *, today: datetime.date) -> Settlement | str:
