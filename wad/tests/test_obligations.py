@@ -1080,6 +1080,10 @@ class ObligationTests(ScheduleTestCase):
         assert self._obligations(3)[obligations.Kind.SKLADKI].amount is None
         assert self._month(3).is_settled
 
+        # Nor does recording one paid before the filing leave it unsettled.
+        self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4000")
+        assert self._month(3).is_settled
+
     def test_a_figure_fallen_below_what_was_paid_leaves_nothing_to_pay(self) -> None:
         """An overpayment is no transfer to make: the month stays settled."""
         self._issued(3)

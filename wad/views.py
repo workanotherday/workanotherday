@@ -6857,8 +6857,8 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
 @require_POST
 def return_payment_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Record what the year's filed PIT-28 leaves to pay as paid (`tax_payments.record_return_payment`),
-    on the day entered and, for a return recorded by hand, at the amount entered. The seller is
-    read and the row written under the write lock, as `payments_record` does."""
+    on the day entered and, for a return recorded by hand or corrected since, at the amount entered.
+    The seller is read and the row written under the write lock, as `payments_record` does."""
     typed = {"return_paid_on": str(request.POST.get("paid_on", "")).strip()}
     amount = request.POST.get("amount")
     if amount is not None:

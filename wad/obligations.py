@@ -539,7 +539,12 @@ class Month:
         if any(obligation.is_payable for obligation in self.obligations):
             return False
 
-        owed = [obligation for obligation in self.obligations if obligation.amount or obligation.settled_in_return]
+        # A ryczałt with no figure counts once its payment is typed in, or the return settles it.
+        owed = [
+            obligation
+            for obligation in self.obligations
+            if obligation.amount or obligation.settled_in_return or (obligation.typed and obligation.is_settled)
+        ]
 
         return bool(owed) and all(obligation.is_settled or obligation.settled_in_return for obligation in owed)
 
