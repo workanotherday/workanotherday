@@ -25,6 +25,7 @@ from wad import joining, views
 from wad.fakes.ppe import Row, payment, ryczalt
 from wad.models import ContributionPayment, RegisterEntry, Seller, TaxPayment
 from wad.templatetags.money import money
+from wad.tests.clock import today_is
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_joining_ryczalt import MONTHLY, NOT_NEEDED, RyczaltTestCase
@@ -396,3 +397,35 @@ class RefusalTests(TaxOfficeTestCase):
 
         refused(response, to=reverse("index"))
         assert self._stored() is None
+
+
+class SuspendedTests(TaxOfficeTestCase):
+    """May suspended whole, its ryczałt falling due after the business resumes on 1 August: by 20
+    September."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._suspend(MAY, datetime.date(YEAR, 8, 1))
+
+    def test_ryczalt_still_to_fall_due_is_counted_as_not_paid(self) -> None:
+        with today_is(datetime.date(YEAR, 7, 10)):
+            response = self._import(xlsx(payment(3, YEAR, "4800")))
+
+        assert self._stored() == MONTHLY
+        self.assertContains(response, f"No payment in the file for May {YEAR}: counted as not paid.")
+        self.assertNotContains(response, "Nothing in the file")
+
+    def test_once_due_it_is_counted_at_the_ryczalt_worked_out(self) -> None:
+        with today_is(datetime.date(YEAR, 10, 10)):
+            response = self._import(xlsx(payment(3, YEAR, "4800")))
+
+        assert self._stored() == 2 * MONTHLY
+        self.assertContains(response, f"Nothing in the file for May {YEAR}")
+
+    def test_paid_early_it_is_counted_as_paid(self) -> None:
+        with today_is(datetime.date(YEAR, 7, 10)):
+            response = self._import(xlsx(payment(3, YEAR, "4800"), payment(5, YEAR, "4800")))
+
+        assert self._stored() == 2 * MONTHLY
+        self.assertNotContains(response, "not paid")

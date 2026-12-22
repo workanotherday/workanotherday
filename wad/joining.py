@@ -1286,6 +1286,8 @@ PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
 NOT_PAID = "No payment recorded. Check {step}."
+SUSPENDED = "Suspended all month, so no składki are owed. Check your suspension."
+SUSPENDED_YEAR = "Suspended all year, so no rozliczenie is owed. Check your suspension."
 
 
 def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
@@ -1299,6 +1301,9 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
     - the total, against the składki recorded as paid for the month;
     - on April's DRA, what its settlement of the year before is to pay, against what is recorded
       as paid on it (nothing to pay agreeing with no payment).
+
+    A month suspended whole owed no składki, so a DRA of nothing with nothing paid agrees, and any
+    difference comes down to the suspension.
 
     A figure Work Another Day can't work out or holds none of is listed as nothing, saying why.
     """
@@ -1317,14 +1322,16 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
         paid = [payment.total for payment in payments if payment.covers == each.month]
         month = months.get(each.month)
         if month is not None:
-            step, where = "Paid to ZUS", "the month's page"
+            step, where, suspended = "Paid to ZUS", "the month's page", month.suspended
             ours_social, social_missing = _social(month)
             if each.health is not None:
                 health = month.health_worked_out
                 reason = BAND_DIFFERS if health is not None else obligations.NO_BASES.format(year=month.year)
+                reason = SUSPENDED if suspended else reason
                 rows.append(_difference(each.month, "Składka zdrowotna", each.health, health, reason))
         elif each.month == december:
             step, where = f"Paid for {december.year}", f"the {december.year} Overview"
+            suspended = contributions.suspended_throughout(seller, december)
             ours_social, social_missing = _december_social(seller, december)
         else:
             continue
@@ -1332,17 +1339,18 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
         own_total = each.own_total
         if own_total is not None and each.health is not None:
             reason = SOCIAL_DIFFERS.format(where=where) if ours_social is not None else social_missing
+            reason = SUSPENDED if suspended else reason
             rows.append(
                 _difference(each.month, contributions.SOCIAL_AND_FUNDS, own_total - each.health, ours_social, reason)
             )
 
         if own_total is not None and paid:
-            reason = SEVERAL_PAYMENTS if len(paid) > 1 else PAID_DIFFERS
-            rows.append(
-                _difference(each.month, "Paid", own_total, sum(paid, obligations.ZERO), reason.format(step=step))
-            )
-        elif own_total is not None:
-            rows.append(_difference(each.month, "Paid", own_total, None, NOT_PAID.format(step=step)))
+            reason = (SEVERAL_PAYMENTS if len(paid) > 1 else PAID_DIFFERS).format(step=step)
+            reason = SUSPENDED if suspended else reason
+            rows.append(_difference(each.month, "Paid", own_total, sum(paid, obligations.ZERO), reason))
+        elif own_total or (own_total is not None and not suspended):
+            reason = SUSPENDED if suspended else NOT_PAID.format(step=step)
+            rows.append(_difference(each.month, "Paid", own_total, None, reason))
 
         if each.settlement is not None:
             settled_year = each.month.year - 1
@@ -1354,6 +1362,9 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
                 )
             else:
                 reason = NOT_PAID.format(step=f"Paid for {settled_year}")
+                last = datetime.date(settled_year, obligations.DECEMBER, 1)
+                if contributions.suspended_throughout(seller, last) and not asks_settlement(seller, settled_year):
+                    reason = SUSPENDED_YEAR
                 rows.append(_difference(each.month, "Rozliczenie", each.settlement, None, reason))
 
     return tuple(rows)
@@ -1403,8 +1414,9 @@ PAGE_PAID_DIFFERS = "The amount paid differs from the payment recorded on the mo
 class TaxOffice:
     """What Check e-Urząd Skarbowy makes of the tax office's account: the total Ryczałt paid then
     stores; the months owing ryczałt it counts as not paid, the file holding their Ryczałt and no
-    payment (`unpaid`); those it counts at the ryczałt worked out here, the file holding no row for
-    them (`missing`) or several payments (`several`); and the differences."""
+    payment, or their ryczałt still to fall due (`unpaid`); those it counts at the ryczałt worked
+    out here, the file holding no row for them (`missing`) or several payments (`several`); and the
+    differences."""
 
     total: decimal.Decimal
     unpaid: tuple[datetime.date, ...]
@@ -1421,9 +1433,10 @@ def tax_office(held: RyczaltPaid, statement: ppe_import.Statement) -> TaxOffice 
 
     The total is what the tax office received for the months whose payment is not recorded on
     their page: each month's one Wpłata; nothing for a month whose Ryczałt the file holds with no
-    Wpłata, the export reaching back to it; or its ryczałt worked out here where the file has no
-    row for it (the export may not reach back that far) or several Wpłata, which one figure can't
-    be told from.
+    Wpłata, the export reaching back to it, or one suspended whole whose ryczałt is still to fall
+    due (`RyczaltPaid.waiting`), which no file can show; or its ryczałt worked out here where the
+    file has no row for it (the export may not reach back that far) or several Wpłata, which one
+    figure can't be told from.
 
     The differences, for each month the file has rows for: its Ryczałt, against the ryczałt worked
     out; and its Wpłata, against the payment recorded on its page, or else the ryczałt worked out.
@@ -1458,9 +1471,13 @@ def tax_office(held: RyczaltPaid, statement: ppe_import.Statement) -> TaxOffice 
                 reason = SEVERAL_TAX_PAYMENTS if len(payments) > 1 else TAX_PAID_DIFFERS
                 rows.append(_difference(month.date, "Paid", received, worked_out, reason))
 
+    # The months the file leaves no doubt of: it holds their Ryczałt, or their ryczałt, of a month
+    # suspended whole, is still to fall due.
+    known = {*due, *(month.date for month in held.waiting)}
+
     def counted(month: obligations.Month) -> decimal.Decimal:
         payments = paid.get(month.date, [])
-        if not payments and month.date in due:
+        if not payments and month.date in known:
             return obligations.ZERO
 
         if len(payments) != 1:
@@ -1473,8 +1490,8 @@ def tax_office(held: RyczaltPaid, statement: ppe_import.Statement) -> TaxOffice 
 
     return TaxOffice(
         total=sum((counted(month) for month in held.asked), obligations.ZERO),
-        unpaid=tuple(month.date for month in no_payment if month.date in due and month.tax),
-        missing=tuple(month.date for month in no_payment if month.date not in due and month.tax),
+        unpaid=tuple(month.date for month in no_payment if month.date in known and month.tax),
+        missing=tuple(month.date for month in no_payment if month.date not in known and month.tax),
         several=tuple(month.date for month in held.asked if len(paid.get(month.date, [])) > 1),
         differences=tuple(rows),
     )

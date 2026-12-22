@@ -17,7 +17,7 @@ from unittest import mock
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
-from wad import contributions, dra_import, joining, turns
+from wad import contributions, dra_import, joining, obligations, turns
 from wad.fakes.eplatnik import kedu, settlement
 from wad.models import (
     ContributionDeclaration,
@@ -27,7 +27,7 @@ from wad.models import (
     SocialContributionYear,
 )
 from wad.tests.taxpayer import YEAR
-from wad.tests.test_dra_import import dra
+from wad.tests.test_dra_import import dra, suspended_dra
 from wad.tests.test_earlier_payments import DECLARED, WHOLE, EarlierTestCase, YearBeforeTestCase
 from wad.tests.test_obligations import FUNDS, LOWER_AMOUNT, SOCIAL_TOTAL
 
@@ -505,3 +505,63 @@ class ImportedSellerTests(DrasTestCase):
             (datetime.date(YEAR, 8, 1), "Społeczne + FP + FS", ""),
             (datetime.date(YEAR, 8, 1), "Paid", "No payment recorded. Check Paid to ZUS."),
         ]
+
+
+class SuspendedTests(YearBeforeTestCase, DrasTestCase):
+    """DRAs of months the business was suspended all through, which owe no składki."""
+
+    def _suspend_april(self) -> None:
+        self._suspend(APRIL, datetime.date(YEAR, 5, 1))
+
+    def test_an_april_with_only_the_settlement_agrees(self) -> None:
+        self._suspend_april()
+        ContributionPayment.objects.create(
+            seller=self.seller, settles_year=YEAR - 1, paid_on=datetime.date(YEAR, 5, 20), health=D("1234.56")
+        )
+
+        differences = self._differences(suspended_dra(4, total="1234.56", settles=settlement("1234.56", year=YEAR - 1)))
+
+        assert rows(differences) == [(APRIL, "Rozliczenie", "")]
+
+    def test_a_dra_declaring_skladki_names_the_suspension_alone(self) -> None:
+        self._suspend_april()
+
+        differences = self._differences(dra(4, health=str(LOWER_AMOUNT), total=WORKED_OUT))
+
+        assert rows(differences) == [
+            (APRIL, "Składka zdrowotna", joining.SUSPENDED),
+            (APRIL, "Społeczne + FP + FS", joining.SUSPENDED),
+            (APRIL, "Paid", joining.SUSPENDED),
+        ]
+        assert [each.ours for each in differences] == [0, 0, None]
+        assert obligations.schedule(self.seller, YEAR, set()).months[3].health == 0
+
+    def test_a_payment_beside_a_dra_of_nothing_names_the_suspension(self) -> None:
+        self._skladki_paid(APRIL, "300.00")
+        self._suspend_april()
+
+        (paid,) = self._differences(suspended_dra(4, total="0.00"))
+
+        assert (paid.what, paid.theirs, paid.ours, paid.details) == ("Paid", 0, D("300.00"), joining.SUSPENDED)
+
+    def test_december_of_the_year_before(self) -> None:
+        self._suspend(DECEMBER_BEFORE, datetime.date(YEAR, 2, 1))
+
+        nothing = self._differences(suspended_dra(12, year=YEAR - 1, total="0.00"))
+        declared = self._differences(dra(12, year=YEAR - 1, health=str(LOWER_AMOUNT), total=WORKED_OUT))
+
+        assert nothing == ()
+        assert rows(declared) == [
+            (DECEMBER_BEFORE, "Społeczne + FP + FS", joining.SUSPENDED),
+            (DECEMBER_BEFORE, "Paid", joining.SUSPENDED),
+        ]
+
+    def test_a_settlement_of_a_year_suspended_whole_names_the_suspension(self) -> None:
+        """Its step is left out, so nothing there can be checked."""
+        self._suspend(datetime.date(YEAR - 1, 1, 1), datetime.date(YEAR, 1, 1))
+
+        *_, settled = self._differences(
+            dra(4, health=str(LOWER_AMOUNT), total="3000.00", settles=settlement("1234.56", year=YEAR - 1))
+        )
+
+        assert (settled.what, settled.ours, settled.details) == ("Rozliczenie", None, joining.SUSPENDED_YEAR)

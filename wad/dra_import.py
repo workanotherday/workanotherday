@@ -108,14 +108,16 @@ class Imported:
     # DRAs replaced by a correction in the file, and those of months neither handled elsewhere
     # nor December of the year before: kept here, before the business started, or in another year.
     left_out: int
-    # Months handled elsewhere whose DRA states no ryczałt składka zdrowotna.
+    # Months handled elsewhere whose DRA states no ryczałt składka zdrowotna, but for those suspended
+    # whole, which owed none.
     no_health: tuple[datetime.date, ...]
     # Months handled elsewhere whose DRA's figure is not kept: it differs from the one kept, the
     # month's składki are recorded, split by that one, and its social contributions to split them
     # again with can't be worked out.
     unsplit: tuple[datetime.date, ...]
     # December of the year before, where its DRA is read but nothing is taken from it: no
-    # składki recorded for it, or no ryczałt figure or social contributions to divide them by.
+    # składki recorded for it, or no ryczałt figure or social contributions to divide them by. Not
+    # one suspended whole, which owed none.
     december_unrecorded: datetime.date | None
     # The latest DRA of each month read, in the order of the months: what Check DRAs compares.
     read: tuple[Filed, ...]
@@ -166,16 +168,19 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
                 taken.append(each)
                 if each.health is not None and _resplit_december(seller, each.month, each.health):
                     recorded += 1
-                else:
+                elif not contributions.suspended_throughout(seller, each.month):
                     december_unrecorded = each.month
             elif month is not None:
                 taken.append(each)
-                if each.health is None:
+                # One suspended whole owed none, so its DRA, such as April's with only the year
+                # before's settlement, states none.
+                health = ZERO if each.health is None and month.suspended else each.health
+                if health is None:
                     no_health.append(each.month)
-                elif month.social is None and month.health_declared != each.health and month.contributions_paid_on:
+                elif month.social is None and month.health_declared != health and month.contributions_paid_on:
                     unsplit.append(each.month)
                 else:
-                    _record(seller, month, each, each.health)
+                    _record(seller, month, each, health)
                     recorded += 1
 
     if not taken:

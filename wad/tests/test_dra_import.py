@@ -13,16 +13,18 @@ from __future__ import annotations
 import datetime
 import decimal
 import functools
+import re
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
-from wad import contributions, dra_import, obligations, schema, turns
+from wad import contributions, dra_import, obligations, schema, turns, views
 from wad.calendar_utils import today_in_poland
 from wad.fakes import eplatnik
 from wad.fakes.eplatnik import NAMESPACES, kedu, settlement
 from wad.models import ContributionDeclaration, ContributionPayment, Seller, SocialContributionYear
+from wad.tests.clock import today_is
 from wad.tests.pages import refused, said
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_earlier_payments import DECLARED, WHOLE, EarlierTestCase, YearBeforeTestCase
@@ -36,6 +38,13 @@ NIP = "5206611611"
 dra = functools.partial(
     eplatnik.dra, year=YEAR, nip=NIP, pesel="85031401237", short_name="SARNIECKI SOFTWARE", health=str(DECLARED)
 )
+
+
+def suspended_dra(month: int, *, total: str, year: int = YEAR, settles: str = "", filled_on: str = "") -> str:
+    """A DRA of a month the business was suspended all through: no składka zdrowotna (blok XI)."""
+    document = dra(month, year=year, total=total, settles=settles, filled_on=filled_on)
+
+    return re.sub("<XI>.*</XI>", "", document)
 
 
 class FileTests(EarlierTestCase):
@@ -614,3 +623,44 @@ class PageTests(EarlierTestCase):
         response = self.client.post(reverse("declarations_import", kwargs={"pk": self.seller.pk}))
 
         assert refused(response, to=self._year_url()) == "Not imported: choose a file."
+
+
+class SuspendedTests(YearBeforeTestCase):
+    """DRAs of months the business was suspended all through."""
+
+    def _imported(self, *documents: str) -> dra_import.Imported:
+        return dra_import.import_dras(self.seller, kedu(*documents))
+
+    def test_an_april_dra_with_only_the_settlement_is_recorded_at_nothing(self) -> None:
+        self._suspend(datetime.date(YEAR, 3, 10), datetime.date(YEAR, 6, 1))
+        april = suspended_dra(
+            4, total="1234.56", settles=settlement("1234.56", year=YEAR - 1), filled_on=f"{YEAR}-05-12"
+        )
+
+        with today_is(datetime.date(YEAR, 7, 10)):
+            imported = self._imported(april)
+
+        assert (imported.recorded, imported.no_health) == (1, ())
+        declaration = ContributionDeclaration.objects.get(month=datetime.date(YEAR, 4, 1))
+        assert (declaration.health, declaration.filed_on) == (0, datetime.date(YEAR, 5, 12))
+
+    def test_a_payment_recorded_for_the_month_keeps_its_total(self) -> None:
+        self._suspend(datetime.date(YEAR, 4, 1), datetime.date(YEAR, 6, 1))
+        ContributionPayment.objects.create(
+            seller=self.seller, covers=datetime.date(YEAR, 4, 1), paid_on=datetime.date(YEAR, 5, 20), health=D("300.00")
+        )
+
+        self._imported(suspended_dra(4, total="0.00"))
+
+        payment = ContributionPayment.objects.get()
+        assert (payment.social, payment.funds, payment.health) == (0, 0, D("300.00"))
+
+    def test_a_suspended_decembers_dra_is_not_said_to_lack_a_payment(self) -> None:
+        self._suspend(datetime.date(YEAR - 1, 12, 1), datetime.date(YEAR, 2, 1))
+
+        imported = self._imported(suspended_dra(12, year=YEAR - 1, total="0.00"), dra(3))
+        alone = self._imported(suspended_dra(12, year=YEAR - 1, total="0.00"))
+
+        assert imported.december_unrecorded is None
+        assert views._imported_dras(imported) == "Recorded 1 DRA."
+        assert views._imported_dras(alone) == "Nothing to record."

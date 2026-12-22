@@ -6215,7 +6215,8 @@ def _imported_dras(imported: dra_import.Imported) -> str:
                 "Check the DRAs you filed, then enter each figure on its month's page."
             )
 
-    return " ".join(said)
+    # Only a DRA for December of the year before, suspended, leaves nothing else to say.
+    return " ".join(said) or "Nothing to record."
 
 
 @require_POST
