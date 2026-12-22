@@ -1125,13 +1125,24 @@ class ObligationTests(ScheduleTestCase):
         assert skladki.amount is None
         assert skladki.reason == f"No contribution bases for {YEAR} yet."
 
-    def test_a_month_the_business_started_part_way_through_says_why_it_is_refused(self) -> None:
-        """Art. 18 ust. 9 charges it on part of a base, and the reduction is not worked out."""
+    def test_a_month_the_business_started_part_way_through_is_owed_and_deducted(self) -> None:
+        """From 15 March, 17 of 31 days: 904.74 insurances and 75.94 FP + FS on 3 099.48, and the
+        whole 498.35 of health. Paid in April, the insurances and half the health come off."""
         self.seller.business_started_on = datetime.date(YEAR, 3, 15)
         self.seller.save()
+        self._issued(4)
 
-        assert "started mid-month" in self._obligations(3)[obligations.Kind.SKLADKI].reason
-        assert self._obligations(4)[obligations.Kind.SKLADKI].reason == ""
+        skladki = self._obligations(3)[obligations.Kind.SKLADKI]
+        assert (skladki.amount, skladki.reason) == (D("1479.03"), "")
+
+        self.client.post(
+            reverse("payments_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3, "kind": "skladki"}),
+            {"paid_on": datetime.date(YEAR, 4, 20).isoformat()},
+        )
+
+        paid = ContributionPayment.objects.get(seller=self.seller, covers=datetime.date(YEAR, 3, 1))
+        assert (paid.social, paid.funds, paid.health) == (D("904.74"), D("75.94"), LOWER_AMOUNT)
+        assert self._schedule().months[1].deductible == D("904.74") + D("249.18")
 
 
 class NextDueTests(ScheduleTestCase):
@@ -3614,6 +3625,21 @@ class DeclarationTests(PageTestCase):
         )
         self.assertContains(response, ">Mark as not filed</button>")
         self.assertNotContains(response, f'action="{self._record_url(3)}"')
+
+    def test_the_month_the_business_started_part_way_through_has_its_file(self) -> None:
+        """A DRA of one insurance title goes alone, on the base of the days insured."""
+        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
+        self.seller.pesel = "85031401237"
+        self.seller.regon = "123456785"
+        self.seller.short_name = "Sarniecki Software"
+        self.seller.save()
+
+        response = self._month_page(3)
+
+        self.assertContains(response, "Download KEDU file")
+        self.assertContains(response, f'Podstawa <span class="money text-ink">{money(D("3099.48"))}</span>')
+        self.assertContains(response, "pełne składki, 17 days insured")
+        self.assertNotContains(self._month_page(4), "days insured")
 
     def test_a_wakacje_month_is_filled_in_by_hand(self) -> None:
         """Its DRA goes with two ZUS RCA, which the file does not carry: the step says so in

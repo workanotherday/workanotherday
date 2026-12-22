@@ -1173,10 +1173,9 @@ class UnansweredTests(PaidToTestCase):
         self.assertContains(response, QUESTION)
         assert [row["amount"] for row in response.context["rows"]] == [SOCIAL_TOTAL + D("500.00")] * 6
 
-    def test_a_month_started_part_way_through_gives_its_reason_and_no_change(self) -> None:
-        """Started on 15 March without ulga na start: March's składki społeczne are on part of a
-        base, which isn't worked out here. No payment is recorded for it, so neither is a DRA
-        figure: it takes the one worked out here until its DRA's is entered."""
+    def test_a_month_started_part_way_through_is_answered_for_as_any_other(self) -> None:
+        """Started on 15 March without ulga na start: March's składki społeczne are charged for 17
+        of its 31 days, and its składka zdrowotna whole."""
         self.seller.business_started_on = datetime.date(YEAR, 3, 15)
         self.seller.ulga_na_start = False
         self.seller.save()
@@ -1184,35 +1183,11 @@ class UnansweredTests(PaidToTestCase):
         response = self._step("no")
         self._save("no")
 
-        self.assertContains(response, obligations.PART_MONTH)
-        self.assertNotContains(response, 'id="amount_03"')
-        self.assertContains(response, 'id="amount_04"')
-        assert response.context["rows"][0]["amount"] is None
-        assert not self._payments(3)
-        assert 3 not in self._figures()
-        assert self._month(3).health == LOWER_AMOUNT
-        assert self._status() is joining.Status.DONE
-
-
-class PartMonthPaymentTests(PaidToTestCase):
-    def test_a_month_started_part_way_through_gives_its_reason_beside_a_payment_recorded(self) -> None:
-        """The start date moved to the 15th of March after March's składki were recorded: the
-        payment stays, and the row says why it can't be changed."""
-        ContributionPayment.objects.create(
-            seller=self.seller, covers=month(3), paid_on=month(4), social=D("1000.00"), health=D("500.00")
-        )
-        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
-        self.seller.ulga_na_start = False
-        self.seller.save()
-
-        response = self._step("no")
-        self._save("no")
-
-        self.assertContains(response, obligations.PART_MONTH)
-        self.assertNotContains(response, 'id="amount_03"')
-        assert response.context["rows"][0]["reason"] == obligations.PART_MONTH
+        self.assertContains(response, 'id="amount_03"')
+        assert response.context["rows"][0]["amount"] == D("1479.03")
         (march,) = self._payments(3)
-        assert (march.social, march.health) == (D("1000.00"), D("500.00"))
+        assert (march.social, march.funds, march.health) == (D("904.74"), D("75.94"), LOWER_AMOUNT)
+        assert self._status() is joining.Status.DONE
 
 
 class IntroTests(PaidToTestCase):

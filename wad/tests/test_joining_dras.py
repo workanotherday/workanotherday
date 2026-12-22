@@ -318,27 +318,19 @@ class DifferencesTests(DrasTestCase):
         assert health.details == f"No contribution bases for {YEAR} yet."
 
     def test_the_month_the_business_started_mid_month(self) -> None:
-        """Its składki społeczne aren't worked out, so no payment for it can be recorded: both its
-        rows say so, beside the health contribution its band gives."""
+        """15 of March's 31 days are insured: 533.84 + 218.79 + 45.67 and FP and FS of 67.00."""
         self.seller.business_started_on = datetime.date(YEAR, 3, 17)
         self.seller.save()
 
-        differences = self._differences(dra(3, health=str(LOWER_AMOUNT), total=str(WHOLE)))
+        self._skladki_paid(MARCH, "1363.65")
 
-        assert rows(differences) == [
-            (MARCH, "Składka zdrowotna", ""),
-            (
-                MARCH,
-                "Społeczne + FP + FS",
-                "The business started mid-month. Składki for this month aren't worked out here.",
-            ),
-            (
-                MARCH,
-                "Paid",
-                "The business started mid-month. Payments for this month can't be recorded or deducted from przychód.",
-            ),
+        differences = self._differences(dra(3, health=str(LOWER_AMOUNT), total="1363.65"))
+
+        assert [(each.what, each.ours, each.details) for each in differences] == [
+            ("Składka zdrowotna", LOWER_AMOUNT, ""),
+            ("Społeczne + FP + FS", D("865.30"), ""),
+            ("Paid", D("1363.65"), ""),
         ]
-        assert [each.ours for each in differences] == [LOWER_AMOUNT, None, None]
 
     def test_aprils_settlement_against_what_was_paid_on_it(self) -> None:
         """Its total holds what the settlement is to pay, which April's own payment leaves out."""
@@ -456,15 +448,13 @@ class DecemberDifferencesTests(YearBeforeTestCase, DrasTestCase):
         assert paid.details == f"No payment recorded. Check Paid for {YEAR - 1}."
 
     def test_december_the_business_started_mid_month(self) -> None:
-        """Paid for the year before refuses its payment, there being no składki społeczne to
-        divide it by, so neither row points there."""
+        """15 of December's 31 days are insured."""
         self.seller.business_started_on = datetime.date(YEAR - 1, 12, 17)
         self.seller.save()
 
-        assert rows(self._differences(dra(12, year=YEAR - 1, total=str(DECLARED)))) == [
-            (DECEMBER_BEFORE, "Społeczne + FP + FS", joining.SOCIAL_MID_MONTH),
-            (DECEMBER_BEFORE, "Paid", joining.PAID_MID_MONTH),
-        ]
+        social, _ = self._differences(dra(12, year=YEAR - 1, total=str(DECLARED)))
+
+        assert social.ours == D("865.30")
 
     def test_december_social_contributions_not_worked_out_say_why(self) -> None:
         SocialContributionYear.objects.filter(year=YEAR - 1).delete()

@@ -93,10 +93,6 @@ NO_RELIEFS = "Choose your ZUS reliefs on the seller's page."
 # Missing wages and missing health bases alike: both are entered on the year's contribution
 # bases page.
 NO_BASES = "No contribution bases for {year} yet."
-# Art. 18 ust. 9 charges a month the business started part way through on part of a base, which
-# is not worked out here. The calendar feed and the reminder emails give the cause alone.
-STARTED_MID_MONTH = "The business started mid-month."
-PART_MONTH = f"{STARTED_MID_MONTH} Fill in the DRA with ePłatnik's wizard."
 # A month before the first month in Work Another Day, whose DRA was filed elsewhere: the health
 # contribution is the one that DRA declared, which only its owner can enter.
 UNDECLARED = "Enter the składka zdrowotna from the month's DRA."
@@ -1600,17 +1596,13 @@ def dra_reason(
     if owed is not None:
         return "" if bases else NO_BASES.format(year=first.year)
 
-    started = seller.business_started_on
-    if started is None:
+    if seller.business_started_on is None:
         return NO_START_DATE
 
     if not seller.reliefs_chosen:
         return NO_RELIEFS
 
-    if not wages:
-        return NO_BASES.format(year=first.year)
-
-    return PART_MONTH if (started.year, started.month) == (first.year, first.month) else ""
+    return "" if wages else NO_BASES.format(year=first.year)
 
 
 def _contributions_settled(

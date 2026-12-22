@@ -81,8 +81,7 @@ differ from the monthly ryczałt added up.
   **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
-  Work Another Day does not work this out: work out that month's składki yourself and
-  [fill in its DRA by hand](#dra-by-hand).
+  The składka zdrowotna is due in full.
 
 ## Składka zdrowotna {#health}
 
@@ -154,13 +153,12 @@ These DRAs cannot be imported:
 
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
-- a correction;
-- the month a business started after the 1st without ulga na start, whose podstawa is [reduced](#contributions).
+- a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
 **Obsługa rozliczenia**, **Nowy komplet rozliczeniowy**, then **Weryfikuj** and **Wyślij i zakończ**. The figures are on
-the month's page, with two exceptions. April's rozliczenie składki zdrowotnej you work out from the year before's
-przychód yourself. The składki społeczne of that starting month you work out separately in ePłatnik.
+the month's page, except April's rozliczenie składki zdrowotnej, which you work out from the year before's przychód
+yourself.
 Amounts take a comma and no spaces: 1234,50. Then record the filing on the month's page, with the składka zdrowotna
 you entered.
 
@@ -653,8 +651,6 @@ page.
 - You can't correct an invoice issued in another tool here. Issue the korekta in that tool, then add it with **Add
   entry** on the Register tab. For a korekta of a mistake, enter the Data uzyskania przychodu of the invoice it
   corrects.
-- Składki for an earlier month that Work Another Day can't work out, such as the month your business started after the
-  1st without ulga na start, can't be recorded.
 - An earlier month's payment made in more than one transfer can't be recorded.
 - A contract doesn't offer to invoice a month before your first month. Issue that invoice in your previous tool. If its
   **Data uzyskania przychodu** is in your first month's year and before your first month, add it with **Add entry**.

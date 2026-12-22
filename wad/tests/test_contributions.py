@@ -579,21 +579,49 @@ class NoFigureTests(ContributionTestCase):
         assert self._social(2026, 9) is None
         assert self._social(2026, 12) is None
 
-    def test_a_mid_month_start_without_ulga_states_nothing_for_that_month(self) -> None:
-        """Art. 18 ust. 9 charges it on part of a base, which nothing here works out, so the
-        month is refused rather than charged on the whole one."""
-        self._wages()
-        self._elects(business_started_on=datetime.date(2026, 9, 15))
 
-        assert self._social(2026, 9) is None
-        assert self._social(2026, 10) is not None
+class PartMonthTests(ContributionTestCase):
+    """The month a business started in after the 1st, charged on the base of the days insured.
 
-    def test_a_mid_month_start_with_ulga_needs_no_pro_rating(self) -> None:
-        """The relief covers the partial month whole, and every later boundary is a first."""
-        self._wages()
-        self._elects(business_started_on=datetime.date(2026, 9, 15), ulga_na_start=True)
+    The two bases are ZUS's own examples for 2018, "Jak obliczyć podstawę wymiaru składek za część
+    miesiąca" on zus.pl.
+    """
 
-        owed = self._social(2026, 9)
+    def setUp(self) -> None:
+        super().setUp()
+
+        SocialContributionYear.objects.create(year=2018, minimum_wage=D(2100), forecast_average_wage=D(4443))
+
+    def test_preferential_from_16_may(self) -> None:
+        """630 / 31 x 16."""
+        self._elects(business_started_on=datetime.date(2018, 5, 16), preferential_contributions=True)
+
+        owed = self._social(2018, 5)
 
         assert owed is not None
-        assert owed.total == D("0")
+        assert (owed.base, owed.insured_days) == (D("325.16"), 16)
+        assert (owed.pension, owed.disability, owed.funds) == (D("63.47"), D("26.01"), D(0))
+
+    def test_full_for_24_days_of_march(self) -> None:
+        """2 665.80 / 31 x 24. FP and FS are owed although the reduced base is below the minimum
+        wage: the whole month's is above it."""
+        self._elects(business_started_on=datetime.date(2018, 3, 8), chorobowe=True)
+
+        owed = self._social(2018, 3)
+
+        assert owed is not None
+        assert (owed.base, owed.insured_days) == (D("2063.85"), 24)
+        assert (owed.sickness, owed.funds) == (D("50.56"), D("50.56"))
+
+    def test_the_month_after_is_charged_whole(self) -> None:
+        self._elects(business_started_on=datetime.date(2018, 3, 8))
+
+        owed = self._social(2018, 4)
+
+        assert owed is not None
+        assert (owed.base, owed.insured_days) == (D("2665.80"), None)
+
+    def test_ulga_covers_the_month_whole(self) -> None:
+        self._elects(business_started_on=datetime.date(2018, 3, 8), ulga_na_start=True)
+
+        assert self._social(2018, 3) == contributions.NONE_OWED

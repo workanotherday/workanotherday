@@ -11,6 +11,7 @@ out, so nothing has to be kept in step with a date somebody typed twice.
 
 from __future__ import annotations
 
+import calendar
 import dataclasses
 import datetime
 import decimal
@@ -417,6 +418,9 @@ class Social:
     # A granted wakacje składkowe month, art. 17a: the contributions are owed and the state
     # pays them. Not the same thing as a ulga month, which owes none, and the page says so.
     exempt: bool
+    # The days insured, in a month insured only in part, whose base is reduced to them; nothing
+    # in any other.
+    insured_days: int | None = None
 
     @property
     def total(self) -> decimal.Decimal:
@@ -495,9 +499,8 @@ NONE_OWED: Final = Social(
 def social(seller: Seller, year: int, month: int, published: Year | None = None) -> Social | None:
     """What the month's social contributions come to, or nothing where they cannot be worked out.
 
-    Nothing where no regime covers the month (`regime_on`), where nobody has entered the
-    wages the year's bases come from, or where the month is one art. 18 ust. 9 charges on part
-    of a base - see `_is_partial`.
+    Nothing where no regime covers the month (`regime_on`), or where nobody has entered the
+    wages the year's bases come from.
 
     `published` is the year read once, for a caller asking about several of its months. One is
     read here where none is given.
@@ -518,26 +521,39 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
         published = Year.read(seller, year)
 
     announced = published.announced
-    if announced is None or _is_partial(seller, first):
+    if announced is None:
         return None
 
-    return charged(regime, announced, first, chorobowe=seller.chorobowe, exempt=first in published.granted)
+    return charged(
+        regime,
+        announced,
+        first,
+        chorobowe=seller.chorobowe,
+        exempt=first in published.granted,
+        insured_days=_insured_days(seller, first),
+    )
 
 
-def charged(
+def charged(  # noqa: PLR0913
     regime: Regime,
     announced: SocialContributionYear,
     month: datetime.date,
     *,
     chorobowe: bool,
     exempt: bool = False,
+    insured_days: int | None = None,
 ) -> Social:
     """What a month under preferencyjne or pełne składki is charged, from the year's wages alone.
 
     `chorobowe` is whether sickness insurance was elected, `exempt` whether the month is a granted
-    wakacje składkowe month.
+    wakacje składkowe month, `insured_days` how many days of it were insured where not all were.
     """
-    base = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
+    whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
+    base = whole if insured_days is None else _reduced(whole, month, insured_days)
+
+    # Art. 259 ust. 1 ustawy o rynku pracy i służbach zatrudnienia measures the base against the
+    # minimum wage "w przeliczeniu na okres miesiąca", so a reduced one is measured whole.
+    owes_funds = whole >= announced.minimum_wage_in(month)
 
     # Art. 17a ust. 1 frees the month of the four insurances and of FP and FS alike, the state
     # paying all of them; only the health contribution is left for the payer to transfer.
@@ -548,7 +564,7 @@ def charged(
         disability = contribution(base, DISABILITY_RATE)
         accident = contribution(base, ACCIDENT_RATE)
         sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
-        funds = contribution(base, FUNDS_RATE) if base >= announced.minimum_wage_in(month) else ZERO
+        funds = contribution(base, FUNDS_RATE) if owes_funds else ZERO
 
     return Social(
         regime=regime,
@@ -560,21 +576,28 @@ def charged(
         sickness=sickness,
         funds=funds,
         exempt=exempt,
+        insured_days=insured_days,
     )
 
 
-def _is_partial(seller: Seller, month: datetime.date) -> bool:
-    """Whether the month is one insurance covered only part of, which is not worked out here.
+def _reduced(base: decimal.Decimal, month: datetime.date, insured_days: int) -> decimal.Decimal:
+    """The base of a month insured for `insured_days` only: divided by the days of the month and
+    multiplied by the days insured (art. 18 ust. 9 ustawy o sus), rounded to the grosz once, at the
+    end, as ZUS's examples are."""
+    days = calendar.monthrange(month.year, month.month)[1]
 
-    Art. 18 ust. 9 reduces the lowest base in proportion to the days insured. It can only
-    arise in the month a business started in, and only where ulga na start was not taken: the
-    relief covers that month whole, and every later boundary falls on the first. The month is
-    refused rather than charged on a base that has not been reduced.
+    return (base * insured_days / days).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+
+
+def _insured_days(seller: Seller, month: datetime.date) -> int | None:
+    """How many days of the month were insured, or nothing where all of them were.
+
+    `month` is the first of it. Only the month a business started in can be insured in part, from
+    the day it started, and it matters only without ulga na start: the relief covers that month
+    whole, and every later boundary falls on the first.
     """
     started = seller.business_started_on
+    if started is None or started.day == 1 or started.replace(day=1) != month:
+        return None
 
-    return (
-        started is not None
-        and _started_mid_month(seller)
-        and (started.year, started.month) == (month.year, month.month)
-    )
+    return calendar.monthrange(month.year, month.month)[1] - started.day + 1

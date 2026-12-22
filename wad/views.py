@@ -8156,7 +8156,6 @@ def _zus_page(  # noqa: PLR0913
                 "month": each.month,
                 "amount": amount,
                 "paid_in": paid_in,
-                "reason": each.reason,
                 "editable": each.editable,
                 "unpaid": unpaid,
                 "several": len(each.payments) > 1,
