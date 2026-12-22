@@ -146,6 +146,9 @@ Download the KEDU file from the month's page. In [eZUS](https://www.zus.pl/ezus/
 If you don't see ePłatnik in eZUS, [turn it on](https://www.zus.pl/portal/pomoc/epl0017.html) under **Ustawienia**,
 **Konfiguracja profilu**, **Aktywacja ePłatnika**.
 
+Keep a copy of each DRA for five years from the day you filed it (art. 47 ust. 3c of the ustawa o systemie ubezpieczeń
+społecznych).
+
 ![A month's DRA step with Download KEDU file](screenshot:taxes-month-dra)
 
 ### Filling it in by hand {#dra-by-hand}
