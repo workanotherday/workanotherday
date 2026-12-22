@@ -29,7 +29,7 @@ Due already (`due_said`), as Next due does, a plain Due is left out.
         {% endif %}
     {% elif month.handled_elsewhere %}
         <span class="chip chip-quiet">Handled elsewhere</span>
-    {% elif month.settled_on %}
+    {% elif month.settled_on or month.is_settled %}
         <span class="chip chip-paid">Settled</span>
     {% else %}
         <span class="chip chip-quiet">Nothing to pay</span>

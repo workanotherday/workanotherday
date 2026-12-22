@@ -476,9 +476,12 @@ zdrowotna paid during it. The return then takes off the ryczałt you paid for th
 claims the difference back.
 
 If the filed return leaves anything to pay, pay it to your mikrorachunek podatkowy by 30 April. Then record it under
-**PIT-28** on the year's Overview: enter the day you paid and select **Record payment**. For a return filed elsewhere,
-enter the amount you paid too. It stays due until you do. If a correction raises the amount, record the rest the same
-way.
+**PIT-28** on the year's Overview: enter the day you paid and select **Record payment**. For a return filed elsewhere
+or corrected since, enter the amount you paid too. It stays due until you do. If a correction raises the amount, record
+the rest the same way.
+
+This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. If you paid
+one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
 
 ### Pouczenia {#pouczenia}
 
@@ -548,6 +551,8 @@ In the April DRA's [KEDU file](#dra-import): see [Składka zdrowotna](#health). 
 invoice with its PLN figure, your earlier revenue if you joined during the year, and the składka zdrowotna of each of
 its DRAs. April's page says what is missing. If Work Another Day has no przychód for the year,
 [fill the DRA in by hand](#dra-by-hand).
+
+If it rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the same way.
 
 ## The register {#register}
 

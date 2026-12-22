@@ -1086,6 +1086,15 @@ class MonthNoteTests(ScheduleTestCase):
 
         assert self._note(3) == "DRA to file in eZUS. Paid: ryczałt 4700.00 PLN, składki 2286.64 PLN."
 
+    def test_a_ryczalt_unpaid_when_the_pit_28_was_filed_is_settled_in_it(self) -> None:
+        self._issued(3)
+        self._settles(datetime.date(YEAR, 3, 1))
+        TaxReturn.objects.create(
+            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
+        )
+
+        assert self._note(3) == "DRA to file in eZUS. Paid: składki 2286.64 PLN. Ryczałt settled in PIT-28."
+
     def test_a_year_at_two_ryczalt_rates_says_the_ryczalt_is_not_calculated(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")

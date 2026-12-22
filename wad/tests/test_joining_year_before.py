@@ -628,7 +628,7 @@ class PaidInTests(CallerMixin, PaidForTestCase):
         self.seller.first_month = datetime.date(BEFORE, 3, 1)
         self.seller.save()
 
-        self.assertContains(self._page(BEFORE), f"Paid in May {YEAR}.")
+        self.assertContains(self._page(BEFORE), f'Paid <span class="money">{money(D("1234.56"))}</span> in May {YEAR}.')
 
         self.authorise()
         found = self.found("list_deadlines", {"seller_id": str(self.seller.id), "year": BEFORE})
