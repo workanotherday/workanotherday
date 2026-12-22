@@ -608,9 +608,9 @@ class SuspendedTests(RyczaltTestCase):
         with today_is(datetime.date(YEAR, 10, 10)):
             due = self._step()
 
-        said = f"If you haven't paid for May {YEAR} yet, answer No and leave it out of the total."
-        self.assertContains(waiting, said, html=False)
-        self.assertNotContains(due, "answer No and leave")
+        said = f"If you haven't paid for May {YEAR} yet, answer No and enter only what you paid."
+        self.assertContains(waiting, said)
+        self.assertNotContains(due, "yet, answer No")
 
     def test_it_is_done_without_the_suspended_months(self) -> None:
         self._suspend(month(2), month(4))

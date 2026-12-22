@@ -11,7 +11,7 @@ The ryczałt of a month suspended whole falls due after the business resumes, so
 come (`waiting`), and a suspended month with none is not listed. Where every month's payment is recorded there is nothing to ask. The form posts a digest of what it
 shows (`revision`).
 {% endcomment %}
-{% block info %}<p>Check the ryczałt you paid for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if held.recorded %} Months whose payment is recorded on their page are left out of the total.{% endif %}{% if waiting %} If you haven't paid for {{ waiting }} yet, answer No and leave it out of the total.{% endif %}</p>{% endblock %}
+{% block info %}<p>Check the ryczałt you paid for {{ period }}.</p><p>Compare the amounts and months with your bank statement.{% if held.recorded %} Months whose payment is recorded on their page are left out of the total.{% endif %}{% if waiting %} If you haven't paid for {{ waiting }} yet, answer No and enter only what you paid.{% endif %}</p>{% endblock %}
 
 {% block fields %}
 {% url 'joining_ryczalt' seller.pk as step_url %}
