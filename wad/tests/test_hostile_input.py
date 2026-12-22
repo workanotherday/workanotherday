@@ -122,6 +122,25 @@ class ContractFormTests(HostileInputTestCase):
         assert response.status_code == 302
         assert Contract.objects.get(name="New").working_hours_per_day == 8
 
+    def test_a_seller_or_buyer_that_is_not_an_id_is_not_chosen(self) -> None:
+        for party in ("abc", "1.5", "9" * 20, "9" * 5000):
+            for field, error in (("seller", "Choose a seller."), ("buyer", "Choose a buyer.")):
+                with self.subTest(field=field, party=party[:20]):
+                    response = self._create(**{field: party})
+
+                    self.assertContains(response, error)
+        assert not Contract.objects.filter(name="New").exists()
+
+    def test_more_working_days_than_a_year_has_are_refused(self) -> None:
+        for days in ("367", "9" * 18, "9" * 20):
+            with self.subTest(days=days):
+                self.assertContains(self._create(max_working_days=days), "Working days must be at most 366.")
+        assert not Contract.objects.filter(name="New").exists()
+
+        self._create(max_working_days="366")
+
+        assert Contract.objects.get(name="New").max_working_days == 366
+
     def test_a_created_contract_holds_dates_not_strings(self) -> None:
         """Comparisons against these dates are made on objects the view has not reloaded."""
         self._create(name="Dated")

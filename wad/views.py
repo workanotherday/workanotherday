@@ -247,8 +247,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WORKING_HOURS = 8
 
-# The most hours a month can hold, which a monthly cap above would never be reached by.
+# The most hours a month can hold, and the most days a year can: a cap above would never be reached.
 HOURS_IN_A_MONTH = HOURS_IN_A_DAY * 31
+DAYS_IN_A_YEAR = 366
 
 # The most months one records PDF covers: a three-year contract, about 40 invoices. The
 # document is rendered whole in the worker, and about 130 invoices in one need more than
@@ -10044,7 +10045,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
     if unit == TimeUnit.HOUR:
         field, label, most = "max_hours_per_month", "Hours a month", HOURS_IN_A_MONTH
     else:
-        field, label, most = "max_working_days", "Working days", None
+        field, label, most = "max_working_days", "Working days", DAYS_IN_A_YEAR
 
     cap = str(post_data.get(field, "")).strip()
     if not cap:
@@ -10057,7 +10058,7 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
 
     if count <= 0:
         return {field: f"{label} must be a whole number above 0."}
-    if most is not None and count > most:
+    if count > most:
         return {field: f"{label} must be at most {most}."}
 
     return {}
@@ -10221,16 +10222,17 @@ def _contract_parties(request: AuthenticatedHttpRequest) -> tuple[Seller | None,
     """The seller and the buyer a submitted contract form names.
 
     Both parties are chosen rather than typed, so each identity lives in one place and is
-    reused by every contract billing under it. A choice that is not this user's resolves
-    to nothing, the same as choosing none.
+    reused by every contract billing under it. A choice that is not this user's, or not an id,
+    resolves to nothing, the same as choosing none.
     """
-    seller_id = request.POST.get("seller", "").strip()
-    buyer_id = request.POST.get("buyer", "").strip()
 
-    return (
-        Seller.objects.filter(pk=seller_id, user=request.user).first() if seller_id else None,
-        Buyer.objects.filter(pk=buyer_id, user=request.user).first() if buyer_id else None,
-    )
+    def chosen[Party: (Seller, Buyer)](model: type[Party], field: str) -> Party | None:
+        try:
+            return model.objects.filter(pk=request.POST.get(field, "").strip(), user=request.user).first()
+        except ValidationError:
+            return None
+
+    return chosen(Seller, "seller"), chosen(Buyer, "buyer")
 
 
 def _contract_party_fields(
