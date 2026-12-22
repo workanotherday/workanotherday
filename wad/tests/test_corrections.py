@@ -15,7 +15,7 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.urls import reverse
 
-from wad import ewidencja
+from wad import ewidencja, views
 from wad.drafting import MAX_LINES
 from wad.models import RYCZALT_RATE, Invoice, InvoiceLine
 from wad.tests.factories import store_invoice
@@ -268,6 +268,41 @@ class DrawingUpTests(CorrectionTestCase):
         assert response.status_code == 200
         assert b"Nothing changed. Change or withdraw a line." in response.content
 
+    def test_a_correction_of_a_description_alone_is_drawn_up(self) -> None:
+        correction = self._correction_of(self._issued(3, days="10"), description=["Consulting"], days=["10"])
+
+        assert (correction.difference, correction.revenue_pln) == (D(0), D(0))
+
+    def test_a_correction_of_quantity_and_price_with_the_same_total_is_drawn_up(self) -> None:
+        correction = self._correction_of(self._issued(3, days="10"), days=["20"], rate=["500.00"])
+
+        assert (correction.difference, correction.revenue_pln) == (D(0), D(0))
+
+    def test_a_figure_with_more_decimals_than_an_invoice_takes_is_refused(self) -> None:
+        invoice = self._issued(3)
+
+        for field, typed, message in (
+            ("days", "8.1234567", "Quantity can have at most 6 decimal places."),
+            ("rate", "1000.005", "Price can have at most 2 decimal places."),
+        ):
+            with self.subTest(field):
+                self.assertContains(self._correct(invoice, **{field: [typed]}), message)
+
+        assert not Invoice.objects.filter(corrects__isnull=False).exists()
+
+    def test_a_correction_submitted_twice_at_once_is_stored_once(self) -> None:
+        """The second passes the check of the page before the first is stored, and is refused under
+        the write lock."""
+        invoice = self._issued(3)
+        self._correct(invoice)
+        check = views._correctable
+
+        with mock.patch.object(views, "_correctable", side_effect=["", check(invoice)]):
+            response = self._correct(invoice)
+
+        assert "is not issued yet" in refused(response, to=reverse("invoice_detail", kwargs={"pk": invoice.pk}))
+        assert Invoice.objects.filter(corrects=invoice).count() == 1
+
     def test_a_refused_correction_leaves_no_row_and_spends_no_number(self) -> None:
         """A number spent on a document nobody drew up is a gap with nothing to explain it."""
         invoice = self._issued(3, days="10")
@@ -409,6 +444,30 @@ class RevenueTests(CorrectionTestCase):
 
         assert correction.revenue_pln == -invoice.revenue_pln  # ty: ignore[unsupported-operator]
         assert ewidencja.register(self.seller, YEAR).revenue == D(0)
+
+    def test_cancelling_an_invoice_in_two_corrections_leaves_nothing(self) -> None:
+        """10.00 at 4.3333 is 43.33, and its two halves are 21.67 each once rounded."""
+        self._rate(last_day(3), "4.3333")
+        invoice = store_invoice(self.contract, month=month(3), lines=[("Work", D(1), D("10.00"))])
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+
+        first = self._issue(self._correction_of(invoice, days=["1"], rate=["5.00"]))
+        self._issue(self._correction_of(first, withdraw=["1"]))
+
+        assert ewidencja.register(self.seller, YEAR).revenue == D(0)
+
+    def test_a_correction_of_a_description_books_nothing_where_a_grosz_was_left_over(self) -> None:
+        """Corrections once converted each on its own: 10.00 cut to 5.00 at 4.3333 was booked at
+        -21.67, a grosz off what 5.00 comes to."""
+        self._rate(last_day(3), "4.3333")
+        invoice = store_invoice(self.contract, month=month(3), lines=[("Work", D(1), D("10.00"))])
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+        first = self._issue(self._correction_of(invoice, days=["1"], rate=["5.00"]))
+        Invoice.objects.filter(pk=first.pk).update(revenue_pln=D("-21.67"))
+
+        second = self._correction_of(first, description=["Consulting"], days=["1"], rate=["5.00"])
+
+        assert second.revenue_pln == D(0)
 
     def test_a_correction_takes_the_rate_of_the_document_it_corrects(self) -> None:
         """Not the contract's, which may have moved onto another rate since."""
@@ -679,6 +738,17 @@ class PaymentTests(CorrectionTestCase):
         assert invoice.payment_pln == D("32800.00")
         assert invoice.exchange_difference == D("800.00")
 
+    def test_a_correction_issued_while_nbp_is_unreachable_keeps_the_payment_s_conversion(self) -> None:
+        invoice = self._issued(3, days="10", mid="4.0000")
+        self._paid(invoice, datetime.date(YEAR, 5, 20), "4.1000")
+        self.publisher.unreachable(NBP_API)
+
+        self._issue(self._correction_of(invoice, days=["8"]))
+        invoice.refresh_from_db()
+
+        assert invoice.payment_pln == D("32800.00")
+        assert invoice.exchange_difference == D("800.00")
+
     def test_the_exchange_difference_is_entered_once_for_the_invoice(self) -> None:
         """The correction has no payment of its own, so it gives rise to no difference."""
         invoice = self._issued(3, days="10", mid="4.0000")
@@ -788,6 +858,34 @@ class EditingTests(CorrectionTestCase):
         assert correction.correction_reason == "Rate corrected"
         assert correction.difference == D("-1000.00")
         assert correction.revenue_pln == D("-4000.00")
+
+    def test_a_rejected_correction_saved_unchanged_keeps_its_frozen_xml(self) -> None:
+        """It goes out again as the same bytes, as an ordinary invoice does. Changed, it does not."""
+        invoice = self._issued(3, days="10")
+        correction = self._correction_of(invoice, days=["8"])
+        page = reverse("correction_edit", kwargs={"pk": correction.pk})
+        typed = {
+            "reason": REASON,
+            "cause": correction.correction_cause,
+            "position": ["1"],
+            "description": ["Software development services"],
+            "days": ["8"],
+            "rate": ["1000.00"],
+        }
+        Invoice.objects.filter(pk=correction.pk).update(
+            state=Invoice.State.REJECTED, error="500", xml=b"<Faktura/>", xml_sha256="digest"
+        )
+
+        self.client.post(page, typed)
+
+        correction.refresh_from_db()
+        assert (correction.state, correction.error) == (Invoice.State.DRAFT, "")
+        assert correction.xml_sha256 == "digest"
+
+        self.client.post(page, typed | {"days": ["9"]})
+
+        correction.refresh_from_db()
+        assert (correction.xml, correction.xml_sha256) == (None, "")
 
     def test_a_correction_issued_after_the_check_is_not_rewritten(self) -> None:
         """Another request issues it between the page's check and the save, which would

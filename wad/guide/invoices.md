@@ -26,6 +26,7 @@ A draft is updated when you change its seller's or buyer's details.
 
 - A seller in Poland issues an invoice to a business by sending it to [KSeF](/guide/ksef/).
 - Any other invoice is issued with **Mark as issued**.
+- An invoice must be dated the day it is issued. If a draft has an earlier date, edit it and save it with today's date.
 
 You can't change or delete an issued invoice. A seller in Poland fixes it with a [correction](#corrections). Any other
 seller can't correct it in Work Another Day.
@@ -68,7 +69,8 @@ An invoice of a seller in Poland in another currency is restated in złote:
 - at the [NBP table A](https://nbp.pl/statystyka-i-sprawozdawczosc/kursy/tabela-a/) rate of the last working day before
   it (art. 11a ust. 1).
 
-The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**.
+The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**. A payment
+without its rate shows the same.
 
 ## Payments {#payments}
 

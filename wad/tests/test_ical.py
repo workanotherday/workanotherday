@@ -1077,25 +1077,6 @@ class MonthNoteTests(ScheduleTestCase):
 
         assert self._note(3) == "DRA to file in eZUS. Paid: ryczałt 3400.50 PLN. Still to pay: składki 2286.64 PLN."
 
-    def test_a_business_started_mid_month_has_its_dra_filled_in_by_hand(self) -> None:
-        """Its składki are not worked out, so the DRA says how it is filled in and the składki
-        why they state no figure, each once."""
-        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
-        self.seller.save()
-
-        assert self._note(3) == (
-            "DRA to fill in by hand in eZUS. No ryczałt to pay. Składki: the business started mid-month."
-        )
-
-    def test_a_business_started_mid_month_says_when_its_dra_was_filed(self) -> None:
-        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
-        self.seller.save()
-        self._declares(datetime.date(YEAR, 3, 1))
-
-        assert self._note(3) == (
-            f"DRA filed 5 April {YEAR}. No ryczałt to pay. Składki: the business started mid-month."
-        )
-
     def test_a_ryczalt_of_nothing_recorded_as_paid_is_nothing_to_pay(self) -> None:
         """No revenue in March, and the month settled with a ryczałt of 0.00 PLN recorded: said
         in words, as an unpaid zero is."""
