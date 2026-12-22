@@ -855,7 +855,7 @@ class StartDateTests(SellerFormTestCase):
         assert response.context["errors"] == {
             "business_started_on": (
                 f"You recorded payments or a DRA for December {YEAR - 1}, January, February and March {YEAR} "
-                f"and the {YEAR - 1} rozliczenie. Remove them first."
+                f"and the {YEAR - 1} rozliczenie. Remove them first or enter an earlier date."
             )
         }
         self.seller.refresh_from_db()

@@ -335,7 +335,9 @@ def stranding(seller: Seller, *, started: datetime.date) -> str:
     if not recorded:
         return ""
 
-    return f"You recorded payments or a DRA for {feedback.listed(recorded)}. Remove them first."
+    return (
+        f"You recorded payments or a DRA for {feedback.listed(recorded)}. Remove them first or enter an earlier date."
+    )
 
 
 def _clear_ryczalt_paid(seller: Seller) -> bool:
