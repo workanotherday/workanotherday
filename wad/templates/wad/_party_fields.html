@@ -59,7 +59,7 @@ A seller's address is where replies to its invoices come, a buyer's where its in
 {% endwith %}{% endpartialdef %}
 
 {% partialdef tax-ids %}{% with field=prefix|add:"tax_ids" %}
-<div>
+<div class="[form:has([data-value=private][aria-current=true])_&]:hidden">
     <div class="field-head"><label for="{{ field }}">Other tax numbers</label>{% hint "hint-"|add:field about="About other tax numbers" %}One per line.{% endhint %}</div>
     <textarea id="{{ field }}" name="{{ field }}" rows="2"
               placeholder="VAT ID: 000000000&#10;Registry no: 00000000"

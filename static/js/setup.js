@@ -409,7 +409,7 @@
     // address's building and unit are not; one drawn as refused, as the line under it says.
     const FOLLOWS = {
         end_date: ['start_date'],
-        'buyer-tax_id': ['buyer-country'],
+        'buyer-tax_id': ['buyer-country', 'buyer-type-value'],
         currency: ['rate'],
         first_month_month: ['first_month_year', 'business_started_on'],
         date_of_birth: ['pesel'],

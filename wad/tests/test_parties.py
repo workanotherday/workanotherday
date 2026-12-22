@@ -749,10 +749,11 @@ class BuyerTypeTests(TestCase):
         assert Buyer.objects.get().is_business is True
 
     def test_a_private_persons_tax_number_is_dropped_unchecked(self) -> None:
-        self._create(type="private", country="DE", tax_id="not a VAT number")
+        """Its other tax numbers too, which an invoice prints."""
+        self._create(type="private", country="DE", tax_id="not a VAT number", tax_ids="Registry no: 123")
 
         buyer = Buyer.objects.get()
-        assert (buyer.is_business, buyer.tax_id) == (False, "")
+        assert (buyer.is_business, buyer.tax_id, buyer.tax_ids) == (False, "", "")
 
     def test_the_form_starts_on_what_is_known(self) -> None:
         """A new buyer on Business, and one stored without a number before this was asked on neither."""

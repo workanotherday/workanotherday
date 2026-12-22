@@ -214,3 +214,27 @@ def test_a_private_client_is_asked_no_tax_number(setup: Page) -> None:
 
     expect(number).to_have_value("12-3456789")
     expect(number).to_be_visible()
+
+
+def test_a_vat_number_refused_does_not_hold_up_a_private_client(setup: Page) -> None:
+    """The form comes back with the number refused, which Private person hides along with it."""
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "No")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill(ADDRESS)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    setup.locator("#buyer-name").fill("Jane Roe")
+    choose(setup, "buyer-country", "Germany")
+    setup.locator("#buyer-tax_id").fill("123")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    _press(setup, "Create")
+    expect(setup.locator("#buyer-tax_id")).to_have_attribute("aria-invalid", "true")
+
+    _press(setup, "Private person")
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Your client")).to_be_hidden()
+    expect(setup.locator("[data-error-summary]")).to_be_hidden()

@@ -2127,7 +2127,6 @@ def _correction_fields(corrected: Invoice, reason: str, cause: str) -> dict[str,
         "buyer_country": corrected.buyer_country,
         "buyer_tax_id": corrected.buyer_tax_id,
         "buyer_tax_ids": corrected.buyer_tax_ids,
-        "buyer_is_business": restated_business(corrected),
         "ryczalt_rate": corrected.ryczalt_rate,
         "vat_note": corrected.vat_note,
         "account_holder": corrected.account_holder,
@@ -2356,6 +2355,10 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     lines = _corrected_lines(payload)
 
     with transaction.atomic():
+        # Read under the write lock, as `drafting.save` reads the parties: a buyer saved meanwhile
+        # is copied as saved, or reaches the draft this writes (`refresh_drafts`).
+        stored = Invoice.objects.select_related("buyer").get(pk=corrected.pk)
+        fields["buyer_is_business"] = restated_business(stored)
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.

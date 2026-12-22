@@ -683,7 +683,7 @@ page.
   - a service exempt in the buyer's country;
   - a service supplied where it takes place rather than where the buyer is: property, passenger transport, events,
     restaurants and short-term vehicle hire;
-  - a buyer whose VAT number is not valid in VIES;
+  - a buyer without a VAT number, or whose VAT number is not valid in VIES;
   - a buyer outside its country's VAT territory, such as the Canary Islands, or in Monaco, which is reported with a
     French VAT number.
 - The VAT-9M of a seller exempt from VAT, for services bought from abroad.

@@ -368,7 +368,10 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
     """Whether the month's invoice to the contract's buyer is in the register: a document dated in
     the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
     names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer for each of its contracts invoiced elsewhere."""
+    and one naming no buyer for each of its contracts invoiced elsewhere.
+
+    A buyer without a tax number can't be told from another in its country, so its invoice counts as
+    entered once the month has as many entries naming that country and no number as it has such buyers."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
@@ -377,6 +380,18 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
         revenue_date__year=month.year,
         revenue_date__month=month.month,
     ).values_list("buyer_tax_id", flat=True)
+
+    if not contract.buyer.tax_id:
+        ran = contract.seller.contracts.filter(
+            invoicing_enabled=True,
+            start_date__lte=_month_end(month),
+            end_date__gte=month,
+            buyer__country=country,
+            buyer__tax_id="",
+        )
+        buyers = {each.buyer_id for each in ran.select_related("seller", "buyer") if each.unissuable}
+
+        return entered.filter(buyer_country=country, buyer_tax_id="").count() >= len(buyers)
 
     number = bare_vat_number(country, contract.buyer.tax_id)
 

@@ -1062,6 +1062,43 @@ class PrivateBuyerTests(TestCase):
         assert f'{add}?year={LAST_MONTH.year}&amp;buyer_country=US&amp;buyer_tax_id="' in asked
         assert '<span class="chip chip-paid">In register</span>' in entered
 
+    def test_an_entry_naming_no_buyer_does_not_stand_for_two_private_persons(self) -> None:
+        """Nor does one naming no country: neither says whose invoice it is."""
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        other = make_buyer(self.user, "US")
+        other.is_business = False
+        other.save()
+        make_contract(
+            self.user,
+            seller=self.seller,
+            buyer=other,
+            name="Other",
+            max_working_days=200,
+            start_date=START,
+            end_date=END,
+        )
+
+        states = [self._states()]
+        for document, country in (("12/2026", "US"), ("13/2026", ""), ("14/2026", "US")):
+            RegisterEntry.objects.create(
+                seller=self.seller,
+                issued_elsewhere=True,
+                entered_on=LAST_MONTH,
+                revenue_date=LAST_MONTH,
+                document=document,
+                buyer_country=country,
+                amount=decimal.Decimal("6800.00"),
+                rate=decimal.Decimal("12.00"),
+            )
+            states.append(self._states())
+
+        assert states == [["elsewhere"] * 2, ["elsewhere"] * 2, ["elsewhere"] * 2, ["registered"] * 2]
+
+    def _states(self) -> list[str]:
+        return [card.state for card in self.client.get(reverse("index")).context["cards"]]
+
     def test_a_tax_number_makes_the_buyer_a_business(self) -> None:
         self.buyer.tax_id = "12-3456789"
         self.buyer.save()

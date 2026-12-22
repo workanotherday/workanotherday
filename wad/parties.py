@@ -602,6 +602,7 @@ def buyer_fields(post_data: QueryDict) -> dict[str, object]:
         "country": country,
         "email": str(post_data.get("email", "")).strip(),
         "tax_id": bare_nip(tax_id) if country == POLAND else tax_id,
-        "tax_ids": str(post_data.get("tax_ids", "")).strip(),
+        # Hidden for a private person too, whose invoice would print what a business before it left.
+        "tax_ids": "" if _business(post_data) is False else str(post_data.get("tax_ids", "")).strip(),
         "is_business": _business(post_data),
     }

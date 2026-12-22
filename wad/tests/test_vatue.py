@@ -262,6 +262,20 @@ class RefusalTests(VatUeTestCase):
             "File this month's VAT-UE in e-Urząd Skarbowy."
         )
 
+    def test_a_business_without_a_vat_number_sends_the_month_elsewhere(self) -> None:
+        """A correction restating one, say. An invoice from before its buyer was asked about says
+        nothing of it, so it is left out."""
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        invoice = self._sale(self._contract("DE", ""), NOVEMBER, "100.00")
+        unanswered = self._refusal()
+
+        Invoice.objects.filter(pk=invoice.pk).update(buyer_is_business=True)
+
+        assert unanswered == ""
+        assert self._refusal() == (
+            f"The buyer on invoice {invoice.number} has no tax number. File this month's VAT-UE in e-Urząd Skarbowy."
+        )
+
     def test_a_seller_missing_a_detail_the_form_names_it_by_is_refused(self) -> None:
         self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
         self.seller.date_of_birth = None

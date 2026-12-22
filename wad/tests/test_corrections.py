@@ -13,12 +13,14 @@ import html
 import itertools
 from unittest import mock
 
+import pytest
 from django.contrib.auth.models import User
 from django.urls import reverse
 
 from wad import ewidencja
 from wad.drafting import MAX_LINES
 from wad.invoicing import refresh_drafts
+from wad.ksef.submission import InvoiceStateError, claim_for_sending
 from wad.models import RYCZALT_RATE, Invoice, InvoiceLine
 from wad.tests.factories import issue_outside_ksef, seal_token, store_invoice
 from wad.tests.http import NBP_API
@@ -766,6 +768,22 @@ class BuyerWithoutANumberTests(CorrectionTestCase):
 
         assert "Invoices to private persons can&#x27;t be issued here." in page
         assert 'data-opens="send-dialog"' not in page
+
+    def test_one_already_rehearsed_is_not_sent_once_its_buyer_is_a_private_person(self) -> None:
+        """Its bytes, kept, don't say what the buyer is."""
+        invoice = self._issued(3)
+        self._answered(business=True)
+        correction = self._correction_of(invoice)
+        Invoice.objects.filter(pk=correction.pk).update(xml=b"<frozen/>", xml_sha256="b" * 64)
+        checked = Invoice.objects.get(pk=correction.pk)
+
+        self._answered(business=False)
+
+        assert "Invoices to private persons can&#x27;t be issued here." in self._page(correction)
+        with pytest.raises(InvoiceStateError, match="changed while it was being sent"):
+            claim_for_sending(checked)
+        correction.refresh_from_db()
+        assert bytes(correction.xml) == b"<frozen/>"  # ty: ignore[invalid-argument-type]
 
     def test_it_keeps_what_the_corrected_invoice_says(self) -> None:
         """Its buyer said to be something else since is still the party the invoice was issued to."""

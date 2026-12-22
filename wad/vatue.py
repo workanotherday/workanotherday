@@ -594,8 +594,13 @@ def _taxed_in(invoices: QuerySet[Invoice], start: datetime.date, end: datetime.d
 
 
 def _sold(seller: Seller) -> QuerySet[Invoice]:
-    return Invoice.objects.filter(seller=seller, seller_country=POLAND, buyer_country__in=MEMBER_STATES).exclude(
-        buyer_tax_id=""
+    """The seller's invoices and corrections to businesses in the EU, whatever their state: to a buyer
+    with a tax number, or one said to be a business without it, which a VAT-UE can't state."""
+    return Invoice.objects.filter(
+        ~Q(buyer_tax_id="") | Q(buyer_is_business=True),
+        seller=seller,
+        seller_country=POLAND,
+        buyer_country__in=MEMBER_STATES,
     )
 
 
@@ -690,6 +695,10 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
     """
     original = not invoice.is_correction
     reasons = (
+        (
+            invoice.buyer_country in MEMBER_STATES and not invoice.buyer_tax_id,
+            f"The buyer on invoice {invoice.number} has no tax number. {instruction}",
+        ),
         (
             invoice.buyer_country in MEMBER_STATES
             and bool(vat_number_refusal(invoice.buyer_country, invoice.buyer_tax_id)),

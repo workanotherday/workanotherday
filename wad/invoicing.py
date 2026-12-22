@@ -340,8 +340,11 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     A draft whose FA(3) bytes are frozen keeps its copy, as does everything past a draft. Its
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
     draft again is what discards them and copies the parties afresh. A correction keeps the
-    parties of the document it corrects, which is what it restates. Only whether the buyer is a
-    business follows the buyer, where that document doesn't say (`restated_business`).
+    parties of the document it corrects, which is what it restates.
+
+    Whether a buyer without a tax number is a business reaches all of these drafts, as it decides
+    whether one can be sent and its bytes don't state it: only a correction of a document that says
+    it already keeps its own (`restated_business`).
 
     The copy is written by one UPDATE conditional on there being no bytes, so a freeze cannot
     store bytes for a copy this has replaced: landing first, it leaves the freeze rendering to
@@ -350,14 +353,14 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     Gives back the drafts whose seller moved country, whose revenue is to be converted again
     once the caller's transaction is over, that asking NBP.
     """
-    unfrozen = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT, xml_sha256="")
-    drafts = unfrozen.filter(corrects__isnull=True)
+    waiting = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT)
+    drafts = waiting.filter(corrects__isnull=True, xml_sha256="")
 
     if isinstance(party, BuyerRecord):
         drafts.filter(buyer=party).update(**_buyer_snapshot(party))
-        unfrozen.filter(
-            buyer=party, buyer_tax_id="", corrects__isnull=False, corrects__buyer_is_business__isnull=True
-        ).update(buyer_is_business=party.business)
+        waiting.filter(buyer=party, buyer_tax_id="", corrects__buyer_is_business__isnull=True).update(
+            buyer_is_business=party.business
+        )
         return []
 
     drafts = drafts.filter(seller=party)
