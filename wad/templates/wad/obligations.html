@@ -220,7 +220,7 @@ in the guide, behind each card's mark.
             {% if schedule.holiday_application or holiday_taken %}
             <section>
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Wakacje składkowe</h2>
-                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before.{% endhint %}</div></div>
+                    {% hint "hint-holiday" about="About wakacje składkowe" guide=guide_taxes|add:"#wakacje" %}One month a year without składki społeczne. Apply in eZUS during the month before. You may not qualify if a client used to employ you.{% endhint %}</div></div>
                     <div class="px-5 py-4">
                         {% if holiday_taken %}
                         <p class="text-sm text-muted">Taken in <a href="{% url 'month' pk=seller.pk year=year month=holiday_taken.month.month %}" class="link">{{ holiday_taken.month|date:"F" }}</a>.</p>
@@ -242,7 +242,7 @@ in the guide, behind each card's mark.
             {% if schedule.registrations %}
             <section>
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>ZUS registration</h2>
-                    {% hint "hint-regime" about="About ZUS registration" guide=guide_taxes|add:"#contributions" %}ZUS does not switch your insurance by itself. File both forms within 7 days.{% endhint %}</div></div>
+                    {% hint "hint-regime" about="About ZUS registration" guide=guide_taxes|add:"#contributions" %}ZUS does not switch your insurance by itself. File both forms within 7 days. If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA.{% endhint %}</div></div>
                     <div class="divide-y divide-line">
                         {% comment %}
                         Recorded as filed from the day the change takes effect, as a month's DRA is on
@@ -467,7 +467,7 @@ in the guide, behind each card's mark.
                         {% if settlement_deadline.is_settled %}
                         {% if settlement_overpaid %}<div class="mt-1 text-sm text-muted"><span class="money">{{ settlement_overpaid|money }}</span> overpaid.</div>{% endif %}
                         {% else %}
-                        <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> {% if settlement_payments %}left to pay{% else %}to pay{% endif %}.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> to claim back by 1 June.{% endif %}</div>
+                        <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> {% if settlement_payments %}left to pay{% else %}to pay{% endif %}.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> {% if schedule.refund_claimed %}to claim back by 1 June{% else %}overpaid{% endif %}.{% endif %}</div>
                         {% if settlement_deadline.amount > 0 %}
                         <span class="mt-3 flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="settlement-dialog"{% if not schedule.settlement_payable %} disabled{% endif %}>Record payment</button><span class="reason">From 1 January {{ year|add:1 }}.</span></span>
                         {% endif %}
