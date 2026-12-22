@@ -3596,19 +3596,41 @@ def filing_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     return redirect("filing_list", **page)  # ty: ignore[no-matching-overload]
 
 
-def _discard_file(file: Filing | VatReturn) -> str:
+def _discard_file(file: TaxDocument, noun: str = "file", **holds: object) -> str:
     """Delete a file produced by mistake, or say why not, the whole sentence: one filed or with the
-    Ministry is kept."""
+    Ministry is kept. `holds` is what else must still be so of it."""
     if file.is_filed:
-        return "Not deleted: this file has been filed."
+        return f"Not deleted: this {noun} has been filed."
 
     if file.is_in_flight:
-        return "Not deleted: the Ministry is still processing this file."
+        return f"Not deleted: the Ministry is still processing this {noun}."
 
     # Conditional on the state, so a file sent or filed since the checks above is kept.
-    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES).delete()
+    deleted, _ = type(file).objects.filter(pk=file.pk, state__in=file.SENDABLE_STATES, **holds).delete()
 
-    return "" if deleted else "Not deleted: this file has been sent."
+    return "" if deleted else f"Not deleted: this {noun} has been sent."
+
+
+MAY_HAVE_ARRIVED = "Tick the box to confirm e-Urząd Skarbowy doesn't show this return."
+
+
+def _delete_return(
+    request: AuthenticatedHttpRequest, document: EdeklaracjeDocument, to: str, page: dict[str, Any]
+) -> HttpResponse:
+    """Discard a return as `_discard_file` does, and go back to the page `to` and `page` name.
+
+    One a send may have delivered (`EdeklaracjeDocument.may_have_arrived`) may be the return filed
+    for its period, so it goes only once the reader confirms that it is not.
+    """
+    arrived = document.may_have_arrived
+    if document.is_sendable and arrived and request.POST.get("confirmed") is None:
+        return feedback.refuse(request, MAY_HAVE_ARRIVED, to, **page, field="confirmed")
+
+    # Only as it was read: a send since then may have lost its answer.
+    if refusal := _discard_file(document, "return", may_have_arrived=arrived):
+        return feedback.refuse(request, refusal, to, **page)
+
+    return redirect(to, **page)
 
 
 @require_GET
@@ -3984,39 +4006,12 @@ def tax_return_download(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     return response
 
 
-MAY_HAVE_ARRIVED = "Not deleted: the return may have reached the Ministry. Send it again to get the UPO."
-
-
 @require_POST
 def tax_return_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `filing_delete` discards a file: never one filed
-    or with the Ministry, and never one a send may have delivered (`TaxReturn.may_have_arrived`),
-    whose bytes may be the return filed for the year."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     tax_return = _taxpayers_return(request, pk)
-    page = {"pk": tax_return.seller.pk, "year": tax_return.year}
 
-    if tax_return.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    if tax_return.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "tax_return_list",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if tax_return.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = TaxReturn.objects.filter(
-        pk=tax_return.pk, state__in=TaxReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "tax_return_list", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("tax_return_list", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, tax_return, "tax_return_list", {"pk": tax_return.seller.pk, **tax_return.period})
 
 
 @require_POST
@@ -4828,33 +4823,10 @@ def vat_ue_download(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 @require_POST
 def vat_ue_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Discard a return produced by mistake, as `tax_return_delete` discards a PIT-28: never one
-    filed or with the Ministry, and never one a send may have delivered."""
+    """Discard a return produced by mistake (`_delete_return`)."""
     document = _taxpayers_vat_ue(request, pk)
-    page = {"pk": document.seller.pk, "year": document.year, "month": document.month}
 
-    if document.is_filed:
-        return feedback.refuse(request, "Not deleted: this return has been filed.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    if document.is_in_flight:
-        return feedback.refuse(
-            request,
-            "Not deleted: the Ministry is still processing this return.",
-            "vat_ue_month",
-            **page,  # ty: ignore[invalid-argument-type]
-        )
-
-    if document.may_have_arrived:
-        return feedback.refuse(request, MAY_HAVE_ARRIVED, "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    # Conditional on the state, so a return sent or filed since the checks above is kept.
-    deleted, _ = VatUeReturn.objects.filter(
-        pk=document.pk, state__in=VatUeReturn.SENDABLE_STATES, may_have_arrived=False
-    ).delete()
-    if not deleted:
-        return feedback.refuse(request, "Not deleted: this return has been sent.", "vat_ue_month", **page)  # ty: ignore[invalid-argument-type]
-
-    return redirect("vat_ue_month", **page)  # ty: ignore[no-matching-overload]
+    return _delete_return(request, document, "vat_ue_month", {"pk": document.seller.pk, **document.period})
 
 
 @require_POST

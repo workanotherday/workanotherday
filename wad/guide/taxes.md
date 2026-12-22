@@ -221,7 +221,7 @@ them needs none.
      record it under **Filed elsewhere**. If it is another, delete this return and record that one under **Filed
      elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
      Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
      send it again.
@@ -400,7 +400,7 @@ File it between 15 February and 30 April. A return sent before 15 February count
    - Error 410 on a correction means it can't be sent from here. File it in e-Urząd Skarbowy and record it under
      **Filed elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the tab is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the tab shows. Under
      **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to send
      it again.

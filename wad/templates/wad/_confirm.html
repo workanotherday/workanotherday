@@ -1,3 +1,4 @@
+{% load feedback %}
 {% comment %}
 What a dialog asks before something is removed, replaced or sent (wad/_dialog.html): one line on what
 follows from it, then Cancel and the button that posts to `action`. `confirm` is that button's
@@ -7,13 +8,19 @@ label and `confirm_class` its kind, btn-danger when none is given:
 
 With `echoes` (wad/_dialog.html), it sends the value of the field it names on the page, under that
 field's name, as it stood when the dialog was opened. With `sends`, it sends each value there under
-its name.
+its name. `tick`, when given, is a box to tick first, sent as `confirmed`.
 {% endcomment %}
 <p class="text-sm text-muted">{{ text }}</p>
 <form method="post" action="{{ action }}" class="mt-5 flex flex-wrap justify-end gap-3" novalidate>
     {% csrf_token %}
     {% if echoes %}<input type="hidden" data-echoes="{{ echoes }}">{% endif %}
     {% for name, value in sends.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    {% if tick %}
+    <div class="w-full">
+        <label class="choice"><input type="checkbox" id="confirmed" name="confirmed" class="check" {% invalid "confirmed" %}>{{ tick }}</label>
+        {% field_error "confirmed" %}
+    </div>
+    {% endif %}
     <button type="button" class="btn btn-secondary" data-closes-dialog>Cancel</button>
     <button type="submit" class="btn {{ confirm_class|default:'btn-danger' }}">{{ confirm }}</button>
 </form>

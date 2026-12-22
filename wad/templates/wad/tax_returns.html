@@ -146,7 +146,7 @@ figures to state, and the card says why, as the Overview does.
                             {% if not tax_return.is_recorded_by_hand %}
                             <a href="{% url 'tax_return_download' pk=tax_return.pk %}" class="btn btn-secondary">Download</a>
                             {% endif %}
-                            {% if tax_return.is_sendable and not tax_return.may_have_arrived %}
+                            {% if tax_return.is_sendable %}
                             <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
                             {% elif tax_return.is_filed %}
                             <span class="flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% include "wad/_produce_reason.html" %}</span>
@@ -201,11 +201,11 @@ figures to state, and the card says why, as the Overview does.
 {% endwith %}
 {% endif %}
 {% endfor %}
-{% if tax_return.is_sendable and not tax_return.may_have_arrived %}
+{% if tax_return.is_sendable %}
 {% url 'tax_return_delete' pk=tax_return.pk as delete_return_url %}
 {% with year_text=year|stringformat:"s" %}
 {% with delete_title="Delete PIT-28 for "|add:year_text|add:"?" %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." action=delete_return_url confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." tick=tax_return.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," action=delete_return_url confirm="Delete" %}
 {% endwith %}
 {% endwith %}
 {% endif %}

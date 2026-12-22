@@ -1363,12 +1363,13 @@ class EdeklaracjeDocument(RecordableDocument):
     seller: Seller
 
     # Whether a send of this return lost its answer after the return went out, so the Ministry
-    # may hold it with nothing here to say so. Such a return is not deleted: its bytes may be
-    # the return filed for the period, and sending them again collects its UPO (an identical
-    # document is answered with the original's). Cleared by a refusal of the return sent again,
-    # which an identical return the Ministry had accepted would not get, but not by a refusal of
-    # its authorisation, the kwota typed again making it another document; a refusal because a
-    # return for the period is filed (411) tells the reader to check which before deleting.
+    # may hold it with nothing here to say so. Its bytes may be the return filed for the period, so
+    # it is deleted only once the reader confirms that e-Urząd Skarbowy doesn't show it, and sending
+    # them again collects its UPO (an identical document is answered with the original's). Cleared
+    # by a refusal of the return sent again, which an identical return the Ministry had accepted
+    # would not get, but not by a refusal of its authorisation, the kwota typed again making it
+    # another document; a refusal because a return for the period is filed (411) tells the reader
+    # to check which before deleting.
     may_have_arrived = models.BooleanField(default=False)
 
     class Meta:
