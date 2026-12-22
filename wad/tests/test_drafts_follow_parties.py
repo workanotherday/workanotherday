@@ -8,9 +8,11 @@ or has been issued keeps the copy it was rendered from.
 from __future__ import annotations
 
 import datetime
+import importlib
 from typing import TYPE_CHECKING
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
@@ -361,3 +363,24 @@ class DraftsFollowPartiesTests(TestCase):
         assert loaded.address == PARTY_ADDRESS
         assert created.seller_address == NEW_ADDRESS
         assert saved_again.buyer_address == NEW_ADDRESS
+
+    def test_the_migration_leaves_an_invoice_to_a_business_as_saving_it_does(self) -> None:
+        """One frozen before buyers had a type keeps its bytes when saved unchanged. A buyer without a
+        tax number is left unanswered."""
+        numbered, unnumbered = make_buyer(self.user), make_buyer(self.user)
+        numbered.tax_id = "CHE-123.456.788"
+        numbered.save()
+        frozen, unanswered = (self._draft(make_seller(self.user, "PL"), buyer) for buyer in (numbered, unnumbered))
+        Invoice.objects.update(buyer_is_business=None)
+        # The due date its form posts unchanged.
+        Invoice.objects.filter(pk=frozen.pk).update(xml=b"<frozen/>", xml_sha256="b" * 64, due_date=frozen.issue_date)
+
+        migration = importlib.import_module("wad.migrations.0005_buyer_is_business")
+        migration.tax_numbers_say_business(apps, None)
+        self.client.post(reverse("invoice_edit", kwargs={"pk": frozen.pk}), draft_form(frozen))
+
+        for record in (numbered, unnumbered, frozen, unanswered):
+            record.refresh_from_db()
+        assert (numbered.is_business, unnumbered.is_business) == (True, None)
+        assert unanswered.buyer_is_business is None
+        assert bytes(frozen.xml) == b"<frozen/>"  # ty: ignore[invalid-argument-type]

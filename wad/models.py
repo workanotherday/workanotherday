@@ -2035,7 +2035,7 @@ class Invoice(models.Model):
     buyer_address = models.CharField(max_length=512)
     buyer_country = models.CharField(max_length=2)
     buyer_tax_id = models.CharField(max_length=50, blank=True, default="")
-    # `Buyer.business`. Null on an invoice issued before that was asked.
+    # `Buyer.business`. Null on an invoice to a buyer without a tax number from before that was asked.
     buyer_is_business = models.BooleanField(null=True)
 
     # Identifiers the parties print on their invoices, which KSeF has no field for: it
