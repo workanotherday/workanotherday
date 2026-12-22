@@ -257,7 +257,8 @@ each number again:
 
 - **Not valid**: file that month's VAT-UE in e-Urząd Skarbowy. If the number becomes valid later, save the buyer to
   check it again.
-- **No answer**: the VAT-UE is still produced. Check the number in VIES yourself before you file.
+- **No answer**: the VAT-UE is still produced, unless VIES's last answer was **Not valid**. Check the number in VIES
+  yourself before you file.
 
 If the month's page tells you to file in e-Urząd Skarbowy, record the filing under **Filed elsewhere** afterwards. Work
 Another Day then stops tracking the month.
@@ -322,8 +323,9 @@ File a JPK_V7M for every month from the one your registration took effect in, ev
 invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
 amount is left out of it.
 
-If you supply consulting or management services (PKWiU 62.02.1, 62.02.2 or 62.03), select **Consulting or management
-services (GTU_12)** on the contract first. Programming is not included.
+If a client has its seat in Poland, you issue its invoices elsewhere. Add them to the register before you file.
+
+If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
 1. Issue the month's invoices and add its purchases, with the payment date of any you paid in advance.
 2. Once the month is over, open it on the VAT tab and select **Produce JPK_V7M**. File the months in order.
@@ -349,6 +351,26 @@ On the demo, any przychód works.
 If the month's page tells you to file elsewhere, do that, and record the date and the figures under **Filed elsewhere**.
 
 If you deduct more VAT than you owe, the difference is carried over to the next month.
+
+### GTU_12 {#vat-gtu-12}
+
+A JPK_V7M marks sales of these services with GTU_12 (par. 10 ust. 3 pkt 2 lit. b of the
+[regulation](https://api.sejm.gov.pl/eli/acts/DU/2021/1179/text.pdf)). Programming is not one of them.
+
+| Services                                     | PKWiU                                                                                                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Consulting, including legal and tax          | 62.02.1, 62.02.2, 66.19.91, 69.20.3, 70.22.11, 70.22.12, 70.22.13, 70.22.14, 70.22.15, 70.22.16, 70.22.3, 71.11.24, 71.11.42, 71.12.11, 71.12.31, 74.90.13, 74.90.15, 74.90.19 |
+| Accounting and financial audit               | 69.20.1, 69.20.2                                                                                                                                                               |
+| Legal                                        | 69.1                                                                                                                                                                           |
+| Management                                   | 62.03, 63.11.12, 66.11.19, 66.30, 68.32, 69.20.4, 70.22.17, 70.22.2, 90.02.19.1                                                                                                |
+| Head offices                                 | 70.1                                                                                                                                                                           |
+| Marketing and advertising                    | 73.1                                                                                                                                                                           |
+| Market research and public opinion polls     | 73.2                                                                                                                                                                           |
+| Research and development                     | 72                                                                                                                                                                             |
+| Training and other education outside schools | 85.5                                                                                                                                                                           |
+
+The option covers every invoice of the contract. If you forgot it, select it: each month already filed then asks for a
+correction. If your services change, end the contract and add a new one for the new services.
 
 ### Paying the VAT {#vat-paying}
 
@@ -686,6 +708,7 @@ page.
 - Liniowy and skala.
 - A VAT-UE for a month with any of these. File it in e-Urząd Skarbowy instead:
   - an invoice issued or paid before the end of the period it bills;
+  - an invoice issued elsewhere to a business in another EU country;
   - a correction raising the price because of a later event;
   - a service exempt in the buyer's country;
   - a service supplied where it takes place rather than where the buyer is: property, passenger transport, events,
@@ -710,6 +733,7 @@ page.
     month elsewhere too;
   - a correction raising the price because of a later event;
   - an invoice to a buyer in Poland or one without a tax number;
+  - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
 - The ryczałt of a year whose register holds more than one [rate](#month-by-month).

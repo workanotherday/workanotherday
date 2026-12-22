@@ -63,11 +63,14 @@ def number(buyer: Buyer) -> str:
     return f"{vat_prefix(buyer.country)}{_bare(buyer)}"
 
 
-def check(buyer: Buyer) -> None:
+def check(buyer: Buyer, *, within: float = TIMEOUT) -> None:
     """Ask VIES about the buyer's VAT number and set its answer on the buyer, which the caller saves.
 
     A buyer VIES is not asked about has the fields emptied. A number VIES answered today is not
-    asked about again; one it did not answer is, since that answer is no check.
+    asked about again; one it did not answer is, since that answer is no check. A number VIES said
+    is not valid stays so, with the day of that answer, until VIES answers otherwise.
+    `within` is how many seconds VIES has to answer. With none left it is not asked, which counts as
+    no answer.
     """
     if not applies(buyer):
         buyer.vies_number = ""
@@ -80,12 +83,17 @@ def check(buyer: Buyer) -> None:
     if buyer.vies_number == number(buyer) and answered_today:
         return
 
+    result = ask(vat_prefix(buyer.country), _bare(buyer), within) if within > 0 else ViesResult.NOT_ANSWERED
+    not_valid = buyer.vies_number == number(buyer) and buyer.vies_result == ViesResult.NOT_VALID
+    if not_valid and result == ViesResult.NOT_ANSWERED:
+        return
+
     buyer.vies_number = number(buyer)
-    buyer.vies_result = ask(vat_prefix(buyer.country), _bare(buyer))
+    buyer.vies_result = result
     buyer.vies_checked_on = today
 
 
-def ask(country: str, number: str) -> ViesResult:
+def ask(country: str, number: str, within: float = TIMEOUT) -> ViesResult:
     """What VIES says of a VAT number, given as its prefix (EL for Greece) and the rest.
 
     Never raises: VIES or the member state's register being unreachable, failing or answering
@@ -93,7 +101,7 @@ def ask(country: str, number: str) -> ViesResult:
     """
     transport = fake_vies.transport() if settings.FAKE_SUBMISSIONS else None
     try:
-        with httpx.Client(timeout=TIMEOUT, verify=tls.context(), transport=transport) as client:
+        with httpx.Client(timeout=within, verify=tls.context(), transport=transport) as client:
             response = client.post(URL, json={"countryCode": country, "vatNumber": number})
     except httpx.HTTPError as error:
         logger.warning("VIES could not be asked: %s.", type(error).__name__)

@@ -352,13 +352,17 @@ def submitted(
     if ksef_number and not KSEF_NUMBER.fullmatch(ksef_number):
         errors["ksef_number"] = "Enter a valid KSeF number."
 
-    buyer_country = str(post_data.get("buyer_country", "")).strip().upper()
-    if buyer_country and buyer_country not in COUNTRY_NAMES and (entry is None or buyer_country != entry.buyer_country):
-        errors["buyer_country"] = "Choose a country."
-
-    buyer_tax_id = " ".join(str(post_data.get("buyer_tax_id", "")).split())
-    if refusal := _text_refusal(buyer_tax_id, TAX_ID_LENGTH):
-        errors["buyer_tax_id"] = refusal
+    # Kept once set, as the first month may since have moved past it (`stranding`).
+    issued_elsewhere = kind == RegisterEntry.Kind.DOCUMENT and (
+        (entry is not None and entry.issued_elsewhere)
+        or (
+            kept_here
+            and revenue_date is not None
+            and seller.taxes_from is not None
+            and revenue_date >= seller.taxes_from
+        )
+    )
+    buyer_country, buyer_tax_id = _buyer(post_data, entry, errors, issued_elsewhere=issued_elsewhere)
 
     amount, currency_amount, converted_at = _amounts(post_data, kind, entry, converted, errors)
 
@@ -372,17 +376,7 @@ def submitted(
 
     fields = {
         "kind": kind,
-        # Kept once set, as the first month may since have moved past it (`stranding`).
-        "issued_elsewhere": kind == RegisterEntry.Kind.DOCUMENT
-        and (
-            (entry is not None and entry.issued_elsewhere)
-            or (
-                kept_here
-                and revenue_date is not None
-                and seller.taxes_from is not None
-                and revenue_date >= seller.taxes_from
-            )
-        ),
+        "issued_elsewhere": issued_elsewhere,
         "entered_on": entered_on,
         "revenue_date": revenue_date,
         "document": document,
@@ -401,6 +395,26 @@ def submitted(
         fields |= _payment(seller, post_data, fields, converted, errors)
 
     return fields, errors or _entered_refusal(RegisterEntry(seller=seller, **fields), entry)
+
+
+def _buyer(
+    post_data: QueryDict, entry: RegisterEntry | None, errors: dict[str, str], *, issued_elsewhere: bool
+) -> tuple[str, str]:
+    """The buyer's country and tax number the form sent. A country an entry holds already is kept,
+    whatever it is. What to enter in a field refused goes into `errors`."""
+    buyer_country = str(post_data.get("buyer_country", "")).strip().upper()
+    if buyer_country and buyer_country not in COUNTRY_NAMES and (entry is None or buyer_country != entry.buyer_country):
+        errors["buyer_country"] = "Choose a country."
+
+    buyer_tax_id = " ".join(str(post_data.get("buyer_tax_id", "")).split())
+    if refusal := _text_refusal(buyer_tax_id, TAX_ID_LENGTH):
+        errors["buyer_tax_id"] = refusal
+
+    if issued_elsewhere and buyer_tax_id and not buyer_country:
+        # It says whether the invoice belongs in the month's VAT-UE (`vatue.month`).
+        errors["buyer_country"] = "Choose the buyer's country."
+
+    return buyer_country, buyer_tax_id
 
 
 def _text_refusal(text: str, longest: int) -> str:

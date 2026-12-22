@@ -1770,8 +1770,10 @@ class Contract(models.Model):
     # the engagement settles once; each invoice keeps its own copy of it.
     ryczalt_rate = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
 
-    # Whether the services billed are consulting or management ones (PKWiU 62.02.1, 62.02.2, 62.03),
-    # which an active VAT payer's JPK_V7M marks GTU_12 on each sale. Programming is not.
+    # Whether the services billed are ones an active VAT payer's JPK_V7M marks GTU_12 on each sale:
+    # consulting, management, legal, marketing and others, by their PKWiU (par. 10 ust. 3 pkt 2 lit. b
+    # of the JPK_VAT regulation, Dz.U. 2021 poz. 1179; the guide's VAT section lists them).
+    # Programming is not one.
     gtu_12 = models.BooleanField(default=False)
 
     # What the covering message says when an invoice for this contract is mailed to the buyer.
