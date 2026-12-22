@@ -427,7 +427,8 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
     today = today_in_poland()
     reachable = True
 
-    for record in records:
+    # In the order they were made, as a correction takes the rate of the invoice it corrects.
+    for record in sorted(records, key=lambda each: each.created_at):
         record_ryczalt_rate(record)
 
         if not reachable or record.revenue_date.year != year:

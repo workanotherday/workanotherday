@@ -19,7 +19,7 @@ from lxml import etree
 from wad import ewidencja, jpk
 from wad.models import RYCZALT_RATE, ContributionPayment, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
-from wad.tests.factories import store_invoice
+from wad.tests.factories import store_correction, store_invoice
 from wad.tests.http import no_network
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
 
@@ -260,6 +260,19 @@ class MissingRateTests(TaxpayerTestCase):
         record.refresh_from_db()
 
         assert record.ryczalt_rate == D("8.50")
+
+    def test_a_correction_whose_number_sorts_before_its_invoices_is_filled_with_it(self) -> None:
+        """It takes the invoice's rate, so the invoice is filled first, whatever the two are numbered."""
+        record = self._stored_before_ryczalt()
+        correction = store_correction(record, "-10000.00", cause="error", issued_on=last_day(3))
+        Invoice.objects.filter(pk=record.pk).update(number="FV 1/03")
+        Invoice.objects.filter(pk=correction.pk).update(
+            number="202603-KOR-1", created_at=record.created_at + datetime.timedelta(days=1)
+        )
+
+        response = self.client.get(reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR}))
+
+        assert response.context["schedule"].revenue == D("30000.00")
 
     def test_a_contract_not_on_ryczalt_supplies_no_rate(self) -> None:
         """There is nothing missing here, so there is nothing to fill in or to report."""
