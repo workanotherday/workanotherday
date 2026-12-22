@@ -303,7 +303,7 @@ taxes then have a **VAT** tab and a **Purchases** tab.
 ### Purchases {#vat-purchases}
 
 If you are not registered as a VAT-UE taxpayer, register on [VAT-R](https://www.biznes.gov.pl/pl/portal/ou305), part
-C.3, before your first purchase from a supplier in the EU. Give the supplier your VAT number, starting with PL, and ask
+C.3, before your first purchase from a supplier abroad. Give the supplier your VAT number, starting with PL, and ask
 for invoices without VAT.
 
 Select **Add purchase** on the Purchases tab for each service from a supplier abroad. Choose the invoice's PDF first, if
