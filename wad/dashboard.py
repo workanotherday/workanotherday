@@ -24,7 +24,7 @@ from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
 from wad.countries import bare_vat_number
-from wad.invoicing import Missing, contract_missing, draft_missing, missing_sentence, unpriced_lines
+from wad.invoicing import Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
     POLAND,
@@ -129,8 +129,8 @@ class Card:
     estimate: decimal.Decimal | None = None
     # What a party lacks before the month can be issued, or an issued invoice emailed.
     missing: tuple[Missing, ...] = ()
-    # The draft's lines priced 0, named, which hold it back as a missing detail does.
-    unpriced: str = ""
+    # The draft's lines with a price or quantity of 0, named, which hold it back as a missing detail does.
+    at_zero: str = ""
     late_days: int = 0
     # The last attempt at emailing the issued invoice, where every one failed.
     failed_delivery: Delivery | None = None
@@ -140,14 +140,14 @@ class Card:
 
     @property
     def blocked(self) -> bool:
-        """Whether the month cannot be issued until a party's detail is added or a line priced."""
-        return bool(self.missing or self.unpriced) and self.state in {"not_started", "draft"}
+        """Whether the month cannot be issued until a party's detail is added or a line at 0 filled in."""
+        return bool(self.missing or self.at_zero) and self.state in {"not_started", "draft"}
 
     @property
     def missing_sentence(self) -> str:
         """What the parties lack, a sentence a party: "The seller has no NIP or KSeF token." Then
-        the draft's lines priced 0."""
-        return missing_sentence(self.missing, self.unpriced)
+        the draft's lines at 0."""
+        return missing_sentence(self.missing, self.at_zero)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -474,14 +474,14 @@ def _invoiced(base: Card, invoice: Invoice, today: datetime.date) -> Card:
 
     if invoice.state == Invoice.State.DRAFT:
         missing = tuple(draft_missing(invoice))
-        unpriced = unpriced_lines(invoice)
-        action = fix_draft(invoice, missing, unpriced) if missing or unpriced else None
+        at_zero = lines_at_zero(invoice)
+        action = fix_draft(invoice, missing, at_zero) if missing or at_zero else None
 
         return replace(
             base,
             state="draft",
             missing=missing,
-            unpriced=unpriced,
+            at_zero=at_zero,
             action=action
             or Action("Review and send" if invoice.goes_to_ksef else "Review and issue", page, primary=True),
         )
@@ -541,9 +541,9 @@ def fix(missing: tuple[Missing, ...], seller: Seller, buyer: Buyer) -> Action:
     return Action(f"Open {party}", url, primary=True)
 
 
-def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], unpriced: str = "") -> Action | None:
+def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "") -> Action | None:
     """Where to put right what holds a draft back: a party's page, the seller's first, or its own
-    form, for a detail of its own or a line priced 0."""
+    form, for a detail of its own or a line at 0."""
     parties = tuple(each for each in missing if each.party != "invoice")
     if parties:
         if invoice.seller is None or invoice.buyer is None:
@@ -551,7 +551,7 @@ def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], unpriced: str = ""
         return fix(parties, invoice.seller, invoice.buyer)
 
     edit = reverse("invoice_edit", kwargs={"pk": invoice.pk})
-    if len(missing) == 1 and not unpriced:
+    if len(missing) == 1 and not at_zero:
         return Action(f"Add {missing[0].detail}", edit, primary=True)
 
     return Action("Edit", edit, primary=True)

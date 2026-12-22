@@ -3,12 +3,22 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime
+import hashlib
 import re
 import time
 from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
-from ksef2 import Client, Environment, FormSchema, KSeFException, KSeFTransportError
+from ksef2 import (
+    Client,
+    Environment,
+    ExceptionCode,
+    FormSchema,
+    KSeFApiError,
+    KSeFException,
+    KSeFPermissionDeniedError,
+    KSeFTransportError,
+)
 
 from wad.calendar_utils import now_in_poland
 from wad.fakes import ksef as fake_ksef
@@ -48,6 +58,12 @@ UNREACHABLE = "KSeF could not be reached."
 # only has a thread fewer.
 REHEARSAL_ATTEMPTS = 15
 REHEARSAL_INTERVAL = 2
+
+# How KSeF details a 403 for a token without the permission an operation needs, the permission to
+# read invoices it lacks, and the permission to issue them, which such a token may still hold.
+MISSING_PERMISSIONS = "missing-permissions"
+INVOICE_READ = "InvoiceRead"
+INVOICE_WRITE = "InvoiceWrite"
 
 # How a token KSeF generated begins: its own reference number, then a "|". The Ministry documents
 # nothing more of its format, which varies (a rev2 token, in TEST since 2026-11-25, reads
@@ -117,6 +133,20 @@ def _record_failure(record: Invoice, error: KSeFException) -> None:
     submission.release_claim(record, error=error_message(error))
 
 
+def sends_only(error: KSeFPermissionDeniedError) -> bool:
+    """Whether KSeF refused a read for the token lacking the permission to read invoices while
+    holding the one to issue them, as its answer details (ForbiddenProblemDetails), naming both:
+    a token that still sends."""
+    if getattr(error.response, "reasonCode", "") != MISSING_PERMISSIONS:
+        return False
+
+    security = getattr(error.response, "security", None) or {}
+
+    return INVOICE_READ in security.get("requiredAnyOfPermissions", ()) and INVOICE_WRITE in security.get(
+        "presentPermissions", ()
+    )
+
+
 def error_message(error: KSeFException) -> str:
     """What a failure says to the seller: KSeF's own answer, or what the connection failed with.
 
@@ -134,9 +164,10 @@ def resolve(record: Invoice, ksef_token: str) -> bool:
 
     Returns False while the invoice is still in flight, so a caller can poll.
 
-    An invoice KSeF recognises as a duplicate settles as accepted under the number of
-    the original. That is the outcome of a send that succeeded without us hearing about
-    it, and treating it as a failure would be wrong.
+    An invoice KSeF reports as a duplicate settles as accepted under the number of the
+    original where the original is this same invoice. That is the outcome of a send that
+    succeeded without us hearing about it, and treating it as a failure would be wrong.
+    Where the number belongs to another invoice, this one was refused (_duplicate_refusal).
 
     An invoice whose send got no answer has no reference to ask about, and is looked for
     in its session instead (_resolve_unanswered).
@@ -164,7 +195,7 @@ def resolve(record: Invoice, ksef_token: str) -> bool:
         # The KSeF number sits on the response, alongside the status rather than inside it.
         reported = session.get_invoice_status(invoice_reference_number=record.invoice_reference)
 
-        return _settle(session, record, reported)
+        return _settle(authenticated, session, record, reported)
 
 
 def _resolve_unanswered(authenticated: AuthenticatedClient, session: OnlineSessionClient, record: Invoice) -> bool:
@@ -190,7 +221,7 @@ def _resolve_unanswered(authenticated: AuthenticatedClient, session: OnlineSessi
     reported = _listed(session, record)
     if reported is not None:
         submission.record_session(record, invoice_reference=reported.reference_number)
-        return _settle(session, record, reported)
+        return _settle(authenticated, session, record, reported)
 
     if status.code < SESSION_PROCESSED_CODE:
         return False
@@ -223,14 +254,19 @@ def _still_sending(record: Invoice) -> bool:
     return not record.error and now_in_poland().astimezone(datetime.UTC) - record.sent_at < SEND_LAPSES  # ty: ignore[unsupported-operator]
 
 
-def _settle(session: OnlineSessionClient, record: Invoice, reported: SessionInvoiceStatusResponse) -> bool:
+def _settle(
+    authenticated: AuthenticatedClient,
+    session: OnlineSessionClient,
+    record: Invoice,
+    reported: SessionInvoiceStatusResponse,
+) -> bool:
     """Settle an invoice as KSeF reports it, or return False while KSeF is still processing it."""
     status = reported.status
 
     if status.code < FIRST_ERROR_CODE and status.code != ACCEPTED_CODE:
         return False
 
-    if status.code in (ACCEPTED_CODE, DUPLICATE_CODE):
+    if status.code == ACCEPTED_CODE:
         submission.record_acceptance(
             record,
             ksef_number=_accepted_number(reported),
@@ -238,8 +274,90 @@ def _settle(session: OnlineSessionClient, record: Invoice, reported: SessionInvo
         )
         return True
 
+    if status.code == DUPLICATE_CODE:
+        refusal = _duplicate_refusal(authenticated, session, record, reported, "KSeF")
+        if refusal:
+            submission.record_rejection(record, error=refusal)
+        else:
+            submission.record_duplicate(record, ksef_number=_accepted_number(reported))
+        return True
+
     submission.record_rejection(record, error=_rejection(status))
     return True
+
+
+def _duplicate_refusal(
+    authenticated: AuthenticatedClient,
+    session: OnlineSessionClient,
+    record: Invoice,
+    reported: SessionInvoiceStatusResponse,
+    named: str,
+) -> str:
+    """Why an invoice KSeF reports as a duplicate was refused. Empty when KSeF holds this very invoice.
+
+    KSeF takes for duplicates two invoices of the same seller, kind and number, whatever else they
+    say (https://github.com/CIRFMF/ksef-docs/blob/main/faktury/weryfikacja-faktury.md), so the
+    original can be another invoice, issued elsewhere under this number. It is this one where it was
+    accepted in this invoice's own session, or where its bytes, downloaded by its KSeF number, are
+    the frozen ones.
+
+    Downloading needs the permission to read invoices, which a token that only sends lacks. The two
+    are then not compared, and the refusal says so. `named` is what it calls the KSeF asked.
+
+    Raises KSeFException when the original could not be downloaded for any other reason, another
+    403 among them (sends_only), which says nothing about the invoice.
+    """
+    original_number = _accepted_number(reported)
+    if not original_number:
+        return _rejection(reported.status)
+
+    extensions = reported.status.extensions or {}
+    if extensions.get("originalSessionReferenceNumber") == session.resume_state().reference_number:
+        return ""
+
+    try:
+        original = authenticated.invoices.download(original_number)
+    except KSeFPermissionDeniedError as error:
+        if not sends_only(error):
+            raise
+
+        return (
+            f"{named} already has an invoice {record.number}, KSeF number {original_number}. "
+            "Your token can't read it to check that it is this one."
+        )
+
+    if hashlib.sha256(original).hexdigest() == record.xml_sha256:
+        return ""
+
+    return f"{named} already has a different invoice {record.number}, KSeF number {original_number}."
+
+
+def fetch_missing_upo(record: Invoice, ksef_token: str) -> None:
+    """Ask KSeF again for the receipt of an accepted invoice that has none (`Invoice.awaits_upo`).
+
+    An invoice accepted as a duplicate before such a one lost its reference (record_duplicate) has it
+    dropped here, KSeF having no receipt to give for it. The token is the seller's own, as for send().
+
+    Raises KSeFException when KSeF gives none, as while it has none to give yet.
+    """
+    with _invoice_client(record) as client:
+        authenticated = _authenticate(client, record, _issuing_token(record, ksef_token))
+        session = _resumed(authenticated, record)
+
+        try:
+            upo = _downloaded_upo(session, record)
+        except KSeFApiError as error:
+            if error.exception_code != ExceptionCode.UPO_NOT_FOUND:
+                raise
+
+            reported = session.get_invoice_status(invoice_reference_number=record.invoice_reference)
+            if reported.status.code != DUPLICATE_CODE:
+                raise
+
+            submission.record_no_upo(record)
+            return
+
+    submission.record_upo(record, upo)
 
 
 def _listed(session: OnlineSessionClient, record: Invoice) -> SessionInvoiceStatusResponse | None:
@@ -334,7 +452,7 @@ def rehearse(record: Invoice, environment: str, ksef_token: str) -> Rehearsal:
             # Asked while the session is open, which is where a per-invoice status settles,
             # and asked here rather than left to the caller because there is no stored
             # reference to come back to: a rehearsal that is not waited for has no verdict.
-            return _rehearsal_outcome(session, record, environment, sent.reference_number)
+            return _rehearsal_outcome(authenticated, session, record, environment, sent.reference_number)
         finally:
             # Closed however it went, unlike a send, where a session outliving a failure is
             # what makes an invoice in flight resolvable. A rehearsal leaves nothing to come
@@ -343,19 +461,31 @@ def rehearse(record: Invoice, environment: str, ksef_token: str) -> Rehearsal:
 
 
 def _rehearsal_outcome(
-    session: OnlineSessionClient, record: Invoice, environment: str, invoice_reference: str
+    authenticated: AuthenticatedClient,
+    session: OnlineSessionClient,
+    record: Invoice,
+    environment: str,
+    invoice_reference: str,
 ) -> Rehearsal:
     """Wait for a rehearsed invoice to be accepted or refused, and say which.
 
-    A duplicate counts as accepted, the way it does for a real send: the same frozen bytes
-    rehearsed twice are an invoice KSeF already holds.
+    A duplicate of the same frozen bytes counts as accepted, the way it does for a real send:
+    rehearsed twice, they are an invoice KSeF already holds. A draft edited since its last
+    rehearsal is a duplicate of what it was then, and KSeF did not judge it (_duplicate_refusal).
     """
+    named = KsefEnvironment(environment).label.lower()
+
     for attempt in range(REHEARSAL_ATTEMPTS):
         if attempt:
             time.sleep(REHEARSAL_INTERVAL)
 
         reported = session.get_invoice_status(invoice_reference_number=invoice_reference)
         status = reported.status
+
+        if status.code == DUPLICATE_CODE:
+            refusal = _duplicate_refusal(authenticated, session, record, reported, f"KSeF {named}")
+            if refusal:
+                return _no_verdict(environment, error=refusal)
 
         if status.code in (ACCEPTED_CODE, DUPLICATE_CODE):
             return Rehearsal(
@@ -369,7 +499,6 @@ def _rehearsal_outcome(
         if status.code >= FIRST_ERROR_CODE:
             return _no_verdict(environment, error=_rejection(status))
 
-    named = KsefEnvironment(environment).label.lower()
     error = f"KSeF {named} is still processing invoice {record.number}. Send it to {named} again."
     return _no_verdict(environment, error=error)
 
@@ -544,11 +673,15 @@ def _accepted_number(reported: SessionInvoiceStatusResponse) -> str:
 def _fetch_upo(session: OnlineSessionClient, record: Invoice) -> str:
     """Download the receipt, tolerating its absence.
 
-    A duplicate has no receipt of its own, and the receipt for an accepted invoice is
-    generated after the session closes, so it can lag behind acceptance. Neither is a
-    reason to leave the invoice unsettled.
+    The receipt for an accepted invoice is generated after the session closes, so it can lag
+    behind acceptance. That is no reason to leave the invoice unsettled: it is asked for again
+    later (fetch_missing_upo).
     """
     try:
-        return session.download_invoice_upo(reference_number=record.invoice_reference).decode()
+        return _downloaded_upo(session, record)
     except KSeFException:
         return ""
+
+
+def _downloaded_upo(session: OnlineSessionClient, record: Invoice) -> str:
+    return session.download_invoice_upo(reference_number=record.invoice_reference).decode()

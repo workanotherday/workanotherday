@@ -26,6 +26,7 @@ A draft is updated when you change its seller's or buyer's details.
 
 - A seller in Poland issues an invoice by sending it to [KSeF](/guide/ksef/).
 - Any other seller issues it with **Mark as issued**.
+- An invoice must be dated the day it is issued. If a draft has an earlier date, edit it and save it with today's date.
 
 You can't change or delete an issued invoice. A seller in Poland fixes it with a [correction](#corrections). Any other
 seller can't correct it in Work Another Day.

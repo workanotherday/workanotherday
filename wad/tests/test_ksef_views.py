@@ -8,7 +8,7 @@ from django.contrib.auth.models import User
 from django.shortcuts import resolve_url
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from ksef2 import KSeFTransportError
+from ksef2 import ExceptionCode, KSeFApiError, KSeFTransportError
 
 from wad import keys, views
 from wad.calendar_utils import today_in_poland
@@ -188,6 +188,40 @@ class StatusTests(KsefViewTestCase):
         assert response.status_code == 200
         assert body["state"] == "accepted"
         assert body["ksef_number"] == "5206611611-20260812-AABBCC-DD"
+
+    def test_the_page_asks_again_for_a_receipt_ksef_had_not_issued(self) -> None:
+        """It asks the status, which fetches it, and once there is one the page asks no more."""
+        log_in(self.client, self.owner, self.data_key)
+        missing = KSeFApiError(400, ExceptionCode.UPO_NOT_FOUND, "No UPO yet.")
+        record = self._draft()
+        status = reverse("invoice_status", kwargs={"pk": record.pk})
+        asks = f'data-awaits-upo="{status}"'
+
+        with talking_to():
+            self._send(record)
+            with mock.patch.object(Ksef, "upo", side_effect=missing):
+                self.client.get(status)
+                with self.assertLogs("wad.views", "WARNING"):
+                    assert self.client.get(status).status_code == 200
+            assert asks in self._invoice_page(record)
+            self.client.get(status)
+
+        record.refresh_from_db()
+        assert record.ksef_number in record.upo
+        assert asks not in self._invoice_page(record)
+
+    def test_a_session_that_cannot_open_the_token_stays_logged_in(self) -> None:
+        """Nobody asked for the receipt, so its absence is no reason to log them out."""
+        record = self._draft()
+        Invoice.objects.filter(pk=record.pk).update(
+            state=Invoice.State.ACCEPTED, ksef_number="5206611611-20260812-AABBCC-DD", invoice_reference="EE-1"
+        )
+        self.client.force_login(self.owner)
+
+        response = self.client.get(reverse("invoice_status", kwargs={"pk": record.pk}))
+
+        assert response.status_code == 200
+        assert self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).status_code == 200
 
     def test_an_accepted_invoice_carries_a_verification_link(self) -> None:
         claim_for_sending(self.record)
