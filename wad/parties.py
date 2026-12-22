@@ -356,6 +356,12 @@ def pesel_born(value: str) -> datetime.date | None:
         return None
 
 
+def pesel_of_woman(value: str) -> bool:
+    """Whether a valid PESEL is a woman's: its tenth digit is even, and a man's odd
+    (https://www.gov.pl/web/gov/czym-jest-numer-pesel)."""
+    return int(value[9]) % 2 == 0
+
+
 def valid_regon(value: str) -> bool:
     """Whether value is a nine- or fourteen-digit REGON whose check digits hold.
 

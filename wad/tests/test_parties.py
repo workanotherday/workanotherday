@@ -14,7 +14,7 @@ from django.urls import reverse
 from wad import views
 from wad.models import Buyer, Purchase, Seller
 from wad.nip import bare_nip, valid_nip
-from wad.parties import pesel_born, valid_pesel, valid_regon
+from wad.parties import pesel_born, pesel_of_woman, valid_pesel, valid_regon
 
 NIP = "5206611611"
 PESEL = "85031401237"
@@ -69,6 +69,11 @@ class PeselTests(TestCase):
     def test_a_check_digit_of_zero_holds(self) -> None:
         """The weighted sum already a multiple of ten leaves 10 - 0, which is written 0."""
         assert valid_pesel("85031400090")
+
+    def test_the_tenth_digit_tells_a_woman_from_a_man(self) -> None:
+        """The example of gov.pl's "Czym jest numer PESEL": 810203PPP6K is a woman's."""
+        assert pesel_of_woman("81020300060")
+        assert not pesel_of_woman(PESEL)
 
     def test_anything_but_eleven_digits_is_refused(self) -> None:
         assert not valid_pesel("8503140123")

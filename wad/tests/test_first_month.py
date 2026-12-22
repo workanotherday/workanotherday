@@ -19,7 +19,7 @@ from django.urls import reverse
 from wad import dashboard, notifications, obligations, vatue
 from wad.calendar_utils import today_in_poland
 from wad.ical import export_user_calendar
-from wad.models import ContributionPayment, Invoice, Seller, VatUeReturn
+from wad.models import ContributionPayment, Invoice, Seller, SocialContributionYear, VatUeReturn
 from wad.tests.clock import today_is
 from wad.tests.factories import store_invoice
 from wad.tests.pages import refused
@@ -137,16 +137,14 @@ class PageTests(FirstMonthTestCase):
         self.assertNotContains(response, "&middot; due")
 
     def test_a_month_before_it_with_no_figure_says_so_too(self) -> None:
-        """A business started mid-month has no składki figure for that month, which would otherwise
-        say to fill in its DRA by hand."""
-        self.seller.business_started_on = datetime.date(YEAR, 3, 15)
-        self.seller.save()
+        """A year whose wages aren't entered has no składki figure, which would otherwise say so."""
+        SocialContributionYear.objects.filter(year=YEAR).delete()
 
         response = self._month_page(3)
 
         assert self._month(3).obligations[1].amount is None
         self.assertContains(response, HANDLED_ELSEWHERE, count=2)
-        self.assertNotContains(response, obligations.PART_MONTH)
+        self.assertNotContains(response, obligations.NO_BASES.format(year=YEAR))
         # Neither: the ryczałt goes in Ryczałt paid, and the składki have no figure to divide a
         # payment by.
         self.assertNotContains(response, "Record payment")
