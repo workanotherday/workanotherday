@@ -13,6 +13,7 @@ import datetime
 import decimal
 import re
 from unittest import TestCase as PlainTestCase
+from unittest import mock
 
 import lxml.html
 import pytest
@@ -141,8 +142,9 @@ class ScheduleTestCase(TaxpayerTestCase):
     ) -> obligations.Schedule:
         """The year under test, read on a named day where the day matters.
 
-        Only the wakacje application reads it, and the year under test is one that is over,
-        so a schedule that did not name the day would state no application at all.
+        Only the wakacje application and the last day to correct a DRA read it, and the year under
+        test is one that is over, so a schedule that did not name the day would state no
+        application at all.
         """
         return obligations.schedule(self.seller, YEAR, holidays or set(), today=today or datetime.date(YEAR, 1, 1))
 
@@ -600,7 +602,7 @@ class HealthBracketTests(ScheduleTestCase):
         assert february.health == MIDDLE_AMOUNT
 
     def test_a_threshold_has_to_be_exceeded_rather_than_reached(self) -> None:
-        """Art. 81 ust. 2e: the lower base holds while revenue has not exceeded 60 000."""
+        """Art. 81 ust. 2f: the lower base holds while revenue has not exceeded 60 000."""
         self._issued(1, mid="6.0000")
 
         schedule = self._schedule()
@@ -866,6 +868,14 @@ class DeadlineTests(ScheduleTestCase):
             obligations.DeadlineKind.RETURN,
             obligations.DeadlineKind.SETTLEMENT,
         ]
+
+    def test_an_overpayment_is_claimed_until_the_settlement_of_2027(self) -> None:
+        """Dz.U. 2026 poz. 1713 art. 1 pkt 25, in force from September 2027, has ZUS refund it unasked."""
+        claimed, refunded = (obligations.schedule(self.seller, year, set()).deadlines[-1] for year in (2026, 2027))
+
+        assert "A refund must be claimed by 1 June." in claimed.note
+        assert "claimed" not in refunded.note
+        assert "An overpayment needs no claim." in refunded.note
 
     def test_the_settlement_carries_the_figure_to_provision_for(self) -> None:
         """The one deadline here whose amount this application can work out."""
@@ -1608,6 +1618,20 @@ class HolidayApplicationTests(ScheduleTestCase):
         it states no date at all."""
         assert self._schedule(today=datetime.date(YEAR + 1, 2, 1)).holiday_application is None
 
+    def test_the_note_says_who_a_former_employer_as_a_client_rules_out(self) -> None:
+        """Art. 17a ust. 1 pkt 3: from the start of the year before the application, for a client
+        that employed the taxpayer in the year the business started or the one before."""
+        self.seller.business_started_on = datetime.date(YEAR - 2, 5, 1)
+        self.seller.save()
+
+        application = self._schedule().holiday_application
+
+        assert application is not None
+        assert (
+            f"You can't apply if since 1 January {YEAR - 1} your business has worked for a client that employed "
+            f"you to do the same work in {YEAR - 3} or {YEAR - 2}."
+        ) in application.note
+
     def test_the_date_is_not_moved_off_a_weekend(self) -> None:
         """Art. 12 § 5 moves a term ending at an office; the RWS goes in through eZUS, which
         has no opening hours. The last day of the month is the last day."""
@@ -1770,6 +1794,16 @@ class PageTests(PageTestCase):
         self.assertContains(response, money(MIDDLE_YEAR))
         self.assertContains(response, money(D("110743.68")))
         self.assertContains(response, money(LOWER_AMOUNT + 11 * MIDDLE_AMOUNT))
+
+    def test_an_overpaid_year_says_whether_to_claim_it_back(self) -> None:
+        """Twelve months in one band come to 0.04 more than the year (art. 81 ust. 2i)."""
+        overpaid = '<span class="money">0.04</span>'
+
+        with mock.patch.object(obligations, "LAST_CLAIMED_YEAR", YEAR):
+            self.assertContains(self._page(), f"{overpaid} to claim back by 1 June.")
+
+        with mock.patch.object(obligations, "LAST_CLAIMED_YEAR", YEAR - 1):
+            self.assertContains(self._page(), f"{overpaid} overpaid.")
 
     def test_a_year_whose_bases_are_missing_says_so_on_the_page(self) -> None:
         HealthContributionYear.objects.all().delete()
@@ -3926,11 +3960,16 @@ class FiledHealthTests(PageTestCase):
 
     The annual settlement takes off what the monthly DRAs declared (art. 81 ust. 2j ustawy o
     świadczeniach). January is filed in the lower band; an invoice put in afterwards takes its
-    przychód past 60 000, so the month now works out in the middle one.
+    przychód past 60 000, so the month now works out in the middle one. Read while ZUS still takes a
+    corrected DRA for it.
     """
+
+    # The last day it does (art. 81 ust. 2y), which a weekend moves.
+    CORRECT_BY = obligations.working_day(datetime.date(YEAR + 1, 6, 30), set())
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(today_is(datetime.date(YEAR + 1, 1, 15)))
 
         ContributionDeclaration.objects.create(
             seller=self.seller,
@@ -3969,7 +4008,7 @@ class FiledHealthTests(PageTestCase):
             f'Now <span class="money">{money(MIDDLE_AMOUNT)}</span>: '
             f'9% of <span class="money">{money(MIDDLE)}</span>, przychód for the band '
             f'<span class="money">{money(self._month(1).declared_revenue)}</span>. '
-            "If that's right, file a corrected DRA and enter its składka zdrowotna.",
+            f"If that's right, file a corrected DRA by {self.CORRECT_BY:%-d %B %Y} and enter its składka zdrowotna.",
         )
         self.assertContains(response, f'value="{MIDDLE_AMOUNT}"')
 
@@ -3978,6 +4017,25 @@ class FiledHealthTests(PageTestCase):
         assert self._month(1).health == MIDDLE_AMOUNT
         assert not self._month(1).health_differs
         self.assertNotContains(self._month_page(1), "If that's right, file a corrected DRA")
+
+    def test_past_the_last_day_for_a_correction_nothing_asks_for_one(self) -> None:
+        """ZUS takes one until 30 June of the year after (art. 81 ust. 2y ustawy o świadczeniach)."""
+        with today_is(self.CORRECT_BY):
+            self.assertContains(self._month_page(1), "file a corrected DRA")
+
+        with today_is(self.CORRECT_BY + datetime.timedelta(days=1)):
+            response = self._month_page(1)
+
+        self.assertNotContains(response, "file a corrected DRA")
+        self.assertContains(response, f'value="{LOWER_AMOUNT}"')
+
+    def test_a_last_day_for_a_correction_on_a_day_off_moves_to_the_next_working_day(self) -> None:
+        """30 June 2029 is a Saturday. ZUS moved the term the same way in 2024."""
+        monday = datetime.date(2029, 7, 2)
+
+        for day, correct_by in ((monday, monday), (datetime.date(2029, 7, 3), None)):
+            months = obligations.schedule(self.seller, 2028, set(), today=day).months
+            assert {month.correct_by for month in months} == {correct_by}
 
     def test_a_month_whose_figure_agrees_says_nothing(self) -> None:
         ContributionDeclaration.objects.create(
@@ -4471,6 +4529,9 @@ class RegistrationTests(PageTestCase):
         assert registration.on == datetime.date(2027, 2, 8)
         assert registration.what == "ZUS ZWUA (05 40 00) and ZUS ZUA (05 70 00), both dated 1 February 2027"
         assert "ZUS does not switch your insurance by itself." in registration.note
+        assert (
+            "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA." in registration.note
+        )
 
     def test_a_term_ending_on_a_sunday_moves_to_the_monday(self) -> None:
         """Art. 57 § 4 KPA: 1 March 2026 plus seven days is Sunday the 8th."""

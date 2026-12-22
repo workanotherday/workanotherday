@@ -47,13 +47,13 @@ from wad.documents import invoice_pdf
 # this module so that the two cannot come to describe one record differently.
 from wad.mcp.tools import (
     _contract,
+    _day_logged,
+    _day_off,
     _delivery,
     _invoice_detail,
     _purchase,
     _seller,
     filings_of,
-    list_logged_hours,
-    list_time_off,
     payments_of,
     serialised,
 )
@@ -222,8 +222,12 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
                 "invoice_email_body": contract.invoice_email_body,
                 "reminder_email_subject": contract.reminder_email_subject,
                 "reminder_email_body": contract.reminder_email_body,
-                "time_off": list_time_off(user, {"contract_id": str(contract.pk)})["days"],
-                "logged_hours": list_logged_hours(user, {"contract_id": str(contract.pk)})["days"],
+                # All that is stored, where list_time_off and list_logged_hours leave out what is
+                # outside the term.
+                "time_off": [
+                    _day_off(entry, contract.working_hours_per_day or 8) for entry in contract.time_off.order_by("date")
+                ],
+                "logged_hours": [_day_logged(entry) for entry in contract.logged_hours.order_by("date")],
                 "invoices": by_contract[contract.pk],
             }
             for contract in contracts

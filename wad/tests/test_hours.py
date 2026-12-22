@@ -238,6 +238,16 @@ class FillAndClearTests(HoursTestCase):
         assert self._logged() == {datetime.date(YEAR, 4, 1): D("8")}
         assert json.loads(response.content)["month"]["hours"] == "0"
 
+    def test_clear_keeps_the_hours_a_shortened_term_left_outside_it(self) -> None:
+        """The month doesn't show them, and extending the contract again brings them back."""
+        self._log(MONDAY, "8")
+        self._log(SATURDAY, "2")
+        Contract.objects.filter(pk=self.hourly.pk).update(end_date=MONDAY)
+
+        assert self._clear().status_code == 200
+
+        assert self._logged() == {SATURDAY: D("2")}
+
     def test_a_month_outside_the_term_is_not_found(self) -> None:
         assert self._fill(month=13).status_code == 404
         self.hourly.end_date = datetime.date(YEAR, 2, 28)
@@ -428,6 +438,95 @@ class UnitTests(HoursTestCase):
         assert self._edit(self.hourly, max_hours_per_month="60").status_code == 302
         self.hourly.refresh_from_db()
         assert (self.hourly.unit, self.hourly.max_hours_per_month) == (TimeUnit.HOUR, 60)
+
+    def test_the_hours_in_a_working_day_are_fixed_once_a_day_off_is_booked(self) -> None:
+        """A day off is stored in hours, so another length of day would change how long it counts."""
+        TimeOff.objects.create(contract=self.daily, date=MONDAY, hours=8)
+
+        response = self._edit(self.daily, working_hours_per_day="4")
+
+        assert response.context["errors"] == {
+            "working_hours_per_day": "You can't change this once a day off is booked."
+        }
+        field = re.search(r'<input type="number" id="working_hours_per_day"[^>]*>', response.content.decode())
+        assert field is not None
+        assert 'value="8"' in field.group()
+        assert " disabled" in field.group()
+        self.daily.refresh_from_db()
+        assert self.daily.working_hours_per_day == 8
+
+    def test_a_form_with_the_hours_in_a_working_day_greyed_keeps_the_contracts(self) -> None:
+        Contract.objects.filter(pk=self.daily.pk).update(working_hours_per_day=6)
+        TimeOff.objects.create(contract=self.daily, date=MONDAY, hours=6)
+        fields = self._form(name="Renamed")
+        del fields["working_hours_per_day"]
+
+        response = self.client.post(reverse("contract_settings", kwargs={"pk": self.daily.pk}), fields)
+
+        assert response.status_code == 302
+        self.daily.refresh_from_db()
+        assert (self.daily.name, self.daily.working_hours_per_day) == ("Renamed", 6)
+
+    def test_the_hours_in_a_working_day_change_while_no_day_off_is_booked(self) -> None:
+        """On a contract in hours always: what is logged is the hours themselves."""
+        LoggedHours.objects.create(contract=self.hourly, date=MONDAY, hours=D("8"))
+
+        for contract in (self.daily, self.hourly):
+            with self.subTest(contract=contract.name):
+                assert self._edit(contract, working_hours_per_day="6").status_code == 302
+                contract.refresh_from_db()
+                assert contract.working_hours_per_day == 6
+
+        assert LoggedHours.objects.get().hours == 8
+
+    JANUARY_ENDS = datetime.date(YEAR, 1, 31)
+
+    def _record_after_the_end(self) -> None:
+        """A day and a half off, and nine and a half hours, left after a term shortened to January."""
+        for day, off, worked in ((MONDAY, 8, "8"), (SATURDAY, 4, "1.5")):
+            TimeOff.objects.update_or_create(contract=self.daily, date=day, defaults={"hours": off})
+            LoggedHours.objects.update_or_create(contract=self.hourly, date=day, defaults={"hours": D(worked)})
+        Contract.objects.filter(pk__in=(self.daily.pk, self.hourly.pk)).update(
+            end_date=self.JANUARY_ENDS, working_hours_per_day=8
+        )
+
+    def test_a_change_deletes_what_is_outside_the_term_only_once_the_form_has_named_it(self) -> None:
+        """Extending the term again would bring it back in the wrong unit or length of day, so it
+        goes. A form that named nothing, opened before the term was shortened, is turned back."""
+        between = f"outside the contract's dates, between {short_date(MONDAY)} and {short_date(SATURDAY)}."
+        days, hours = f"This change deletes 1.5 days off {between}", f"This change deletes 9.5 hours logged {between}"
+
+        for contract, field, value, named in (
+            (self.daily, "working_hours_per_day", "4", days),
+            (self.daily, "unit", "hour", days),
+            (self.hourly, "unit", "day", hours),
+        ):
+            with self.subTest(contract=contract.name, field=field):
+                self._record_after_the_end()
+                records = contract.logged_hours if contract == self.hourly else contract.time_off
+                change = {"end_date": self.JANUARY_ENDS.isoformat(), field: value}
+
+                refused = self._edit(contract, **change)
+
+                assert refused.context["errors"] == {field: f"{named} Save again to confirm."}
+                assert refused.context["deletes"] == named
+                assert records.count() == 2
+
+                assert self._edit(contract, **change, deletes=named).status_code == 302
+                assert not records.exists()
+
+    def test_any_other_change_keeps_what_is_outside_the_term(self) -> None:
+        """The hours in a working day too, on a contract in hours: what is logged is the hours themselves."""
+        self._record_after_the_end()
+
+        for contract, change in (
+            (self.daily, {"max_working_days": "200"}),
+            (self.hourly, {"working_hours_per_day": "6"}),
+        ):
+            unit = contract.unit
+            assert self._edit(contract, end_date=f"{YEAR}-02-01", unit=unit, **change).status_code == 302
+
+        assert (self.daily.time_off.count(), self.hourly.logged_hours.count()) == (2, 2)
 
 
 class CalendarTests(HoursTestCase):

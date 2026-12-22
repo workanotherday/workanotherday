@@ -1,0 +1,7 @@
+{% comment %}
+Each buyer in the EU whose VAT number VIES gave no answer for, to check by hand before the month is
+filed. Takes `lines` (`vatue.Line`), `standing` and `vies_url`.
+{% endcomment %}
+{% if not standing.is_settled %}{% for line in lines %}{% if line.unanswered %}
+<p class="notice mt-6">VIES didn't answer for <span data-unmarked>{{ line.vies_check.name }}</span>. <a href="{{ vies_url }}" target="_blank" rel="noopener" class="link">Check its VAT number</a> before you file, or save the buyer later to try again.</p>
+{% endif %}{% endfor %}{% endif %}

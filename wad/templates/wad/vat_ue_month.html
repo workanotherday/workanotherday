@@ -29,9 +29,7 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
     {% if unregistered %}
     <p class="notice mt-6"><a href="{{ registration_url }}" target="_blank" rel="noopener" class="link">Register for VAT-UE</a> before your first service to an EU business. If you already have, {% if seller.vat_ue_registered_from %}check{% else %}enter{% endif %} the date on the <a href="{% url 'seller_edit' pk=seller.pk %}" class="link">seller's page</a>.</p>
     {% endif %}
-    {% if not standing.is_settled %}{% for line in month.lines %}{% if line.unanswered %}
-    <p class="notice mt-6">VIES didn't answer for <span data-unmarked>{{ line.vies_check.name }}</span>. <a href="{{ vies_url }}" target="_blank" rel="noopener" class="link">Check its VAT number</a> before you file, or save the buyer later to try again.</p>
-    {% endif %}{% endfor %}{% endif %}
+    {% include "wad/_vies_unanswered.html" with lines=month.lines %}
     {% if not standing.is_tracked %}
     <p class="notice notice-neutral mt-6">{{ untracked_as }} on {{ standing.filed.filed_on|date:"j M Y" }}. No longer tracked here.</p>
     {% endif %}
@@ -235,6 +233,8 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                         </tbody>
                     </table>
                     </div>
+                    {% elif month.refusals %}
+                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
                     {% else %}
                     <p class="px-5 py-4 text-sm text-muted">Nothing to report.</p>
                     {% endif %}

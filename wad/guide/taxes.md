@@ -33,7 +33,8 @@ record. Check its figures before you file or pay.
 | ZUS ZWUA and ZUS ZUA, when a period of składki ends          | Within 7 days of the change               |
 | PIT-28 and JPK_EWP, and the PIT-28 payment                   | 30 April                                  |
 | The difference from the rozliczenie składki zdrowotnej       | 20 May                                    |
-| Claiming an overpaid składka zdrowotna                       | 1 June                                    |
+| Correcting a month's składka zdrowotna                       | 30 June of the next year                  |
+| Claiming an overpaid składka zdrowotna for 2026              | 1 June 2027                               |
 {{ addons taxes-dates }}
 
 A date on a Saturday, Sunday or public holiday moves to the next working day, except the RWS's{{ addons taxes-dates-kept }}.
@@ -82,16 +83,17 @@ differ from the monthly ryczałt added up.
   out from.
 - Chorobowe is voluntary. You choose it on ZUS ZUA, and it pays out after 90 days of cover.
 - ZUS does not switch your insurance by itself. When a period ends, deregister from the old code on ZUS ZWUA and
-  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. The
-  seller's page shows the dates. Once filed, enter the date under **ZUS registration** on the year's Overview and select
-  **Record filing**.
+  register under the new one on ZUS ZUA. Date both the day the change takes effect, and file them within 7 days. If the ZUS
+  ZWUA deregistered insured family members,
+  [register them again](https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html) on ZUS ZCNA. The seller's page shows the
+  dates. Once filed, enter the date under **ZUS registration** on the year's Overview and select **Record filing**.
 - If the business started part way through a month without ulga na start, that month's podstawa is reduced in
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
   The składka zdrowotna is due in full.
 
 ## Składka zdrowotna {#health}
 
-9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2e of the
+9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2f of the
 [health act](https://eli.gov.pl/eli/DU/2025/1461)):
 
 | Przychód              | Podstawa                |
@@ -109,9 +111,17 @@ Once your przychód passes a threshold, you pay the higher amount from that mont
 The April DRA
 [settles the year before](https://www.zus.pl/-/roczne-rozliczenie-sk%C5%82adki-zdrowotnej-dla-przedsi%C4%99biorc%C3%B3w-zwrot-nadp%C5%82aty):
 the year's składka is 9% of the year's podstawa. That is the months you were insured times the share of the average
-wage for the band of the year's przychód, rounded to the grosz. If you paid too little, the difference is due by 20 May. If you paid too much, eZUS prepares a refund claim (RZS-R). If you don't
-claim it by 1 June, the overpayment goes towards later składki. Even if your band never changed, the year can differ
-from what you paid by a few grosze.
+wage for the band of the year's przychód, rounded to the grosz. If you paid too little, the difference is due by
+20 May. Even if your band never changed, the year can differ from what you paid by a few grosze.
+
+If you paid too much:
+
+- For 2026, eZUS prepares a refund claim (RZS-R). If you don't send it by 1 June 2027, the overpayment goes towards later
+  składki.
+- For 2027 and later, ZUS refunds more than 160 zł without a claim, if you file the April DRA on time, ZUS has the number
+  of your active bank account and you have no arrears with ZUS (art. 1 pkt 25 of the
+  [act of 19 November 2026](https://eli.gov.pl/eli/DU/2026/1713)). Otherwise the overpayment goes towards your arrears
+  or later składki.
 
 ## Wakacje składkowe {#wakacje}
 
@@ -123,6 +133,8 @@ the social insurance act). The składka zdrowotna is still due.
 - In the month before you apply, you must have been covered by the social insurances for at least a day (art. 17a
   ust. 1 pkt 4). A month on ulga na start does not count, and the month you claim cannot be on ulga na start either.
   So if ulga na start ends in February, the first month you can claim is May.
+- You can't apply if, this year or last year, your business has worked for a client that employed you to do the same
+  work in the year the business started or the year before (art. 17a ust. 1 pkt 3).
 - Chorobowe is covered only if you had it in the month you apply and the month before.
 - ZUS decides within a month. If ZUS refuses, pay the month
   [as usual](https://www.zus.pl/baza-wiedzy/biezace-wyjasnienia-komorek-merytorycznych/wakacje-skladkowe-pytania-i-odpowiedzi).
@@ -174,6 +186,9 @@ Recording an invoice payment after you filed the DRA, or issuing a correction in
 zdrowotna. The month's page then shows the new figure. The rozliczenie składki zdrowotnej keeps using the figure your
 DRA declared until you change it. If the new figure is right, file a corrected DRA in ePłatnik's wizard, then enter its
 składka zdrowotna on the month's page and select **Save**.
+
+ZUS takes the correction until 30 June of the next year (art. 81 ust. 2y of the health act). For 2026, file it before you
+send the refund claim (RZS-R).
 
 ### When Weryfikuj objects {#dra-errors}
 
@@ -257,7 +272,8 @@ each number again:
 
 - **Not valid**: file that month's VAT-UE in e-Urząd Skarbowy. If the number becomes valid later, save the buyer to
   check it again.
-- **No answer**: the VAT-UE is still produced. Check the number in VIES yourself before you file.
+- **No answer**: the VAT-UE is still produced, unless VIES's last answer was **Not valid**. Check the number in VIES
+  yourself before you file.
 
 If the month's page tells you to file in e-Urząd Skarbowy, record the filing under **Filed elsewhere** afterwards. Work
 Another Day then stops tracking the month.
@@ -322,8 +338,9 @@ File a JPK_V7M for every month from the one your registration took effect in, ev
 invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
 amount is left out of it.
 
-If you supply consulting or management services (PKWiU 62.02.1, 62.02.2 or 62.03), select **Consulting or management
-services (GTU_12)** on the contract first. Programming is not included.
+If a client has its seat in Poland, you issue its invoices elsewhere. Add them to the register before you file.
+
+If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
 1. Issue the month's invoices and add its purchases, with the payment date of any you paid in advance.
 2. Once the month is over, open it on the VAT tab and select **Produce JPK_V7M**. File the months in order.
@@ -349,6 +366,26 @@ On the demo, any przychód works.
 If the month's page tells you to file elsewhere, do that, and record the date and the figures under **Filed elsewhere**.
 
 If you deduct more VAT than you owe, the difference is carried over to the next month.
+
+### GTU_12 {#vat-gtu-12}
+
+A JPK_V7M marks sales of these services with GTU_12 (par. 10 ust. 3 pkt 2 lit. b of the
+[regulation](https://api.sejm.gov.pl/eli/acts/DU/2021/1179/text.pdf)). Programming is not one of them.
+
+| Services                                     | PKWiU                                                                                                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Consulting, including legal and tax          | 62.02.1, 62.02.2, 66.19.91, 69.20.3, 70.22.11, 70.22.12, 70.22.13, 70.22.14, 70.22.15, 70.22.16, 70.22.3, 71.11.24, 71.11.42, 71.12.11, 71.12.31, 74.90.13, 74.90.15, 74.90.19 |
+| Accounting and financial audit               | 69.20.1, 69.20.2                                                                                                                                                               |
+| Legal                                        | 69.1                                                                                                                                                                           |
+| Management                                   | 62.03, 63.11.12, 66.11.19, 66.30, 68.32, 69.20.4, 70.22.17, 70.22.2, 90.02.19.1                                                                                                |
+| Head offices                                 | 70.1                                                                                                                                                                           |
+| Marketing and advertising                    | 73.1                                                                                                                                                                           |
+| Market research and public opinion polls     | 73.2                                                                                                                                                                           |
+| Research and development                     | 72                                                                                                                                                                             |
+| Training and other education outside schools | 85.5                                                                                                                                                                           |
+
+The option covers every invoice of the contract. If you forgot it, select it: each month already filed then asks for a
+correction. If your services change, end the contract and add a new one for the new services.
 
 ### Paying the VAT {#vat-paying}
 
@@ -685,6 +722,13 @@ page.
   are przychód all the same.
 - FX differences on money you return to a client in another currency.
 - A correction for a later event larger than the whole year's przychód. The rest does not come off the next year's.
+- A job or a pension beside the business. With a job paying at least the minimum wage, or with a pension, you may owe only
+  the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki społeczne, so the
+  składki come out too high, and the ryczałt too low if you record them as paid. A renta z tytułu niezdolności do pracy
+  from ZUS
+  [doesn't free you](https://www.zus.pl/pl/pracujacy/system-ubezpieczen-spolecznych-w-polsce/zbieg-tytulow-do-ubezpieczen-spolecznych)
+  from składki społeczne until you are entitled to an emerytura.
+- Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
@@ -692,6 +736,7 @@ page.
 - Liniowy and skala.
 - A VAT-UE for a month with any of these. File it in e-Urząd Skarbowy instead:
   - an invoice issued or paid before the end of the period it bills;
+  - an invoice issued elsewhere to a business in another EU country;
   - a correction raising the price because of a later event;
   - a service exempt in the buyer's country;
   - a service supplied where it takes place rather than where the buyer is: property, passenger transport, events,
@@ -716,6 +761,7 @@ page.
     month elsewhere too;
   - a correction raising the price because of a later event;
   - an invoice to a buyer in Poland or one without a tax number;
+  - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
 - The ryczałt of a year whose register holds more than one [rate](#month-by-month).

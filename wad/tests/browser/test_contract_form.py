@@ -1,21 +1,22 @@
-"""A new contract's form (static/js/contract-form.js, tracking.js): what the unit, the cap and the
+"""A contract's form (static/js/contract-form.js, tracking.js): what the unit, the cap and the
 email's wording each bring with them as they are chosen and typed."""
 
 from __future__ import annotations
 
+import datetime
 from typing import TYPE_CHECKING
 
 import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad.models import Buyer, Seller
+from wad.models import Buyer, Seller, TimeOff
 from wad.tests.browser.conftest import choose
-from wad.tests.factories import PARTY_ADDRESS
+from wad.tests.factories import PARTY_ADDRESS, make_contract
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
-    from playwright.sync_api import Page
+    from playwright.sync_api import Dialog, Page
 
 pytestmark = pytest.mark.browser
 
@@ -97,3 +98,39 @@ def test_the_email_previews_follow_the_wording(form: Page) -> None:
     form.get_by_label("Email invoices").uncheck()
 
     expect(form.get_by_role("heading", name="Invoice email")).to_be_hidden()
+
+
+def test_a_change_that_deletes_days_off_asks_first(logged_in: Page, user: User) -> None:
+    """Days off outside the contract's dates go when the hours in a working day change. Dismissed,
+    nothing is sent, and with the hours put back nothing is asked."""
+    contract = make_contract(
+        user, name="Alderpine", start_date=datetime.date(2026, 1, 1), end_date=datetime.date(2026, 6, 30)
+    )
+    TimeOff.objects.create(contract=contract, date=datetime.date(2026, 9, 3), hours=8)
+    logged_in.goto(reverse("contract_settings", kwargs={"pk": contract.pk}))
+    hours, save = logged_in.get_by_label("Hours in a working day"), logged_in.get_by_role("button", name="Save")
+    asked: list[str] = []
+
+    def dismiss(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    logged_in.on("dialog", dismiss)
+    hours.fill("6")
+    save.click()
+    assert asked == ["This change deletes 1 day off outside the contract's dates, on 3 Sep. Save it?"]
+    assert contract.time_off.exists()
+
+    hours.fill("8")
+    save.click()
+    expect(logged_in.get_by_text("Contract saved.")).to_be_visible()
+    assert len(asked) == 1
+    assert contract.time_off.exists()
+
+    logged_in.remove_listener("dialog", dismiss)
+    logged_in.goto(reverse("contract_settings", kwargs={"pk": contract.pk}))
+    hours.fill("6")
+    logged_in.once("dialog", lambda dialog: dialog.accept())
+    save.click()
+    expect(logged_in.get_by_text("Contract saved.")).to_be_visible()
+    assert not contract.time_off.exists()

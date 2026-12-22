@@ -210,7 +210,8 @@ class TaxDateTests(RemindersTestCase):
         page = reverse("obligations", kwargs={"pk": self.seller.pk, "year": 2026})
         assert self._sent().body.startswith(
             "ZUS ZWUA and ZUS ZUA due 8 July 2026\n"
-            "Ulga na start ended on 30 June 2026. To file in eZUS.\n"
+            "Ulga na start ended on 30 June 2026. To file in eZUS. "
+            "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA.\n"
             f"{HOST}{page}\n\n"
         )
 
@@ -225,7 +226,7 @@ class TaxDateTests(RemindersTestCase):
         self._run(datetime.date(2026, 7, 1))
 
         assert self._sent().body.startswith(
-            "ZUS ZWUA and ZUS ZUA due 8 July 2026\nPreferencyjne składki ended on 30 June 2026. To file in eZUS.\n"
+            "ZUS ZWUA and ZUS ZUA due 8 July 2026\nPreferencyjne składki ended on 30 June 2026. To file in eZUS. "
         )
 
     def test_the_seller_is_named_where_the_account_keeps_taxes_for_several(self) -> None:
