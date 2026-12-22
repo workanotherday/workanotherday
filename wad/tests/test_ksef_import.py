@@ -368,6 +368,23 @@ class ImportTests(ImportTestCase):
             self._import(), "Added 1 entry. This invoice could not be imported. Add it yourself: KOR/12."
         )
 
+    def test_an_invoice_issued_the_year_before_for_a_month_kept_here_is_not_counted(self) -> None:
+        december = datetime.date(YEAR - 1, 12, 15)
+        quarter = (datetime.date(YEAR, 7, 1), datetime.date(YEAR, 9, 30))
+        issued_elsewhere(self.ksef, self.user.pk, invoice_xml("FV/12", issued=december, period=quarter))
+
+        self.assertContains(self._import(), "Not imported: KSeF has no invoices you issued from 1 January")
+
+    def test_an_unreadable_invoice_is_listed_only_from_the_first_day_on(self) -> None:
+        """Only its KSeF number says when it was issued: one of the year before is not to be added."""
+        before, since = (f"{self.seller.nip}-{day}-0A1B2C3D4E5F-7A" for day in (f"{YEAR - 1}1231", f"{YEAR}0101"))
+        unread = [reading.Sale(ksef_number=before), reading.Sale(ksef_number=since)]
+
+        with mock.patch("wad.ksef.reading.sales", return_value=unread):
+            response = self._import()
+
+        self.assertContains(response, f"Add it yourself: {since}.")
+
     def test_only_invoices_of_the_year_before_are_none(self) -> None:
         billed = (datetime.date(YEAR - 1, 12, 1), datetime.date(YEAR - 1, 12, 31))
         xml = invoice_xml("FV/12", issued=datetime.date(YEAR - 1, 12, 31), period=billed)
