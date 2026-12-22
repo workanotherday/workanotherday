@@ -36,7 +36,7 @@ If you are not sure about your permit, ask the urząd wojewódzki that issued it
 
 Since 1 November 2026, a foreigner needs a PESEL to register a JDG (art. 4 ust. 9 of the
 [same act](https://eli.gov.pl/eli/DU/2026/1313)). If you have no PESEL, but have an electronic ID from another EU
-country, its identifier also counts.
+country that works across borders (eIDAS), its identifier also counts.
 
 There are [two ways to get a PESEL](https://www.gov.pl/web/gov/uzyskaj-numer-pesel-dla-cudzoziemcow), both free:
 
@@ -99,9 +99,9 @@ Ryczałt is a tax on your przychód, what you earn from your clients. You can't 
   and software, and managing networks and IT systems. Other work can have another rate, such as 15% for management
   consulting and advertising, or 14% for engineering and specialised design.
 - **If you did not choose ryczałt in CEIDG-1**, you have until the 20th of the month after the month of your first
-  przychód, or until 31 December if that month is December (art. 9 ust. 1). If you bill by the month, a month's przychód
-  is dated [its last day](/guide/invoices/#pln), not the day you invoice it. After the deadline, the year is taxed on
-  income instead (art. 9 ust. 3).
+  przychód, or until 31 December if that month is December (art. 9 ust. 1). If your contract settles by the month, a
+  month's przychód is dated [its last day](/guide/invoices/#pln), not the day you invoice it. After the deadline, the
+  year is taxed on income instead (art. 9 ust. 3).
 - **Working for an employer.** You lose ryczałt for the rest of the year if you invoice a former or current
   employer for the same work you did for them as an employee, this year or last year (art. 8 ust. 2).
 
@@ -191,7 +191,8 @@ are in business.
 [Register](https://podatki.gov.pl/podatki-firmowe/vat/informacje-podstawowe) before the first of these (art. 97 ust. 3):
 
 - a service to a business in another EU country;
-- buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting.
+- buying a service for the business from a supplier abroad, inside or outside the EU, such as software or hosting. A
+  hotel or a restaurant abroad does not count.
 
 You stay exempt from VAT. If all your clients are outside the EU and you buy no services from abroad, you don't need
 VAT-UE.
@@ -204,7 +205,7 @@ NIP.
 You owe Polish VAT on services you buy for the business from suppliers abroad, even if you are exempt (art. 17 ust. 1
 pkt 4). It is usually 23% of the price. You don't owe it on a hotel or a restaurant abroad.
 
-File [VAT-9M](https://eli.gov.pl/eli/DU/2026/1636) and pay the VAT by the 25th of the next month (art. 99 ust. 9 and
+File VAT-9M and pay the VAT by the 25th of the next month (art. 99 ust. 9 and
 art. 103 ust. 1). The [month a purchase counts in](/guide/taxes/#vat-purchases) does not depend on the date of its
 invoice. If you stated on VAT-R that you will buy goods from other EU countries, file VAT-8 instead.
 
@@ -237,11 +238,11 @@ your invoices to KSeF for you.
 | When | What |
 | --- | --- |
 | Within 7 days of the start date | Register yourself with ZUS |
-| Before the first service to a business in another EU country, or the first purchase of a service from abroad | File VAT-R for VAT-UE |
+| Before the first service to a business in another EU country, or the first purchase of a service such as software from abroad | File VAT-R for VAT-UE |
 | Before the first invoice | Get a KSeF token |
 | By the 20th of the next month | File the [DRA](/guide/taxes/#dra), and [pay](/guide/taxes/#paying) the składki and the ryczałt |
 | By the 25th of the next month | File [VAT-UE](/guide/taxes/#vat-ue), if you had services to businesses in other EU countries |
-| By the 25th of the next month | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services from abroad |
+| By the 25th of the next month | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services such as software from abroad |
 | When ulga na start ends, within 7 days | File ZUS ZWUA and ZUS ZUA |
 | By 30 April of the next year | File [PIT-28](/guide/taxes/#pit-28) and, for 2027 and later years, [JPK_EWP](/guide/taxes/#jpk-ewp) |
 
