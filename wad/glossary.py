@@ -386,8 +386,8 @@ SECTIONS: Final = (
             Term(
                 "GTU",
                 "Grupa towarów i usług",
-                "A code that marks sales of certain goods and services in a JPK_V7M. GTU_12 marks "
-                "consulting and management services.",
+                "A code that marks sales of certain goods and services in a JPK_V7M. GTU_12 marks services "
+                "such as consulting, management, legal, accounting, marketing and training.",
                 english="Group of goods and services",
                 forms=("GTU_12",),
             ),

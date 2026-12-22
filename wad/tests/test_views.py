@@ -22,6 +22,7 @@ from wad.models import (
     LoggedHours,
     TimeOff,
     TimeUnit,
+    VatReturn,
 )
 from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, make_buyer, make_contract, make_seller, store_invoice
@@ -1602,6 +1603,36 @@ class RyczaltFieldTests(TestCase):
         self.client.post(edit, form)
         contract.refresh_from_db()
         assert not contract.gtu_12
+
+    def test_gtu_12_says_what_changing_it_does_to_the_months_filed(self) -> None:
+        """Only once an invoice of the contract is in a JPK_V7M filed from here."""
+        self.seller.vat_registered_from = datetime.date(2026, 10, 1)
+        self.seller.save()
+        self._create(ryczalt_rate="12.00")
+        contract = Contract.objects.get()
+        edit = f"/contracts/{contract.pk}/settings/"
+        warning = "If you change this, correct the months already filed."
+        invoice = store_invoice(contract, month=datetime.date(2026, 10, 1), currency="EUR")
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+        filed = VatReturn.objects.create(
+            seller=self.seller,
+            year=2026,
+            month=11,
+            state=VatReturn.State.FILED,
+            filed_on="2026-12-10",
+            xml=b"<JPK/>",
+            to_pay=0,
+            carried_over=0,
+            carried_in=0,
+        )
+
+        self.assertNotContains(self.client.get(edit), warning)
+
+        VatReturn.objects.filter(pk=filed.pk).update(month=10)
+        self.assertContains(self.client.get(edit), warning)
+
+        VatReturn.objects.filter(pk=filed.pk).update(xml=b"")
+        self.assertNotContains(self.client.get(edit), warning)
 
     def test_a_new_contract_starts_at_twelve_percent(self) -> None:
         """The rate for services related to software, and every statutory rate offered beside it."""
