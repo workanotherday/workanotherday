@@ -21,8 +21,6 @@ import decimal
 import enum
 from typing import TYPE_CHECKING
 
-from django.db.models import Q
-
 from wad import contributions, ewidencja, vatue
 from wad.calendar_utils import is_weekend, today_in_poland
 from wad.ewidencja import GROSZ, PERCENT
@@ -1247,14 +1245,8 @@ def _deadlines(
             on=due,
             what=f"PIT-28 for {year}",
             note=(
-                f"Filed from {opens:%-d %B %Y}. "
-                + (
-                    "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
-                    if files_elsewhere(built)
-                    else "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, "
-                    "where the przychód from the business is entered by hand."
-                )
-                + " The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
+                f"Filed from {opens:%-d %B %Y}. {_how_to_file(built)}"
+                " The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
             ),
             amount=_return_balance(built, tax_return),
         ),
@@ -1274,18 +1266,30 @@ def _deadlines(
     )
 
 
-def files_elsewhere(built: Schedule) -> bool:
-    """Whether the year's PIT-28 is filed in e-Urząd Skarbowy, none being produced here for a year at
-    several rates. Not while the Ministry has, or may have, one sent from here: that one is settled
-    first, sent again as it is where its answer was lost."""
-    if not built.mixed_rates:
-        return False
+def _how_to_file(built: Schedule) -> str:
+    """Where the year's PIT-28 is filed, as its deadline's note says it."""
+    if return_unsettled(built.seller, built.year):
+        return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
 
-    sent = built.seller.tax_returns.filter(year=built.year).filter(
-        Q(state=TaxReturn.State.SENDING) | Q(may_have_arrived=True)
+    if built.mixed_rates:
+        return "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
+
+    return (
+        "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, where the przychód "
+        "from the business is entered by hand."
     )
 
-    return not sent.exclude(state=TaxReturn.State.FILED).exists()
+
+def return_unsettled(seller: Seller, year: int) -> bool:
+    """Whether a PIT-28 sent from here may be the one filed for the year, though not recorded as filed:
+    one the Ministry still has, one whose answer was lost, and one refused because a return for the
+    year is filed. No other is to be filed before that is known."""
+    from wad.edeklaracje.sending import refused_as_filed  # which produces from the year read here
+
+    return any(
+        each.is_in_flight or each.may_have_arrived or refused_as_filed(each)
+        for each in seller.tax_returns.filter(year=year).exclude(state=TaxReturn.State.FILED)
+    )
 
 
 def filed_return(seller: Seller, year: int) -> TaxReturn | None:

@@ -3807,8 +3807,9 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
         return ""
 
     # One that may already be with the Ministry goes again as it is, to get its UPO: what it
-    # stated, filed, is put right by a correction.
-    if tax_return.may_have_arrived:
+    # stated, filed, is put right by a correction. One refused because a return is filed may be that
+    # return, and its refusal says what to do.
+    if tax_return.may_have_arrived or edeklaracje.refused_as_filed(tax_return):
         return ""
 
     # A year at several rates is filed elsewhere whatever it comes to, as said below.
@@ -5646,8 +5647,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
             # Whether the year's return is still to file elsewhere. One produced while the year held a
             # single rate no longer states it, and is to be deleted first (`_outdated`).
-            "files_elsewhere": obligations.files_elsewhere(schedule)
-            and (tax_return is None or not tax_return.is_filed),
+            "files_elsewhere": schedule.mixed_rates
+            and (tax_return is None or not tax_return.is_filed)
+            and not obligations.return_unsettled(seller, year),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": _return_corrected(seller, year),
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),

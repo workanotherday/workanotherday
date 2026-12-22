@@ -280,6 +280,12 @@ class SeveralRatesTests(TabTestCase):
         schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=AFTER_IT)
         return next(each.note for each in schedule.deadlines if each.kind == obligations.DeadlineKind.RETURN)
 
+    def _assert_note_warns(self) -> None:
+        note = self._return_note()
+        assert "may be filed already: check the year's PIT-28 tab before filing another" in note
+        assert "Twój e-PIT" not in note
+        assert "File it in" not in note
+
     def test_a_return_produced_while_the_year_had_one_rate_is_deleted_first(self) -> None:
         """The one filed elsewhere would otherwise be recorded against its file and its balance."""
         self._produced_before()
@@ -303,7 +309,32 @@ class SeveralRatesTests(TabTestCase):
         self.assertNotContains(page, "file your PIT-28 in e-Urząd Skarbowy")
         self.assertContains(page, "File it</a>")
         self.assertContains(self._page(), 'id="send-form"')
-        assert "File it in e-Urząd Skarbowy" not in self._return_note()
+        self._assert_note_warns()
+
+    def test_a_return_refused_because_one_is_filed_is_looked_up_before_it_is_deleted(self) -> None:
+        """The one filed may be this one, whose file and balance deleting it would lose."""
+        self._produced_before(state=TaxReturn.State.REJECTED, error="Already filed (code 411). Find it.")
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertNotContains(page, "Delete it")
+        self.assertContains(page, "File it</a>")
+        tab = self._page()
+        self.assertContains(tab, "Already filed (code 411). Find it.")
+        self.assertNotContains(tab, "Delete this return")
+        self.assertNotContains(tab, 'id="send-form"')
+        self._assert_note_warns()
+
+    def test_a_return_being_sent_is_waited_for(self) -> None:
+        self._produced_before(state=TaxReturn.State.SENDING, reference_number="ref", sent_at=timezone.now())
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertContains(page, "View status</a>")
+        self.assertNotContains(page, "file your PIT-28 in")
+        self._assert_note_warns()
 
 
 class ProduceGuardTests(TabTestCase):
