@@ -234,7 +234,7 @@ def register(seller: Seller, year: int) -> Year:
             *_invoice_entries(invoices, year),
             *_difference_entries(invoices, year),
             *_carried_entries(seller, year),
-            *carried_difference_entries(seller, year),
+            *_carried_difference_entries(seller, year),
         ],
         key=lambda entry: (entry.revenue_date, entry.document),
     )
@@ -380,7 +380,7 @@ def _carried_entries(seller: Seller, year: int) -> list[Entry]:
     ]
 
 
-def carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
+def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
     """One entry per exchange difference realised in the year on an entry in another currency,
     worked out from the payment recorded on it as an invoice issued here
     has its own (`_difference_entries`), and linking to the entry where the payment is changed."""

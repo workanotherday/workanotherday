@@ -74,6 +74,21 @@ class CheckPageTests(RevenueTestCase):
             f'<a href="{revenue}?from=typed" class="link">add an entry</a>.',
         )
 
+    def test_an_invoice_issued_here_for_an_earlier_month_is_counted(self) -> None:
+        """As the register and the Overview count it. The Done page leaves it out of what was
+        brought over."""
+        self._entry()
+        issued = self._issued(5)
+
+        response = self._check()
+
+        months = {each.month: (each.count, each.revenue) for each in response.context["months"]}
+        assert months[month(3)] == (1, D("70000.00"))
+        assert months[month(5)] == (1, issued.revenue_pln)
+        self.seller.refresh_from_db()
+        brought = joining.brought_over(self.seller, None)
+        assert (brought.entries, brought.revenue) == (1, D("70000.00"))
+
     def test_an_fx_difference_from_the_first_month_on_is_not_listed(self) -> None:
         """It is dated in a month kept here, so the months handled elsewhere hold nothing."""
         self._entry(kind=RegisterEntry.Kind.DIFFERENCE, revenue_date=datetime.date(YEAR, 8, 5), amount=D("-20.00"))
