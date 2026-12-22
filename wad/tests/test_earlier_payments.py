@@ -59,6 +59,9 @@ DECLARED = D("500.00")
 # The whole of a month's DRA at that figure.
 WHOLE = SOCIAL_TOTAL + DECLARED
 
+# Made up: a woman born on 14 March 1960, whose DRAs owe no FP and FS.
+PAST_FUNDS_AGE = "60031400028"
+
 # Read in May after the year under test: the year is over and its settlement falls due.
 MAY_AFTER = datetime.date(YEAR + 1, 5, 4)
 
@@ -156,6 +159,89 @@ class ScheduleTests(EarlierTestCase):
         assert social + funds + health == D("1000.00")
         assert social == (D("1000.00") * INSURANCES / WHOLE).quantize(D("0.01"))
         assert funds == (D("1000.00") * FUNDS / WHOLE).quantize(D("0.01"))
+
+
+class PastFundsAgeTests(EarlierTestCase):
+    """A payment of a DRA that declared FP and FS, though their age had freed the seller of them: ZUS
+    divided it by what the DRA declared, and FP and FS are not deducted."""
+
+    def _past_age(self) -> None:
+        self.seller.pesel = PAST_FUNDS_AGE
+        self.seller.save()
+
+    def _parts(self) -> tuple[D, D, D]:
+        payment = ContributionPayment.objects.get(seller=self.seller)
+
+        return payment.social, payment.funds, payment.health
+
+    def test_a_recorded_payment_keeps_its_fp_and_fs_when_divided_again(self) -> None:
+        """Recorded before the PESEL was entered, and divided again by each new DRA figure."""
+        self._declare(3)
+        self._pay(3, obligations.Kind.SKLADKI, str(WHOLE), datetime.date(YEAR, 4, 20))
+        owed = contributions.social(self.seller, YEAR, 3)
+        assert owed is not None
+        self._past_age()
+
+        for health in ("600.00", "550.00"):
+            with self.subTest(health=health):
+                self._declare(3, health)
+
+                assert self._parts() == obligations.split_paid(WHOLE, owed, D(health))
+
+    def test_a_payment_of_the_whole_dra_with_them_is_divided_by_it(self) -> None:
+        self._past_age()
+        self._declare(3)
+        self._pay(3, obligations.Kind.SKLADKI, str(WHOLE), datetime.date(YEAR, 4, 20))
+
+        assert self._parts() == (INSURANCES, FUNDS, DECLARED)
+
+    def test_a_payment_of_the_dra_without_them_loses_the_share_it_was_recorded_with(self) -> None:
+        """Paid right, and recorded before the PESEL was entered, at the band worked out here."""
+        self._declare(3, "498.35")
+        self._pay(3, obligations.Kind.SKLADKI, str(INSURANCES + DECLARED), datetime.date(YEAR, 4, 20))
+        assert self._parts()[1] > 0
+        self._past_age()
+
+        self._declare(3)
+
+        assert self._parts() == (INSURANCES, D(0), DECLARED)
+
+    def test_a_month_paid_in_two_transfers_is_judged_by_their_sum(self) -> None:
+        """Each divided in proportion by a DRA with FP and FS only where the two pay the whole of it."""
+        owed = contributions.social(self.seller, YEAR, 3)
+        assert owed is not None
+        self._past_age()
+        spared = contributions.social(self.seller, YEAR, 3)
+        assert spared is not None
+
+        for paid, recorded_funds, declared in (
+            (INSURANCES + DECLARED, D("60.00"), spared),
+            (WHOLE, D(0), owed),
+        ):
+            with self.subTest(paid=paid):
+                ContributionPayment.objects.all().delete()
+                for part in (D("1000.00"), paid - D("1000.00")):
+                    ContributionPayment.objects.create(
+                        seller=self.seller,
+                        covers=datetime.date(YEAR, 3, 1),
+                        paid_on=datetime.date(YEAR, 4, 20),
+                        social=part - recorded_funds,
+                        funds=recorded_funds,
+                    )
+
+                obligations.resplit(self.seller, datetime.date(YEAR, 3, 1), spared, DECLARED)
+
+                for payment in ContributionPayment.objects.all():
+                    assert (payment.social, payment.funds, payment.health) == obligations.split_paid(
+                        payment.total, declared, DECLARED
+                    )
+
+    def test_a_part_payment_recorded_now_has_none(self) -> None:
+        self._past_age()
+        self._declare(3)
+        self._pay(3, obligations.Kind.SKLADKI, "1000.00", datetime.date(YEAR, 4, 20))
+
+        assert self._parts()[1] == 0
 
 
 class DeclaredHealthTests(EarlierTestCase):

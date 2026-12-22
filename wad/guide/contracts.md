@@ -35,6 +35,13 @@ holiday is a working day until you book it off, and then it counts against your 
 either. They also change past days, except in months you have already invoiced. A draft invoice does not count as
 invoiced.
 
+A holiday of only some regions, such as one German state, is marked "regional". A day off only for schools, banks or
+public offices is marked "not a public holiday". Both stay on the calendar, but **Book off**, **Clear days off** and
+**Fill weekdays** do not count them as holidays. If your client is closed on such a day, book it off yourself.
+**Compare holidays** lists the regions.
+
+Ukraine's public holidays are ordinary working days while martial law lasts.
+
 ## In your calendar app {#calendar-app}
 
 On a contract in days, **Export as .ics** downloads its days off as a file. To keep your calendar app up to date
@@ -43,7 +50,8 @@ instead, [subscribe to your calendar](/guide/account/#calendar).
 ## Logging hours {#hours}
 
 - Hours are rounded to the nearest half hour. A comma works as the decimal point.
-- **Fill weekdays** fills the month's empty weekdays up to today, leaving out the holidays of either country.
+- **Fill weekdays** fills the month's empty weekdays up to today, leaving out the nationwide public holidays of either
+  country.
 
 ![A month in hours: the week totals, the month against its limit, and Fill weekdays](screenshot:contract-calendar-hours)
 

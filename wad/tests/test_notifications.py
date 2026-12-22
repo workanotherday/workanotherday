@@ -246,9 +246,8 @@ class MonthTests(NotificationsTestCase):
             2027, 2, 22
         )
 
-    def test_a_mid_month_starts_first_month_goes_once_its_dra_is_recorded(self) -> None:
-        """No składki figure for a month the business started part way through: no payment can be
-        recorded against it, so it does not hold the month."""
+    def test_a_mid_month_starts_first_month_goes_once_its_skladki_are_paid(self) -> None:
+        """The składki of a month the business started part way through are owed as any other's."""
         self.seller.business_started_on = datetime.date(2026, 11, 16)
         self.seller.save()
         key = self._month_key(NOVEMBER, "soon")
@@ -256,6 +255,9 @@ class MonthTests(NotificationsTestCase):
         assert key in self._keys(NOVEMBER_LISTED)
 
         self._declared(NOVEMBER)
+        assert key in self._keys(NOVEMBER_LISTED)
+
+        self._contributed(NOVEMBER)
         assert key not in self._keys(NOVEMBER_LISTED)
 
     def test_a_year_without_bases_goes_once_the_dra_is_recorded_and_comes_back_with_its_figure(self) -> None:

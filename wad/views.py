@@ -106,6 +106,7 @@ from wad.invoicing import (
     Missing,
     NumberTakenError,
     PaymentDateError,
+    convert_payment,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -113,6 +114,7 @@ from wad.invoicing import (
     next_number,
     record_revenue,
     record_ryczalt_rate,
+    refresh_draft_rates,
     refresh_drafts,
     restate_payment,
     settle,
@@ -200,6 +202,7 @@ from wad.services import (
     get_overlapping_holidays,
     holiday_feed,
     holiday_year_refused,
+    holidays_as_in,
     holidays_in_year,
 )
 from wad.submission import (
@@ -264,7 +267,9 @@ class HolidayComparisonEntry(TypedDict):
     date_str: str
     date: datetime.date
     home_name: str
+    home_label: str
     client_name: str
+    client_label: str
     is_overlap: bool
     is_weekend: bool
     is_booked: bool
@@ -1328,7 +1333,9 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
         )
         for field, value in fields.items():
             setattr(contract, field, value)
-        contract.save()
+        with transaction.atomic():
+            contract.save()
+            refresh_draft_rates(contract)
         feedback.toast(request, "Contract saved.")
         _warn_if_domestic(request, contract)
 
@@ -1466,7 +1473,8 @@ def _working_hours(post_data: QueryDict) -> int:
 
 
 def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[datetime.date]) -> set[datetime.date]:
-    """The dates among these days of a year that a bulk book or clear covers.
+    """The dates among these days of a year that a bulk book or clear covers: public holidays of a
+    whole country, as one region's may be a working day for the client.
 
     Only the countries the mode names are asked for, and only for the year as the calendar reads it
     (`holidays_in_year`), a fetch where it is not cached. Raises Http404 for a mode with no meaning,
@@ -1477,7 +1485,11 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
     def dates(country: str) -> set[datetime.date]:
         if not days:
             return set()
-        return {h.date for h in holidays_in_year(contract, country, year).holidays if h.date in days}
+        return {
+            holiday.date
+            for holiday in holidays_in_year(contract, country, year).holidays
+            if holiday.is_nationwide and holiday.date in days
+        }
 
     match mode:
         case "home":
@@ -1584,8 +1596,8 @@ def log_hours(request: AuthenticatedHttpRequest, pk: str, date: str) -> HttpResp
 def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
     """Log a working day's hours on each weekday of a month that has none logged, up to today.
 
-    A holiday of either country is passed over, as a day nobody expects worked, and a day
-    already logged keeps what it holds. Days still to come are left for when they are worked.
+    A public holiday of the whole of either country is passed over, as a day nobody expects
+    worked, and a day already logged keeps what it holds. Days still to come are left for when they are worked.
 
     Nothing is filled while a country's holidays for the year cannot be had at all, nor for December
     or January those of the year beside it, whose list can hold a day of the month: filled in without
@@ -1607,7 +1619,7 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         if missing:
             error = f"Holidays for {country_name(country)} {min(missing)} are unavailable. Try again later."
             return JsonResponse({"error": error}, status=503)
-        off |= {holiday.date for holiday in found.holidays}
+        off |= {holiday.date for holiday in found.holidays if holiday.is_nationwide}
 
     logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
@@ -1722,7 +1734,12 @@ def _holiday_names(contract: Contract, dates: list[datetime.date]) -> tuple[dict
     """Each country's holiday names for the given dates, looked up in one query each, under the code
     its holidays are kept by (`holiday_feed`)."""
     return tuple(
-        {h.date: h.name for h in Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)}
+        {
+            holiday.date: holiday.labelled_name
+            for holiday in holidays_as_in(
+                country, Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)
+            )
+        }
         for country in (contract.home_country, contract.client_country)
     )
 
@@ -2044,6 +2061,10 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+class NotCorrectableError(Exception):
+    """Raised when an invoice can't be corrected, saying why (`_correctable`)."""
+
+
 def _correctable(record: Invoice) -> str:
     """Why this document cannot be corrected. Empty when it can.
 
@@ -2198,16 +2219,19 @@ def _corrected_lines(payload: QueryDict) -> list[CorrectedLine]:
         raise InvoiceInputError(message)
 
     withdrawn = _withdrawn(payload)
+    errors: dict[str, str] = {}
     lines = [
         CorrectedLine(
             position=int(position),
             description=description.strip(),
-            quantity=drafting.submitted_number(quantity, "Quantity", maximum=drafting.MAX_QUANTITY),
-            unit_net_price=drafting.submitted_number(price, "Price", maximum=drafting.MAX_UNIT_PRICE),
+            quantity=drafting.submitted_amount(quantity, f"line-{position}-quantity", drafting.QUANTITY, errors),
+            unit_net_price=drafting.submitted_amount(price, f"line-{position}-price", drafting.PRICE, errors),
         )
         for position, description, quantity, price in zip(positions, descriptions, quantities, prices, strict=True)
         if int(position) not in withdrawn
     ]
+    if errors:
+        raise InvoiceInputError(next(iter(errors.values())))
 
     if any(not line.description for line in lines):
         message = "Every line needs a description."
@@ -2324,20 +2348,33 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     XML goes with it where anything changed: what it holds is a document nobody has now agreed to.
     Unchanged, it is kept, as `drafting.save` keeps an invoice's.
 
-    Written inside a transaction because a correction that changes nothing is only discovered
-    to change nothing once its lines are stored, that being where the difference is worked out.
-    What the refusal has to leave behind is nothing at all: a number spent on a document nobody
-    drew up would be a gap in the series with no document to explain it.
+    A change to any line is a correction, one that leaves the total as it was included: art. 106j
+    ust. 1 pkt 5 of the VAT act asks for one for a mistake in any item of the invoice.
 
-    Raises InvoiceInputError for anything a correction cannot mean.
+    Whether the invoice can still be corrected is asked again, and the number taken, inside the
+    transaction, which takes the write lock as it begins: two submitted at once cannot both find
+    the invoice uncorrected or read the same number as the next.
+
+    Raises InvoiceInputError for anything a correction cannot mean, and NotCorrectableError where
+    the invoice was corrected meanwhile.
     """
-    fields = _correction_fields(corrected, _correction_reason(payload), _correction_cause(payload))
+    reason, cause = _correction_reason(payload), _correction_cause(payload)
     # An invoice stored with more lines than one is saved with can still be corrected.
     if len(payload.getlist("position")) > max(drafting.MAX_LINES, corrected.lines.count()):
         raise InvoiceInputError(drafting.TOO_MANY_LINES)
     lines = _corrected_lines(payload)
+    if set(lines) == {
+        CorrectedLine(line.position, line.description, line.quantity, line.unit_net_price)
+        for line in corrected.lines.all()
+    }:
+        message = "Nothing changed. Change or withdraw a line."
+        raise InvoiceInputError(message)
 
     with transaction.atomic():
+        if editing is None and (refusal := _correctable(corrected)):
+            raise NotCorrectableError(refusal)
+
+        fields = _correction_fields(corrected, reason, cause)
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.
@@ -2369,10 +2406,6 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
         # document came to.
         record_revenue(record)
 
-        if record.difference == 0:
-            message = "Nothing changed. Change or withdraw a line."
-            raise InvoiceInputError(message)
-
     return record
 
 
@@ -2389,6 +2422,8 @@ def invoice_correct(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     try:
         record = _store_correction(corrected, request.POST)
+    except NotCorrectableError as error:
+        return feedback.refuse(request, feedback.not_done("corrected", error), "invoice_detail", pk=corrected.pk)
     except (InvoiceInputError, UnsupportedSaleError) as error:
         return _correction_form(request, corrected, errors=[str(error)])
 
@@ -3106,7 +3141,9 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
     waiting = seller.filings.filter(year=year, state=Filing.State.SENDING).first()
     filing = waiting or (filings[0] if filings else None)
 
-    produce_reason = _produce_reason(seller, year, register, ewidencja.unconverted(incomplete, year))
+    unconverted = ewidencja.unconverted(incomplete, year)
+    produce_reason = _produce_reason(seller, year, register, unconverted)
+    outdated = filing is not None and _filing_outdated(filing, register, unconverted)
 
     # The day the return and the file fall due, moved off a weekend or a holiday as every date is.
     holidays, stale = get_holidays_for_years(POLAND, [year + 1])
@@ -3122,6 +3159,7 @@ def filing_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpRe
             "register": register,
             "filing": filing,
             "purpose": _purpose(filing) if filing else "",
+            "outdated": OUTDATED_FILING if outdated else "",
             # The gateway's acceptance is the one a file cannot be taken back from here; a filing
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": filing is not None and filing.is_filed and not filing.is_accepted,
@@ -3157,9 +3195,9 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
     if refusal:
         return refusal
 
-    # An issued invoice with no PLN figure is a row the register is short, and a file produced
-    # without it would state a smaller year than the one that happened - silently, since the
-    # file validates either way.
+    # An issued invoice, or its payment, with no PLN figure is a row the register is short, and a
+    # file produced without it would state another year than the one that happened - silently,
+    # since the file validates either way.
     if unconverted:
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
@@ -3429,7 +3467,32 @@ def filing_send(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """
     filing = _taxpayers_filing(request, pk)
 
-    return _send_document(request, filing, lambda revenue: gateway.send(filing, revenue=revenue))
+    return _send_document(
+        request, filing, lambda revenue: gateway.send(filing, revenue=revenue, refusal=_filing_outdated_refusal)
+    )
+
+
+_YEAR_MOVED = "The year's figures changed after you produced this {noun}. Delete it and produce it again."
+OUTDATED_FILING = _YEAR_MOVED.format(noun="file")
+OUTDATED_RETURN = _YEAR_MOVED.format(noun="return")
+
+
+def _filing_outdated(filing: Filing, register: ewidencja.Year, unconverted: list[Invoice]) -> bool:
+    """Whether a file not yet filed states other entries than the register now holds, or the register
+    is short one that has no PLN figure yet (`unconverted`), as `_outdated` asks of a return."""
+    if not filing.is_sendable:
+        return False
+
+    return bool(unconverted) or not jpk.states(bytes(filing.xml), register)
+
+
+def _filing_outdated_refusal(filing: Filing) -> str:
+    """What stops a file from being sent because the register moved since it was produced, or
+    nothing, read under the lock that claims the send (`gateway.send`)."""
+    register = ewidencja.register(filing.seller, filing.year)
+    unconverted = ewidencja.unconverted(ewidencja.incomplete(filing.seller), filing.year)
+
+    return OUTDATED_FILING if _filing_outdated(filing, register, unconverted) else ""
 
 
 @require_POST
@@ -3667,9 +3730,6 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
     )
 
 
-OUTDATED_RETURN = "The year's figures changed after you produced this return. Delete it and produce it again."
-
-
 def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted: list[Invoice]) -> bool:
     """Whether a return not yet filed states other figures than the year now comes to.
 
@@ -3677,8 +3737,8 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     invoice, a payment or a contribution recorded since moves what it should say. Sent as it is,
     it would state the year as it stood on the day it was produced. Every position is compared,
     not the year's totals alone: revenue moved from one month to another changes part Q and
-    no total. An invoice issued since with no PLN figure (`unconverted`) is revenue the return
-    cannot yet state, and a year that can no longer be stated is not the one it states either.
+    no total. An invoice issued or paid since with no PLN figure (`unconverted`) is revenue the
+    return cannot yet state, and a year that can no longer be stated is not the one it states either.
     """
     if not tax_return.is_sendable or tax_return.is_recorded_by_hand:
         return False
@@ -3721,7 +3781,7 @@ def _return_year(
     seller: Seller, year: int, holidays: set[datetime.date], *, fill: bool = True
 ) -> tuple[obligations.Schedule, list[Invoice]]:
     """The year as its return would be produced from it, and the issued invoices still without a
-    PLN figure.
+    PLN figure for their revenue or their payment.
 
     Gaps that can still be filled are filled first, as `_fill_filing_gaps` fills them for a file:
     the rate comes off the contract and the figure off a rate NBP has already published, so
@@ -4551,7 +4611,7 @@ def vat_ue_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: i
 
     # A PLN figure that NBP has already published a rate for is filled in on the way, as the
     # register's page fills it, so a month is not refused for a gap nobody has to decide on.
-    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year)
+    fill_gaps([sale for sale in vatue.sales(seller, year, month) if sale.is_issued], year, payments=False)
 
     release_lapsed_claims(VatUeReturn, seller.pk, year=year, month=month)
     read = vatue.month(seller, year, month)
@@ -5262,7 +5322,7 @@ def _fill_vat_gaps(seller: Seller, year: int, month: int) -> None:
     """Convert the month's invoices and purchases without a PLN amount, where NBP has a rate by now.
     Asks NBP, so never inside a transaction."""
     sold = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year).get(month, [])
-    fill_gaps([invoice for invoice in sold if invoice.is_issued], year)
+    fill_gaps([invoice for invoice in sold if invoice.is_issued], year, payments=False)
     purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.tax_point.month == month])
 
 
@@ -5729,9 +5789,8 @@ def _transfer_step(
     was paid: the ryczałt whatever its figure, unless the joining mid-year wizard's Ryczałt paid
     takes it in its total (`in_wizard`, `ryczalt_paid`); the składki once the month's DRA's health
     contribution is entered (`undeclared`), which the payment is divided by. Składki
-    with no figure for another reason, such as a month the business started part way through, are
-    not recorded (`unstated`); where the reason is reliefs not chosen yet, the step gives it
-    (`none`).
+    with no figure for another reason, such as a year whose wages aren't entered, are not recorded
+    (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
 
     The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
     recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
@@ -8164,7 +8223,6 @@ def _zus_page(  # noqa: PLR0913
                 "month": each.month,
                 "amount": amount,
                 "paid_in": paid_in,
-                "reason": each.reason,
                 "editable": each.editable,
                 "unpaid": unpaid,
                 "several": len(each.payments) > 1,
@@ -9235,6 +9293,8 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # it is missing: one already frozen stays frozen, which is the whole point of freezing it.
     if record.converts_to_pln and record.revenue_pln is None:
         record_revenue(record)
+    if record.is_paid and record.payment_pln is None:
+        convert_payment(record)
 
     # And the rate, for an invoice stored before its contract was on ryczalt. Both are what
     # the register needs of an invoice, and this is the only screen either can be filled in
@@ -9896,19 +9956,23 @@ def _holiday_comparison_rows(
     booked_dates: set[str],
 ) -> list[HolidayComparisonEntry]:
     """The two countries' holidays laid side by side, a row per date either one marks."""
-    home_dates = {h.date.isoformat(): h.name for h in holidays.home}
-    client_dates = {h.date.isoformat(): h.name for h in holidays.client}
+    home_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.home}
+    client_dates = {h.date.isoformat(): (h.name, h.label) for h in holidays.client}
     overlapping = {d.isoformat() for d in get_overlapping_holidays(holidays.home, holidays.client)}
 
     rows: list[HolidayComparisonEntry] = []
     for date_str in sorted(set(home_dates) | set(client_dates)):
         date = datetime.date.fromisoformat(date_str)
+        home_name, home_label = home_dates.get(date_str, ("", ""))
+        client_name, client_label = client_dates.get(date_str, ("", ""))
         rows.append(
             {
                 "date_str": date_str,
                 "date": date,
-                "home_name": home_dates.get(date_str, ""),
-                "client_name": client_dates.get(date_str, ""),
+                "home_name": home_name,
+                "home_label": home_label,
+                "client_name": client_name,
+                "client_label": client_label,
                 "is_overlap": date_str in overlapping and not is_weekend(date),
                 "is_weekend": is_weekend(date),
                 "is_booked": date_str in booked_dates,

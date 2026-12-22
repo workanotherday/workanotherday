@@ -207,8 +207,15 @@ month kept here does.
                                     <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">{% if month.revenue_entries %}={% endif %}</td>
                                     <td class="py-2 text-right money whitespace-nowrap">{{ month.revenue|money }}</td>
                                 </tr>
+                                {% if month.cut_sources %}
                                 <tr>
-                                    <td class="py-2 text-muted">Odliczenia{% if month.deduction_sources %}<div class="text-xs text-subtle mt-0.5">{% for amount, source in month.deduction_sources %}{% if amount is not None %}<span class="money">{{ amount|money }}</span> {{ source }}{% else %}{{ source|capfirst }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
+                                    <td class="py-2 text-muted">Corrections{% include "wad/_amount_sources.html" with sources=month.cut_sources %}</td>
+                                    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
+                                    <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.cut|money }}</td>
+                                </tr>
+                                {% endif %}
+                                <tr>
+                                    <td class="py-2 text-muted">Odliczenia{% include "wad/_amount_sources.html" with sources=month.deduction_sources %}</td>
                                     <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
                                     <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.deducted|money }}</td>
                                 </tr>
@@ -249,7 +256,7 @@ month kept here does.
                                 {% endcomment %}
                                 {% if month.social.base %}
                                 <tr class="border-b border-edge">
-                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}</div></td>
+                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}{% if month.social.insured_days %}, {{ month.social.insured_days }} day{{ month.social.insured_days|pluralize }} insured{% endif %}</div></td>
                                 </tr>
                                 {% endif %}
                                 {% if month.social.not_charged %}

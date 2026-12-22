@@ -11,6 +11,7 @@ out, so nothing has to be kept in step with a date somebody typed twice.
 
 from __future__ import annotations
 
+import calendar
 import dataclasses
 import datetime
 import decimal
@@ -18,6 +19,7 @@ import enum
 import itertools
 from typing import Final
 
+from wad import parties
 from wad.models import ACCIDENT_RATE, GROSZ, Seller, SocialContributionYear
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
@@ -32,8 +34,13 @@ SICKNESS_RATE: Final = decimal.Decimal("2.45")
 
 # Fundusz Pracy at 1.00 percent and Fundusz Solidarnościowy at 1.45, declared and paid as one
 # figure. Owed only where the base reaches the minimum wage in force that month, which is why
-# the preferential base never carries them.
+# the preferential base never carries them, and only until the ages below (`_past_funds_age`).
 FUNDS_RATE: Final = decimal.Decimal("2.45")
+
+# Art. 261 ustawy o rynku pracy i służbach zatrudnienia, and art. 4 ust. 1 ustawy o Funduszu
+# Solidarnościowym, which applies it to FS.
+FUNDS_AGE_WOMAN: Final = 55
+FUNDS_AGE_MAN: Final = 60
 
 # What a figure is called that covers the social insurances and the funds together.
 SOCIAL_AND_FUNDS: Final = "Społeczne + FP + FS"
@@ -89,6 +96,7 @@ def contribution(base: decimal.Decimal, rate: decimal.Decimal) -> decimal.Decima
 # Which rule leaves a component off, for the two a base can charge nothing on.
 NOT_ELECTED: Final = "not elected"
 BELOW_MINIMUM_WAGE: Final = "not owed below the minimum wage"
+PAST_FUNDS_AGE: Final = "not owed from age {age}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -128,20 +136,20 @@ def _component(
     return Component(label=label, amount=ZERO, rate=None, note=left_off, voluntary=voluntary)
 
 
-def _components(charged: AnnouncedBase | Social) -> tuple[Component, ...]:
+def _components(charged: AnnouncedBase | Social, no_funds: str = BELOW_MINIMUM_WAGE) -> tuple[Component, ...]:
     """What a base charges, line by line, each against the rate that charged it.
 
     In the order a DRA states them.
 
-    Only two of them can be left off - chorobowe unless the payer elected it, and FP and FS below
-    the minimum wage - and only those two carry the rule that would leave them off.
+    Only two of them can be left off - chorobowe unless the payer elected it, and FP and FS by the
+    rule `no_funds` states - and only those two carry the rule that would leave them off.
     """
     return (
         _component("Emerytalne", charged.pension, PENSION_RATE),
         _component("Rentowe", charged.disability, DISABILITY_RATE),
         _component("Wypadkowe", charged.accident, charged.accident_rate),
         _component("Chorobowe", charged.sickness, SICKNESS_RATE, NOT_ELECTED, voluntary=True),
-        _component("FP + FS", charged.funds, FUNDS_RATE, BELOW_MINIMUM_WAGE),
+        _component("FP + FS", charged.funds, FUNDS_RATE, no_funds),
     )
 
 
@@ -247,7 +255,8 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
     `month` is the first of it. The whole sequence follows from the day the business started
     and the two reliefs elected: art. 18 ust. 2 keeps the month a mid-month start fell in out
     of the six, and art. 18aa runs the 24 preferential months from the end of the ulga period
-    rather than from the start of the business, so the two are consecutive.
+    rather than from the start of the business, so the two are consecutive. Without ulga the 24
+    are counted as the six are (`_preferential_months`).
 
     Full contributions from the month after those, and for good. A taxpayer who elected
     neither relief is on them from the month the business started. One who has not said yet is
@@ -264,8 +273,7 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
     if elapsed < ulga:
         return Regime.ULGA
 
-    preferential = PREFERENTIAL_MONTHS if seller.preferential_contributions else 0
-    if elapsed < ulga + preferential:
+    if elapsed < ulga + _preferential_months(seller):
         return Regime.PREFERENTIAL
 
     return Regime.FULL
@@ -281,10 +289,32 @@ def _ulga_months(seller: Seller) -> int:
     if not seller.ulga_na_start:
         return 0
 
-    started = seller.business_started_on
-    partial = started is not None and started.day != 1
+    return ULGA_MONTHS + 1 if _started_mid_month(seller) else ULGA_MONTHS
 
-    return ULGA_MONTHS + 1 if partial else ULGA_MONTHS
+
+def _preferential_months(seller: Seller) -> int:
+    """How many months the preferential period covers: 24, plus the month the business started in
+    where it did not start on the first of one and ulga na start did not cover that month.
+
+    Art. 18a ust. 1 ustawy o sus gives the first 24 calendar months from the day the business
+    started, and a month started in part is not one of them: a business started on 25 January 2024
+    pays from the preferential base to 31 January 2026 (example 43 of ZUS's "Zasady podlegania
+    ubezpieczeniom społecznym i ubezpieczeniu zdrowotnemu", 2026). After ulga na start the period
+    opens on the first of a month, so it holds 24.
+    """
+    if not seller.preferential_contributions:
+        return 0
+
+    partial = _started_mid_month(seller) and not seller.ulga_na_start
+
+    return PREFERENTIAL_MONTHS + 1 if partial else PREFERENTIAL_MONTHS
+
+
+def _started_mid_month(seller: Seller) -> bool:
+    """Whether the business started after the first of a month."""
+    started = seller.business_started_on
+
+    return started is not None and started.day != 1
 
 
 @dataclasses.dataclass(frozen=True)
@@ -306,7 +336,7 @@ def stretches(seller: Seller) -> tuple[Stretch, ...]:
 
     first = started.replace(day=1)
     ulga = _ulga_months(seller)
-    preferential = PREFERENTIAL_MONTHS if seller.preferential_contributions else 0
+    preferential = _preferential_months(seller)
 
     found = []
     if ulga:
@@ -346,17 +376,18 @@ class Change:
 def changes(seller: Seller) -> tuple[Change, ...]:
     """Every day the elections move the taxpayer from one regime to the next, oldest first.
 
-    Read off `regime_on` month by month, up to the first month both reliefs together could have
-    run out by, so the two cannot disagree about where a regime ends. Nothing without a start
-    date or before the reliefs are chosen, and nothing for a taxpayer who elected neither
-    relief, who is on full contributions from the start and for good.
+    Read off `regime_on` month by month, up to the first month after both reliefs, so the two
+    cannot disagree about where a regime ends. Nothing without a start date or before the reliefs
+    are chosen, and nothing for a taxpayer who elected neither relief, who is on full contributions
+    from the start and for good.
     """
     started = seller.business_started_on
     if started is None:
         return ()
 
     first = started.replace(day=1)
-    months = [_shifted(first, offset) for offset in range(_ulga_months(seller) + PREFERENTIAL_MONTHS + 1)]
+    reliefs = _ulga_months(seller) + _preferential_months(seller)
+    months = [_shifted(first, offset) for offset in range(reliefs + 1)]
     regimes = [(month, regime_on(seller, month)) for month in months]
 
     return tuple(
@@ -390,10 +421,18 @@ class Social:
     disability: decimal.Decimal
     accident: decimal.Decimal
     sickness: decimal.Decimal  # zero where chorobowe was not elected
-    funds: decimal.Decimal  # FP + FS, zero below the minimum wage
+    funds: decimal.Decimal  # FP + FS, zero where `no_funds` applies
     # A granted wakacje składkowe month, art. 17a: the contributions are owed and the state
     # pays them. Not the same thing as a ulga month, which owes none, and the page says so.
     exempt: bool
+    # The days insured, in a month insured only in part, whose base is reduced to them; nothing
+    # in any other.
+    insured_days: int | None = None
+    # The rule that leaves FP and FS off, where one does.
+    no_funds: str = BELOW_MINIMUM_WAGE
+    # What FP and FS would come to where the payer's age alone leaves them off: a DRA may still
+    # have declared them. Zero in any other month.
+    funds_past_age: decimal.Decimal = ZERO
 
     @property
     def total(self) -> decimal.Decimal:
@@ -429,7 +468,7 @@ class Social:
         A month charging none of them states `not_charged` instead, so every base these lines
         are read against is above zero.
         """
-        return _components(self)
+        return _components(self, self.no_funds)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -472,9 +511,8 @@ NONE_OWED: Final = Social(
 def social(seller: Seller, year: int, month: int, published: Year | None = None) -> Social | None:
     """What the month's social contributions come to, or nothing where they cannot be worked out.
 
-    Nothing where no regime covers the month (`regime_on`), where nobody has entered the
-    wages the year's bases come from, or where the month is one art. 18 ust. 9 charges on part
-    of a base - see `_is_partial`.
+    Nothing where no regime covers the month (`regime_on`), or where nobody has entered the
+    wages the year's bases come from.
 
     `published` is the year read once, for a caller asking about several of its months. One is
     read here where none is given.
@@ -495,37 +533,60 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
         published = Year.read(seller, year)
 
     announced = published.announced
-    if announced is None or _is_partial(seller, first):
+    if announced is None:
         return None
 
-    return charged(regime, announced, first, chorobowe=seller.chorobowe, exempt=first in published.granted)
+    return charged(
+        regime,
+        announced,
+        first,
+        chorobowe=seller.chorobowe,
+        exempt=first in published.granted,
+        insured_days=_insured_days(seller, first),
+        past_funds_age=_past_funds_age(seller, first),
+    )
 
 
-def charged(
+def charged(  # noqa: PLR0913
     regime: Regime,
     announced: SocialContributionYear,
     month: datetime.date,
     *,
     chorobowe: bool,
     exempt: bool = False,
+    insured_days: int | None = None,
+    past_funds_age: int | None = None,
 ) -> Social:
     """What a month under preferencyjne or pełne składki is charged, from the year's wages alone.
 
     `chorobowe` is whether sickness insurance was elected, `exempt` whether the month is a granted
-    wakacje składkowe month.
+    wakacje składkowe month, `insured_days` how many days of it were insured where not all were, and
+    `past_funds_age` the age FP and FS are no longer owed from where the payer is past it.
     """
-    base = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
+    whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
+    base = whole if insured_days is None else _reduced(whole, month, insured_days)
+
+    pension = contribution(base, PENSION_RATE)
+    disability = contribution(base, DISABILITY_RATE)
+    accident = contribution(base, ACCIDENT_RATE)
+    sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
+    funds = contribution(base, FUNDS_RATE)
+    funds_past_age = ZERO
+    no_funds = ""
+
+    # Art. 259 ust. 1 ustawy o rynku pracy i służbach zatrudnienia measures the base against the
+    # minimum wage "w przeliczeniu na okres miesiąca", so a reduced one is measured whole.
+    if whole < announced.minimum_wage_in(month):
+        funds = ZERO
+        no_funds = BELOW_MINIMUM_WAGE
+    elif past_funds_age is not None:
+        funds, funds_past_age = ZERO, funds
+        no_funds = PAST_FUNDS_AGE.format(age=past_funds_age)
 
     # Art. 17a ust. 1 frees the month of the four insurances and of FP and FS alike, the state
     # paying all of them; only the health contribution is left for the payer to transfer.
     if exempt:
-        pension = disability = accident = sickness = funds = ZERO
-    else:
-        pension = contribution(base, PENSION_RATE)
-        disability = contribution(base, DISABILITY_RATE)
-        accident = contribution(base, ACCIDENT_RATE)
-        sickness = contribution(base, SICKNESS_RATE) if chorobowe else ZERO
-        funds = contribution(base, FUNDS_RATE) if base >= announced.minimum_wage_in(month) else ZERO
+        pension = disability = accident = sickness = funds = funds_past_age = ZERO
 
     return Social(
         regime=regime,
@@ -537,17 +598,47 @@ def charged(
         sickness=sickness,
         funds=funds,
         exempt=exempt,
+        insured_days=insured_days,
+        no_funds=no_funds,
+        funds_past_age=funds_past_age,
     )
 
 
-def _is_partial(seller: Seller, month: datetime.date) -> bool:
-    """Whether the month is one insurance covered only part of, which is not worked out here.
+def _reduced(base: decimal.Decimal, month: datetime.date, insured_days: int) -> decimal.Decimal:
+    """The base of a month insured for `insured_days` only: divided by the days of the month and
+    multiplied by the days insured (art. 18 ust. 9 ustawy o sus), rounded to the grosz once, at the
+    end, as ZUS's examples are."""
+    days = calendar.monthrange(month.year, month.month)[1]
 
-    Art. 18 ust. 9 reduces the lowest base in proportion to the days insured. It can only
-    arise in the month a business started in, and only where ulga na start was not taken: the
-    relief covers that month whole, and every later boundary falls on the first. The month is
-    refused rather than charged on a base that has not been reduced.
+    return (base * insured_days / days).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+
+
+def _insured_days(seller: Seller, month: datetime.date) -> int | None:
+    """How many days of the month were insured, or nothing where all of them were.
+
+    `month` is the first of it. Only the month a business started in can be insured in part, from
+    the day it started, and it matters only without ulga na start: the relief covers that month
+    whole, and every later boundary falls on the first.
     """
     started = seller.business_started_on
+    if started is None or started.day == 1 or started.replace(day=1) != month:
+        return None
 
-    return started is not None and started.day != 1 and (started.year, started.month) == (month.year, month.month)
+    return calendar.monthrange(month.year, month.month)[1] - started.day + 1
+
+
+def _past_funds_age(seller: Seller, month: datetime.date) -> int | None:
+    """The age from which FP and FS are not owed, where the seller had reached it before `month`, or
+    nothing where they had not or have entered no PESEL, which says whether it is 55 or 60.
+
+    From the month after the birthday, as ZUS's guide for sole traders states it (Przewodnik dla
+    rozpoczynających działalność gospodarczą, 2026). Its guide to FP frees the month of a birthday
+    on the 1st for employees alone.
+    """
+    born = parties.pesel_born(seller.pesel) if parties.valid_pesel(seller.pesel) else None
+    if born is None:
+        return None
+
+    age = FUNDS_AGE_WOMAN if parties.pesel_of_woman(seller.pesel) else FUNDS_AGE_MAN
+
+    return age if (month.year - age, month.month) > (born.year, born.month) else None

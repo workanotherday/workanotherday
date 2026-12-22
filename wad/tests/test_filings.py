@@ -23,6 +23,7 @@ from wad.models import RYCZALT_RATE, Filing, Invoice
 from wad.submission import claim_for_sending
 from wad.templatetags.money import money
 from wad.tests.clock import now_is, today_is
+from wad.tests.factories import store_correction
 from wad.tests.http import NBP_API, no_network
 from wad.tests.pages import button_disabled, refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
@@ -210,6 +211,19 @@ class RefusedFilingTests(FilingTestCase):
         filing = Filing.objects.get(year=YEAR + 1)
         assert filing.entry_count == 1
         assert filing.revenue == D("1000.00")
+
+    def test_a_correction_that_moves_no_amount_is_a_row_the_schema_takes(self) -> None:
+        store_correction(
+            self._issued(3),
+            "0.00",
+            cause=Invoice.CorrectionCause.MISTAKE,
+            issued_on=datetime.date(YEAR, 4, 10),
+        )
+
+        self._produce()
+
+        rows = etree.fromstring(bytes(Filing.objects.get().xml)).findall(".//{*}EWPWiersz/{*}K_8")
+        assert [row.text for row in rows] == ["40000.00", "0.00"]
 
     def test_a_year_still_running_is_refused(self) -> None:
         """A file generated before the year is over would be missing the rest of its revenue."""
