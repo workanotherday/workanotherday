@@ -291,7 +291,7 @@ class SetAsideTests(SellerFormTestCase):
         self.seller.joining_register_kept = "typed"
         self.seller.joining_revenue_checked = "checked"
         self.seller.earlier_ryczalt_paid = D("1234.50")
-        self.seller.joining_ryczalt_checked = "ryczalt"
+        self.seller.joining_ryczalt_checked = joining.ryczalt_paid(self.seller, 2020).figures
         self.seller.joining_dras_checked = True
         self.seller.joining_tax_office_checked = "tax office"
         self.seller.vat_carried_in = 1250

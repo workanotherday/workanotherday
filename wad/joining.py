@@ -876,6 +876,10 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     month, which other dates make other months, so going back to the dates they were given for
     brings them back. The records the steps wrote stay.
 
+    Ryczałt paid's total is brought back only while the months are as it was saved for: a payment
+    recorded for one of them meanwhile, on the page it had here, would count twice. Dropped, the
+    step asks for it again.
+
     Each set of answers is set aside with its dates, as they are stored (`Seller.joining_set_aside`):
     `business_started_on` and `first_month`, as ISO dates, and `answers`, by field. Answers none of
     which was given are not kept."""
@@ -893,6 +897,12 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     for answer, cleared in ANSWERS.items():
         field = seller._meta.get_field(answer)  # noqa: SLF001
         setattr(seller, answer, field.to_python(taken_up.get(answer, cleared)))  # ty: ignore[missing-union-attribute]
+
+    year = earlier_year(seller)
+    if seller.earlier_ryczalt_paid is not None and (
+        year is None or ryczalt_paid(seller, year).figures != seller.joining_ryczalt_checked
+    ):
+        seller.earlier_ryczalt_paid = None
 
 
 def _dates(started: datetime.date | None, first: datetime.date | None) -> dict[str, str | None]:
