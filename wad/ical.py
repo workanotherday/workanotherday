@@ -82,12 +82,18 @@ def _calendar(name: str, events: list[str]) -> str:
     anew each time, most of them from many records.
     """
     stamp = f"DTSTAMP:{now_in_poland().astimezone(datetime.UTC):%Y%m%dT%H%M%SZ}"
+    stamped = []
+    for line in events:
+        stamped.append(line)
+        if line == "BEGIN:VEVENT":
+            stamped.append(stamp)
+
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Work Another Day//WAD//EN",
         f"X-WR-CALNAME:{escape(name)}",
-        *(line for event in events for line in ((event, stamp) if event == "BEGIN:VEVENT" else (event,))),
+        *stamped,
         "END:VCALENDAR",
     ]
 

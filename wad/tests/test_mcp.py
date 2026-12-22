@@ -1120,6 +1120,8 @@ MONDAY = _weekday(YEAR, 6, 0)
 TUESDAY = MONDAY + datetime.timedelta(days=1)
 SATURDAY = MONDAY + datetime.timedelta(days=5)
 
+# The host a draft's page is addressed at: the instance's, which a link handed out from outside a
+# request is built from.
 INSTANCE = "wad.example.com"
 
 
@@ -1633,10 +1635,6 @@ class LogHoursWriteTests(CallerMixin, TaxpayerTestCase):
         self._refused(result, "No such contract.")
         assert "Not yours" not in result["content"][0]["text"]
         assert not LoggedHours.objects.filter(contract=theirs).exists()
-
-
-# The host a draft's page is addressed at: the instance's, which a link handed out from outside a
-# request is built from.
 
 
 @override_settings(CANONICAL_HOST=INSTANCE)
