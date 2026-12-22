@@ -51,8 +51,9 @@ reading invoices, revoke the token in KSeF.
 - If KSeF rejects it, its reason is shown. Edit the invoice and send it again. If the reason was not the invoice, save it
   unchanged.
 - KSeF takes each number once. If it already has a different invoice with the same number, change the number and send the
-  invoice again. If your token can't read invoices, first check in Aplikacja Podatnika that the one KSeF has is
-  different.
+  invoice again.
+- If your token can't read the invoice KSeF has, enter [one that can](#token) on the seller's page. Then save your invoice
+  unchanged and send it again the same day. If it is the invoice KSeF has, it becomes accepted.
 
 ![An accepted invoice: its KSeF number, and the steps left](screenshot:ksef-accepted)
 
@@ -69,7 +70,8 @@ link can open the invoice.
 ## Trying it out {#demo}
 
 **Test in KSeF demo** sends a draft to KSeF's demo, where invoices have no legal effect. The draft stays a draft.
-If you edit a draft you have tested, change its number to test it again: KSeF takes each number once.
+If you edit a draft you have tested, change its number to test it again: KSeF takes each number once. A
+correction's number can't be changed, so once accepted there, an edited correction can't be tested again.
 
 You need a token from [the demo's Aplikacja Podatnika](https://ap-demo.ksef.mf.gov.pl/). Enter it each time: it is not
 saved.

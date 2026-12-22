@@ -24,7 +24,8 @@ What the application does not do, where that is not obvious. The README lists th
   year. A korekta of a mistake takes the revenue date of the invoice it corrects, one for a later event the day it is
   issued.
 - **A correction's number can't be changed.** If KSeF already holds another correction with it, issued in another tool,
-  this one is rejected, and one drawn up again gets the same number.
+  this one is rejected, and one drawn up again gets the same number. One accepted in KSeF demo and then edited can't be
+  tested there again.
 - **FX differences on your own currency** (art. 24c ust. 2 pkt 3), when it is sold or spent, are not computed. They need
   the bank's records.
 - **A payment the bank converts to PLN on receipt** should use the bank's rate. Only NBP's is used, and there is no field
