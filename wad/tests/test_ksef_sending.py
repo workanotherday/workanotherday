@@ -11,11 +11,19 @@ import pytest
 from django.conf import settings
 from django.db.models import QuerySet
 from django.test import TestCase
-from ksef2 import ExceptionCode, KSeFApiError, KSeFAuthError, KSeFException, KSeFTransportError
+from ksef2 import (
+    ExceptionCode,
+    KSeFApiError,
+    KSeFAuthError,
+    KSeFException,
+    KSeFPermissionDeniedError,
+    KSeFTransportError,
+)
 from ksef2.models import InvoiceStatusInfo, SessionInvoiceStatusResponse
+from ksef2.raw import spec
 
 from wad import keys
-from wad.calendar_utils import POLAND_TZ, today_in_poland
+from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.fakes.ksef import (
     AES_KEY,
     IV,
@@ -37,6 +45,8 @@ from wad.tests.ksef import SandboxTaxpayer, sandbox_taxpayer, sent, talking_to, 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+    from ksef2.models import TokenPermission
 
 # The seller's own token, as the views hand it in once they have unsealed it.
 TOKEN = "test-token"
@@ -579,6 +589,40 @@ class ResolveTests(TestCase):
         self.record.refresh_from_db()
         assert self.record.state == Invoice.State.SENDING
 
+    def test_an_original_ksef_blocks_the_reading_of_leaves_the_invoice_in_flight(self) -> None:
+        """A 403 that is not for want of the permission to read: it says nothing about the token."""
+        self._number_taken()
+        details = spec.ForbiddenProblemDetails(
+            title="Forbidden",
+            status=403,
+            detail="Zablokowane.",
+            reasonCode="security-service-blocked",
+            security={"incidentId": "1", "clientIp": "192.0.2.1"},
+            timestamp=now_in_poland(),
+        )
+        blocked = KSeFPermissionDeniedError(403, "Forbidden", details)
+
+        with mock.patch.object(Ksef, "download", side_effect=blocked), pytest.raises(KSeFPermissionDeniedError):
+            resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.SENDING
+
+    def test_a_duplicate_accepted_with_its_reference_stops_asking_for_a_receipt(self) -> None:
+        """As duplicates were stored before their reference was dropped. KSeF has no receipt for them."""
+        rehearse(self.record, KsefEnvironment.TEST, TOKEN)
+        self._sent()
+        reference = self.record.invoice_reference
+        resolve(self.record, TOKEN)
+        Invoice.objects.filter(pk=self.record.pk).update(invoice_reference=reference)
+        self.record.refresh_from_db()
+        assert self.record.awaits_upo
+
+        fetch_missing_upo(self.record, TOKEN)
+
+        assert self.record.state == Invoice.State.ACCEPTED
+        assert not self.record.awaits_upo
+
     def test_a_duplicate_within_its_own_session_is_accepted_unread(self) -> None:
         """Only this invoice was sent in it, so the original is this one whatever the token can read."""
         self._sent()
@@ -997,7 +1041,7 @@ SANDBOX_PASSWORD = "a-long-and-unusual-passphrase"
 
 @pytest.mark.live
 class PublishedKSeFTests(TestCase):
-    """The one test that issues an invoice in a KSeF rather than against the stand-in.
+    """The tests that issue an invoice in a KSeF rather than against the stand-in.
 
     Everything else in this file answers from the fake in `wad/fakes/ksef.py`, which is this
     application's own account of what KSeF does. That account cannot notice that the API moved, that a field
@@ -1005,8 +1049,8 @@ class PublishedKSeFTests(TestCase):
     cost of finding out at the counter is an invoice that cannot be issued on the day it is
     dated, which is the day it has to be sent.
 
-    It runs against the test environment, where an accepted invoice is a test invoice and has
-    no legal effect. It issues a real one there each time it runs, which is what the
+    They run against the test environment, where an accepted invoice is a test invoice and has
+    no legal effect. Each issues a real one there each time it runs, which is what the
     environment is for.
 
     The invoice is dated today because KSeF reads an earlier date as an invoice issued offline,
@@ -1023,18 +1067,46 @@ class PublishedKSeFTests(TestCase):
     INTERVAL = 2
 
     def test_an_invoice_is_issued_and_comes_back_with_a_number(self) -> None:
+        record, _ = self._issued("invoice_write")
+
+        assert record.xml, "The invoice was sent without its bytes being kept."
+        assert record.ksef_number.startswith(record.seller_nip)
+
+    def test_an_invoice_ksef_already_holds_is_told_from_another_with_its_number(self) -> None:
+        """KSeF gives back the bytes it was sent, so the same invoice sent again is accepted under the
+        number it has. Changed, it is refused."""
+        record, token = self._issued("invoice_write", "invoice_read")
+        held = record.ksef_number
+
+        self._send_again(record, token)
+        assert (record.state, record.ksef_number) == (Invoice.State.ACCEPTED, held), record.error
+
+        self._send_again(record, token, vat_note="Reverse charge", xml=None, xml_sha256="", frozen_at=None)
+        assert record.state == Invoice.State.REJECTED
+        assert record.error == f"KSeF already has a different invoice {record.number}, KSeF number {held}."
+
+    def test_a_token_that_only_sends_cannot_tell_them_apart(self) -> None:
+        record, token = self._issued("invoice_write")
+
+        self._send_again(record, token)
+
+        assert record.state == Invoice.State.REJECTED
+        assert "Your token can't read it" in record.error
+
+    def _issued(self, *permissions: TokenPermission) -> tuple[Invoice, str]:
+        """An invoice KSeF accepted, and the token it was sent with, holding these permissions."""
         assert self.publisher is None, "Nothing reached KSeF, so this proves nothing."
 
         # An invoice KSeF accepts in production is issued the moment it is accepted, and cannot
-        # be withdrawn, only corrected - so the one test that really sends says out loud which
-        # KSeF it is sending to, and refuses before it sends anything if that is not the sandbox.
+        # be withdrawn, only corrected - so the tests that really send say out loud which
+        # KSeF they are sending to, and refuse before they send anything if that is not the sandbox.
         assert settings.KSEF_ENVIRONMENT == "TEST", "This issues an invoice, so it runs in the sandbox or not at all."
         assert not settings.FAKE_SUBMISSIONS, "KSeF is the fake, so this would prove nothing about KSeF."
 
         # On the real clock, rather than LAST_MONTH, which the module read on the clock the run is
         # held on, a month early in a run started before midnight on the last of a month.
         last_month = (today_in_poland().replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
-        taxpayer = self.enterContext(sandbox_taxpayer("invoice_write"))
+        taxpayer = self.enterContext(sandbox_taxpayer(*permissions))
         contract = _sandbox_contract(taxpayer, last_month)
         record = store_invoice(contract, month=last_month)
 
@@ -1043,18 +1115,28 @@ class PublishedKSeFTests(TestCase):
         data_key = keys.unlock(contract.user, SANDBOX_PASSWORD)
         token = keys.unseal(Seller.objects.get(pk=contract.seller.pk), data_key)
 
+        self._send_settled(record, token)
+        assert record.state == Invoice.State.ACCEPTED, record.error
+
+        return record, token
+
+    def _send_again(self, record: Invoice, token: str, **changes: object) -> None:
+        """Send an accepted invoice once more, as if its acceptance had been lost, with these changes."""
+        Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.DRAFT, ksef_number="", upo="", **changes)
+        record.refresh_from_db()
+
+        self._send_settled(record, token)
+
+    def _send_settled(self, record: Invoice, token: str) -> None:
+        """Send an invoice and wait until KSeF has settled it."""
         send(record, token)
 
         assert record.invoice_reference, "KSeF took no invoice, so there is nothing to resolve."
         assert record.state == Invoice.State.SENDING
-        assert record.xml, "The invoice was sent without its bytes being kept."
 
         # Asserted by name: pytest prints the arguments of a call inside an assertion, and one is the token.
         settled = self._settled(record, token)
         assert settled, f"KSeF had not settled after {self.ATTEMPTS * self.INTERVAL}s."
-
-        assert record.state == Invoice.State.ACCEPTED, record.error
-        assert record.ksef_number.startswith(taxpayer.nip)
 
     def _settled(self, record: Invoice, token: str) -> bool:
         """Ask until KSeF has made up its mind, or until we stop waiting.

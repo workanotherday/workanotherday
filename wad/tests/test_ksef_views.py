@@ -201,7 +201,8 @@ class StatusTests(KsefViewTestCase):
             self._send(record)
             with mock.patch.object(Ksef, "upo", side_effect=missing):
                 self.client.get(status)
-                assert self.client.get(status).status_code == 200
+                with self.assertLogs("wad.views", "WARNING"):
+                    assert self.client.get(status).status_code == 200
             assert asks in self._invoice_page(record)
             self.client.get(status)
 

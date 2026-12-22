@@ -198,6 +198,13 @@ def record_upo(record: Invoice, upo: str) -> None:
     record.refresh_from_db()
 
 
+def record_no_upo(record: Invoice) -> None:
+    """Drop the reference of an accepted invoice KSeF has no receipt for, so none is asked for again."""
+    Invoice.objects.filter(pk=record.pk, state=Invoice.State.ACCEPTED, upo="").update(invoice_reference="")
+
+    record.refresh_from_db()
+
+
 def record_rejection(record: Invoice, *, error: str) -> None:
     """Record that KSeF refused the invoice, which means it was never issued.
 

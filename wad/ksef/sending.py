@@ -57,6 +57,12 @@ UNREACHABLE = "KSeF could not be reached."
 REHEARSAL_ATTEMPTS = 15
 REHEARSAL_INTERVAL = 2
 
+# How KSeF details a 403 for a token without the permission an operation needs, the permission to
+# read invoices it lacks, and the permission to issue them, which such a token may still hold.
+MISSING_PERMISSIONS = "missing-permissions"
+INVOICE_READ = "InvoiceRead"
+INVOICE_WRITE = "InvoiceWrite"
+
 # How a token KSeF generated begins: its own reference number, then a "|". The Ministry documents
 # nothing more of its format, which varies (a rev2 token, in TEST since 2026-11-25, reads
 # reference|nip-NIP|exp-YYYYMMDD|secret), so nothing more is matched.
@@ -123,6 +129,20 @@ def _record_failure(record: Invoice, error: KSeFException) -> None:
         return
 
     submission.release_claim(record, error=error_message(error))
+
+
+def sends_only(error: KSeFPermissionDeniedError) -> bool:
+    """Whether KSeF refused a read for the token lacking the permission to read invoices while
+    holding the one to issue them, as its answer details (ForbiddenProblemDetails), naming both:
+    a token that still sends."""
+    if getattr(error.response, "reasonCode", "") != MISSING_PERMISSIONS:
+        return False
+
+    security = getattr(error.response, "security", None) or {}
+
+    return INVOICE_READ in security.get("requiredAnyOfPermissions", ()) and INVOICE_WRITE in security.get(
+        "presentPermissions", ()
+    )
 
 
 def error_message(error: KSeFException) -> str:
@@ -282,8 +302,8 @@ def _duplicate_refusal(
     Downloading needs the permission to read invoices, which a token that only sends lacks. The two
     are then not compared, and the refusal says so. `named` is what it calls the KSeF asked.
 
-    Raises KSeFException when the original could not be downloaded for any other reason, which says
-    nothing about the invoice.
+    Raises KSeFException when the original could not be downloaded for any other reason, another
+    403 among them (sends_only), which says nothing about the invoice.
     """
     original_number = _accepted_number(reported)
     if not original_number:
@@ -295,7 +315,10 @@ def _duplicate_refusal(
 
     try:
         original = authenticated.invoices.download(original_number)
-    except KSeFPermissionDeniedError:
+    except KSeFPermissionDeniedError as error:
+        if not sends_only(error):
+            raise
+
         return (
             f"{named} already has an invoice {record.number}, KSeF number {original_number}. "
             "Your token can't read it to check that it is this one."
@@ -310,14 +333,21 @@ def _duplicate_refusal(
 def fetch_missing_upo(record: Invoice, ksef_token: str) -> None:
     """Ask KSeF again for the receipt of an accepted invoice that has none (`Invoice.awaits_upo`).
 
-    Still without one when KSeF has none to give yet. The token is the seller's own, as for send().
+    An invoice accepted as a duplicate before such a one lost its reference (record_duplicate) has it
+    dropped here, KSeF having no receipt to give for it. The token is the seller's own, as for send().
+
+    Raises KSeFException when KSeF gives none, as while it has none to give yet.
     """
     with _invoice_client(record) as client:
         authenticated = _authenticate(client, record, _issuing_token(record, ksef_token))
-        upo = _fetch_upo(_resumed(authenticated, record), record)
+        session = _resumed(authenticated, record)
 
-    if upo:
-        submission.record_upo(record, upo)
+        reported = session.get_invoice_status(invoice_reference_number=record.invoice_reference)
+        if reported.status.code == DUPLICATE_CODE:
+            submission.record_no_upo(record)
+            return
+
+        submission.record_upo(record, _downloaded_upo(session, record))
 
 
 def _listed(session: OnlineSessionClient, record: Invoice) -> SessionInvoiceStatusResponse | None:
@@ -638,6 +668,10 @@ def _fetch_upo(session: OnlineSessionClient, record: Invoice) -> str:
     later (fetch_missing_upo).
     """
     try:
-        return session.download_invoice_upo(reference_number=record.invoice_reference).decode()
+        return _downloaded_upo(session, record)
     except KSeFException:
         return ""
+
+
+def _downloaded_upo(session: OnlineSessionClient, record: Invoice) -> str:
+    return session.download_invoice_upo(reference_number=record.invoice_reference).decode()
