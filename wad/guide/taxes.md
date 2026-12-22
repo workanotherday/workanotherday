@@ -27,6 +27,7 @@ record. Check its figures before you file or pay.
 | What                                                         | By                                        |
 | ------------------------------------------------------------ | ----------------------------------------- |
 | Ryczałt, składki and the DRA for a month                     | 20th of the next month, December included |
+| Ryczałt for a month [suspended](#suspension) from its first day to its last | 20th of the month after you resume, 20 January at the latest |
 | [VAT-UE](#vat-ue) for a month with services to EU businesses | 25th of the next month                    |
 | JPK_V7M and the VAT, for an active VAT payer                 | 25th of the next month                    |
 | RWS, for wakacje składkowe                                   | During the month before the month claimed |
@@ -119,6 +120,47 @@ its last once you know it. If you have both a job and a pension, choose the pens
   Another Day keeps the payments as you recorded them. If ZUS refunds any, see the PIT-28 under
   [Not covered](#not-covered).
 
+### Suspending the business {#suspension}
+
+If you stop working for 30 days or more and employ nobody, you can suspend your business in CEIDG (art. 22 and 23 of the
+[Prawo przedsiębiorców](https://eli.gov.pl/eli/DU/2026/1484)).
+
+1. Report the suspension [in CEIDG](https://www.biznes.gov.pl/pl/portal/00141). CEIDG tells ZUS and the tax office.
+2. On the seller's page, tick **Suspended in CEIDG, now or before** and enter the first suspended day. Leave **Resumed
+   on** empty. Add your earlier suspensions too.
+3. When you go back to work, report it in CEIDG. Then enter your first day back in **Resumed on**.
+
+For a month suspended from its first day to its last:
+
+- You owe no składki and file no DRA. April is an exception if you were insured in the year before: file a DRA with only
+  the [rozliczenie składki zdrowotnej](#settlement), by 20 May. [Fill it in by hand](#dra-by-hand).
+- An active VAT payer files a JPK_V7M only if there is something to report, such as a service bought abroad.
+
+For a month suspended in part:
+
+- Składki społeczne are reduced to the days you were not suspended. The składka zdrowotna is due in full.
+- File the DRA, and the JPK_V7M if you are an active VAT payer, as usual.
+
+You can still have przychód while suspended, for example an FX difference on a payment:
+
+- You owe ryczałt on it. For a month suspended from its first day to its last, it is due by the 20th of the month after
+  the one you resume in, and by 20 January at the latest (art. 21 ust. 1g-1j of the ryczałt act).
+- It doesn't count towards the [składka zdrowotna](#health).
+- The PIT-28 states it apart. File the PIT-28 even for a year suspended from start to end.
+
+Also:
+
+- Don't take on new work while suspended. You can still invoice the work you did before, and be paid for it (art. 25 of
+  the Prawo przedsiębiorców).
+- Ulga na start and preferencyjne składki run on meanwhile.
+- When you resume, ZUS registers you again as you were before. If your kod tytułu changed meanwhile, file ZUS ZUA or ZUS
+  ZZA within 7 days. The year's Overview shows which.
+- A contract's calendar doesn't show suspended days as days off. Book them off there if you need to.
+- If you are suspended for 6 months or more, the tax office takes you off the VAT and VAT-UE registers, and puts you back
+  when you resume (art. 96 ust. 9a and 9g of the VAT act). If you buy services abroad meanwhile, ask it first.
+- If you change a suspension later, the payments and returns you recorded stay as they are. The seller's page then lists
+  what to check.
+
 ## Składka zdrowotna {#health}
 
 9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2f of the
@@ -160,7 +202,7 @@ the social insurance act). The składka zdrowotna is still due.
   considered.
 - In the month before you apply, you must have been covered by the social insurances for at least a day (art. 17a
   ust. 1 pkt 4). A month on ulga na start does not count, nor does one that
-  [a job or a pension](#insured-elsewhere) covers in full. The month you claim cannot be one of these either.
+  [a job or a pension](#insured-elsewhere) or a [suspension](#suspension) covers in full. The month you claim cannot be one of these either.
   So if ulga na start ends in February, the first month you can claim is May.
 - You can't apply if, this year or last year, your business has worked for a client that employed you to do the same
   work in the year the business started or the year before (art. 17a ust. 1 pkt 3).
@@ -202,6 +244,7 @@ społecznych).
 These DRAs cannot be imported:
 
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
+- April's, if your business was [suspended](#suspension) all of April;
 - a month of wakacje składkowe;
 - a month in which [a pension](#insured-elsewhere) starts or ends part way through, because the kod tytułu changes;
 - a correction.
@@ -367,9 +410,10 @@ go on the [VAT-UE](#vat-ue).
 
 ### Each month {#vat-month}
 
-File a JPK_V7M for every month from the one your registration took effect in, even with nothing to report. It lists your
-invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
-amount is left out of it.
+File a JPK_V7M for every month from the one your registration took effect in, even with nothing to report. If your
+business was [suspended](#suspension) all month, file one only if there is something to report. It lists your invoices
+to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no amount is
+left out of it.
 
 If a client has its seat in Poland, you issue its invoices elsewhere. Add them to the register before you file.
 
@@ -620,9 +664,11 @@ Do the steps in any order, over days. Each step is saved when you press **Contin
 7. **Check e-Urząd Skarbowy**, optional: your tax account compared with the figures here
    ([Earlier payments and DRAs](#earlier-payments)).
 
-Steps that don't apply to you are left out. **Done** shows what you brought over and what is due next. The dashboard
-shows Joining mid-year until the steps that aren't optional are done, and again if a change undoes one, such as
-deleting an earlier entry.
+Steps that don't apply to you are left out, and so are the months your business was [suspended](#suspension) all of,
+unless you owe ryczałt for them. That ryczałt can fall due after your first month: **Ryczałt paid** then shows the
+month, and you get no reminder. Pay it by the 20th of that month and add it to the total there. **Done** shows what you
+brought over and what is due next. The dashboard shows Joining mid-year until the steps that aren't optional are done,
+and again if a change undoes one, such as deleting an earlier entry.
 
 Each step keeps the same records as the Register tab, each month's page and the Overview. You can enter or change them
 there instead, before or after Joining mid-year.
@@ -773,6 +819,9 @@ page.
   - a renta z tytułu niezdolności do pracy, which has another kod tytułu, so don't import the DRA file;
   - a second job or pension after a break, or a pension that starts while you have a job. Its dates replace the first's,
     whose months are then worked out with składki społeczne.
+- Beside a [suspension](#suspension):
+  - paying składki by choice;
+  - a suspension to look after a child, with składki paid by the state (art. 36aa of the social insurance act).
 - Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
@@ -831,4 +880,4 @@ page.
   - składki ZUS refunded to you;
   - składki paid in the year for a month taxed another way;
   - a refund account;
-  - a business suspended or closed during the year.
+  - a business closed during the year.

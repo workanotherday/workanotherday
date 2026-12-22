@@ -872,7 +872,8 @@ SECTIONS: Final = (
             Term(
                 "Zawieszenie działalności",
                 "",
-                "Suspension in CEIDG. A full calendar month of it owes neither social nor health contributions.",
+                "Suspension in CEIDG, for 30 days or more. A month suspended from its first day to its last owes "
+                "no contributions and no ZUS DRA. One suspended in part owes the whole health contribution.",
                 english="Business suspension",
             ),
         ),

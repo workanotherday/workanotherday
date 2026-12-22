@@ -8,10 +8,10 @@ What the application does not do, where that is not obvious. The README lists th
   the return elsewhere.
 - **The 12.5% rate over 100,000 zł a year is not worked out** (art. 12 ust. 1 pkt 4), as for research and development
   services. All of a contract's revenue is taxed at its one rate, 8.5%.
-- **Suspension is not recorded.** A business suspended in CEIDG owes no social or health contributions for a full
-  calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
-  not count towards the health contribution. Here every month is counted as active, so the dues and the health
-  settlement of a suspended business come out too high.
+- **The ryczałt of a month suspended in part is due with the month.** On the revenue of its suspended days it could wait
+  until the business resumes (art. 21 ust. 1g of the ryczałt act).
+- **No reminder is sent for the ryczałt of a suspended month before the first month in Work Another Day,** even if it
+  falls due later. Ryczałt paid, in Joining mid-year, shows when.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.

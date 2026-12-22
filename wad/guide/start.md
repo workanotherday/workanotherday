@@ -38,8 +38,8 @@ For a JDG on ryczałt, invoicing businesses abroad.
 1. In setup, enter your NIP and select **Find my business**. It fills any empty fields among the business name and
    address, REGON, your name and the start date. Check them, and fill in anything missing, before you continue. A
    business registered today can be found from the next day; until then, answer **Yes** when asked whether your business
-   is a JDG. You can't set up a closed business. If yours is suspended, set **Manage your taxes here?** to **No**, or
-   choose a first month after you resume trading.
+   is a JDG. You can't set up a closed business. If yours is suspended, the first suspended day is filled in under
+   **ZUS**. Add any earlier [suspensions](/guide/taxes/#suspension) there.
 2. Before your first invoice, get a [KSeF token](/guide/ksef/#token). You generate it in KSeF, outside Work Another Day,
    and paste it into **KSeF token**, in setup or on the seller's page.
 3. To have your taxes worked out, answer **Yes** to **Manage your taxes here?** in setup, then fill in **About you** and

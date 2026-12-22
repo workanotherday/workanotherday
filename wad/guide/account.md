@@ -125,7 +125,7 @@ A date you miss stays, marked late.
 
 The number on the bell counts new lines. It clears when you open the bell.
 
-Quarterly ryczałt and a suspended business are not supported: the bell still lists every month.
+Quarterly ryczałt is not supported: the bell still lists every month.
 
 <div class="with-email off-demo" markdown>
 
