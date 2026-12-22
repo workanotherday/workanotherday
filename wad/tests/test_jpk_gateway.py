@@ -40,7 +40,7 @@ from wad.tests import gateway
 from wad.tests.clock import now_is
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
-from wad.views import AUTHORISING_REFUSED, OUTDATED_FILE, _authorising_revenue
+from wad.views import AUTHORISING_REFUSED, OUTDATED_FILING, _authorising_revenue
 
 D = decimal.Decimal
 
@@ -466,12 +466,12 @@ class OutdatedTests(GatewayTestCase):
         """Send is refused before anything goes, and the tab says why in place of the form."""
         response = self._send()
 
-        assert (response.status_code, response.json()["error"]) == (409, OUTDATED_FILE)
+        assert (response.status_code, response.json()["error"]) == (409, OUTDATED_FILING)
         assert not self.gateway.requests
         assert self._reload().is_sendable
-        page = self.client.get(self._tab_url()).content.decode()
-        assert OUTDATED_FILE in page
-        assert 'id="send-form"' not in page
+        page = self.client.get(self._tab_url())
+        self.assertContains(page, OUTDATED_FILING, html=True)
+        self.assertNotContains(page, 'id="send-form"')
 
     def test_a_file_the_register_moved_on_from_is_not_sent(self) -> None:
         self._issued(4)
@@ -484,13 +484,13 @@ class OutdatedTests(GatewayTestCase):
 
         response = self._send()
 
-        assert response.json()["error"] == OUTDATED_FILE
+        assert response.json()["error"] == OUTDATED_FILING
         assert not self.gateway.requests
 
     def test_a_file_that_states_the_register_is_not_outdated(self) -> None:
         """Whenever it was produced, and as a correction too."""
         assert jpk.states(bytes(self.filing.xml), ewidencja.register(self.seller, YEAR))
-        assert OUTDATED_FILE not in self.client.get(self._tab_url()).content.decode()
+        self.assertNotContains(self.client.get(self._tab_url()), OUTDATED_FILING, html=True)
 
 
 class PageTests(GatewayTestCase):

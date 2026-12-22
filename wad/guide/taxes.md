@@ -476,7 +476,7 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
    - If the tab is still waiting a day after you sent it, ask your tax office whether it has the file. Under **Record
      what the tax office says**, record the filing if it does, or select **Mark as not sent** to send it again.
 
-If the register changes after you produced the file, delete it and produce it again.
+If the year's register changes after producing the file, delete the file and produce it again.
 
 <div class="off-demo" markdown>
 

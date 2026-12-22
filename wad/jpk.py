@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import datetime
 import decimal
-import itertools
 from typing import TYPE_CHECKING
 
 from lxml import etree
@@ -84,7 +83,9 @@ def render(year: Year, *, produced_at: datetime.datetime, purpose: str = Purpose
     root = etree.Element(f"{{{NAMESPACE}}}JPK", nsmap=NSMAP)
     _header(root, year, produced_at=produced_at, purpose=purpose)
     _taxpayer(root, year)
-    _register(root, year)
+    for entry in year.entries:
+        _row(root, entry)
+    _totals(root, year)
 
     return etree.tostring(root, encoding="UTF-8", xml_declaration=True, pretty_print=True)
 
@@ -105,25 +106,19 @@ def purpose_of(xml: bytes) -> str:
 
 
 def states(xml: bytes, year: Year) -> bool:
-    """Whether a file states the register as it stands in `year`: the same entries and totals.
-
-    What the header and the taxpayer's details say is left out: neither is the register's, and the
-    production time differs in every file.
-    """
+    """Whether a file's entries are the year's as the register now holds them."""
     if any(entry.rate not in RATES for entry in year.entries):
         return False
 
-    now = etree.Element(f"{{{NAMESPACE}}}JPK")
-    _register(now, year)
+    current = etree.Element("current")
+    for entry in year.entries:
+        _row(current, entry)
 
-    return _stated(etree.fromstring(xml, schema.parser())) == _stated(now)
+    return _rows(etree.fromstring(xml, schema.parser())) == _rows(current)
 
 
-def _stated(root: etree._Element) -> list[list[tuple[object, str]]]:
-    """What a file states of the register: each entry's fields, then the totals'."""
-    parts = root.iterfind(f"{{{NAMESPACE}}}EWPWiersz"), root.iterfind(f"{{{NAMESPACE}}}EWPCtrl")
-
-    return [[(field.tag, field.text or "") for field in part] for part in itertools.chain(*parts)]
+def _rows(root: etree._Element) -> list[list[tuple[str, str | None]]]:
+    return [[(str(field.tag), field.text) for field in row] for row in root.iterfind(f"{{{NAMESPACE}}}EWPWiersz")]
 
 
 def filename(nip: str, year: int) -> str:
@@ -210,12 +205,6 @@ def _taxpayer(root: etree._Element, year: Year) -> None:
     _element(person, "ImiePierwsze", seller.first_name, namespace=ETD)
     _element(person, "Nazwisko", seller.last_name, namespace=ETD)
     _element(person, "DataUrodzenia", seller.date_of_birth.isoformat(), namespace=ETD)  # ty: ignore[missing-union-attribute]
-
-
-def _register(root: etree._Element, year: Year) -> None:
-    for entry in year.entries:
-        _row(root, entry)
-    _totals(root, year)
 
 
 def _row(root: etree._Element, entry: Entry) -> None:
