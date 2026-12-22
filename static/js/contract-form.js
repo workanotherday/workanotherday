@@ -134,4 +134,5 @@
     }
 
     followSeller();
+    window.addEventListener('pageshow', followSeller);
 })();

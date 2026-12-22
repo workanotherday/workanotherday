@@ -1,7 +1,8 @@
 // Joining mid-year's Earlier revenue (wad/joining_revenue.html): the menu folded under the year's
 // contracts' rate sends the rate it holds, so closing the fold puts the contracts' rate back, and
 // the rate the page shows is the one an entry is recorded at. Setting it says so with "input",
-// which the dropdown drawn over it redraws on.
+// which the dropdown drawn over it redraws on. Another rate the browser puts back, on a page come
+// back to, opens the fold.
 (() => {
     for (const fold of document.querySelectorAll('[data-rate-fold]')) {
         const rate = fold.querySelector('select');
@@ -9,6 +10,9 @@
             if (fold.open || rate.value === fold.dataset.rateFold) return;
             rate.value = fold.dataset.rateFold;
             rate.dispatchEvent(new Event('input'));
+        });
+        window.addEventListener('pageshow', () => {
+            if (rate.value !== fold.dataset.rateFold) fold.open = true;
         });
     }
 })();
@@ -45,4 +49,5 @@
         follow();
     });
     currency.addEventListener('change', follow);
+    window.addEventListener('pageshow', follow);
 })();
