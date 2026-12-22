@@ -135,6 +135,8 @@ class MonthTests(VatDeadlineTestCase):
 
     def test_a_month_more_costs_no_query_more(self) -> None:
         def queries(today: datetime.date) -> int:
+            # What an earlier count read is kept with the seller.
+            self.seller.refresh_from_db()
             with CaptureQueriesContext(connection) as captured:
                 obligations.schedule(self.seller, 2027, CHRISTMAS, today=today)
             return len(captured)
