@@ -5691,7 +5691,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
                 obligation.kind.value: f"{obligation.amount:.2f}" for obligation in due.obligations if obligation.amount
             },
             # Wakacje składkowe, for a month under a regime that owes składki społeczne at all.
-            "holiday_offered": regime is not None and regime is not contributions.Regime.ULGA,
+            "holiday_offered": regime is not None and regime.owes_social,
             "holiday_granted": seller.contribution_holidays.filter(month=due.date).exists(),
             "holiday_taken": taken.month if taken else None,
             "holiday_claimable": obligations.is_claimable(seller, due.date),
@@ -5907,7 +5907,7 @@ def _holiday_taken(seller: Seller, granted: datetime.date) -> str:
 # Why a month cannot be recorded as under wakacje składkowe (art. 17a ust. 1 pkt 4 ustawy o sus).
 HOLIDAY_NOT_CLAIMABLE = (
     "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-    "Months on ulga na start don't count."
+    "Months on ulga na start or insured elsewhere don't count."
 )
 
 

@@ -1321,19 +1321,32 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
             settled_as="filed" if change in filed else "",
             settled_on=filed.get(change),
             what=(
-                f"ZUS ZWUA ({change.leaves.insurance_code}) and ZUS ZUA ({change.joins.insurance_code}), "
+                f"ZUS ZWUA ({change.leaves_code}) and {change.joins.form} ({change.joins_code}), "
                 f"both dated {change.on.day} {change.on:%B %Y}"
             ),
             note=(
-                f"{change.joins.label.capitalize()} start on {change.on.day} {change.on:%B %Y}. ZUS does not "
+                f"{_change_stated(change)} ZUS does not "
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
-                f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
-                "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                "tick it on the ZUA."
+                f"{change.leaves_code} first, then {change.joins.form} for kod {change.joins_code}. "
+                "Date both the day the change takes effect, so no day goes uninsured."
+                f"{' To elect chorobowe, tick it on the ZUA.' if change.joins.owes_social else ''}"
             ),
         )
         for change in changes
     )
+
+
+def _change_stated(change: contributions.Change) -> str:
+    """What changes on a change's day, in a sentence: which składki start, or only the kod tytułu
+    ubezpieczenia, where the health contribution alone is owed before it and after."""
+    day = f"{change.on.day} {change.on:%B %Y}"
+    if change.joins.owes_social:
+        return f"{change.joins.label.capitalize()} start on {day}."
+
+    if change.leaves.owes_social:
+        return f"Only the składka zdrowotna is due from {day}."
+
+    return f"Your kod tytułu ubezpieczenia changes on {day}."
 
 
 def registration_changes(seller: Seller, year: int) -> tuple[contributions.Change, ...]:
@@ -1383,7 +1396,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
     accident and sickness contributions and of FP and FS, the state paying all of them, on an
     application ZUS grants. It is filed **during the month before the month claimed** and at
     no other time, and ust. 1 pkt 4 asks that the month before the application was one those
-    insurances were owed for - which no ulga na start month is. So the earliest month a year
+    insurances were owed for - which no month under ulga na start, or insured elsewhere from its
+    first day to its last, is. So without a job or a pension the earliest month a year
     can claim is the third one after its first insured month, and this is the last day to ask
     for it.
 
@@ -1473,7 +1487,7 @@ def is_claimable(seller: Seller, claimed: datetime.date) -> bool:
         contributions.regime_on(seller, _shifted(claimed, -2)),
     )
 
-    return all(regime is not None and regime is not contributions.Regime.ULGA for regime in regimes)
+    return all(regime is not None and regime.owes_social for regime in regimes)
 
 
 def _application_month(claimed: datetime.date) -> datetime.date:

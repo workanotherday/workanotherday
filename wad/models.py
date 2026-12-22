@@ -349,6 +349,20 @@ class TaxForm(models.TextChoices):
     RYCZALT = "ryczalt", "Ryczałt"
 
 
+class InsuredElsewhere(models.TextChoices):
+    """What beside the business insures a sole trader, leaving the business owing ZUS the health
+    contribution alone (ustawa o sus).
+
+    A job whose base is the minimum wage or more, art. 9 ust. 1 and 1a, two part-time ones counted
+    together. A right to an emerytura or a renta, art. 9 ust. 5, but for a renta z tytułu
+    niezdolności do pracy, under which ust. 4c keeps the social contributions due.
+    """
+
+    JOB = "job", "A job paying at least the minimum wage"
+    EMERYTURA = "emerytura", "An emerytura"
+    RENTA = "renta", "A renta, except z tytułu niezdolności do pracy"
+
+
 class Seller(models.Model):
     """A taxpayer the user issues invoices as.
 
@@ -507,6 +521,13 @@ class Seller(models.Model):
     # Not dated for the reason the reliefs are not: what a month was actually assessed at is
     # in the payment recorded for it, whatever the elections now say.
     chorobowe = models.BooleanField(default=False)
+
+    # What else insures the payer (`InsuredElsewhere`), from which day and, where it has ended or
+    # will, to which: a job's last day. Empty where the business alone does. One period is kept, so
+    # a second job after a break takes the first's place.
+    insured_elsewhere = models.CharField(max_length=9, choices=InsuredElsewhere.choices, blank=True, default="")
+    insured_elsewhere_from = models.DateField(null=True, blank=True)
+    insured_elsewhere_until = models.DateField(null=True, blank=True)
 
     # Whether the joining mid-year wizard's First month was saved (wad/joining.py). Set aside with the
     # wizard's other answers when the start date or the first month changes (`joining.set_aside`).

@@ -5,8 +5,8 @@ ustawy o systemie ubezpieczeń społecznych states these four and they have not 
 decades, while the bases follow figures announced every year (`SocialContributionYear`).
 
 Which base a month is charged on is not recorded anywhere either. It follows the day the
-business started and the two reliefs the taxpayer elected, which is what `regime_on` works
-out, so nothing has to be kept in step with a date somebody typed twice.
+business started, the two reliefs the taxpayer elected and what else insures them, which is what
+`regime_on` works out, so nothing has to be kept in step with a date somebody typed twice.
 """
 
 from __future__ import annotations
@@ -16,11 +16,10 @@ import dataclasses
 import datetime
 import decimal
 import enum
-import itertools
 from typing import Final
 
 from wad import parties
-from wad.models import ACCIDENT_RATE, GROSZ, Seller, SocialContributionYear
+from wad.models import ACCIDENT_RATE, GROSZ, InsuredElsewhere, Seller, SocialContributionYear
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
 # split between payer and insured for an employee, and borne whole by a sole trader insuring
@@ -46,6 +45,7 @@ FUNDS_AGE_MAN: Final = 60
 SOCIAL_AND_FUNDS: Final = "Społeczne + FP + FS"
 
 ZERO: Final = decimal.Decimal(0)
+DAY: Final = datetime.timedelta(days=1)
 
 # Art. 18 ust. 1 Prawo przedsiębiorców, and art. 18a ust. 1 ustawy o sus counted per art. 18aa.
 ULGA_MONTHS: Final = 6
@@ -55,11 +55,14 @@ FULL_MONTHS_SHOWN: Final = 12
 
 
 class Regime(enum.StrEnum):
-    """Which of the three sets of rules a month's social contributions are worked out under."""
+    """Which of the sets of rules a month's social contributions are worked out under."""
 
     ULGA = "ulga"
     PREFERENTIAL = "preferential"
     FULL = "full"
+    # A month after ulga na start in which a job or a pension leaves the business owing the health
+    # contribution alone (`InsuredElsewhere`).
+    HEALTH = "health"
 
     @property
     def label(self) -> str:
@@ -72,20 +75,20 @@ class Regime(enum.StrEnum):
             Regime.ULGA: "ulga na start",
             Regime.PREFERENTIAL: "preferencyjne składki",
             Regime.FULL: "pełne składki",
+            Regime.HEALTH: "składka zdrowotna only",
         }[self]
 
     @property
-    def insurance_code(self) -> str:
-        """The kod tytułu ubezpieczenia ZUS registers a sole trader under for this regime.
+    def owes_social(self) -> bool:
+        """Whether a month under this owes the social contributions, which a granted wakacje
+        składkowe month does too, the state paying them."""
+        return self in {Regime.PREFERENTIAL, Regime.FULL}
 
-        Ulga na start is registered for health insurance alone, on a ZUS ZZA; the other two on
-        a ZUS ZUA for the social insurances and health together.
-        """
-        return {
-            Regime.ULGA: "05 40 00",
-            Regime.PREFERENTIAL: "05 70 00",
-            Regime.FULL: "05 10 00",
-        }[self]
+    @property
+    def form(self) -> str:
+        """The form a sole trader registers on for this: for the social insurances and health
+        together, or for health alone, there being no duty to be insured for the rest."""
+        return "ZUS ZUA" if self.owes_social else "ZUS ZZA"
 
 
 def contribution(base: decimal.Decimal, rate: decimal.Decimal) -> decimal.Decimal:
@@ -252,7 +255,23 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
     """Which regime covers a month, or nothing where the business had not started by it or its
     reliefs are not chosen yet (`Seller.reliefs_chosen`).
 
-    `month` is the first of it. The whole sequence follows from the day the business started
+    `month` is the first of it. A month insured elsewhere from its first day to its last owes the
+    health contribution alone. One insured elsewhere in part is under its relief's regime, on a base
+    reduced to the other days (`_insured_days`).
+    """
+    relief = _relief_on(seller, month)
+    if relief is not None and relief.owes_social and _insured_days(seller, month) == 0:
+        return Regime.HEALTH
+
+    return relief
+
+
+def _relief_on(seller: Seller, month: datetime.date) -> Regime | None:
+    """Which regime the start date and the reliefs put a month under, whatever else insures the
+    seller, or nothing where `regime_on` has nothing. The reliefs run on while the seller is insured
+    elsewhere (example 94 of the guide `_preferential_months` cites).
+
+    The whole sequence follows from the day the business started
     and the two reliefs elected: art. 18 ust. 2 keeps the month a mid-month start fell in out
     of the six, and art. 18aa runs the 24 preferential months from the end of the ulga period
     rather than from the start of the business, so the two are consecutive. Without ulga the 24
@@ -317,6 +336,47 @@ def _started_mid_month(seller: Seller) -> bool:
     return started is not None and started.day != 1
 
 
+def insured_elsewhere(seller: Seller, day: datetime.date) -> bool:
+    """Whether a job or a pension insures the seller on a day, its first and last among them."""
+    first, last = seller.insured_elsewhere_from, seller.insured_elsewhere_until
+
+    return bool(seller.insured_elsewhere) and first is not None and first <= day and (last is None or day <= last)
+
+
+# The first four digits of the kod tytułu ubezpieczenia a sole trader is registered under. A month
+# owing the health contribution alone keeps its relief's (example 94 of the guide
+# `_preferential_months` cites, where ulga na start ends beside a job: from 05 40 to 05 70).
+TITLES: Final = {Regime.ULGA: "05 40", Regime.PREFERENTIAL: "05 70", Regime.FULL: "05 10"}
+
+# Its fifth digit, for a right to an emerytura or a renta: 0 without one. ZUS's "Ogólne zasady
+# wypełniania i korygowania dokumentów ubezpieczeniowych", chapter VII.
+PENSION_DIGITS: Final = {InsuredElsewhere.EMERYTURA: "1", InsuredElsewhere.RENTA: "2"}
+
+
+@dataclasses.dataclass(frozen=True)
+class Title:
+    """What a seller is registered with ZUS under: the regime, and the kod tytułu ubezpieczenia."""
+
+    regime: Regime
+    code: str
+
+
+def title_on(seller: Seller, day: datetime.date) -> Title | None:
+    """What the seller is registered with ZUS under on a day the business runs, or nothing where
+    `regime_on` has nothing. The last digit, for a degree of disability, is always 0: none is asked."""
+    relief = _relief_on(seller, day.replace(day=1))
+    if relief is None:
+        return None
+
+    elsewhere = insured_elsewhere(seller, day)
+    pension = PENSION_DIGITS.get(InsuredElsewhere(seller.insured_elsewhere), "0") if elsewhere else "0"
+
+    return Title(
+        regime=Regime.HEALTH if elsewhere and relief.owes_social else relief,
+        code=f"{TITLES[relief]} {pension}0",
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class Stretch:
     """The months one regime covers, from `first` to the end of `last`. Full contributions go on
@@ -329,7 +389,7 @@ class Stretch:
 
 def stretches(seller: Seller) -> tuple[Stretch, ...]:
     """The regimes the elections produce, oldest first, or nothing without a start date or
-    before the reliefs are chosen, as `regime_on` reads them."""
+    before the reliefs are chosen, as `_relief_on` reads them, whatever else insures the seller."""
     started = seller.business_started_on
     if started is None or not seller.reliefs_chosen:
         return ()
@@ -354,47 +414,69 @@ def sequence(seller: Seller) -> str:
     The dates are the whole of what the elections mean, and they are worked out rather than
     entered, so this is where a reader checks the boxes they ticked against what follows from
     them: "ulga na start to February 2027, preferencyjne składki to February 2029, pełne
-    składki from March 2029".
+    składki from March 2029". What else insures the seller follows, the reliefs running on beside it.
     """
-    return ", ".join(
+    reliefs = ", ".join(
         f"{stretch.regime.label} from {_named(stretch.first)}"
         if stretch.last is None
         else f"{stretch.regime.label} to {_named(stretch.last)}"
         for stretch in stretches(seller)
     )
+    first, last = seller.insured_elsewhere_from, seller.insured_elsewhere_until
+    if not reliefs or not seller.insured_elsewhere or first is None:
+        return reliefs
+
+    until = f" to {last:%-d %B %Y}" if last is not None else ""
+
+    return f"{reliefs}; insured elsewhere from {first:%-d %B %Y}{until}, {Regime.HEALTH.label}"
 
 
 @dataclasses.dataclass(frozen=True)
 class Change:
-    """The first day of a month a regime ends before and the next one begins on."""
+    """A day the seller has to be registered with ZUS anew from: the first under another regime, or
+    under another kod tytułu ubezpieczenia."""
 
     on: datetime.date
     leaves: Regime
     joins: Regime
+    leaves_code: str
+    joins_code: str
 
 
 def changes(seller: Seller) -> tuple[Change, ...]:
-    """Every day the elections move the taxpayer from one regime to the next, oldest first.
+    """Every day the elections, a job or a pension move the taxpayer from one title to the next,
+    oldest first.
 
-    Read off `regime_on` month by month, up to the first month after both reliefs, so the two
-    cannot disagree about where a regime ends. Nothing without a start date or before the reliefs
-    are chosen, and nothing for a taxpayer who elected neither relief, who is on full contributions
-    from the start and for good.
+    Read off `title_on` either side of each day one could change on, so the two cannot disagree.
+    Nothing without a start date or before the reliefs are chosen, and nothing for a taxpayer who
+    elected neither relief and is insured by the business alone, who is on full contributions from
+    the start and for good.
     """
     started = seller.business_started_on
     if started is None:
         return ()
 
-    first = started.replace(day=1)
-    reliefs = _ulga_months(seller) + _preferential_months(seller)
-    months = [_shifted(first, offset) for offset in range(reliefs + 1)]
-    regimes = [(month, regime_on(seller, month)) for month in months]
+    days = {stretch.first for stretch in stretches(seller)}
+    if seller.insured_elsewhere_from is not None:
+        days.add(seller.insured_elsewhere_from)
+    if seller.insured_elsewhere_until is not None:
+        days.add(seller.insured_elsewhere_until + DAY)
 
-    return tuple(
-        Change(on=month, leaves=leaves, joins=joins)
-        for (_, leaves), (month, joins) in itertools.pairwise(regimes)
-        if leaves is not joins and leaves is not None and joins is not None
-    )
+    found = []
+    for day in sorted(day for day in days if day > started):
+        before, after = title_on(seller, day - DAY), title_on(seller, day)
+        if before is not None and after is not None and before != after:
+            found.append(
+                Change(
+                    on=day,
+                    leaves=before.regime,
+                    joins=after.regime,
+                    leaves_code=before.code,
+                    joins_code=after.code,
+                )
+            )
+
+    return tuple(found)
 
 
 def _shifted(first: datetime.date, months: int) -> datetime.date:
@@ -433,6 +515,9 @@ class Social:
     # What FP and FS would come to where the payer's age alone leaves them off: a DRA may still
     # have declared them. Zero in any other month.
     funds_past_age: decimal.Decimal = ZERO
+    # The kod tytułu ubezpieczenia the month's DRA states, or nothing where it changes during the
+    # month, as it does the day a pension starts.
+    code: str = ""
 
     @property
     def total(self) -> decimal.Decimal:
@@ -448,13 +533,16 @@ class Social:
     def not_charged(self) -> str:
         """Why the month charges nothing on a base, or empty where it charges the components.
 
-        Two rules leave a month owing none of them: ulga na start, under which there is no base
-        to charge at all, and a granted wakacje składkowe month, where the base stands and the
-        state pays what it charges.
+        Three rules leave a month owing none of them: ulga na start and a job or a pension, under
+        which there is no base to charge at all, and a granted wakacje składkowe month, where the
+        base stands and the state pays what it charges.
         """
-        # Art. 18 ust. 1 Prawa przedsiębiorców and art. 17a ustawy o sus.
+        # Art. 18 ust. 1 Prawa przedsiębiorców, and art. 9 and 17a ustawy o sus.
         if self.regime is Regime.ULGA:
             return "None owed under ulga na start"
+
+        if self.regime is Regime.HEALTH:
+            return "None owed while insured elsewhere"
 
         if self.exempt:
             return "Paid by the state for wakacje składkowe"
@@ -526,8 +614,13 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
     # Art. 18 ust. 1 Prawo przedsiębiorców: no social contributions at all, so there is no base
     # to look a wage up for. The health contribution is owed throughout and is worked out
     # elsewhere.
+    code = _code_in(seller, first)
     if regime is Regime.ULGA:
-        return NONE_OWED
+        return dataclasses.replace(NONE_OWED, code=code)
+
+    # Art. 9 ust. 1 and 5 ustawy o sus: the same beside a job or a pension.
+    if regime is Regime.HEALTH:
+        return dataclasses.replace(NONE_OWED, regime=regime, code=code)
 
     if published is None:
         published = Year.read(seller, year)
@@ -544,6 +637,7 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
         exempt=first in published.granted,
         insured_days=_insured_days(seller, first),
         past_funds_age=_past_funds_age(seller, first),
+        code=code,
     )
 
 
@@ -556,12 +650,14 @@ def charged(  # noqa: PLR0913
     exempt: bool = False,
     insured_days: int | None = None,
     past_funds_age: int | None = None,
+    code: str = "",
 ) -> Social:
     """What a month under preferencyjne or pełne składki is charged, from the year's wages alone.
 
     `chorobowe` is whether sickness insurance was elected, `exempt` whether the month is a granted
     wakacje składkowe month, `insured_days` how many days of it were insured where not all were, and
-    `past_funds_age` the age FP and FS are no longer owed from where the payer is past it.
+    `past_funds_age` the age FP and FS are no longer owed from where the payer is past it. `code`
+    is what the month's DRA states (`Social.code`).
     """
     whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
     base = whole if insured_days is None else _reduced(whole, month, insured_days)
@@ -601,6 +697,7 @@ def charged(  # noqa: PLR0913
         insured_days=insured_days,
         no_funds=no_funds,
         funds_past_age=funds_past_age,
+        code=code,
     )
 
 
@@ -614,17 +711,31 @@ def _reduced(base: decimal.Decimal, month: datetime.date, insured_days: int) -> 
 
 
 def _insured_days(seller: Seller, month: datetime.date) -> int | None:
-    """How many days of the month were insured, or nothing where all of them were.
+    """How many days of the month the business insured the seller, or nothing where all of them.
 
-    `month` is the first of it. Only the month a business started in can be insured in part, from
-    the day it started, and it matters only without ulga na start: the relief covers that month
-    whole, and every later boundary falls on the first.
+    `month` is the first of it. The month a business started in counts from the day it started, and
+    the days a job or a pension insures them count in no month (`insured_elsewhere`). It matters
+    only without ulga na start, which covers whole months.
     """
-    started = seller.business_started_on
-    if started is None or started.day == 1 or started.replace(day=1) != month:
-        return None
+    insured = sum(not insured_elsewhere(seller, day) for day in _days_run(seller, month))
 
-    return calendar.monthrange(month.year, month.month)[1] - started.day + 1
+    return None if insured == calendar.monthrange(month.year, month.month)[1] else insured
+
+
+def _days_run(seller: Seller, month: datetime.date) -> list[datetime.date]:
+    """The days of the month the business ran, which is all of them but in the month it started.
+    `month` is the first of it."""
+    days = [month + DAY * number for number in range(calendar.monthrange(month.year, month.month)[1])]
+
+    return [day for day in days if seller.business_started_on is None or day >= seller.business_started_on]
+
+
+def _code_in(seller: Seller, month: datetime.date) -> str:
+    """The kod tytułu ubezpieczenia the seller is registered under throughout the month, whose first
+    day `month` is, or nothing where it changes during it."""
+    codes = {title.code for day in _days_run(seller, month) if (title := title_on(seller, day)) is not None}
+
+    return codes.pop() if len(codes) == 1 else ""
 
 
 def _past_funds_age(seller: Seller, month: datetime.date) -> int | None:
