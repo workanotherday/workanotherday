@@ -22,6 +22,7 @@ from wad.ksef.submission import (
     release_claim,
 )
 from wad.models import Buyer, Contract, Invoice, Seller
+from wad.schema import SchemaValidationError
 from wad.tests.factories import make_contract, seal_token, store_invoice
 from wad.tests.pages import refused
 
@@ -191,6 +192,14 @@ class FreezeTests(InvoiceTestCase):
         stored = Invoice.objects.get(pk=record.pk)
         assert not stored.xml
         assert stored.xml_sha256 == ""
+
+    def test_a_document_the_library_refuses_to_build_is_refused_as_the_schema_refuses_one(self) -> None:
+        """Its own exception is one of KSeF's too, and KSeF has not been asked."""
+        record = self._draft()
+        record.lines.update(quantity=0)
+
+        with pytest.raises(SchemaValidationError):
+            freeze(record)
 
 
 def _ticking() -> Iterator[datetime.datetime]:
