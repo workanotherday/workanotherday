@@ -2242,6 +2242,20 @@ class Invoice(models.Model):
         return self.state == self.State.SENDING
 
     @property
+    def keeps_file(self) -> bool:
+        """Whether its stored file must stay as it is, because KSeF may hold it.
+
+        So it is for any invoice past a draft, and for a rejected one saved unchanged: KSeF's copy is
+        recognised by the digest of this file (`sending._duplicate_refusal`). KSeF answered about the
+        file if it settled the invoice after the file was made. An edit discards the file, so one made
+        after a rejection is later than it.
+        """
+        if self.state != self.State.DRAFT:
+            return True
+
+        return self.settled_at is not None and self.frozen_at is not None and self.settled_at >= self.frozen_at
+
+    @property
     def awaits_upo(self) -> bool:
         """Whether KSeF accepted it and its receipt is still to be fetched, by its reference. An
         invoice accepted as a duplicate has no receipt, and keeps no reference."""
