@@ -414,6 +414,22 @@ class FillingGapsTests(TaxpayerTestCase):
 
         assert len(self._asked_dates()) == 1
 
+    def test_a_correction_is_filled_with_the_invoice_it_follows(self) -> None:
+        """However the two are numbered: the user's own numbers can sort after a correction's."""
+        for each, number in ((3, "202603-1"), (4, "FV-1")):
+            with self.subTest(number):
+                invoice, correction = self._unconverted(each), self._unconverted(each)
+                Invoice.objects.filter(pk=invoice.pk).update(number=number, ryczalt_rate=None)
+                Invoice.objects.filter(pk=correction.pk).update(
+                    number=f"20260{each}-KOR-2",
+                    corrects=invoice,
+                    correction_cause=Invoice.CorrectionCause.MISTAKE,
+                    ryczalt_rate=None,
+                )
+                self._rate(last_day(each), "4.0000")
+
+                assert self._open().context["unconverted"] == []
+
     def test_what_could_not_be_filled_is_named_on_the_page(self) -> None:
         """The rows the register is short are the rows it reports, and they are the ones just
         asked about rather than a second reading of the database."""

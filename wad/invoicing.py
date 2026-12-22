@@ -432,7 +432,13 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
     today = today_in_poland()
     reachable = True
 
-    for record in records:
+    # As they were stored: a correction takes its rate and its figure from the document it corrects,
+    # which its number need not come after.
+    for record in sorted(records, key=lambda record: record.created_at):
+        if record.is_correction:
+            # Read again, that document having been filled since it was read (`ewidencja.gaps`).
+            record.refresh_from_db(fields=["corrects"])
+
         record_ryczalt_rate(record)
 
         if not reachable or not record.converts_to_pln:
