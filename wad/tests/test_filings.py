@@ -20,7 +20,7 @@ from lxml import etree
 
 from wad import dashboard, ical, notifications, obligations
 from wad.calendar_utils import POLAND_TZ, today_in_poland
-from wad.models import RYCZALT_RATE, ContributionPayment, Filing, Invoice, RegisterEntry
+from wad.models import RISING_RATE, RYCZALT_RATE, ContributionPayment, Filing, Invoice, RegisterEntry, TaxReturn
 from wad.submission import claim_for_sending
 from wad.templatetags.money import money
 from wad.tests.clock import now_is, today_is
@@ -830,6 +830,67 @@ class CorrectionDueTests(ReturnTestCase):
         assert not obligations.needs_correction(self.seller, FORM_YEAR)
         assert "The year changed" not in self._tab()
         assert "The year changed" not in self._overview()
+
+    def _crossing(self) -> Invoice:
+        """June's invoice for 120 000 zl at the 8.5% that rises: two rows of the register, one Lp."""
+        self.contract.ryczalt_rate, self.contract.rate_rises = RISING_RATE
+        self.contract.save()
+
+        return self._issued_in(6, days="30")
+
+    def test_an_invoice_in_two_rows_needs_one_only_once_they_change(self) -> None:
+        june = self._crossing()
+        assert self._deadline().corrects == str(self.filed.pk)
+
+        self.filed = self._file(on=self.SINCE)
+
+        assert [row.position for row in self._schedule().register.entries] == [1, 2, 2]
+        assert self.filed.entry_count == 3
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" not in self._overview()
+        assert "The year changed" not in self._tab()
+
+        # One row at 8.5%, for the same revenue.
+        Invoice.objects.filter(pk=june.pk).update(rate_rises=False)
+
+        assert self._deadline().corrects == str(self.filed.pk)
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+        assert "The year changed" in self._tab()
+
+    def test_a_limit_crossed_earlier_needs_one(self) -> None:
+        """March's 40 000 at the rate that rises leave June 60 000 at 8.5%, with no total moved."""
+        self._crossing()
+        self.filed = self._file(on=self.SINCE)
+
+        Invoice.objects.filter(pk=self.march.pk).update(ryczalt_rate=RISING_RATE.rate, rate_rises=True)
+
+        assert self._deadline().corrects == str(self.filed.pk)
+
+    def test_both_corrections_of_a_year_at_several_rates_are_asked_for(self) -> None:
+        """The PIT-28's says how much more to pay and is filed elsewhere. The JPK_EWP's has no amount."""
+        with today_is(AFTER_IT):
+            self.client.post(self._url("tax_return_create"), {"pouczenia": "on"})
+            produced = str(TaxReturn.objects.get().pk)
+            self.client.post(
+                self._url("tax_return_record"),
+                {"after": produced, "tax_return": produced, "filed_on": AFTER_IT.isoformat()},
+            )
+        assert "The year changed" not in self._overview()
+
+        self._crossing()
+
+        # 12.5% of June's 20 000 over the limit and 8.5% of the rest of it.
+        (tax_return,) = [each for each in self._schedule().deadlines if each.kind is obligations.DeadlineKind.RETURN]
+        assert (tax_return.corrects, tax_return.amount) == (produced, D(11000))
+        assert "File a correction in e-Urząd Skarbowy" in tax_return.note
+        assert self._deadline().corrects == str(self.filed.pk)
+        assert "Produce a correction on the year's JPK_EWP tab" in self._deadline().note
+        overview = self._overview()
+        assert overview.count("The year changed after it was filed. File a correction.") == 2
+        assert 'File a correction. <span class="money">11 000.00</span> more to pay.</p>' in overview
+        assert "The year changed after it was filed. File a correction.</p>" in overview
+        assert 'class="btn btn-primary">Produce a correction</button>' in self._tab()
 
     def test_a_correction_produced_and_not_filed_keeps_it_due(self) -> None:
         self._issued_in(6)

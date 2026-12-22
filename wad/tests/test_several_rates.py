@@ -504,6 +504,32 @@ class EntryChoiceTests(EntriesTestCase):
         assert RegisterEntry.objects.get().rate_rises
         assert (register.revenue_at(RYCZALT_8_5), register.revenue_at(RYCZALT_12_5)) == (D("100000.00"), D("30000.00"))
 
+    def _twice(self) -> list[tuple[str, decimal.Decimal]]:
+        found = ewidencja.counted_twice(ewidencja.register(self.seller, YEAR).entries)
+
+        return [(each.entry.document, each.amount) for each in found]
+
+    def test_the_rows_of_one_entry_are_not_revenue_counted_twice(self) -> None:
+        """100 000 at each rate, under one number and named as a month's total is."""
+        self._entry(document=f"March {YEAR}", amount=D("200000.00"), rate=RYCZALT_8_5, rate_rises=True)
+
+        assert len(ewidencja.register(self.seller, YEAR).entries) == 2
+        assert self._twice() == []
+
+    def test_the_rows_of_an_invoice_issued_here_are_not_revenue_counted_twice(self) -> None:
+        self._contract_at(RISING_RATE)
+        self._issued(7, days="50")
+
+        assert len(ewidencja.register(self.seller, YEAR).entries) == 2
+        assert self._twice() == []
+
+    def test_an_invoice_in_two_rows_entered_again_is_revenue_counted_twice(self) -> None:
+        """Compared whole: the first is in two rows, and the second all over the limit."""
+        for number in ("FV/3/2026", "FV 03/2026"):
+            self._entry(document=number, amount=D("130000.00"), rate=RYCZALT_8_5, rate_rises=True)
+
+        assert self._twice() == [("FV 03/2026", D("130000.00"))]
+
     def test_an_entry_is_changed_to_it_and_back(self) -> None:
         held = self._entry(rate=RYCZALT_8_5)
         url = reverse("register_entry_edit", kwargs={"pk": held.pk})

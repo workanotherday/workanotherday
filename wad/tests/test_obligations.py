@@ -4303,6 +4303,33 @@ class InsuredElsewhereTests(PageTestCase):
         payment = ContributionPayment.objects.get()
         assert (payment.social, payment.funds, payment.health) == (0, 0, LOWER_AMOUNT)
 
+    def test_a_year_at_two_rates_splits_the_skladka_zdrowotna_alone(self) -> None:
+        """June takes half of May's 498.35, 249.18: 166.12 off 40 000 at 12% and 83.06 off 20 000 at
+        8.5%, so 4 780.08 and 1 692.945. July takes the same off 40 000 at 12%. The year takes 498.35:
+        398.68 off 80 000 and 99.67 off 20 000, so 9 552.12 and 1 691.50."""
+        self._issued(6)
+        self._entry_at_8_5(6, "20000.00")
+        self._issued(7)
+        for month in (5, 6):
+            self._record(month, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, month + 1, 15))
+        assert {(each.social, each.funds) for each in ContributionPayment.objects.all()} == {(0, 0)}
+
+        june, july = self._month(6), self._month(7)
+
+        assert [(each.rate, each.deducted, each.base) for each in june.by_rate] == [
+            (D(12), D("166.12"), D(39834)),
+            (D("8.50"), D("83.06"), D(19917)),
+        ]
+        assert june.deducted == D("249.18")
+        assert (june.tax, july.tax) == (D(6473), D(4770))
+        schedule = self._schedule()
+        assert [(each.rate, each.deducted) for each in schedule.register.by_rate] == [
+            (D(12), D("398.68")),
+            (D("8.50"), D("99.67")),
+        ]
+        assert schedule.annual_tax == D(11244)
+        assert self._month_page(6).status_code == self._page().status_code == 200
+
     def test_the_month_the_job_ends_in_owes_the_rest_of_it(self) -> None:
         self.assertContains(self._month_page(9), "pełne składki, 20 days insured")
         assert SOCIAL_TOTAL / 2 < self._social(9).total < SOCIAL_TOTAL
