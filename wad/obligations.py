@@ -1398,6 +1398,9 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
 
     Nothing, too, for a month whose own calendar year already holds a granted one, one a year
     being the limit.
+
+    Ust. 1 pkt 3 rules out who works for a former employer, which nothing here records, so the note
+    says it.
     """
     granted = {
         month.year
@@ -1414,7 +1417,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         ),
         None,
     )
-    if claimed is None:
+    started = seller.business_started_on
+    if claimed is None or started is None:
         return None
 
     # The year already read, where the month claimed falls in it. The January after it is the
@@ -1426,6 +1430,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         published if claimed.year == built.year else None,
     )
 
+    applied = _application_month(claimed)
+
     return Deadline(
         # The last day of the month before it, and not moved off a weekend: the RWS goes in
         # through eZUS, which is not an office with opening hours.
@@ -1434,8 +1440,10 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         note=(
             "One calendar month a year. The state pays the pension, disability, accident and sickness "
             "contributions and FP and FS for it. The health contribution is not covered, and the base is "
-            f"not reduced. Apply with RWS in eZUS during {_application_month(claimed):%B %Y}, not before or "
-            "after. To claim a later month, apply during the month before it. The amount is what the "
+            f"not reduced. Apply with RWS in eZUS during {applied:%B %Y}, not before or "
+            "after. To claim a later month, apply during the month before it. You can't apply if since "
+            f"1 January {applied.year - 1} your business has worked for a client that employed you to do "
+            f"the same work in {started.year - 1} or {started.year}. The amount is what the "
             "relief saves that month, so it is negative. Record the month once ZUS grants it."
         ),
         # Negative: the month's social contributions are what stops going out, not what does.

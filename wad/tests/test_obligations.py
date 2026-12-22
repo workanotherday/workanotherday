@@ -1438,6 +1438,20 @@ class HolidayApplicationTests(ScheduleTestCase):
         it states no date at all."""
         assert self._schedule(today=datetime.date(YEAR + 1, 2, 1)).holiday_application is None
 
+    def test_the_note_says_who_a_former_employer_as_a_client_rules_out(self) -> None:
+        """Art. 17a ust. 1 pkt 3: from the start of the year before the application, for a client
+        that employed the taxpayer in the year the business started or the one before."""
+        self.seller.business_started_on = datetime.date(YEAR - 2, 5, 1)
+        self.seller.save()
+
+        application = self._schedule().holiday_application
+
+        assert application is not None
+        assert (
+            f"You can't apply if since 1 January {YEAR - 1} your business has worked for a client that employed "
+            f"you to do the same work in {YEAR - 3} or {YEAR - 2}."
+        ) in application.note
+
     def test_the_date_is_not_moved_off_a_weekend(self) -> None:
         """Art. 12 § 5 moves a term ending at an office; the RWS goes in through eZUS, which
         has no opening hours. The last day of the month is the last day."""

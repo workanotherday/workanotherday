@@ -120,6 +120,8 @@ the social insurance act). The składka zdrowotna is still due.
 - In the month before you apply, you must have been covered by the social insurances for at least a day (art. 17a
   ust. 1 pkt 4). A month on ulga na start does not count, and the month you claim cannot be on ulga na start either.
   So if ulga na start ends in February, the first month you can claim is May.
+- You can't apply if, this year or last year, your business has worked for a client that employed you to do the same
+  work in the year the business started or the year before (art. 17a ust. 1 pkt 3).
 - Chorobowe is covered only if you had it in the month you apply and the month before.
 - ZUS decides within a month. If ZUS refuses, pay the month
   [as usual](https://www.zus.pl/baza-wiedzy/biezace-wyjasnienia-komorek-merytorycznych/wakacje-skladkowe-pytania-i-odpowiedzi).
