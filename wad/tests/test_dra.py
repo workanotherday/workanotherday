@@ -120,6 +120,7 @@ def month(
         cut_left=D(0),
         deducted=D(0),
         deductible=D(0),
+        by_rate=(),
         carried_in=D(0),
         opens_schedule=False,
         taxable=D(0),

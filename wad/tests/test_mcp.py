@@ -2374,7 +2374,7 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
         self._refused(self._pay(3, "ryczalt", paid_on, amount="1.00"), "Not recorded: ryczałt for March already paid.")
 
     def test_a_total_in_ryczalt_paid_cleared_by_a_months_ryczalt_is_said_to_be(self) -> None:
-        """A year at two rates has no ryczałt figures, so the wizard's step isn't offered and a
+        """The wizard's step isn't offered for a year at two rates, so a
         month before the first month records its own; a total stored before then is cleared, by
         recording one and by removing one."""
         self._join_in_july()
@@ -2397,9 +2397,10 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
         self.seller.refresh_from_db()
         assert self.seller.earlier_ryczalt_paid is None
 
-    def test_a_ryczalt_with_no_figure_takes_the_amount_paid(self) -> None:
-        """A year at more than one rate has no figure for a month's ryczałt, so the page asks for
-        the amount: one missing or one that cannot be a transfer is refused."""
+    def test_a_ryczalt_paid_elsewhere_takes_the_amount_paid(self) -> None:
+        """For a month before the first month, in a year at two rates: an amount missing or one that
+        cannot be a transfer is refused."""
+        self._join_in_july()
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)

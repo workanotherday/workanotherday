@@ -78,10 +78,6 @@ in the guide, behind each card's mark.
     {% endif %}
     {% else %}
 
-    {% if schedule.mixed_rates %}
-    <p class="notice mt-6">More than one ryczałt rate in {{ year }}, so no ryczałt is worked out.</p>
-    {% endif %}
-
     {% comment %}
     Reliefs the setup wizard left for later, without which no month states its składki społeczne.
     {% endcomment %}
@@ -115,7 +111,7 @@ in the guide, behind each card's mark.
                         <th class="label text-right py-3 px-5">Przychód</th>
                         <th class="label text-right py-3 px-5">Odliczenia</th>
                         <th class="label text-right py-3 px-5">Podstawa</th>
-                        {% if not schedule.mixed_rates %}<th class="label text-right py-3 px-5">Ryczałt</th>{% endif %}
+                        <th class="label text-right py-3 px-5">Ryczałt</th>
                         <th class="label text-right py-3 px-5">Społ. + FP + FS</th>
                         <th class="label text-right py-3 px-5">Zdrowotne</th>
                         <th class="label text-left py-3 px-5">Status</th>
@@ -133,7 +129,7 @@ in the guide, behind each card's mark.
                         <td class="py-3 px-5 money text-right">{{ month.revenue|money }}{% if month.cut %}<div class="text-xs text-subtle mt-0.5">less {{ month.cut|money }} from {{ month.previous_name }}</div>{% endif %}</td>
                         <td class="py-3 px-5 money text-right text-subtle">{{ month.deducted|money }}</td>
                         <td class="py-3 px-5 money text-right">{{ month.base|money }}</td>
-                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>
                         <td class="py-3 px-5 money text-right">{% if month.social %}{{ month.social.total|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5 money text-right">{% if month.health %}{{ month.health|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5">{% include "wad/_month_status.html" %}</td>
@@ -145,7 +141,7 @@ in the guide, behind each card's mark.
                         <td class="py-3 px-5">{{ year }}</td>
                         <td class="py-3 px-5 text-right money">{{ schedule.revenue|money }}</td>
                         <td></td><td></td>
-                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 text-right money">{{ schedule.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 text-right money">{{ schedule.tax|money }}</td>
                         <td class="py-3 px-5 text-right money">{% if schedule.social_monthly is not None %}{{ schedule.social_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5 text-right money">{% if schedule.health_monthly is not None %}{{ schedule.health_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td></td>

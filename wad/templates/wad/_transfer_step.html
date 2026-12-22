@@ -23,7 +23,6 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
         <p class="text-sm {% if state == 'waiting' %}text-subtle{% else %}text-muted{% endif %}">
             {% if state == "done" %}{% if not obligation.owed or obligation.amount is None %}Paid <span class="money">{{ obligation.paid|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% else %}Paid {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% endif %}
             {% elif state == "open" %}{{ payee }}, by {{ month.due_on|date:"j M" }}.
-            {% elif state == "typed" %}{{ payee }}, by {{ month.due_on|date:"j M" }}. Work out the amount: your {{ month.year }} register has more than one rate.
             {% elif state == "elsewhere" or state == "unstated" or state == "ryczalt_paid" %}Before your first month in Work Another Day.{% if state == "ryczalt_paid" %} Enter what you paid in <a href="{% url 'joining_ryczalt' seller.pk %}" class="link">Ryczałt paid</a>.{% endif %}
             {% elif state == "undeclared" %}Enter the DRA's składka zdrowotna first.
             {% elif state == "waiting" %}{% if today < month.date %}From {{ month.date|date:"j F" }}.{% else %}Once the DRA is filed.{% endif %}
@@ -39,7 +38,7 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
         {% csrf_token %}
         <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
     </form>
-    {% elif state == "open" or state == "elsewhere" or state == "typed" %}
+    {% elif state == "open" or state == "elsewhere" %}
     {% if state == "open" %}<button type="button" class="btn btn-secondary self-start" data-opens="{{ dialog }}">Transfer details</button>{% endif %}
     {% with field=kind|add:"_paid_on" %}
     <form method="post" action="{% url 'payments_record' pk=seller.pk year=month.year month=month.month kind=kind %}" class="flex flex-wrap items-end gap-3" novalidate>
@@ -51,7 +50,7 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
                    value="{% typed field today|date:'Y-m-d' %}" {% invalid field %}>
             {% field_error field %}
         </div>
-        {% if state == "elsewhere" or state == "typed" %}
+        {% if state == "elsewhere" %}
         {% with amount_field=kind|add:"_amount" %}
         <div>
             <label for="{{ amount_field }}" class="form-label">Amount</label>

@@ -78,14 +78,8 @@ def ryczalt_in_wizard(seller: Seller, due: obligations.Month) -> bool:
     """Whether a month's ryczałt is entered in the joining mid-year wizard's Ryczałt paid, as one
     total for the months handled elsewhere, rather than on the month's page: for such a month while
     the wizard offers the step, which it doesn't while the year holds przychód at more than one
-    rate, its months then stating no ryczałt (`Month.tax`)."""
-    return due.handled_elsewhere and due.tax is not None and joining.applies(seller)
-
-
-def asks_amount(due: obligations.Month, kind: obligations.Kind) -> bool:
-    """Whether recording one of a month's transfers takes the amount paid: for a month handled
-    elsewhere, and for a ryczałt with no figure worked out here (`Obligation.typed`)."""
-    return due.handled_elsewhere or _obligation(due, kind).typed
+    rate."""
+    return due.handled_elsewhere and len(due.by_rate) < 2 and joining.applies(seller)
 
 
 def record(
@@ -107,11 +101,10 @@ def record(
     began.
 
     A month handled elsewhere is the exception: it was paid elsewhere, at a figure worked out
-    there, so the amount paid is typed as well (`asks_amount`) and recorded as it was
-    (`_record_elsewhere`). Its ryczałt is refused while the joining mid-year wizard's Ryczałt paid
-    takes it in its total (`ryczalt_in_wizard`). So is the ryczałt of a year at more than one
-    rate, which has no figure here (`Obligation.typed`). An amount typed where the month asks for
-    none is refused; `typed_amount` is None where none was.
+    there, so the amount paid is typed as well and recorded as it was (`_record_elsewhere`). Its
+    ryczałt is refused while the joining mid-year wizard's Ryczałt paid takes it in its total
+    (`ryczalt_in_wizard`). An amount typed where the month asks for none is refused; `typed_amount`
+    is None where none was.
 
     Returns whether it cleared the total the joining mid-year wizard's Ryczałt paid stored
     (`_record_elsewhere`).
@@ -128,16 +121,14 @@ def record(
 
     obligation = _obligation(due, kind)
 
-    asked = asks_amount(due, kind)
-    if typed_amount is not None and not asked:
+    if typed_amount is not None and not due.handled_elsewhere:
         raise RefusedError(AMOUNT_UNASKED, "amount")
 
     paid_on = read_paid_on(typed_on, due.date)
     if isinstance(paid_on, str):
         raise RefusedError(paid_on, "paid_on")
 
-    # A typed ryczałt may come to nothing once rounded (`Obligation.typed`).
-    paid = read_paid_amount(typed_amount or "", none_paid=obligation.typed) if asked else obligation.amount
+    paid = read_paid_amount(typed_amount or "") if due.handled_elsewhere else obligation.amount
     if paid is None:
         raise RefusedError(AMOUNT_REFUSED, "amount")
 
@@ -263,7 +254,7 @@ def refusal(seller: Seller, due: obligations.Month, kind: obligations.Kind) -> s
         return f"Not recorded: {label} for {due.date:%B} already paid."
 
     if not due.handled_elsewhere:
-        return "" if obligation.amount or obligation.typed else f"Not recorded: no {label} due for {due.date:%B}."
+        return "" if obligation.amount else f"Not recorded: no {label} due for {due.date:%B}."
 
     if obligation.kind is obligations.Kind.RYCZALT and ryczalt_in_wizard(seller, due):
         return RYCZALT_ELSEWHERE
@@ -359,7 +350,7 @@ def _record_here(
     paid: decimal.Decimal,
 ) -> None:
     """Create the row a transfer leaves behind: a ryczałt payment at `paid`, the figure worked out
-    or the one typed where there is none (`Obligation.typed`).
+    or, for a month handled elsewhere, the one typed.
 
     The two kinds of row date different things: a ryczałt payment belongs to the year of the
     month it covers, and a contribution to the year it was paid in, art. 11 ust. 1 deducting on

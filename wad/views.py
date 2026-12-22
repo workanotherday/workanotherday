@@ -5742,7 +5742,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "ryczalt": ryczalt,
             "skladki": skladki,
             "steps": steps,
-            "primary": next((name for name, state in steps.items() if state in {"open", "typed"}), ""),
+            "primary": next((name for name, state in steps.items() if state == "open"), ""),
             "dra_refusal": dra.refusal(due, seller, today=today, settlement=settlement) if dra_owed else "",
             "settlement": settlement if isinstance(settlement, dra.Settlement) else None,
             # The ryczałt's symbol and title, the title for a bank with no tax transfer form, and each transfer's amount
@@ -5790,9 +5790,6 @@ def _transfer_step(
     contribution is entered (`undeclared`), which the payment is divided by. Składki
     with no figure for another reason, such as a year whose wages aren't entered, are not recorded
     (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
-
-    The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
-    recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
     """
     if obligation.is_settled:
         return "done"
@@ -5805,13 +5802,13 @@ def _transfer_step(
         if obligation.reason != obligations.NO_RELIEFS:
             return "undeclared" if due.social is not None and due.undeclared else "unstated"
 
-    if not obligation.amount and not obligation.typed:
+    if not obligation.amount:
         return "none"
 
     if waiting or today < due.date:
         return "waiting"
 
-    return "typed" if obligation.typed else "open"
+    return "open"
 
 
 @require_GET
@@ -5886,7 +5883,7 @@ def payments_record(request: AuthenticatedHttpRequest, pk: str, year: int, month
         seller = taxpayer(request, pk)
         page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
         due = _taxpayer_month(seller, year, month)
-        if tax_payments.asks_amount(due, paying):
+        if due.handled_elsewhere:
             typed[amount_field] = str(request.POST.get("amount", "")).strip()
 
         try:

@@ -38,12 +38,19 @@ from wad.nip import valid_nip
 if TYPE_CHECKING:
     import datetime
     import uuid
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping, Sequence
 
 # Art. 63 § 1 Ordynacji podatkowej rounds tax to whole złote, halves upward.
 ZLOTY = decimal.Decimal(1)
 GROSZ = decimal.Decimal("0.01")
 PERCENT = decimal.Decimal(100)
+ZERO = decimal.Decimal(0)
+
+# What the services of art. 12 ust. 1 pkt 4 of the ryczałt act earn in a year at 8.5%, and the rate
+# of the part over it. One limit covers all of that point's services together. Private rental has a
+# limit of its own (ust. 14), and is not business revenue, which is all the register holds.
+RISING_LIMIT = decimal.Decimal(100_000)
+RATE_OVER_LIMIT = decimal.Decimal("12.50")
 
 
 def whole_zlote(amount: decimal.Decimal) -> decimal.Decimal:
@@ -54,6 +61,72 @@ def whole_zlote(amount: decimal.Decimal) -> decimal.Decimal:
     year's alike go through here rather than through a copy of the rule.
     """
     return amount.quantize(ZLOTY, rounding=decimal.ROUND_HALF_UP)
+
+
+def apportioned(total: decimal.Decimal, weights: Sequence[decimal.Decimal]) -> list[decimal.Decimal]:
+    """A total of whole grosze split in proportion to the weights, to the grosz.
+
+    The parts come to the total: the grosze rounding down leaves go one each to the parts that lost
+    the most by it. Nothing is split where the weights come to nothing.
+    """
+    whole = sum(weights, ZERO)
+    if not whole:
+        return [ZERO for _ in weights]
+
+    exact = [total * weight / whole for weight in weights]
+    parts = [part.quantize(GROSZ, rounding=decimal.ROUND_DOWN) for part in exact]
+    left = int((total - sum(parts, ZERO)) / GROSZ)
+    for index in sorted(range(len(parts)), key=lambda index: parts[index] - exact[index])[:left]:
+        parts[index] += GROSZ
+
+    return parts
+
+
+@dataclasses.dataclass(frozen=True)
+class RateShare:
+    """What a year or a month taxes at one rate: its revenue, never below nothing, and its part of
+    the deductions."""
+
+    rate: decimal.Decimal
+    revenue: decimal.Decimal
+    deducted: decimal.Decimal
+
+    @property
+    def taxable(self) -> decimal.Decimal:
+        return self.revenue - self.deducted
+
+    @property
+    def base(self) -> decimal.Decimal:
+        """The podstawa at this rate, rounded on its own as part K of PIT-28 rounds it."""
+        return whole_zlote(self.taxable)
+
+    @property
+    def ryczalt(self) -> decimal.Decimal:
+        """The rate applied to the base, before any rounding."""
+        return self.base * self.rate / PERCENT
+
+
+def month_by_rate(
+    revenue: Mapping[decimal.Decimal, decimal.Decimal], deducted: decimal.Decimal
+) -> tuple[RateShare, ...]:
+    """A month's revenue at each rate with its part of what the month deducts, which is no more than
+    the revenue.
+
+    Split by the month's own revenue: art. 21 ust. 1 of the ryczałt act taxes each month by itself,
+    and a rate that earned nothing in it has nothing to deduct from. The PIT-28 then splits the
+    year's deductions by the year's revenue (art. 11 ust. 3).
+    """
+    parts = apportioned(deducted, list(revenue.values()))
+
+    return tuple(
+        RateShare(rate=rate, revenue=amount, deducted=part)
+        for (rate, amount), part in zip(revenue.items(), parts, strict=True)
+    )
+
+
+def month_tax(shares: Iterable[RateShare]) -> decimal.Decimal:
+    """The ryczałt of a month, rounded once for all its rates."""
+    return whole_zlote(sum((share.ryczalt for share in shares), ZERO))
 
 
 # What K_10 says on an entry that is a difference rather than a document. Polish, because the
@@ -101,6 +174,8 @@ class Entry:
     amount: decimal.Decimal
     rate: decimal.Decimal
     kind: EntryKind
+    # Whether the services are of art. 12 ust. 1 pkt 4, whose rate rises over `RISING_LIMIT`.
+    rate_rises: bool = False
     ksef_number: str = ""
     counterparty_country: str = ""
     counterparty_tax_id: str = ""
@@ -143,6 +218,29 @@ class Year:
         return sum((entry.amount for entry in self.entries if entry.rate == rate), decimal.Decimal(0))
 
     @property
+    def by_rate(self) -> tuple[RateShare, ...]:
+        """The year's revenue at each rate, and its part of the deductions (art. 11 ust. 3), worked out
+        as PIT-28 does: the social contributions by the share of the revenue in percent to two places
+        (part F.1), half the health contribution by the revenue itself (F.2), and neither more than
+        the rate's revenue leaves.
+
+        A rate whose corrections outweigh its invoices has no revenue to tax or to deduct from, and
+        takes nothing off the others.
+        """
+        revenue = [max(self.revenue_at(rate), ZERO) for rate in self.rates]
+        percents = apportioned(PERCENT, revenue)
+        social = apportioned(min(self.social_paid, sum(revenue, ZERO)), percents)
+        health = apportioned(self.health_deduction, revenue)
+
+        shares = []
+        for rate, earned, social_part, health_part in zip(self.rates, revenue, social, health, strict=True):
+            social_at = min(social_part, earned)
+            health_at = min(health_part, earned - social_at)
+            shares.append(RateShare(rate=rate, revenue=earned, deducted=social_at + health_at))
+
+        return tuple(shares)
+
+    @property
     def health_deduction(self) -> decimal.Decimal:
         """What art. 11 ust. 1a takes off revenue: half the health contribution paid.
 
@@ -169,42 +267,54 @@ class Year:
         Deductions larger than revenue do not make a loss: ryczałt is a tax on revenue and
         there is no such thing to carry anywhere.
         """
-        return max(self.revenue - self.deductions, decimal.Decimal(0))
+        return sum((share.taxable for share in self.by_rate), ZERO)
 
     @property
     def base(self) -> decimal.Decimal:
-        """The podstawa the rate is applied to: revenue less deductions, to whole złote.
+        """The podstawa the rates are applied to: revenue less deductions, each rate's to whole złote.
 
         Art. 63 § 1 Ordynacji podatkowej rounds the base as well as the tax, halves upward, so
         this rather than `taxable` is the figure PIT-28 carries and the one the rate touches.
         """
-        return whole_zlote(self.taxable)
+        return sum((share.base for share in self.by_rate), ZERO)
 
     @property
-    def tax(self) -> decimal.Decimal | None:
-        """The ryczałt due on the year, or nothing where no single figure can state it.
+    def tax(self) -> decimal.Decimal:
+        """The ryczałt due on the year.
 
-        Art. 63 § 1 Ordynacji podatkowej rounds the base as well as the tax to whole złote,
-        halves upward, so the base is rounded before the rate touches it.
-
-        Most years hold one rate. A year with
-        several would need the base apportioned between them under art. 11 ust. 3, and
-        nothing here does that, so no figure is stated rather than a wrong one.
-
-        A year holding none states nothing owed rather than nothing at all: it billed nothing,
-        and any rate on nothing comes to nothing.
-
-        The rate's share of the base is stated in grosze first, as PIT-28 states it (part L), and
-        only then rounded to the tax: at 5.5% or 8.5% a base can come to half a grosz, and rounded
+        Each rate's ryczałt is stated in grosze first, as PIT-28 states it (part L), and only their
+        sum rounded to the tax: at 5.5% or 8.5% a base can come to half a grosz, and rounded
         straight to złote it would land a złoty away from the return's.
         """
-        if len(self.rates) > 1:
-            return None
+        ryczalt = (share.ryczalt.quantize(GROSZ, rounding=decimal.ROUND_HALF_UP) for share in self.by_rate)
 
-        if not self.rates:
-            return decimal.Decimal(0)
+        return whole_zlote(sum(ryczalt, ZERO))
 
-        return whole_zlote((self.base * self.rates[0] / PERCENT).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP))
+
+def over_limit(entries: Iterable[Entry]) -> list[Entry]:
+    """The year's entries, in the order the revenue arose, with what the services of art. 12 ust. 1
+    pkt 4 earned over `RISING_LIMIT` at 12.5%.
+
+    The entry that crosses the limit becomes two, since a row of the register holds one rate. The
+    limit is on the year's revenue before deductions, so a correction takes off the part over it
+    first.
+    """
+    found = []
+    earned = ZERO
+    for entry in entries:
+        if not entry.rate_rises or not entry.amount:
+            found.append(entry)
+            continue
+
+        under = min(earned + entry.amount, RISING_LIMIT) - min(earned, RISING_LIMIT)
+        over = entry.amount - under
+        earned += entry.amount
+        if under:
+            found.append(dataclasses.replace(entry, amount=under))
+        if over:
+            found.append(dataclasses.replace(entry, amount=over, rate=RATE_OVER_LIMIT))
+
+    return found
 
 
 def register(seller: Seller, year: int) -> Year:
@@ -239,7 +349,9 @@ def register(seller: Seller, year: int) -> Year:
         ],
         key=lambda entry: (entry.revenue_date, entry.document),
     )
-    entries = tuple(dataclasses.replace(entry, position=position) for position, entry in enumerate(unnumbered, start=1))
+    entries = tuple(
+        dataclasses.replace(entry, position=position) for position, entry in enumerate(over_limit(unnumbered), start=1)
+    )
 
     payments = seller.contribution_payments.filter(paid_on__year=year)
 

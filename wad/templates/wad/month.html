@@ -145,7 +145,7 @@ month kept here does.
 
                 {% comment %} The ryczałt goes to the tax office and waits for no DRA. {% endcomment %}
                 <div class="mt-5 border-t border-edge pt-5">
-                    <div class="step{% if steps.ryczalt == 'done' %} step-done{% elif steps.ryczalt == 'open' or steps.ryczalt == 'typed' %} step-current{% endif %}">
+                    <div class="step{% if steps.ryczalt == 'done' %} step-done{% elif steps.ryczalt == 'open' %} step-current{% endif %}">
                         <span class="step-mark" aria-hidden="true"></span>
                         {% include "wad/_transfer_step.html" with obligation=ryczalt state=steps.ryczalt name="Ryczałt" kind="ryczalt" payee="To the tax office" dialog="tax-dialog" %}
                     </div>
