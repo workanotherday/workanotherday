@@ -18,6 +18,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from weasyprint import HTML
 from weasyprint.formatting_structure.boxes import Box, LineBox, TextBox
 
@@ -180,7 +181,7 @@ class TaxNumberTests(DocumentTestCase):
     file a download gives, and off the invoice's page, which draws the same document.
     """
 
-    def _stated(self, **fields: str | bytes) -> Invoice:
+    def _stated(self, **fields: str | bytes | datetime.datetime) -> Invoice:
         """The invoice with its copy of the parties changed, as a draft takes a party's save."""
         Invoice.objects.filter(pk=self.invoice.pk).update(**fields)
 
@@ -258,6 +259,17 @@ class TaxNumberTests(DocumentTestCase):
         assert "VAT ID PL5206611611" in self._printed(self._stated(xml=earlier))
         record = self._stated(xml=earlier, state=Invoice.State.ACCEPTED)
         printed = self._printed(record)
+
+        assert "NIP 5206611611" in printed
+        assert "VAT ID PL" not in printed
+
+    def test_a_rejected_invoice_saved_unchanged_prints_the_number_its_file_states(self) -> None:
+        """It is sent again with the file KSeF refused."""
+        record = self._stated(buyer_country="DE", buyer_tax_id="123456789")
+        freeze(record)
+        earlier = bytes(record.xml).replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")  # ty: ignore[invalid-argument-type]
+
+        printed = self._printed(self._stated(xml=earlier, settled_at=timezone.now()))
 
         assert "NIP 5206611611" in printed
         assert "VAT ID PL" not in printed

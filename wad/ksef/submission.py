@@ -29,8 +29,8 @@ def freeze(record: Invoice) -> None:
     fresh one per attempt would change the bytes, and with them the digest the
     verification code resolves to - which is how one invoice quietly becomes two.
 
-    Already-frozen invoices are left alone, except a draft whose bytes were made before the
-    application changed what a file states (`_frozen`). Validation happens here because a rejected
+    Already-frozen invoices are left alone, except a draft KSeF never got, whose bytes were made
+    before the application changed what a file states (`_frozen`). Validation happens here because a rejected
     invoice is not an issued one, and KSeF explains its rejections poorly.
 
     Other requests run meanwhile, on other threads. The bytes are stored only
@@ -75,14 +75,15 @@ def freeze(record: Invoice) -> None:
 def _frozen(record: Invoice) -> bool:
     """Whether the invoice has the bytes it is to be sent with.
 
-    A draft's are kept only while it still renders to them. Replacing them issues nothing twice: KSeF
-    holds nothing of a draft (`release_claim`; a rehearsal goes to another KSeF), or refuses a second
-    invoice under the number of one it does hold (`sending._duplicate_refusal`).
+    Bytes KSeF may hold are kept whatever the invoice now renders to (`Invoice.keeps_file`). Those of
+    any other draft are kept only while it still renders to them. Replacing them issues nothing twice,
+    as KSeF never got them: the draft was not sent, its send did not reach KSeF (`release_claim`), or
+    it was only rehearsed, in another KSeF.
     """
     if not record.xml or record.frozen_at is None:
         return False
 
-    return record.state != Invoice.State.DRAFT or _rendered(record, record.frozen_at) == bytes(record.xml)
+    return record.keeps_file or _rendered(record, record.frozen_at) == bytes(record.xml)
 
 
 def _rendered(record: Invoice, frozen_at: datetime.datetime) -> bytes:

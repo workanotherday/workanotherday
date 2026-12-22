@@ -217,6 +217,51 @@ class FreezeTests(InvoiceTestCase):
 
                 assert bytes(Invoice.objects.get(pk=record.pk).xml) == earlier  # ty: ignore[invalid-argument-type]
 
+    def _rejected_and_saved_unchanged(self) -> tuple[Invoice, bytes]:
+        """A draft again, with the file KSeF refused, as `drafting.save` leaves it."""
+        record, earlier = self._frozen_without_the_prefix()
+        claim_for_sending(record)
+        record_rejection(record, error="KSeF already has an invoice with this number.")
+        Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.DRAFT, error="", session_state="")
+        record.refresh_from_db()
+
+        return record, earlier
+
+    def test_a_rejected_invoice_saved_unchanged_keeps_the_file_ksef_may_hold(self) -> None:
+        """KSeF's copy is recognised by the digest of the stored file."""
+        record, earlier = self._rejected_and_saved_unchanged()
+
+        freeze(record)
+        assert bytes(record.xml) == earlier  # ty: ignore[invalid-argument-type]
+
+        # A send that then fails before it reaches KSeF says nothing of what KSeF holds.
+        claim_for_sending(record)
+        release_claim(record, error="KSeF could not be reached.")
+        freeze(record)
+        assert bytes(record.xml) == earlier  # ty: ignore[invalid-argument-type]
+
+    def test_a_file_made_after_a_rejection_is_made_again(self) -> None:
+        """The invoice was edited after KSeF refused it, so KSeF never got the file it has now."""
+        record, earlier = self._rejected_and_saved_unchanged()
+        Invoice.objects.filter(pk=record.pk).update(xml=None, xml_sha256="", frozen_at=None)
+        record.refresh_from_db()
+        freeze(record)
+        Invoice.objects.filter(pk=record.pk).update(xml=earlier)
+        record.refresh_from_db()
+
+        freeze(record)
+
+        assert fa3.states_seller_prefix(bytes(record.xml))  # ty: ignore[invalid-argument-type]
+
+    def test_a_draft_whose_send_failed_before_ksef_got_it_is_made_again(self) -> None:
+        record, _ = self._frozen_without_the_prefix()
+        claim_for_sending(record)
+        release_claim(record, error="KSeF could not be reached.")
+
+        freeze(record)
+
+        assert fa3.states_seller_prefix(bytes(record.xml))  # ty: ignore[invalid-argument-type]
+
     def test_a_correction_states_the_seller_as_the_corrected_invoice_s_file_does(self) -> None:
         """An invoice sent without PL before the NIP is corrected by one that adds it."""
         original, _ = self._frozen_without_the_prefix()

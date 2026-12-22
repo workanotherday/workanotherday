@@ -603,6 +603,31 @@ class ResolveTests(TestCase):
             "Your token can't read it to check that it is this one."
         )
 
+    def test_this_very_invoice_is_recognised_once_the_token_can_read_it(self) -> None:
+        """Rejected for a token that can't read KSeF's copy, then saved unchanged and sent again after
+        a release that changed what files state."""
+        original = rehearse(self.record, KsefEnvironment.TEST, TOKEN)
+        self._sent()
+        self.ksef.answer_next(Outcome.REFUSE_READ)
+        assert resolve(self.record, TOKEN)
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.REJECTED
+
+        Invoice.objects.filter(pk=self.record.pk).update(state=Invoice.State.DRAFT, error="", session_state="")
+        self.record.refresh_from_db()
+        render = fa3.render
+
+        def with_a_change(invoice: DomainInvoice, frozen_at: datetime.datetime) -> bytes:
+            return render(invoice, frozen_at) + b"<!-- changed -->"
+
+        with mock.patch("wad.ksef.submission.fa3.render", with_a_change):
+            self._sent()
+        assert resolve(self.record, TOKEN)
+
+        self.record.refresh_from_db()
+        assert self.record.state == Invoice.State.ACCEPTED
+        assert self.record.ksef_number == original.ksef_number
+
     def test_an_original_that_could_not_be_downloaded_leaves_the_invoice_in_flight(self) -> None:
         self._number_taken()
         self.ksef.answer_next(Outcome.UNREACHABLE)

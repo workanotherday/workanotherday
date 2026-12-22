@@ -97,9 +97,10 @@ def _seller_prefixed(record: Invoice) -> bool:
     """Whether the seller's NIP is stated with PL before it.
 
     An invoice sent states what its file does, one sent before the file stated the prefix
-    included. A draft states what its file will.
+    included, and so does a rejected one to be sent again with the same file. Any other draft
+    states what its file will.
     """
-    if record.xml and record.state != Invoice.State.DRAFT:
+    if record.xml and record.keeps_file:
         return fa3.states_seller_prefix(bytes(record.xml))
 
     return record.goes_to_ksef and not record.domestic and record.buyer_country in EU_COUNTRY_CODES
