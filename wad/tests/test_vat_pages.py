@@ -283,6 +283,22 @@ class MonthPageTests(PageTestCase):
             "Not produced: file JPK_V7M for November 2026 first."
         )
 
+    def test_a_month_asks_what_a_buyer_without_a_tax_number_is(self) -> None:
+        """One invoiced before that was asked. The buyer's form answers it."""
+        invoice = self._sale(("US", ""), "4000.00", name="Alderpine")
+
+        page = self._page()
+
+        assert page.count("Choose whether Alderpine is a business or a private person.") == 2
+        assert f'href="{reverse("buyer_edit", kwargs={"pk": invoice.buyer_id})}"' in page
+        assert not offers(page, "Produce JPK_V7M")
+
+        Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)
+        page = self._page()
+
+        assert offers(page, "Produce JPK_V7M")
+        assert self._figures(page)["P_11"] == ("Sales abroad", "4 000.00")
+
     def test_a_refused_month_offers_only_to_record_it(self) -> None:
         invoice = self._sale(("PL", "5206611611"), "4000.00")
 

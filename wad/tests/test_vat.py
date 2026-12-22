@@ -39,6 +39,8 @@ AMERICAN = ("US", "12-3456789")
 SWISS = ("CH", "CHE-123.456.789")
 GERMAN = ("DE", "253821484")
 AUSTRIAN = ("AT", "U12345675")
+# Outside the EU, where a business may have no tax number.
+UNNUMBERED = ("US", "")
 
 
 def last_day(number: int) -> datetime.date:
@@ -67,11 +69,25 @@ class VatTestCase(TaxpayerTestCase):
         type(self.seller).objects.filter(pk=self.seller.pk).update(**fields)
         self.seller.refresh_from_db()
 
-    def _contract(self, country: str, tax_id: str, number: int = NOVEMBER, *, name: str = "", **fields: object):  # noqa: ANN202
+    def _contract(  # noqa: ANN202
+        self,
+        country: str,
+        tax_id: str,
+        number: int = NOVEMBER,
+        *,
+        name: str = "",
+        is_business: bool | None = None,
+        **fields: object,
+    ):
         """A contract running in one month of 2026, with a new buyer."""
         label = name or f"Buyer {next(self._names)}"
         buyer = Buyer.objects.create(
-            user=self.user, name=label, address="1 Main Street", country=country, tax_id=tax_id
+            user=self.user,
+            name=label,
+            address="1 Main Street",
+            country=country,
+            tax_id=tax_id,
+            is_business=is_business,
         )
         terms: dict[str, object] = {
             "name": f"{label} contract",
@@ -83,20 +99,21 @@ class VatTestCase(TaxpayerTestCase):
 
         return Contract.objects.create(user=self.user, seller=self.seller, buyer=buyer, **terms)
 
-    def _sale(
+    def _sale(  # noqa: PLR0913
         self,
         party: tuple[str, str],
         pln: str | None,
         month: int = NOVEMBER,
         *,
         name: str = "",
+        is_business: bool | None = None,
         contract: dict[str, object] | None = None,
         **fields: object,
     ) -> Invoice:
         """An invoice issued outside KSeF on the last day of a month of 2026 to a new buyer, worth
         `pln` in PLN. `contract` is what its contract has otherwise."""
         record = store_invoice(
-            self._contract(*party, month, name=name, **(contract or {})),
+            self._contract(*party, month, name=name, is_business=is_business, **(contract or {})),
             month=datetime.date(2026, month, 1),
             currency="EUR",
         )
@@ -327,6 +344,40 @@ class RowTests(VatTestCase):
         assert {(row.country, row.number) for row in month.sales_rows} == stated
         assert {(row.country, row.number) for row in month.purchase_rows} == stated
 
+    def test_a_business_outside_the_eu_may_have_no_number(self) -> None:
+        """Stated in K_11 alone, and in no VAT-UE. A buyer number typed later leaves the month as filed."""
+        invoice = self._sale(UNNUMBERED, "100.00", is_business=True)
+        self._filed()
+
+        (row,) = self._month().sales_rows
+
+        assert (row.country, row.number, row.name) == ("US", "BRAK", invoice.buyer_name)
+        assert row.amounts == (("K_11", D("100.00")),)
+        assert self._month().refusals == ()
+        assert vatue.month(self.seller, 2026, NOVEMBER).sold is False
+
+        Buyer.objects.filter(pk=invoice.buyer_id).update(tax_id=AMERICAN[1])
+
+        assert self._status() is vatue.Status.FILED
+
+    def test_an_invoice_that_does_not_say_what_its_buyer_is_reads_the_buyer(self) -> None:
+        """Issued before that was asked, as was its correction."""
+        invoice = self._sale(UNNUMBERED, "100.00")
+        store_correction(
+            invoice,
+            "-10.00",
+            cause=Invoice.CorrectionCause.MISTAKE,
+            issued_on=datetime.date(2026, DECEMBER, 10),
+        )
+        Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)
+
+        month = self._month()
+
+        assert not Invoice.objects.exclude(buyer_is_business=None).exists()
+        assert month.refusals == ()
+        assert [row.number for row in month.sales_rows] == ["BRAK", "BRAK"]
+        assert month.columns["K_11"] == D("90.00")
+
     def test_a_purchase_paid_before_its_period_ended_is_in_the_month_it_was_paid(self) -> None:
         self._purchase("100.00", DECEMBER, paid_on=datetime.date(2026, NOVEMBER, 20))
 
@@ -364,6 +415,33 @@ class WaitTests(VatTestCase):
         invoice = self._sale(AMERICAN, None)
 
         assert self._waits() == f"No PLN amount yet for invoice {invoice.number}."
+
+    def test_a_buyer_not_said_to_be_a_business(self) -> None:
+        """Asked once for all its invoices, and the month opens once it is answered."""
+        invoice = self._sale(UNNUMBERED, "100.00", name="Alderpine")
+        store_correction(
+            invoice, "-10.00", cause=Invoice.CorrectionCause.MISTAKE, issued_on=datetime.date(2026, DECEMBER, 10)
+        )
+
+        assert self._waits() == "Choose whether Alderpine is a business or a private person."
+
+        Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)
+
+        self._produced()
+
+    def test_a_filed_month_with_an_invoice_whose_buyer_is_not_said_to_be_a_business(self) -> None:
+        """Its file lacks the invoice, so it is not settled while it waits, nor once answered."""
+        self._sale(AMERICAN, "100.00")
+        self._filed()
+        invoice = self._sale(UNNUMBERED, "50.00", name="Alderpine")
+
+        assert self._status() is vatue.Status.CORRECTION
+        assert self._month().waits == ("Choose whether Alderpine is a business or a private person.",)
+
+        Buyer.objects.filter(pk=invoice.buyer_id).update(is_business=True)
+
+        assert self._status() is vatue.Status.CORRECTION
+        self._produced()
 
     def test_purchases_with_no_pln_amount(self) -> None:
         self._purchase(None, invoice_number="R-1")
@@ -452,8 +530,40 @@ class FiledElsewhereRefusalTests(VatTestCase):
         assert self._elsewhere(to_pay=23) == ""
         assert self._status() is vatue.Status.FILED
 
-    def test_a_buyer_without_a_tax_number(self) -> None:
-        invoice = self._sale(("US", ""), "100.00")
+    def test_a_private_person(self) -> None:
+        invoice = self._sale(UNNUMBERED, "100.00", is_business=False)
+
+        assert self._refusal() == (
+            f"Invoice {invoice.number} is to a private person. File this month's JPK_V7M elsewhere."
+        )
+
+    def test_a_buyer_said_to_be_a_private_person_after_its_month_was_filed(self) -> None:
+        """Its invoice, issued before that was asked, doesn't say what it is."""
+        invoice = self._sale(UNNUMBERED, "100.00")
+        buyer = Buyer.objects.filter(pk=invoice.buyer_id)
+        buyer.update(is_business=True)
+        self._filed()
+        buyer.update(is_business=False)
+
+        assert self._status() is vatue.Status.CORRECTION
+        assert self._refusal() == (
+            f"Invoice {invoice.number} is to a private person. File this month's JPK_V7M elsewhere."
+        )
+
+    def test_an_eu_business_without_a_vat_number(self) -> None:
+        """Whether or not it is said to be one."""
+        for is_business in (True, None):
+            with self.subTest(is_business=is_business):
+                Invoice.objects.all().delete()
+                invoice = self._sale(("DE", ""), "100.00", is_business=is_business)
+
+                assert self._refusal() == (
+                    f"The buyer on invoice {invoice.number} has no tax number. File this month's JPK_V7M elsewhere."
+                )
+
+    def test_a_buyer_nobody_can_say_is_a_business(self) -> None:
+        """Its invoice, issued before that was asked, is linked to no buyer."""
+        invoice = self._sale(UNNUMBERED, "100.00", buyer=None)
 
         assert self._refusal() == (
             f"The buyer on invoice {invoice.number} has no tax number. File this month's JPK_V7M elsewhere."
@@ -476,12 +586,15 @@ class FiledElsewhereRefusalTests(VatTestCase):
 
     def test_a_buyer_in_monaco(self) -> None:
         """Its sale is an EU one (art. 2 pkt 3 lit. a of the VAT act), and the VAT-UE is refused too."""
-        invoice = self._sale(("MC", "FR24365542273"), "100.00")
+        for number in ("FR24365542273", ""):
+            with self.subTest(number=number):
+                Invoice.objects.all().delete()
+                invoice = self._sale(("MC", number), "100.00", is_business=True)
 
-        assert self._refusal() == (
-            f"Invoice {invoice.number} is to a buyer in Monaco. File this month's JPK_V7M elsewhere."
-        )
-        assert vatue.month(self.seller, 2026, NOVEMBER).elsewhere
+                assert self._refusal() == (
+                    f"Invoice {invoice.number} is to a buyer in Monaco. File this month's JPK_V7M elsewhere."
+                )
+                assert vatue.month(self.seller, 2026, NOVEMBER).elsewhere
 
     def test_an_invoice_issued_elsewhere(self) -> None:
         """Only in the month of its revenue."""

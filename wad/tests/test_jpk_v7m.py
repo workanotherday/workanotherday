@@ -15,7 +15,8 @@ from wad.calendar_utils import POLAND_TZ
 from wad.countries import COUNTRY_NAMES
 from wad.models import Invoice, Purchase
 from wad.schema import SchemaValidationError
-from wad.tests.test_vat import AMERICAN, DECEMBER, NOVEMBER, VatTestCase
+from wad.tests.factories import store_correction
+from wad.tests.test_vat import AMERICAN, DECEMBER, NOVEMBER, UNNUMBERED, VatTestCase
 
 SAMPLES = pathlib.Path(__file__).parent / "documents"
 
@@ -172,6 +173,39 @@ class RenderTests(VatTestCase):
 
         assert row["BFK"] == "1"
         assert not {"NrKSeF", "GTU_12", "DataSprzedazy"} & row.keys()
+
+    def test_a_buyer_without_a_tax_number_is_stated_as_having_none(self) -> None:
+        """BRAK and no country, whether or not its invoice has a KSeF number."""
+        ksef_number = "1234563218-20261130-010080DD2B5E-26"
+        invoice = self._sale(UNNUMBERED, "100.00", is_business=True)
+
+        for number, marker in (("", ("BFK", "1")), (ksef_number, ("NrKSeF", ksef_number))):
+            with self.subTest(marker=marker[0]):
+                Invoice.objects.filter(pk=invoice.pk).update(ksef_number=number)
+
+                assert self._row(self._month()) == {
+                    "LpSprzedazy": "1",
+                    "NrKontrahenta": "BRAK",
+                    "NazwaKontrahenta": invoice.buyer_name,
+                    "DowodSprzedazy": invoice.number,
+                    "DataWystawienia": "2026-11-30",
+                    marker[0]: marker[1],
+                    "K_11": "100.00",
+                }
+
+    def test_a_correction_states_a_buyer_without_a_tax_number_as_the_first_file_did(self) -> None:
+        invoice = self._sale(UNNUMBERED, "100.00", is_business=True)
+        self._filed()
+        store_correction(
+            invoice, "-10.00", cause=Invoice.CorrectionCause.MISTAKE, issued_on=datetime.date(2026, DECEMBER, 10)
+        )
+
+        xml = bytes(self._produced().xml)
+
+        assert jpk_v7m.purpose_of(xml) == jpk_v7m.Purpose.CORRECTION
+        rows = list(etree.fromstring(xml).iter(f"{{{jpk_v7m.NAMESPACE}}}SprzedazWiersz"))
+        assert len(rows) == 2
+        assert self._parties(etree.fromstring(xml), "SprzedazWiersz", "NrKontrahenta") == {(None, "BRAK")}
 
     def test_a_consulting_contracts_invoice_carries_gtu_12(self) -> None:
         self._sale(AMERICAN, "100.00", contract={"gtu_12": True})
