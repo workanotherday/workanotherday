@@ -263,10 +263,10 @@ def holiday_choices(
     client = {holiday.date for holiday in holidays[1] if holiday.is_nationwide}
 
     return [
-        ("home", f"Holidays in {country_name(contract.home_country)}", weekdays(home)),
-        ("client", f"Holidays in {country_name(contract.client_country)}", weekdays(client)),
-        ("overlap", "Holidays in both", weekdays(home & client)),
-        ("union", "Holidays in either", weekdays(home | client)),
+        ("home", f"Nationwide holidays in {country_name(contract.home_country)}", weekdays(home)),
+        ("client", f"Nationwide holidays in {country_name(contract.client_country)}", weekdays(client)),
+        ("overlap", "Nationwide holidays in both", weekdays(home & client)),
+        ("union", "Nationwide holidays in either", weekdays(home | client)),
     ]
 
 

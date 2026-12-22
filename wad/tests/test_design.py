@@ -300,7 +300,7 @@ class DesignPageTests(TestCase):
         assert ">1 Nov</td>" in dialog
         assert '<span class="text-subtle">Weekend</span>' in dialog
         assert "Day of Prayer and Repentance" in dialog
-        assert "Regional: SN" in dialog
+        assert "Regional: Saxony" in dialog
         assert dialog.count('<span class="chip chip-quiet">Booked off</span>') == 1
 
     @override_settings(DEBUG=True)

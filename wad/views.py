@@ -200,6 +200,7 @@ from wad.services import (
     get_overlapping_holidays,
     holiday_feed,
     holiday_year_refused,
+    holidays_as_in,
     holidays_in_year,
 )
 from wad.submission import (
@@ -1729,7 +1730,12 @@ def _holiday_names(contract: Contract, dates: list[datetime.date]) -> tuple[dict
     """Each country's holiday names for the given dates, looked up in one query each, under the code
     its holidays are kept by (`holiday_feed`)."""
     return tuple(
-        {h.date: h.labelled_name for h in Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)}
+        {
+            holiday.date: holiday.labelled_name
+            for holiday in holidays_as_in(
+                country, Holiday.objects.filter(country_code=holiday_feed(country), date__in=dates)
+            )
+        }
         for country in (contract.home_country, contract.client_country)
     )
 

@@ -1545,7 +1545,7 @@ class HolidayAvailabilityTests(TestCase):
         response = self.client.get(reverse("holiday_comparison", kwargs={"pk": self.contract.pk}))
 
         self.assertContains(response, "Fronleichnam")
-        self.assertContains(response, "Regional: LU, UR")
+        self.assertContains(response, "Regional: Lucerne, Uri")
         self.assertContains(response, "Not a public holiday", count=1)
 
     def test_the_comparison_says_when_some_holidays_could_not_be_had(self) -> None:

@@ -261,12 +261,29 @@ HOLIDAY_COUNTRIES = frozenset(
 # holidays Nager.Date publishes under GB, as a buyer entered as the United Kingdom does.
 HOLIDAY_FEEDS = {"XI": "GB"}
 
+# The region of its feed such a country is, whose own holidays are of the whole of it.
+HOLIDAY_FEED_REGIONS = {"XI": "GB-NIR"}
+
 
 def holiday_feed(country_code: str) -> str:
     """The code Nager.Date publishes a country's holidays under, or nothing where it publishes
     none (`HOLIDAY_COUNTRIES`)."""
     feed = HOLIDAY_FEEDS.get(country_code, country_code)
     return feed if feed in HOLIDAY_COUNTRIES else ""
+
+
+def holidays_as_in(country_code: str, holidays: Iterable[Holiday]) -> list[Holiday]:
+    """A feed's holidays as the country has them: one of the region it is there (`HOLIDAY_FEED_REGIONS`) is
+    nationwide. The change is not saved, as the rows are the feed's, which other countries read."""
+    holidays = list(holidays)
+    region = HOLIDAY_FEED_REGIONS.get(country_code)
+
+    for holiday in holidays:
+        if region in holiday.regions:
+            holiday.kind = Holiday.Kind.NATIONWIDE
+            holiday.regions = []
+
+    return holidays
 
 
 def _get_holidays(client: httpx.Client, country_code: str, year: int) -> tuple[list[Holiday], bool]:
@@ -348,13 +365,13 @@ def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holid
     that is a public holiday in every region the year's list names is nationwide. A list that names
     a single region, as Italy's does South Tyrol, says nothing of how many there are.
     """
-    if not isinstance(payload, list) or not all(isinstance(entry, dict) for entry in payload):
+    if not isinstance(payload, list) or not all(_is_holiday_entry(entry) for entry in payload):
         message = "Holiday API returned something other than a list of holidays."
         raise TypeError(message)
 
     # Established by the check above, which the checker cannot follow through `all`. A key
-    # that is missing or holds the wrong sort of value still raises, and the caller treats
-    # that the same as the API being unreachable.
+    # that is missing or a date that is none still raises, and the caller treats that the same
+    # as the API being unreachable.
     entries = cast("list[dict[str, Any]]", payload)
 
     by_date: dict[datetime.date, list[dict[str, Any]]] = {}
@@ -389,6 +406,19 @@ def _parse_holidays(country_code: str, year: int, payload: object) -> list[Holid
         )
 
     return holidays
+
+
+def _is_holiday_entry(entry: object) -> bool:
+    """Whether what decides a holiday's kind is of the sort of value the API gives."""
+    if not isinstance(entry, dict):
+        return False
+
+    counties, types = entry["counties"], entry["types"]
+    return (
+        isinstance(entry["global"], bool)
+        and isinstance(types, list)
+        and (counties is None or (isinstance(counties, list) and all(isinstance(code, str) for code in counties)))
+    )
 
 
 def get_holidays_for_years(country_code: str, years: Iterable[int]) -> tuple[list[Holiday], bool]:
@@ -450,7 +480,7 @@ def _read_years(country_code: str, years: Iterable[int]) -> tuple[list[Holiday],
             if stale:
                 stale_years.add(year)
 
-    return all_holidays, stale_years
+    return holidays_as_in(country_code, all_holidays), stale_years
 
 
 def get_overlapping_holidays(

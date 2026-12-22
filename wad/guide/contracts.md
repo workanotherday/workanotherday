@@ -50,7 +50,8 @@ instead, [subscribe to your calendar](/guide/account/#calendar).
 ## Logging hours {#hours}
 
 - Hours are rounded to the nearest half hour. A comma works as the decimal point.
-- **Fill weekdays** fills the month's empty weekdays up to today, leaving out the nationwide public holidays of either country.
+- **Fill weekdays** fills the month's empty weekdays up to today, leaving out the nationwide public holidays of either
+  country.
 
 ![A month in hours: the week totals, the month against its limit, and Fill weekdays](screenshot:contract-calendar-hours)
 

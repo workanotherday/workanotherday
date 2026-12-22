@@ -145,13 +145,22 @@ class GetHolidaysTests(TestCase):
             name="Nieuwjaarsdag",
             fetched_at=timezone.now() - datetime.timedelta(days=60),
         )
-        self.publisher.answers_with("NL", 2026, [{"date": "2026-01-01"}])
+        listed = holiday_entry(datetime.date(2026, 5, 5), "Bevrijdingsdag")
 
-        holidays, is_stale = get_holidays_for_years("NL", [2026])
+        for payload in (
+            [{"date": "2026-01-01"}],
+            [listed | {"global": "false"}],
+            [listed | {"types": "Public"}],
+            [listed | {"global": False, "counties": "NL-ZH"}],
+            [listed | {"global": False, "counties": [123]}],
+        ):
+            self.publisher.answers_with("NL", 2026, payload)
 
-        assert is_stale
-        assert [h.name for h in holidays] == ["Nieuwjaarsdag"]
-        assert Holiday.objects.filter(country_code="NL", year=2026).count() == 1
+            holidays, is_stale = get_holidays_for_years("NL", [2026])
+
+            assert is_stale, payload
+            assert [h.name for h in holidays] == ["Nieuwjaarsdag"], payload
+            assert Holiday.objects.filter(country_code="NL", year=2026).count() == 1, payload
 
 
 class HolidayRequestsTests(TestCase):
@@ -438,7 +447,7 @@ class HolidayKindTests(TestCase):
         )
 
         assert not day.is_nationwide
-        assert (day.label, day.labelled_name) == ("Regional: SN", "Bußtag (regional)")
+        assert (day.label, day.labelled_name) == ("Regional: Saxony", "Bußtag (regional)")
 
     def test_a_day_that_is_not_public_says_so(self) -> None:
         for types in (("School", "Authorities"), ("Bank",), ("Observance",), ("Optional",)):
@@ -470,11 +479,27 @@ class HolidayKindTests(TestCase):
             "Easter Monday": False,
         }
 
+    def test_a_holiday_of_northern_ireland_is_nationwide_there_and_regional_in_the_united_kingdom(self) -> None:
+        self.publisher.add_holiday("GB", datetime.date(2026, 7, 13), "Battle of the Boyne", ("GB-NIR",))
+        self.publisher.add_holiday("GB", datetime.date(2026, 11, 30), "Saint Andrew's Day", ("GB-SCT",))
+
+        labels = {
+            country: [day.label for day in get_holidays_for_years(country, [2026])[0]] for country in ("XI", "GB", "XI")
+        }
+
+        assert labels == {
+            "XI": ["", "Regional: Scotland"],
+            "GB": ["Regional: Northern Ireland", "Regional: Scotland"],
+        }
+
+    def test_a_region_with_no_name_known_is_given_by_its_code(self) -> None:
+        assert Holiday(kind=Holiday.Kind.REGIONAL, regions=["FR-57"]).label == "Regional: FR-57"
+
     def test_the_only_region_a_country_s_list_names_is_not_the_whole_country(self) -> None:
         """As South Tyrol, the one region Italy's list names."""
         day = self._one("IT", holiday_entry(datetime.date(2026, 5, 25), "Lunedì di Pentecoste", ("IT-32",)))
 
-        assert day.label == "Regional: 32"
+        assert day.label == "Regional: South Tyrol"
 
     def test_a_date_listed_more_than_once_is_the_widest_public_holiday_on_it(self) -> None:
         """With every region it is a public holiday in, and none where it is only observed."""
@@ -487,7 +512,7 @@ class HolidayKindTests(TestCase):
             holiday_entry(date, "Observed", ("CA-YT", "CA-NT", "CA-NU"), types=("Observance",)),
         )
 
-        assert (day.name, day.label) == ("Family Day", "Regional: AB, NS, ON")
+        assert (day.name, day.label) == ("Family Day", "Regional: Alberta, Nova Scotia, Ontario")
 
     def test_a_nationwide_holiday_wins_over_a_regional_one_listed_first(self) -> None:
         date = datetime.date(2026, 6, 4)

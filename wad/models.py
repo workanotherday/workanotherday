@@ -16,6 +16,7 @@ from django.db import models
 from wad import nrb
 from wad.calendar_utils import now_in_poland
 from wad.countries import EU_COUNTRY_CODES
+from wad.regions import region_name
 
 if TYPE_CHECKING:
     from django_stubs_ext.db.models.manager import RelatedManager
@@ -2460,7 +2461,7 @@ class Holiday(models.Model):
             return ""
 
         label = str(self.Kind(self.kind).label)
-        return f"{label}: {', '.join(code.partition('-')[2] for code in self.regions)}" if self.regions else label
+        return f"{label}: {', '.join(sorted(map(region_name, self.regions)))}" if self.regions else label
 
     @property
     def labelled_name(self) -> str:

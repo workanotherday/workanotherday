@@ -1938,7 +1938,8 @@ TOOLS: tuple[Tool, ...] = (
             "marks, saying which country marks it, whether both do, whether it falls on a "
             "weekend and whether it is already booked off. A date where is_overlap is true "
             "and is_weekend is false is one neither side expects to be worked. It still counts "
-            "as a working day until it is booked off."
+            "as a working day until it is booked off. Holidays of some regions only, and days "
+            "that are not public holidays, are listed too and not told apart."
         ),
         schema=input_schema({"contract_id": CONTRACT_ID, "year": YEAR}, required=["contract_id"]),
         answer=list_holidays,

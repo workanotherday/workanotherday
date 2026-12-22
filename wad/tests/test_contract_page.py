@@ -368,7 +368,7 @@ class BookingRedrawTests(TestCase):
             choices = self.client.get(f"/contracts/{self.contract.pk}/?year=2026").context["holiday_choices"]
             self.client.post(reverse("bulk_book", kwargs={"pk": self.contract.pk}), {"mode": "overlap", "year": "2026"})
 
-        assert choices[2] == ("overlap", "Holidays in both", "1 weekday in 2026")
+        assert choices[2] == ("overlap", "Nationwide holidays in both", "1 weekday in 2026")
         assert list(TimeOff.objects.values_list("date", flat=True)) == [datetime.date(2026, 5, 5)]
 
     def test_a_month_invoiced_is_left_and_not_counted(self) -> None:
@@ -382,8 +382,8 @@ class BookingRedrawTests(TestCase):
             later = self.client.get(f"/contracts/{self.contract.pk}/?year=2027").context["holiday_choices"]
             self._book(2026, "clear_time_off")
 
-        assert choices[2] == ("overlap", "Holidays in both", "0 weekdays in 2026 outside invoiced months")
-        assert later[2] == ("overlap", "Holidays in both", "1 weekday in 2027")
+        assert choices[2] == ("overlap", "Nationwide holidays in both", "0 weekdays in 2026 outside invoiced months")
+        assert later[2] == ("overlap", "Nationwide holidays in both", "1 weekday in 2027")
         assert list(TimeOff.objects.values_list("date", flat=True)) == [datetime.date(2026, 5, 5)]
 
     def test_a_month_whose_invoice_is_in_flight_is_left(self) -> None:
@@ -467,7 +467,7 @@ class BookingFetchTests(TestCase):
 
         page = self.client.get(f"/contracts/{self.contract.pk}/", {"year": "2027"})
         self.assertContains(page, "Neujahr")
-        assert ("client", "Holidays in Switzerland", "1 weekday in 2027") in page.context["holiday_choices"]
+        assert ("client", "Nationwide holidays in Switzerland", "1 weekday in 2027") in page.context["holiday_choices"]
 
         self._asked("client")
         assert list(TimeOff.objects.values_list("date", flat=True)) == [observed]
@@ -497,6 +497,25 @@ class BookingFetchTests(TestCase):
             TimeOff.objects.all().delete()
             self._asked(mode)
             assert set(TimeOff.objects.values_list("date", flat=True)) == booked, mode
+
+    def test_a_holiday_of_northern_ireland_is_booked_for_a_client_there(self) -> None:
+        """Its holidays come in the United Kingdom's list, as those of one region."""
+        self.contract.buyer.country = "XI"
+        self.contract.buyer.save()
+        boyne = datetime.date(2027, 7, 12)
+        self.publisher.add_holiday("GB", boyne, "Battle of the Boyne", ("GB-NIR",))
+        self.publisher.add_holiday("GB", datetime.date(2027, 11, 30), "Saint Andrew's Day", ("GB-SCT",))
+        for year in (2026, 2028):
+            self.publisher.add_country_year("GB", year)
+
+        response = self.client.post(
+            reverse("bulk_book", kwargs={"pk": self.contract.pk}),
+            {"mode": "client", "year": "2027"},
+            HTTP_HX_REQUEST="true",
+        )
+
+        assert list(TimeOff.objects.values_list("date", flat=True)) == [boyne]
+        self.assertContains(response, 'data-client="Battle of the Boyne"')
 
     def test_a_regional_day_already_booked_stays_booked(self) -> None:
         regional = datetime.date(2027, 5, 27)
