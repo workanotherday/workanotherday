@@ -30,7 +30,7 @@ from wad.models import (
     TimeOff,
 )
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, seal_token, store_invoice
+from wad.tests.factories import enter_revenue, make_contract, seal_token, store_invoice
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
 from wad.tests.test_obligations import enter_bases
 
@@ -883,6 +883,8 @@ class TaxesDueTests(TaxpayerTestCase):
     def test_each_years_return_and_file_are_one_line_late_once_past(self) -> None:
         """A year before JPK_EWP applies owes the return alone."""
         today = datetime.date(YEAR + 1, 6, 1)
+        for year in (YEAR - 1, YEAR):
+            enter_revenue(self.seller, datetime.date(year, 3, 31))
 
         taxes = self._taxes(today)
 

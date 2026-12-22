@@ -480,7 +480,7 @@ class RecordTests(TabTestCase):
         assert not TaxReturn.objects.get().is_filed
 
     def test_a_date_still_to_come_is_refused(self) -> None:
-        response = self._record({"filed_on": "2027-03-02"})
+        response = self._record({"filed_on": "2027-03-03"})
 
         assert refused(response, to=self._url(), field="filed_on") == "Enter a date from 1 January 2027 to today."
         assert not TaxReturn.objects.exists()

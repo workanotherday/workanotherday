@@ -583,7 +583,8 @@ class PageTests(FilingTestCase):
             response = self._page()
 
         assert button_disabled(response.content.decode(), "produce-button")
-        self.assertContains(response, f'<span class="reason">No invoices in the register for {YEAR}.</span>')
+        reason = f"No invoices in the register for {YEAR}, so there is no file to produce."
+        self.assertContains(response, f'<span class="reason">{reason}</span>')
 
     def test_a_taxpayer_missing_its_identity_is_told_before_it_tries(self) -> None:
         self._issued(3)

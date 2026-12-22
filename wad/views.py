@@ -3164,7 +3164,7 @@ def _produce_reason(seller: Seller, year: int, register: ewidencja.Year, unconve
         return f"No PLN figure yet for {', '.join(invoice.number for invoice in unconverted)}."
 
     if not register.entries:
-        return f"No invoices in the register for {year}."
+        return f"No invoices in the register for {year}, so there is no file to produce."
 
     missing = seller.missing_for_jpk
     if missing:
