@@ -301,22 +301,6 @@ class ChoiceTests(TaxpayerTestCase):
                     page = self.client.get(url).content.decode()
                 assert (said in page) == issued_at_plain
 
-    def test_an_assistant_is_not_told_to_produce_the_pit_28_of_a_year_at_several_rates(self) -> None:
-        self._choose()
-        self._issued(3, days="10")
-        arguments = {"seller_id": str(self.seller.pk), "year": YEAR}
-
-        def note() -> str:
-            dates = tools.list_deadlines(self.user, arguments)["deadlines"]
-            return next(each["note"] for each in dates if each["what"] == f"PIT-28 for {YEAR}")
-
-        assert "Produce it on the year's PIT-28 tab" in note()
-
-        self._issued(4, days="20")
-
-        assert "Produce it" not in note()
-        assert "File it in e-Urząd Skarbowy" in note()
-
     @override_settings(CANONICAL_HOST="wad.example.com")
     def test_a_draft_an_assistant_creates_follows_the_contract(self) -> None:
         self._choose()
@@ -637,8 +621,6 @@ class EntryChoiceTests(EntriesTestCase):
         assert (f"2/{YEAR}", False) in self._held()
 
     def test_entries_at_plain_8_5_beside_a_contract_whose_rate_rises_are_noticed(self) -> None:
-        """Up to 100 000 zl it is one rate, whose PIT-28 is produced, so the notice doesn't say it
-        isn't."""
         self._contract_at(RISING_RATE)
         self._entry(rate=RYCZALT_8_5)
 
@@ -649,7 +631,6 @@ class EntryChoiceTests(EntriesTestCase):
             f"Your entries for March {YEAR} are at 8.5%. Your contract is at 8.5% / 12.5%.",
         )
         self.assertContains(response, "If one of them is wrong, change it.")
-        self.assertNotContains(response, "two rates")
 
     def test_the_part_over_the_limit_is_no_other_rate(self) -> None:
         self._contract_at(RISING_RATE)

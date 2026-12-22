@@ -1342,9 +1342,6 @@ def _how_to_file(built: Schedule) -> str:
     if return_unsettled(built.seller, built.year):
         return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
 
-    if built.mixed_rates:
-        return "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
-
     return (
         "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, where the przychód "
         "from the business is entered by hand."
@@ -1411,22 +1408,13 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
         return None
 
     balance = pit28.figures_of(now).balance
-    how = (
-        "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
-        "record it there."
-    )
-    if built.mixed_rates:
-        how = (
-            "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab: Work Another Day doesn't "
-            "produce it for a year at several rates."
-        )
-
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
         what=f"PIT-28 correction for {built.year}",
         note=(
-            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. {how} "
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
+            "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
             "The amount is how much higher the correction's balance is, or, negative, how much lower. A refund is a "
             "negative balance."
         ),

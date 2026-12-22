@@ -2172,7 +2172,6 @@ TOOLS: tuple[Tool, ...] = (
             "In a year at several ryczalt rates (mixed_rates), what is deducted is split between the rates by "
             "their revenue, each rate's base is rounded on its own, and a correction comes off its own "
             "invoice's rate alone, so a month's taxable can also be more than revenue minus deducted. "
-            "Work Another Day produces no PIT-28 for such a year. "
             "A month before the seller's "
             "first_month was handled elsewhere (handled_elsewhere) and owes nothing here, and a "
             "year before it has no months and no dates. Such a month's health is the one its DRA "

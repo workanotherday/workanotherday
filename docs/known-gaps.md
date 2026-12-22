@@ -3,8 +3,9 @@
 What the application does not do, where that is not obvious. The README lists the main ones, and the end of the
 [guide's chapter on taxes](../wad/guide/taxes.md) the months and returns to file elsewhere.
 
-- **A year at several ryczałt rates has no PIT-28.** Its ryczałt is worked out for each month and the year, with the
-  deductions split between the rates by revenue (art. 11 ust. 3), but the return is not produced. File it elsewhere.
+- **A year with revenue below zero at one ryczałt rate has no PIT-28.** A correction or an FX loss can leave it so. It is
+  not settled whether that lowers the revenue at another rate (art. 6 ust. 1c and art. 12 ust. 3 of the ryczałt act). The
+  ryczałt worked out here leaves the loss out. File the return elsewhere.
 - **The ryczałt rates for related parties are not worked out.** From 1 January 2027, revenue from a related party is
   taxed at 15% instead of 12.5% over 100,000 zł a year (art. 12 ust. 1 pkt 4), and at 17% from the first złoty for
   letting intellectual property other than copyright works (pkt 1 lit. b). Dz.U. 2026 poz. 1585 art. 3 and 4.

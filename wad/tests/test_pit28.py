@@ -15,9 +15,10 @@ import decimal
 import pytest
 from lxml import etree
 
-from wad import obligations, pit28
+from wad import ewidencja, obligations, pit28
 from wad.models import ContributionPayment, Invoice, TaxPayment
-from wad.tests.factories import store_invoice
+from wad.tests.clock import today_is
+from wad.tests.factories import store_correction, store_invoice
 from wad.tests.taxpayer import TaxpayerTestCase
 
 D = decimal.Decimal
@@ -70,6 +71,14 @@ class ReturnTestCase(TaxpayerTestCase):
         )
         Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.ISSUED)
         record.refresh_from_db()
+
+        return record
+
+    def _issued_at(self, rate: str, number: int, *, rises: bool = False, **options: str) -> Invoice:
+        """An invoice at a rate of its own, and whether it rises over 100 000 zł."""
+        record = self._issued_in(number, **options)  # ty: ignore[invalid-argument-type]
+        record.ryczalt_rate, record.rate_rises = D(rate), rises
+        record.save()
 
         return record
 
@@ -336,6 +345,216 @@ class RenderTests(ReturnTestCase):
         assert self._schedule().annual_tax == D(1)
 
 
+def _sum(positions: dict[str, str], *names: str) -> decimal.Decimal:
+    """What the positions come to, one left out stating nothing."""
+    return sum((D(positions.get(name, "0")) for name in names), D(0))
+
+
+class SeveralRatesTests(ReturnTestCase):
+    """A year at several rates, each in its own column of the form."""
+
+    def _stated(self) -> dict[str, str]:
+        """The year's positions, once the return passed what holds for every one: the schema, each
+        total of the form being the sum it names, and the balance being the Overview's."""
+        xml = self._render()
+        pit28.validate(xml)
+        stated = _positions(xml)
+        at = pit28.RATES.values()
+
+        for total, parts in (
+            ("P_35", [each.own for each in at]),
+            ("P_63", [each.total for each in at]),
+            ("P_144", [each.deducted for each in at]),
+            ("P_183", [each.adjusted for each in at]),
+            ("P_224", [each.tax for each in at]),
+        ):
+            assert D(stated[total]) == _sum(stated, *parts), total
+        assert _sum(stated, *(each.share for each in at)) == 100
+        assert _sum(stated, "P_237") - _sum(stated, "P_238") == ewidencja.whole_zlote(self._schedule().balance)
+        assert D(stated["P_232"]) == self._schedule().annual_tax
+
+        return stated
+
+    def _corrected(self, record: Invoice, pln: str, *, on: datetime.date) -> None:
+        """A price cut agreed after the invoice was issued, for this much in PLN."""
+        store_correction(record, pln, cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=on)
+
+    def test_two_rates_state_exactly_the_form(self) -> None:
+        """120 000 zł at 12% and 60 000 zł at 8.5% are 66.67% and 33.33% of the year. The 19 000 zł of
+        social contributions split by those shares (F.1), and half the 10 000 zł of health by the
+        revenue itself (F.2). Each base is rounded on its own (K), and only the sum of the ryczałt
+        is (N)."""
+        self._issued_at("12.00", 3, days="30")
+        self._issued_at("8.50", 4, days="15")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="19000.00", health="10000.00")
+        self._paid_ryczalt(3, "14000.00")
+        months = {f"P_{239 + index}": str(month.tax) for index, month in enumerate(self._schedule().months)}
+
+        assert self._stated() == {
+            "P_28": "60000.00",
+            "P_30": "120000.00",
+            "P_35": "180000.00",
+            "P_55": "60000.00",
+            "P_57": "120000.00",
+            "P_63": "180000.00",
+            "P_79": "33.33",
+            "P_81": "66.67",
+            "P_98": "19000.00",
+            "P_100": "161000.00",
+            "P_104": "19000.00",
+            "P_105": "5000.00",
+            "P_107": "5000.00",
+            "P_112": "6332.70",
+            "P_114": "12667.30",
+            "P_123": "1666.67",
+            "P_125": "3333.33",
+            "P_135": "52000.63",
+            "P_137": "103999.37",
+            "P_144": "156000.00",
+            "P_175": "52000.63",
+            "P_177": "103999.37",
+            "P_183": "156000.00",
+            "P_200": "52001",
+            "P_202": "103999",
+            "P_215": "4420.09",
+            "P_217": "12479.88",
+            "P_224": "16899.97",
+            "P_228": "16899.97",
+            "P_230": "16899.97",
+            "P_232": "16900",
+            "P_235": "3",
+            "P_236": "14000",
+            "P_237": "2900",
+            **months,
+        }
+
+    def test_three_rates_that_split_evenly_still_come_to_the_whole(self) -> None:
+        """A third is 33.33%, which leaves a hundredth of a percent for one of them to take."""
+        for rate, number in (("17.00", 2), ("15.00", 3), ("12.00", 4)):
+            self._issued_at(rate, number, days="9.37", price="1033.33", mid="4.3219")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="1773.45", health="831.13")
+
+        stated = self._stated()
+
+        assert sorted(stated[name] for name in ("P_81", "P_85", "P_86")) == ["33.33", "33.33", "33.34"]
+        assert _sum(stated, "P_114", "P_118", "P_119") == D(stated["P_104"]) == D("1773.45")
+        assert _sum(stated, "P_125", "P_128", "P_129") == D(stated["P_107"]) == D("415.57")
+
+    def test_the_part_over_100_000_is_in_the_column_of_the_business_and_not_of_private_rental(self) -> None:
+        """130 000 zł of research: 100 000 zł at 8.5% and 30 000 zł at 12.5%, beside 50 000 zł at 12%.
+        P_54 and P_58 are private rental's."""
+        self._issued_at("8.50", 3, rises=True, days="20")
+        self._issued_at("8.50", 4, rises=True, days="12.5")
+        self._issued_at("12.00", 5, days="12.5")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="12000.00", health="6000.00")
+
+        stated = self._stated()
+
+        assert (stated["P_28"], stated["P_30"], stated["P_31"]) == ("100000.00", "50000.00", "30000.00")
+        assert (stated["P_55"], stated["P_57"], stated["P_59"]) == ("100000.00", "50000.00", "30000.00")
+        assert (stated["P_79"], stated["P_81"], stated["P_83"]) == ("55.55", "27.78", "16.67")
+        assert (stated["P_200"], stated["P_202"], stated["P_204"]) == ("91667", "45833", "27500")
+        assert (stated["P_215"], stated["P_217"], stated["P_219"]) == ("7791.70", "5499.96", "3437.50")
+        assert stated["P_232"] == "16729"
+        rental = {
+            "P_54",
+            "P_58",
+            "P_78",
+            "P_82",
+            "P_111",
+            "P_115",
+            "P_134",
+            "P_138",
+            "P_199",
+            "P_203",
+            "P_214",
+            "P_218",
+        }
+        assert not rental & set(stated)
+
+    def test_the_health_contribution_alone_is_split_too(self) -> None:
+        """What a taxpayer insured by a job pays: no social contributions, so parts E.1 and F.1 stay empty."""
+        self._issued_at("12.00", 3, days="30")
+        self._issued_at("8.50", 4, days="15")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="0.00", health="10000.00")
+
+        stated = self._stated()
+
+        assert not {"P_98", "P_104", "P_112", "P_114"} & set(stated)
+        assert (stated["P_123"], stated["P_125"]) == ("1666.67", "3333.33")
+        assert (stated["P_200"], stated["P_202"]) == ("58333", "116667")
+
+    def test_deductions_larger_than_the_year_leave_every_rate_with_nothing_to_tax(self) -> None:
+        self._issued_at("12.00", 3, days="1")
+        self._issued_at("8.50", 4, days="2")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="19000.00", health="10000.00")
+
+        stated = self._stated()
+
+        assert (stated["P_104"], stated["P_144"], stated["P_232"]) == ("12000.00", "0.00", "0")
+
+    def test_a_price_cut_comes_off_its_own_rate(self) -> None:
+        """8 000 zł off the 12% invoice after it was issued."""
+        march = self._issued_at("12.00", 3)
+        self._issued_at("8.50", 4)
+        self._corrected(march, "-8000.00", on=datetime.date(FORM_YEAR, 5, 5))
+
+        stated = self._stated()
+
+        assert (stated["P_55"], stated["P_57"], stated["P_63"]) == ("40000.00", "32000.00", "72000.00")
+
+    @today_is(AFTER_IT)
+    def test_a_price_cut_december_left_comes_off_the_year(self) -> None:
+        """December's 8.5% is less than the cut, whose rest December leaves for the return."""
+        self._issued_at("12.00", 12)
+        october = self._issued_at("8.50", 10)
+        self._issued_at("8.50", 12, days="1")
+        self._corrected(october, "-20000.00", on=datetime.date(FORM_YEAR, 12, 20))
+        assert self._schedule().months[-1].cut_left == D("16000.00")
+
+        stated = self._stated()
+
+        assert (stated["P_55"], stated["P_57"]) == ("24000.00", "40000.00")
+        assert D(stated["P_232"]) < self._schedule().tax
+
+    def test_a_rate_corrected_to_nothing_has_no_column(self) -> None:
+        march = self._issued_at("12.00", 3)
+        self._issued_at("8.50", 4)
+        self._corrected(march, "-40000.00", on=datetime.date(FORM_YEAR, 4, 30))
+
+        stated = self._stated()
+
+        assert (stated["P_55"], stated["P_63"], stated["P_79"]) == ("40000.00", "40000.00", "100.00")
+        assert not {"P_30", "P_57", "P_81"} & set(stated)
+
+    def test_a_rate_below_nothing_is_refused_though_the_year_is_not(self) -> None:
+        """An invoice of the year before, paid in the year at a loss, at a rate the year has no other
+        przychód at. The form takes no minus, and the other rate's przychód is not lowered by it."""
+        self._issued_at("12.00", 3)
+        self._issued_at("8.50", 12, year=FORM_YEAR - 1)  # ty: ignore[invalid-argument-type]
+        before = Invoice.objects.get(ryczalt_rate=D("8.50"))
+        self._paid(before, datetime.date(FORM_YEAR, 1, 15), "3.9000")
+
+        assert self._schedule().register.revenue_at(D("8.50")) < 0
+        assert pit28.refusal(self._schedule()) == (
+            f"Przychód at 8.5% for {FORM_YEAR} is negative. Check it in the Register. If it is right, file your PIT-28 "
+            "in e-Urząd Skarbowy."
+        )
+        with pytest.raises(pit28.UnfilableError, match="is negative"):
+            self._render()
+
+    def test_a_correction_claiming_back_over_10_000_is_refused_at_several_rates_too(self) -> None:
+        """4 800 zł and 3 400 zł of ryczałt."""
+        self._issued_at("12.00", 3)
+        self._issued_at("8.50", 4)
+        self._paid_ryczalt(3, "18200.00")
+        assert pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION) == ""
+
+        self._paid_ryczalt(4, "1.00")
+
+        assert "needs written reasons" in pit28.refusal(self._schedule(), purpose=pit28.Purpose.CORRECTION)
+
+
 class OppTests(ReturnTestCase):
     def test_the_most_the_act_allows_is_asked_for(self) -> None:
         """1.5% of 4 554 zł is 68.31 zł, rounded down to tens of groszy."""
@@ -407,16 +626,6 @@ class RefusalTests(ReturnTestCase):
         self.seller.save()
 
         assert self._refused() == "Enter the seller's tax office and town."
-
-    def test_a_year_at_two_rates_is_refused(self) -> None:
-        self._issued_in(3)
-        later = self._issued_in(4)
-        Invoice.objects.filter(pk=later.pk).update(ryczalt_rate=D("8.50"))
-
-        assert (
-            self._refused()
-            == f"Przychód at more than one ryczałt rate in {FORM_YEAR}. File your PIT-28 in e-Urząd Skarbowy."
-        )
 
     def test_a_year_before_the_business_is_refused(self) -> None:
         self.seller.business_started_on = datetime.date(FORM_YEAR + 1, 1, 1)

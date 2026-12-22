@@ -112,6 +112,20 @@ class RateShare:
         return self.base * self.rate / PERCENT
 
 
+@dataclasses.dataclass(frozen=True)
+class YearShare(RateShare):
+    """A year's `RateShare`, with what the PIT-28 states of it besides: the rate's share of the year's
+    revenue in percent, and how much of the deduction is the social contributions'."""
+
+    percent: decimal.Decimal
+    social: decimal.Decimal
+
+    @property
+    def health(self) -> decimal.Decimal:
+        """The rest of the deduction, half the health contribution's part."""
+        return self.deducted - self.social
+
+
 def month_by_rate(
     revenue: Mapping[decimal.Decimal, decimal.Decimal], deducted: decimal.Decimal
 ) -> tuple[RateShare, ...]:
@@ -225,7 +239,7 @@ class Year:
         return sum((entry.amount for entry in self.entries if entry.rate == rate), decimal.Decimal(0))
 
     @property
-    def by_rate(self) -> tuple[RateShare, ...]:
+    def by_rate(self) -> tuple[YearShare, ...]:
         """The year's revenue at each rate, and its part of the deductions (art. 11 ust. 3), worked out
         as PIT-28 does: the social contributions by the share of the revenue in percent to two places
         (part F.1), half the health contribution by the revenue itself (F.2), and neither more than
@@ -241,10 +255,14 @@ class Year:
         health = apportioned(self.health_deduction, revenue)
 
         shares = []
-        for rate, earned, social_part, health_part in zip(earning, revenue, social, health, strict=True):
+        for rate, earned, percent, social_part, health_part in zip(
+            earning, revenue, percents, social, health, strict=True
+        ):
             social_at = min(social_part, earned)
             health_at = min(health_part, earned - social_at)
-            shares.append(RateShare(rate=rate, revenue=earned, deducted=social_at + health_at))
+            shares.append(
+                YearShare(rate=rate, revenue=earned, deducted=social_at + health_at, percent=percent, social=social_at)
+            )
 
         return tuple(shares)
 
