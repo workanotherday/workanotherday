@@ -17,7 +17,7 @@ its name. `tick`, when given, is a box to tick first, sent as `confirmed`.
     {% for name, value in sends.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     {% if tick %}
     <div class="w-full">
-        <label class="choice"><input type="checkbox" id="confirmed" name="confirmed" class="check" {% invalid "confirmed" %}>{{ tick }}</label>
+        <label class="choice"><input type="checkbox" id="confirmed" name="confirmed" class="check" {% invalid "confirmed" %}><span>{{ tick }}</span></label>
         {% field_error "confirmed" %}
     </div>
     {% endif %}
