@@ -141,7 +141,7 @@ def _assert_states(exported: object, answered: object) -> None:
 
 
 # How many of each kind of record records.json states, read off it. Every kind an account owns
-# but its calendar token, which is a credential rather than a record.
+# but those in LEFT_OUT_MODELS.
 STATED: dict[type[Model], Callable[[dict], int]] = {
     Buyer: lambda records: len(records["buyers"]),
     CalendarToken: lambda records: int(records["calendar_feed"] is not None),
