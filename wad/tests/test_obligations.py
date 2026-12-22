@@ -4597,6 +4597,46 @@ class SettlementRecordTests(PageTestCase):
         self.assertContains(response, f'action="{remove}"')
         self.assertContains(response, ">Mark as unpaid</button>")
 
+    def _settlement(self) -> obligations.Deadline:
+        deadlines = self._schedule().deadlines
+
+        return next(each for each in deadlines if each.kind is obligations.DeadlineKind.SETTLEMENT)
+
+    def test_one_that_rose_after_it_was_paid_is_due_for_the_rest(self) -> None:
+        """Paid short of what it comes to now, as an invoice added since leaves it: what is left is
+        due, and recording it records that and settles the year."""
+        self._payable_year()
+        self._record_settlement()
+        provision = self._schedule().health_provision
+        assert provision is not None
+        ContributionPayment.objects.filter(settles_year=YEAR).update(health=provision - 100)
+
+        assert not self._settlement().is_settled
+        assert self._settlement().amount == D(100)
+        response = self._page()
+        self.assertContains(response, f'<span class="money">{money(D(100))}</span> left to pay.')
+        self.assertContains(response, f'<span class="money">{money(D(100))}</span> for {YEAR}.')
+        self.assertContains(response, 'data-opens="settlement-dialog">Record payment</button>')
+        self.assertContains(response, ">Mark as unpaid</button>")
+
+        self._record_settlement()
+
+        paid = ContributionPayment.objects.filter(settles_year=YEAR).values_list("health", flat=True)
+        assert sorted(paid) == sorted([D(100), provision - 100])
+        assert self._settlement().is_settled
+        assert self._settlement().amount == provision
+
+    def test_one_that_fell_after_it_was_paid_states_what_was_paid_and_overpaid(self) -> None:
+        self._payable_year()
+        self._record_settlement()
+        provision = self._schedule().health_provision
+        assert provision is not None
+        ContributionPayment.objects.filter(settles_year=YEAR).update(health=provision + 100)
+
+        assert self._settlement().is_settled
+        assert self._settlement().amount == provision + 100
+        self.assertContains(self._page(), f'<span class="money">{money(D(100))}</span> overpaid.')
+
     def test_a_year_still_running_greys_the_press_saying_from_when(self) -> None:
         self._payable_year()
 

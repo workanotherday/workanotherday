@@ -5544,6 +5544,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
     deadlines = {deadline.kind: deadline for deadline in schedule.deadlines}
+    settlement_total = obligations.settlement_paid(seller, year)
 
     # The year being paid for right now, when it is not the year on the page. ZUS publishes
     # its bases each January and nothing here goes and fetches them, so an instance can be
@@ -5570,6 +5571,13 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_corrected": _return_corrected(seller, year),
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
             "settlement_deadline": deadlines.get(obligations.DeadlineKind.SETTLEMENT),
+            # What is recorded as paid of the settlement, and how much more that is than it comes to.
+            "settlement_total": settlement_total,
+            "settlement_overpaid": (
+                max(settlement_total - schedule.health_provision, 0)
+                if settlement_total and schedule.health_provision is not None
+                else None
+            ),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
             "tax_return": seller.tax_returns.filter(year=year).first(),
             # The file that stands for the year, the newest of its files, and the day the last of
@@ -6762,7 +6770,8 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     pages neither state it nor settle it.
 
     The amount comes from the schedule rather than from the request, as a month's does: the
-    difference is worked out here and there is nothing for a payer to type. It goes in as
+    difference is worked out here and there is nothing for a payer to type. One that rose after
+    it was paid takes another payment, of what is left. It goes in as
     health alone, art. 11 ust. 1a deducting half of it on the cash basis the payment date
     decides - a settlement paid in May is deducted from the year it was paid in, not the year
     it settles. So the day is entered: never one before the year it settles is over, and never
@@ -6786,13 +6795,13 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     with transaction.atomic():
         if _settles_elsewhere(seller, year):
             typed["settled_amount"] = str(request.POST.get("amount", "")).strip()
-            provision = None
+            settled = seller.contribution_payments.filter(settles_year=year).exists()
+            left = None
         else:
-            # Without holidays, which shift the date and bear on no figure: what is wanted is the
-            # provision, and whether the year is over enough for it to be one.
+            # Without holidays, which shift the date and bear on no figure: what is wanted is what
+            # is left to pay, and whether the year is over enough for it to be a payment.
             schedule = obligations.schedule(seller, year, set(), today=today)
-            provision = schedule.health_provision
-            if not schedule.settlement_payable or provision is None:
+            if not schedule.settlement_payable:
                 return feedback.refuse(
                     request,
                     f"Not recorded: no rozliczenie składki zdrowotnej is due for {year}.",
@@ -6800,7 +6809,11 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
                     **page,
                 )
 
-        if seller.contribution_payments.filter(settles_year=year).exists():
+            settlement = next(each for each in schedule.deadlines if each.kind is obligations.DeadlineKind.SETTLEMENT)
+            settled = settlement.is_settled
+            left = settlement.amount
+
+        if settled:
             return feedback.refuse(
                 request,
                 f"Not recorded: {year}'s rozliczenie składki zdrowotnej is already paid.",
@@ -6812,14 +6825,14 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
         if isinstance(paid_on, str):
             return feedback.refuse(request, paid_on, "obligations", **page, field="settled_on", typed=typed)
 
-        if provision is None:
-            provision = tax_payments.read_paid_amount(typed["settled_amount"])
-            if provision is None:
+        if left is None:
+            left = tax_payments.read_paid_amount(typed["settled_amount"])
+            if left is None:
                 return feedback.refuse(
                     request, tax_payments.AMOUNT_REFUSED, "obligations", **page, field="settled_amount", typed=typed
                 )
 
-        ContributionPayment.objects.create(seller=seller, settles_year=year, paid_on=paid_on, health=provision)
+        ContributionPayment.objects.create(seller=seller, settles_year=year, paid_on=paid_on, health=left)
 
     return redirect("obligations", pk=seller.pk, year=year)
 

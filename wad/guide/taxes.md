@@ -488,6 +488,8 @@ invoice with its PLN figure, your earlier revenue if you joined during the year,
 its DRAs. April's page says what is missing. If Work Another Day has no przychód for the year,
 [fill the DRA in by hand](#dra-by-hand).
 
+If it rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the same way.
+
 ## The register {#register}
 
 The ewidencja przychodów (art. 15 of the ryczałt act, [rozporządzenie](https://eli.gov.pl/eli/DU/2025/1294)), kept from

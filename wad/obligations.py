@@ -1169,7 +1169,6 @@ def _deadlines(
     # that was filed, so what stands for the year is the most recent of them.
     filings = seller.filings.filter(year=year, filed_on__isnull=False)
     filed = filings.order_by("-filed_on").first()
-    settlement = seller.contribution_payments.filter(settles_year=year).first()
 
     filing = Deadline(
         kind=DeadlineKind.FILING,
@@ -1196,18 +1195,37 @@ def _deadlines(
         ),
         *_return_payment(built, due, tax_return),
         *((filing,) if owes_jpk_ewp(seller, year) else ()),
-        Deadline(
-            kind=DeadlineKind.SETTLEMENT,
-            settled_as="paid" if settlement else "",
-            settled_on=settlement.paid_on if settlement else None,
-            month_only=bool(settlement and settlement.month_only),
-            on=working_day(datetime.date(year + 1, *SETTLEMENT_DUE), holidays),
-            what=f"Rozliczenie składki zdrowotnej for {year}",
-            note=(
-                "Filed in the DRA for April. Any amount owed is due the same day. A refund must be claimed by 1 June."
-            ),
-            amount=built.health_provision,
-        ),
+        _settlement(built, holidays),
+    )
+
+
+def settlement_paid(seller: Seller, year: int) -> decimal.Decimal:
+    """What is recorded as paid of a year's health settlement (`ContributionPayment.settles_year`)."""
+    return sum((payment.total for payment in seller.contribution_payments.filter(settles_year=year)), ZERO)
+
+
+def _settlement(built: Schedule, holidays: Container[datetime.date]) -> Deadline:
+    """The year's health settlement, paid once the payments recorded against the year cover it.
+
+    An invoice or a DRA recorded after it was paid can move it: one that rose is due again for what
+    is left, as a month's transfer that rose is, and one paid states what was paid. With no figure to
+    cover, any payment settles it.
+    """
+    payments = list(built.seller.contribution_payments.filter(settles_year=built.year))
+    paid = sum((payment.total for payment in payments), ZERO)
+    provision = built.health_provision
+    last = payments[0] if payments and (provision is None or paid >= provision) else None
+    left = None if provision is None else provision - paid
+
+    return Deadline(
+        kind=DeadlineKind.SETTLEMENT,
+        settled_as="paid" if last else "",
+        settled_on=last.paid_on if last else None,
+        month_only=bool(last and last.month_only),
+        on=working_day(datetime.date(built.year + 1, *SETTLEMENT_DUE), holidays),
+        what=f"Rozliczenie składki zdrowotnej for {built.year}",
+        note="Filed in the DRA for April. Any amount owed is due the same day. A refund must be claimed by 1 June.",
+        amount=paid if last else left,
     )
 
 
