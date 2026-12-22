@@ -18,7 +18,7 @@ from unittest import mock
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
-from wad import contributions, dra_import, obligations, schema, turns
+from wad import contributions, dra_import, obligations, schema, tax_payments, turns
 from wad.calendar_utils import today_in_poland
 from wad.fakes import eplatnik
 from wad.fakes.eplatnik import NAMESPACES, kedu, settlement
@@ -361,6 +361,21 @@ class RevenueTests(EarlierTestCase):
         obligations.take_off_worked_out(self.seller, declaration.month)
         declaration.refresh_from_db()
         assert (declaration.health, declaration.revenue) == (None, D("90000.00"))
+
+    def test_kept_alone_it_does_not_hold_the_start_date(self) -> None:
+        """The month's page has nothing to clear then. A składka zdrowotna declared does hold it."""
+        april = datetime.date(YEAR, 4, 1)
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+        assert tax_payments.stranding(self.seller, started=april) == ""
+
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        assert tax_payments.stranding(self.seller, started=april) != ""
+
+    def test_a_correction_stating_none_leaves_no_empty_dra(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+        dra_import.import_dras(self.seller, kedu(dra(3, health="", number="02")))
+
+        assert not ContributionDeclaration.objects.exists()
 
     def test_another_figure_entered_by_hand_drops_it(self) -> None:
         """It is another DRA's. The same figure again keeps it."""

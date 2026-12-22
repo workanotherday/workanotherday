@@ -424,6 +424,10 @@ CLOSE = decimal.Decimal("0.01")
 
 DIGITS = re.compile(r"\d+")
 
+# How many documents of a month under one number an entry is compared with. Nobody writes a number in
+# more ways, and comparing every entry with every other would take a month of thousands too long.
+MOST_ALIKE = 20
+
 
 def counted_twice(entries: Iterable[Entry]) -> tuple[CountedTwice, ...]:
     """The entries that may count a month's revenue a second time, such as a month's total typed in
@@ -435,11 +439,12 @@ def counted_twice(entries: Iterable[Entry]) -> tuple[CountedTwice, ...]:
     - it comes to the same as another document of its month under the same number written another
       way, such as FV 3/2026 beside FV/03/2026;
     - it comes to the same as all the month's other documents together and is named as a total is,
-      with no number of its own, such as March 2026.
+      with no figure but the year, such as March 2026.
 
     Nobody can dismiss the notice, so nothing an ordinary month holds may raise it: two invoices of
     the same amount are two under two numbers, and so are those to different buyers. A total with
-    some of its invoices missing, or an invoice again under an unlike number, is not found.
+    some of its invoices missing or named 03/2026, which may be an invoice's number, is not found,
+    nor is an invoice again under an unlike number.
     """
     months: dict[tuple[int, int], dict[Document, list[Entry]]] = collections.defaultdict(dict)
     for entry in entries:
@@ -459,7 +464,7 @@ def _counted_twice_in(documents: dict[Document, list[Entry]]) -> list[CountedTwi
     """`counted_twice` for one month's rows by their document."""
     amounts = {document: sum((row.amount for row in rows), decimal.Decimal(0)) for document, rows in documents.items()}
     everything = sum(amounts.values(), decimal.Decimal(0))
-    numbers = {document: _number(rows[0]) for document, rows in documents.items()}
+    numbers = {document: _number(document[0]) for document in documents}
     # The documents of each number: by its figures, then its letters.
     numbered: dict[tuple[int, ...], dict[str, list[Document]]] = collections.defaultdict(dict)
     for document, (letters, figures) in numbers.items():
@@ -471,40 +476,40 @@ def _counted_twice_in(documents: dict[Document, list[Entry]]) -> list[CountedTwi
         if document in said or any(row.ksef_number or row.entry_id is None for row in rows):
             continue
 
-        amount = amounts[document]
+        entry, amount = rows[0], amounts[document]
         letters, figures = numbers[document]
         alike = numbered[figures]
         # One written with no letters, 3/2026, is the same number as FV/3/2026 and A/3/2026 alike.
-        same = [*alike[letters], *alike.get("", ())] if letters else itertools.chain.from_iterable(alike.values())
-        others = tuple(other for other in same if other != document and _close(amount, amounts[other]))
-        if not others and not figures and _close(amount, everything - amount):
-            others = tuple(other for other in documents if other != document)
-            if any(letters == numbers[other][0] for other in others):
-                # Numbers of one series: FV/3/2026, March's own, beside FV/4/2026.
-                continue
+        series = (alike[letters], alike.get("", [])) if letters else alike.values()
+        again = [
+            other
+            for other in itertools.islice(itertools.chain.from_iterable(series), MOST_ALIKE)
+            if other != document and _close(amount, amounts[other]) and not _other_buyer(entry, documents[other][0])
+        ]
+        found.extend(CountedTwice(entry, amount, (other[0],), amounts[other]) for other in again)
+        # Two typed in, neither with a KSeF number, are said once.
+        said.update(again)
 
-        if not others or any(_other_buyer(rows[0], documents[other][0]) for other in others):
+        named_as_total = set(figures) <= {entry.revenue_date.year}
+        if again or not named_as_total or not _close(amount, everything - amount):
             continue
 
-        named = tuple(dict.fromkeys(number for number, _ in others))
-        together = sum((amounts[other] for other in others), decimal.Decimal(0))
-        found.append(CountedTwice(rows[0], amount, named, together))
-        # Two typed in, neither with a KSeF number, are said once.
-        said.update(others)
+        others = [other for other in documents if other != document]
+        # One of the same letters is of its series: Consulting beside Consulting 2.
+        if not any(letters == numbers[other][0] or _other_buyer(entry, documents[other][0]) for other in others):
+            named = tuple(dict.fromkeys(number for number, _ in others))
+            found.append(CountedTwice(entry, amount, named, everything - amount))
+            said.update(others)
 
     return found
 
 
-def _number(entry: Entry) -> tuple[str, tuple[int, ...]]:
-    """A document's letters, and its figures without the year and the month of its revenue: nothing
-    left of them is a document with no number of its own, as March 2026 or 03/2026 is in March."""
-    figures = [int(figure) for figure in DIGITS.findall(entry.document)]
-    year, month = entry.revenue_date.year, entry.revenue_date.month
-    for dated in (year if year in figures else year % 100, month):
-        if dated in figures:
-            figures.remove(dated)
+def _number(document: str) -> tuple[str, tuple[int, ...]]:
+    """A document's letters, and its figures in the order they are written: what is left of its
+    number whatever parts them, and with or without leading zeros."""
+    letters = "".join(filter(str.isalpha, document.casefold()))
 
-    return "".join(each for each in entry.document.casefold() if each.isalpha()), tuple(sorted(figures))
+    return letters, tuple(int(figure) for figure in DIGITS.findall(document))
 
 
 def _close(amount: decimal.Decimal, other: decimal.Decimal) -> bool:
@@ -514,14 +519,15 @@ def _close(amount: decimal.Decimal, other: decimal.Decimal) -> bool:
 
 def _other_buyer(entry: Entry, other: Entry) -> bool:
     """Whether two entries name different buyers, by country or tax number. A number entered with no
-    country may carry its prefix, or punctuation, that the other's is stated without (`_tax_id`)."""
-    countries = {entry.counterparty_country, other.counterparty_country}
-    if "" not in countries and len(countries) > 1:
+    country may carry the prefix, or punctuation, that the other's is stated without (`_tax_id`)."""
+    countries = {entry.counterparty_country, other.counterparty_country} - {""}
+    if len(countries) > 1:
         return True
 
-    number, another = ("".join(filter(str.isalnum, each.counterparty_tax_id.upper())) for each in (entry, other))
+    country = next(iter(countries), "")
+    numbers = {bare_vat_number(country, each.counterparty_tax_id).upper() for each in (entry, other)}
 
-    return not number.endswith(another) and not another.endswith(number)
+    return len(numbers - {""}) > 1
 
 
 def incomplete(seller: Seller) -> list[Invoice]:

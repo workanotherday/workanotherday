@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import decimal
+import itertools
 import uuid
 from unittest import mock
 
@@ -1807,11 +1808,44 @@ class CountedTwiceTests(RevenueTestCase):
         """Two apps' numbers, or a number each buyer gives: two invoices, to one buyer or to buyers
         with no tax number."""
         self._entry(document="A-17")
-        self._entry(document="FV/5/2026")
+        invoice = self._entry(document="FV/5/2026")
         assert self._twice() == []
+
+        # The month's own number, as one invoice a month from January has.
+        for number in (f"FV/3/{YEAR}", f"3/{YEAR}", f"03/{YEAR}"):
+            RegisterEntry.objects.filter(pk=invoice.pk).update(document=number)
+            assert self._twice() == []
 
         self._entry(document="3F2A9C1B-0004", amount=D("140000.00"))
         assert self._twice() == []
+
+    def test_the_same_figures_in_another_order_or_part_of_them_are_not(self) -> None:
+        """The first invoice of 2 March and the second of 1 March, and two of a series with no year,
+        numbered as the year and the month are."""
+        for number, other in ((f"FV/1/2/03/{YEAR}", f"FV/2/1/03/{YEAR}"), (f"FV/{YEAR % 100}", "FV/3")):
+            with self.subTest(number=number):
+                RegisterEntry.objects.all().delete()
+                self._entry(document=number)
+                self._entry(document=other)
+
+                assert self._twice() == []
+
+    def test_a_name_beside_the_same_name_with_a_number_is_not(self) -> None:
+        self._entry(document="Consulting")
+        self._entry(document="Consulting 2")
+
+        assert self._twice() == []
+
+    def test_each_invoice_of_the_number_is_noticed_by_itself(self) -> None:
+        """A number written with no letters may be that of either series: of its buyer's alone, or of
+        both where neither names one."""
+        self._entry(document="3/2026", buyer_country="DE", buyer_tax_id="123456789")
+        self._entry(document="A/3/2026", buyer_country="DE", buyer_tax_id="123456789")
+        other = self._entry(document="FV/3/2026", buyer_country="DE", buyer_tax_id="987654321")
+        assert self._twice() == [("3/2026", ("A/3/2026",))]
+
+        RegisterEntry.objects.filter(pk=other.pk).update(buyer_tax_id="")
+        assert self._twice() == [("3/2026", ("A/3/2026",)), ("3/2026", ("FV/3/2026",))]
 
     def test_an_invoice_of_another_amount_is_not(self) -> None:
         self._entry(document=f"March {YEAR}")
@@ -1862,18 +1896,40 @@ class CountedTwiceTests(RevenueTestCase):
 
         assert self._twice() == [("FV 3/2026", ("FV/3/2026",))]
 
+    def test_a_tax_number_ending_as_another_is_another_buyers(self) -> None:
+        self._entry(document="FV 3/2026", buyer_tax_id="9123456789")
+        self._entry(ksef_number=KSEF_NUMBER, buyer_tax_id="123456789")
+
+        assert self._twice() == []
+
+    # An entry of March typed in, for a month of more than are worth storing. A year may hold 5,000
+    # (`entries.MOST_ENTRIES`).
+    ROW = ewidencja.Entry(
+        position=1,
+        entered_on=month(3),
+        revenue_date=month(3),
+        document="",
+        amount=D("49.00"),
+        rate=D(12),
+        kind=ewidencja.EntryKind.EARLIER,
+        entry_id=uuid.uuid4(),
+    )
+
+    def test_a_number_written_in_thousands_of_ways_is_compared_with_a_few(self) -> None:
+        marks = itertools.islice(itertools.product("-/. ", repeat=7), 5000)
+        rows = [
+            dataclasses.replace(self.ROW, document=f"FV{''.join(each)}3/2026", counterparty_tax_id=str(number))
+            for number, each in enumerate(marks)
+        ]
+
+        with mock.patch.object(ewidencja, "_close", wraps=ewidencja._close) as close:
+            assert ewidencja.counted_twice(rows) == ()
+
+        assert close.call_count <= len(rows) * ewidencja.MOST_ALIKE
+
     def test_a_month_of_thousands_is_looked_through(self) -> None:
-        """A year may hold 5,000 entries (`entries.MOST_ENTRIES`), all of one price."""
-        row = ewidencja.Entry(
-            position=1,
-            entered_on=month(3),
-            revenue_date=month(3),
-            document="",
-            amount=D("49.00"),
-            rate=D(12),
-            kind=ewidencja.EntryKind.EARLIER,
-            entry_id=uuid.uuid4(),
-        )
+        """All of one price."""
+        row = self.ROW
         rows = [dataclasses.replace(row, document=f"A{number}/2026") for number in range(100, 5100)]
         total = dataclasses.replace(row, document=f"March {YEAR}", amount=D("245000.00"))
 

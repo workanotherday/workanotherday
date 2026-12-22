@@ -641,7 +641,7 @@ again.
 The register and Earlier revenue say revenue may be counted twice where an entry with no KSeF number repeats others of
 its month:
 
-- it is the month's total, named without a number of its own, such as March 2026, and the month's invoices come to the
+- it is the month's total, named with no figure but the year, such as March 2026, and the month's invoices come to the
   same; or
 - it is an invoice entered again with its number written another way, such as FV 3/2026 and FV/03/2026.
 

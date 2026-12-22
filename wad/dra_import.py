@@ -373,10 +373,13 @@ def _record(seller: Seller, month: obligations.Month, filed: Filed, health: deci
 
 def _keep_revenue(seller: Seller, filed: Filed) -> None:
     """Keep the przychód a DRA stated where its składka zdrowotna is not taken: the DRA read is the
-    one that stands. One stating none only clears an earlier one's."""
+    one that stands. One stating none only clears an earlier one's, and the record with it where it
+    held nothing else."""
     declarations = ContributionDeclaration.objects
     if filed.revenue is None:
-        declarations.filter(seller=seller, month=filed.month).update(revenue=None)
+        kept = declarations.filter(seller=seller, month=filed.month)
+        kept.update(revenue=None)
+        kept.filter(health=None, filed_on=None).delete()
     else:
         declarations.update_or_create(seller=seller, month=filed.month, defaults={"revenue": filed.revenue})
 
