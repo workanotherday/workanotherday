@@ -290,8 +290,8 @@ def stated(deadline: obligations.Deadline) -> str:
     to read past in a calendar client, and the amount is the one thing the event still states in
     its own right.
 
-    Empty where the figure it is taken from is missing, which is a year at more than one ryczałt
-    rate or one whose published bases nobody has entered. A zero is said in words.
+    Empty where the figure it is taken from is missing, which is a year whose published bases nobody
+    has entered. A zero is said in words.
     """
     amount = deadline.amount
     if amount is None:

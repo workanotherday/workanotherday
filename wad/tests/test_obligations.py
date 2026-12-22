@@ -1673,6 +1673,18 @@ class PageTestCase(ScheduleTestCase):
         for year in (YEAR, YEAR + 1):
             self.publisher.add_country_year("PL", year)
 
+    def _entry_at_8_5(self, month: int, amount: str) -> None:
+        """An entry at 8.5%, beside the contract's 12%."""
+        day = datetime.date(YEAR, month, 28)
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=day,
+            revenue_date=day,
+            document=f"FV/{month}",
+            amount=D(amount),
+            rate=D("8.50"),
+        )
+
     def _page(self, year: int = YEAR):  # noqa: ANN202
         return self.client.get(self._year_url(year))
 
@@ -2438,6 +2450,58 @@ class MonthPageTests(PageTestCase):
         self._issued(4)
 
         self.assertContains(self._month_page(4), f'<span class="money text-sm">{money(D(3400))}</span>')
+
+    def test_a_month_at_two_rates_has_a_line_for_each(self) -> None:
+        """40 000 at 12% and 20 000 at 8.5% take 1 000 and 500 of the 1 500 paid: 4 680 and
+        1 657.50, together 6 337.50, so 6 338."""
+        self._issued(3)
+        self._entry_at_8_5(3, "20000.00")
+        ContributionPayment.objects.create(
+            seller=self.seller, paid_on=datetime.date(YEAR, 3, 20), social=D("1500.00"), health=D(0)
+        )
+
+        response = self._month_page(3)
+
+        for rate, base, revenue, deducted, ryczalt in (
+            ("12", D(39000), D(40000), D(1000), D(4680)),
+            ("8.50", D(19500), D(20000), D(500), D("1657.50")),
+        ):
+            self.assertContains(
+                response,
+                f'{rate}% of <span class="money">{money(base)}</span><div class="text-xs text-subtle mt-0.5">'
+                f'<span class="money">{money(revenue)}</span> &minus; '
+                f'<span class="money">{money(deducted)}</span></div>',
+            )
+            self.assertContains(response, f'align-top whitespace-nowrap">{money(ryczalt)}</td>')
+        self.assertContains(response, f'<span class="money text-sm">{money(D(6338))}</span>')
+        self.assertNotContains(response, "Ryczałt rate")
+        self.assertNotContains(response, "rounded to whole złote")
+
+    def test_a_month_leaves_out_a_rate_it_earned_nothing_at(self) -> None:
+        self._issued(3)
+        self._entry_at_8_5(4, "20000.00")
+
+        response = self._month_page(4)
+
+        self.assertContains(response, '8.50% of <span class="money">')
+        self.assertNotContains(response, '12% of <span class="money">')
+
+    def test_an_amount_the_payer_worked_out_stays_beside_the_one_worked_out_here(self) -> None:
+        """Recorded when a year at two rates had no figure: what was paid stands, against the
+        register's figure, which is not a new total."""
+        self._issued(3)
+        self._entry_at_8_5(4, "20000.00")
+        self._paid_ryczalt(datetime.date(YEAR, 4, 1), "1690.50")
+
+        response = self._month_page(4)
+
+        self.assertContains(
+            response,
+            f'<p class="notice">Paid <span class="money">{money(D("1690.50"))}</span>. Worked out from your register: '
+            f'<span class="money">{money(D(1700))}</span>. Transfer the remaining '
+            f'<span class="money">{money(D("9.50"))}</span>.</p>',
+        )
+        assert self._schedule().paid == D("1690.50")
 
     def test_a_year_that_billed_nothing_states_no_rate(self) -> None:
         """It holds no rate for a month to be struck at, and the month owes nothing whatever
@@ -3359,6 +3423,9 @@ class PaymentRecordTests(PageTestCase):
 
         self.assertContains(response, money(D(8200)))
         self.assertContains(response, "Left to pay")
+        self.assertContains(response, f'12% of <span class="money">{money(D(40000))}</span>')
+        self.assertContains(response, f'8.50% of <span class="money">{money(D(40000))}</span>')
+        self.assertNotContains(response, "Ryczałt rate")
 
     def test_another_users_taxpayer_cannot_be_recorded_against(self) -> None:
         self._issued(3)

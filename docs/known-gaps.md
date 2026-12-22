@@ -3,9 +3,8 @@
 What the application does not do, where that is not obvious. The README lists the main ones, and the end of the
 [guide's chapter on taxes](../wad/guide/taxes.md) the months and returns to file elsewhere.
 
-- **A year at several ryczałt rates is not worked out.** Deductions would have to be split between the rates by revenue
-  (art. 11 ust. 3), so such a year has no ryczałt figure and no PIT-28. Record what you paid for each month, and file
-  the return elsewhere.
+- **A year at several ryczałt rates has no PIT-28.** Its ryczałt is worked out for each month and the year, with the
+  deductions split between the rates by revenue (art. 11 ust. 3), but the return is not produced. File it elsewhere.
 - **The 12.5% rate over 100,000 zł a year is not worked out** (art. 12 ust. 1 pkt 4), as for research and development
   services. All of a contract's revenue is taxed at its one rate, 8.5%.
 - **Suspension is not recorded.** A business suspended in CEIDG owes no social or health contributions for a full
@@ -38,8 +37,7 @@ What the application does not do, where that is not obvious. The README lists th
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,
-  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere or a year at
-  several ryczałt rates. A free form for contributions was left out on purpose: a transfer entered there and on its
+  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere. A free form for contributions was left out on purpose: a transfer entered there and on its
   month's page would be deducted twice, and no page would show it.
 - **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but
   hold only what is in the register. Add such an invoice with Add entry. Both can also be produced before Earlier revenue

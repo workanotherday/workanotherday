@@ -1357,9 +1357,10 @@ class MismatchTests(RevenueTestCase):
 
         self.assertContains(response, f"Your entries for March and May {YEAR} are at 8.5%. Your contract is at 12%.")
         self.assertContains(
-            response, "can't work out your ryczałt or PIT-28. If your contract's rate is wrong, change it."
+            response,
+            "If your contract's rate is wrong, change it. Otherwise, file your PIT-28 in e-Urząd Skarbowy: "
+            "Work Another Day doesn't produce it for a year with two rates.",
         )
-        self.assertContains(response, "file your PIT-28 in e-Urząd Skarbowy.")
 
     def test_a_typed_entry_is_noticed(self) -> None:
         self.client.post(
@@ -1390,7 +1391,7 @@ class MismatchTests(RevenueTestCase):
         self._entry()
 
         assert joining.rate_mismatch(self.seller) is None
-        self.assertNotContains(self._check(), "two rates in a year")
+        self.assertNotContains(self._check(), "a year with two rates")
 
     def test_entries_at_one_rate_without_a_contract_are_not_noticed(self) -> None:
         self.contract.delete()

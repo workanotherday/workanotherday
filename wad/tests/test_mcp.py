@@ -2374,50 +2374,16 @@ class TaxPaymentWriteTests(CallerMixin, PageTestCase):
         self._refused(self._pay(3, "ryczalt", paid_on, amount="1.00"), "Not recorded: ryczałt for March already paid.")
 
     def test_a_total_in_ryczalt_paid_cleared_by_a_months_ryczalt_is_said_to_be(self) -> None:
-        """The wizard's step isn't offered for a year at two rates, so a
-        month before the first month records its own; a total stored before then is cleared, by
-        recording one and by removing one."""
+        """A payment recorded while the month was kept here, taken off once it is handled elsewhere:
+        the total stored left it out."""
+        self._pay(3, "ryczalt", datetime.date(YEAR, 4, 15).isoformat())
         self._join_in_july()
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-        Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D("9600.00"))
-
-        result = self._pay(3, "ryczalt", datetime.date(YEAR, 4, 15).isoformat(), amount="4800.00")
-
-        assert result["isError"] is False, result
-        assert result["structuredContent"]["ryczalt_paid_total_cleared"] is True
-        self.seller.refresh_from_db()
-        assert self.seller.earlier_ryczalt_paid is None
-
         Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D("9600.00"))
 
         assert self._remove_payment(3, "ryczalt")["structuredContent"]["ryczalt_paid_total_cleared"] is True
         assert self._remove_payment(3, "ryczalt")["structuredContent"]["ryczalt_paid_total_cleared"] is False
         self.seller.refresh_from_db()
         assert self.seller.earlier_ryczalt_paid is None
-
-    def test_a_ryczalt_paid_elsewhere_takes_the_amount_paid(self) -> None:
-        """For a month before the first month, in a year at two rates: an amount missing or one that
-        cannot be a transfer is refused."""
-        self._join_in_july()
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-        paid_on = datetime.date(YEAR, 4, 15).isoformat()
-
-        for amount in ("", "abc", "12.345", -5):
-            self._refused(
-                self._pay(3, "ryczalt", paid_on, amount=amount),
-                f"amount: {tax_payments.AMOUNT_REFUSED} Nothing was saved.",
-            )
-        self._refused(self._pay(3, "ryczalt", paid_on), f"amount: {tax_payments.AMOUNT_REFUSED}")
-        self._refused(self._pay(3, "ryczalt", paid_on, amount=[1]), "amount must be a number.")
-
-        result = self._pay(3, "ryczalt", paid_on, amount=4321.5)
-
-        assert result["isError"] is False, result
-        assert TaxPayment.objects.get().amount == D("4321.50")
 
     def test_the_ryczalt_of_a_month_handled_elsewhere_is_refused_while_ryczalt_paid_takes_it(self) -> None:
         self._join_in_july()

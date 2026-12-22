@@ -28,7 +28,7 @@ aside, as a fiscal report or a sale to a private person.
 {% block info %}<p>Bring over your register entries for {{ period }}.</p><p>{% if way == "app" %}In your app, create a JPK_EWP for {{ earliest|date:"j F" }} to {{ until|date:"j F Y" }} and upload it below.{% elif way == "ksef" %}Check the ryczałt rate below, then import the invoices you issued in KSeF.{% else %}Add each row of your register as an entry.{% endif %}</p>{% endblock %}
 
 {% block fields %}
-{% if contracts.rates|length > 1 %}<p class="notice">Your contracts for {{ seller.taxes_from.year }} have different ryczałt rates. With two rates in a year, Work Another Day can't work out your ryczałt or PIT-28. If a contract's rate is wrong, change it.</p>{% endif %}
+{% if contracts.rates|length > 1 %}<p class="notice">Your contracts for {{ seller.taxes_from.year }} have different ryczałt rates. If a contract's rate is wrong, change it. Otherwise, file your PIT-28 in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with two rates.</p>{% endif %}
 
 {% partialdef rate %}
 {% if offered_percent %}

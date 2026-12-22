@@ -7998,7 +7998,7 @@ def joining_zus_month(request: AuthenticatedHttpRequest, pk: str, month: int) ->
     seller = _owned(request, Seller, pk)
     year = joining.earlier_year(seller) if joining.applies(seller) else None
     if year is None:
-        return _zus_gone(request, seller)
+        return _step_gone(request, seller)
 
     held = joining.paid_to(seller, year)
     offered = any(each.month.month == month and each.editable for each in held.months)
@@ -8053,7 +8053,7 @@ def _save_zus(request: AuthenticatedHttpRequest, pk: str, *, answer: bool | None
                 seller.save(update_fields=["joining_zus_answer"])
 
     if year is None:
-        return _zus_gone(request, seller)
+        return _step_gone(request, seller)
 
     if held.reason or stale:
         feedback.refuse_here(request, feedback.not_done("saved", held.reason) if held.reason else FIGURES_CHANGED)
@@ -8068,9 +8068,9 @@ def _save_zus(request: AuthenticatedHttpRequest, pk: str, *, answer: bool | None
     return redirect(joining.progress(seller).after("joining_zus"), pk=seller.pk)
 
 
-def _zus_gone(request: AuthenticatedHttpRequest, seller: Seller) -> HttpResponse:
-    """Paid to ZUS sent once it no longer applies: back to the hub, or the dashboard where the
-    wizard is gone."""
+def _step_gone(request: AuthenticatedHttpRequest, seller: Seller) -> HttpResponse:
+    """A step sent once it no longer applies: back to the hub, or the dashboard where the wizard
+    is gone."""
     if joining.applies(seller):
         return feedback.refuse(request, STEP_GONE, joining.HUB, pk=seller.pk)
 
@@ -8258,11 +8258,9 @@ def _zus_page(  # noqa: PLR0913
     return page
 
 
-# Why Ryczałt paid refuses a save sent from a page drawn before what it shows changed, one sent once
-# the first month's year holds przychód at two rates, which leaves the step not needed, and what it
+# Why Ryczałt paid refuses a save sent from a page drawn before what it shows changed, and what it
 # says of a question or a total left unanswered.
 RYCZALT_CHANGED = "Not saved: the ryczałt changed since you opened this page. Check it again."
-RYCZALT_NOT_NEEDED = "Not saved: {year} now has two ryczałt rates."
 CHOOSE_YES_OR_NO = "Choose Yes or No."
 TOTAL_REFUSED = "Enter the total paid, such as 1234.56."
 TOTAL_TOO_LARGE = f"Not saved: the total can be at most {drafting.grouped(tax_payments.MAX_PAYMENT)}."
@@ -8276,8 +8274,7 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     no payment recorded on their page, which is stored (`Seller.earlier_ryczalt_paid`) and counts
     towards the PIT-28's ryczałt paid (P_236). A month whose payment is recorded is shown as
     recorded and left out of the total, which the year counts already. Not found for a first month
-    in January, which leaves no month handled elsewhere, nor while the first month's year holds
-    przychód at more than one rate, when the step is not needed.
+    in January, which leaves no month handled elsewhere.
 
     Asked as Yes, paid as shown, which stores the total worked out, or No, which opens one Total
     paid field, filled in with the total stored or, before one is, the one worked out. The answer
@@ -8298,7 +8295,7 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         seller = _owned(request, Seller, pk)
         year = joining.earlier_year(seller) if joining.applies(seller) else None
         held = joining.ryczalt_paid(seller, year) if year is not None else None
-        if held is not None and not held.mixed_rates:
+        if held is not None:
             total, errors = _ryczalt_total(held, request.POST)
             unchanged = (
                 total is not None
@@ -8311,11 +8308,8 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
                 seller.joining_ryczalt_checked = held.figures
                 seller.save(update_fields=["earlier_ryczalt_paid", "joining_ryczalt_checked"])
 
-    if held is None or held.mixed_rates:
-        gone = STEP_GONE if held is None else RYCZALT_NOT_NEEDED.format(year=held.year)
-        if joining.applies(seller):
-            return feedback.refuse(request, gone, joining.HUB, pk=seller.pk)
-        return feedback.refuse(request, gone, "index")
+    if held is None:
+        return _step_gone(request, seller)
 
     if stale:
         feedback.refuse_here(request, RYCZALT_CHANGED)
@@ -8334,18 +8328,13 @@ def joining_ryczalt(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 def _ryczalt_joiner(request: AuthenticatedHttpRequest, pk: str) -> tuple[Seller, joining.RyczaltPaid]:
     """The seller of this user's with that id, where the joining mid-year wizard asks it for
-    Ryczałt paid, and the step's months: it has months handled elsewhere, and their year holds
-    przychód at no more than one rate."""
+    Ryczałt paid, and the step's months: it has months handled elsewhere."""
     seller = _joiner(request, pk)
     year = joining.earlier_year(seller)
     if year is None:
         raise Http404
 
-    held = joining.ryczalt_paid(seller, year)
-    if held.mixed_rates:
-        raise Http404
-
-    return seller, held
+    return seller, joining.ryczalt_paid(seller, year)
 
 
 def _ryczalt_total(held: joining.RyczaltPaid, post: QueryDict) -> tuple[decimal.Decimal | None, dict[str, str]]:
@@ -8413,8 +8402,7 @@ def joining_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
     it received for the months handled elsewhere (`joining.tax_office`). The file's Ryczałt and
     Wpłata for each month are drawn beside Work Another Day's in the answer, which the browser's tab
     keeps (`_kept_differences.html`); nothing else of the file is stored. Not found where Ryczałt
-    paid isn't: for a first month in January, and while the first month's year holds przychód at
-    more than one rate.
+    paid isn't: for a first month in January.
 
     Import sends the step's form with the file. Continue sends it without, and opens the next step.
     The file is read first, then compared and the total stored under the write lock; an import sent
@@ -8441,7 +8429,7 @@ def _import_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
         year = joining.earlier_year(seller) if joining.applies(seller) else None
         held = joining.ryczalt_paid(seller, year) if year is not None else None
         checked: joining.TaxOffice | str | None = None
-        if held is not None and not held.mixed_rates and not isinstance(statement, str):
+        if held is not None and not isinstance(statement, str):
             checked = _checked_statement(seller, held, statement)
             if isinstance(checked, joining.TaxOffice):
                 seller.earlier_ryczalt_paid = checked.total
@@ -8451,11 +8439,8 @@ def _import_tax_office(request: AuthenticatedHttpRequest, pk: str) -> HttpRespon
                     update_fields=["earlier_ryczalt_paid", "joining_ryczalt_checked", "joining_tax_office_checked"]
                 )
 
-    if held is None or held.mixed_rates:
-        gone = STEP_GONE if held is None else RYCZALT_NOT_NEEDED.format(year=held.year)
-        if joining.applies(seller):
-            return feedback.refuse(request, gone, joining.HUB, pk=seller.pk)
-        return feedback.refuse(request, gone, "index")
+    if held is None:
+        return _step_gone(request, seller)
 
     page = _tax_office_page(seller, held)
     if isinstance(statement, str):

@@ -89,6 +89,25 @@ class TestYear:
 
         assert built.tax == D(26000)
 
+    def test_the_limit_is_on_revenue_before_the_deductions(self) -> None:
+        """130 000 of research and 50 000 at 12%, with 12 000 of social and 6 000 of health paid.
+        30 000 is over the limit, though the deductions would bring the research under 130 000. The
+        shares are 16.67% (12.5%), 27.78% (12%) and 55.55% (8.5%), the hundredth left going to those
+        that lost the most by rounding: 2 000.40, 3 333.60 and 6 666.00 of social, 500.00, 833.33
+        and 1 666.67 of health. Bases of 27 500, 45 833 and 91 667: 3 437.50, 5 499.96, 7 791.70."""
+        built = year(
+            *ewidencja.over_limit([entry("130000.00", RYCZALT_8_5, rises=True), entry("50000.00", RYCZALT_12)]),
+            social="12000.00",
+            health="6000.00",
+        )
+
+        assert [(share.rate, share.base) for share in built.by_rate] == [
+            (RYCZALT_12_5, D(27500)),
+            (RYCZALT_12, D(45833)),
+            (RYCZALT_8_5, D(91667)),
+        ]
+        assert built.tax == D(16729)
+
     def test_a_deduction_larger_than_the_revenue_leaves_nothing_to_tax(self) -> None:
         built = year(entry("300.00", RYCZALT_12), entry("100.00", RYCZALT_8_5), social="5000.00", health="900.00")
 

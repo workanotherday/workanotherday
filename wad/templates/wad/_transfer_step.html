@@ -11,8 +11,10 @@ here. Its ryczałt is entered in the joining mid-year wizard's Ryczałt paid, as
 months, while the wizard offers it (`ryczalt_paid`). Otherwise its payment is recorded at the
 amount paid (`elsewhere`), which starts at the figure worked out here, with no transfer details to
 copy. Its składki wait for its DRA's składka zdrowotna (`undeclared`), and without a figure for
-another reason are not recorded (`unstated`). The ryczałt of a year at more than one rate has no
-figure, and is recorded at the amount worked out by its payer (`typed`).
+another reason are not recorded (`unstated`).
+
+What was paid can differ from the figure: one that moved since, or, for the ryczałt of a year at
+several rates, one paid when it had no figure here and its payer worked the amount out.
 {% endcomment %}
 <div class="flex flex-col gap-3 min-w-0">
     <div>
@@ -32,7 +34,7 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
     </div>
     {% if state == "done" %}
     {% if obligation.owed and obligation.paid != obligation.amount and obligation.amount is not None %}
-    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. New total: <span class="money">{{ obligation.amount|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall %} Settled in PIT-28.{% else %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
+    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. {% if kind == "ryczalt" and schedule.mixed_rates %}Worked out from your register{% else %}New total{% endif %}: <span class="money">{{ obligation.amount|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall %} Settled in PIT-28.{% else %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
     {% endif %}
     <form method="post" action="{% url 'payments_remove' pk=seller.pk year=month.year month=month.month kind=kind %}" novalidate>
         {% csrf_token %}

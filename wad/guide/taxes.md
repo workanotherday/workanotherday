@@ -42,10 +42,16 @@ A date on a Saturday, Sunday or public holiday moves to the next working day, ex
 ## Ryczałt {#month-by-month}
 
 The rate follows the [PKWiU](https://klasyfikacje.stat.gov.pl/pkwiu2015) of the service, not the PKD (art. 12 of the
-[ryczałt act](https://eli.gov.pl/eli/DU/2025/843)), and is set on each contract. When the year's register holds more
-than one rate, Work Another Day doesn't work out the ryczałt for the months or the year; you do it yourself. Record
-what you pay under **Ryczałt** on the month's page. The month stays due until you do. An FX difference carries the rate
-of the invoice it comes from.
+[ryczałt act](https://eli.gov.pl/eli/DU/2025/843)), and is set on each contract. An FX difference carries the rate of the
+invoice it comes from.
+
+If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
+each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.
+A correction comes off the przychód at its invoice's rate. Work Another Day doesn't produce the PIT-28 for such a year:
+[file it in e-Urząd Skarbowy](#pit-28).
+
+If you recorded a month's ryczałt at an amount you worked out yourself, it stays as you recorded it. If the ryczałt
+worked out here is higher, the month's page shows the rest to transfer.
 
 A month's przychód is the sum of the register's entries dated in it. An FX difference is dated the day the payment
 arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
@@ -661,7 +667,7 @@ amount of one of the [three bands](#health). Otherwise, it is the one worked out
 składka zdrowotna, the rozliczenie składki zdrowotnej shows no amount.
 
 Enter the ryczałt you paid for those months in **Ryczałt paid** in Joining mid-year, as one total. Your PIT-28 takes it
-off the ryczałt for the year. If the year has two ryczałt rates, record it under **Ryczałt** on each month's page.
+off the ryczałt for the year.
 
 To check that total against the tax office's records, import your tax account in **Check e-Urząd Skarbowy** in Joining
 mid-year:
@@ -776,7 +782,6 @@ page.
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
-- The ryczałt of a year whose register holds more than one [rate](#month-by-month).
 - The 12.5% rate on what you earn over 100 000 zł a year from the services that take 8.5% up to that amount (art. 12
   ust. 1 pkt 4 of the ryczałt act). Work Another Day works out 8.5% on all of it, which is too little: once you pass
   100 000 zł, work out the ryczałt yourself and file the PIT-28 and JPK_EWP elsewhere. These services are:
@@ -786,6 +791,7 @@ page.
   - hiring out vehicles without a driver, containers, or intellectual property other than copyright works (parts of
     PKWiU 77).
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
+  - przychód at more than one ryczałt [rate](#month-by-month);
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
   - a home address abroad;

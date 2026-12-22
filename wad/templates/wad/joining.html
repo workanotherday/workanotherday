@@ -6,8 +6,7 @@
 The joining mid-year wizard's hub (views.joining_hub): an info box saying what the wizard is for,
 then its steps, a row each with its status (wad/joining.py) and any warning under it, or for an
 optional step the Done chip once done and the Optional chip before, and how many of the required
-ones are done. A step not needed
-now is greyed text, not a link, with why under it.
+ones are done.
 {% endcomment %}
 {% block body %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
@@ -22,9 +21,7 @@ now is greyed text, not a link, with why under it.
             <div class="card-head"><h2>Steps</h2><span class="text-sm text-muted">{{ progress.done }} of {{ progress.required }} step{{ progress.required|pluralize }} done</span></div>
             <ul class="divide-y divide-line">
                 {% for step in progress.steps %}
-                {% if step.skipped %}
-                <li class="px-5 py-4"><div class="text-sm font-semibold text-subtle"><span role="link" aria-disabled="true">{{ step.name }}</span><span class="reason font-normal">Not needed: {{ step.not_needed }}</span></div></li>
-                {% elif step.optional %}
+                {% if step.optional %}
                 <li class="px-5 py-4 flex flex-wrap items-center gap-2">
                     <a href="{% url step.url_name seller.pk %}" class="link text-sm font-semibold text-ink">{{ step.name }}</a>
                     {% if step.done %}<span class="chip chip-paid">Done</span>{% else %}<span class="chip chip-quiet">Optional</span>{% endif %}

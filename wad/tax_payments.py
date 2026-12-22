@@ -77,9 +77,8 @@ def month_of(seller: Seller, year: int, month: int) -> obligations.Month | None:
 def ryczalt_in_wizard(seller: Seller, due: obligations.Month) -> bool:
     """Whether a month's ryczałt is entered in the joining mid-year wizard's Ryczałt paid, as one
     total for the months handled elsewhere, rather than on the month's page: for such a month while
-    the wizard offers the step, which it doesn't while the year holds przychód at more than one
-    rate."""
-    return due.handled_elsewhere and len(due.by_rate) < 2 and joining.applies(seller)
+    the wizard is offered."""
+    return due.handled_elsewhere and joining.applies(seller)
 
 
 def record(

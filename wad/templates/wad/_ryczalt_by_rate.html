@@ -1,0 +1,13 @@
+{% load money wad_filters %}
+{% comment %}
+The lines of a Ryczałt sum for a month (month.html) or a year (obligations.html) at several rates,
+in place of its podstawa and one rate: each rate that has przychód, its podstawa and the ryczałt on
+it, the figures the podstawa is rounded from under them. `shares` is the RateShare of each rate.
+{% endcomment %}
+{% for share in shares %}{% if share.revenue %}
+<tr{% if forloop.first %} class="border-t border-edge"{% endif %}>
+    <td class="py-2 w-full text-muted">{{ share.rate|floatformat:"-2" }}% of <span class="money">{{ share.base|money }}</span><div class="text-xs text-subtle mt-0.5"><span class="money">{{ share.revenue|money }}</span> &minus; <span class="money">{{ share.deducted|money }}</span></div></td>
+    <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">{% if not forloop.first %}+{% endif %}</td>
+    <td class="py-2 text-right money align-top whitespace-nowrap">{{ share.ryczalt|money }}</td>
+</tr>
+{% endif %}{% endfor %}

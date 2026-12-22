@@ -186,9 +186,8 @@ class Deadline:
     """One dated obligation, on the day it actually falls due.
 
     `amount` is stated where this application can work out what the payment is: the balance a
-    return settles, and the annual health settlement. Nothing where the figure it is taken
-    from is missing - a year holding more than one ryczałt rate for the first, a year whose
-    published bases nobody entered for the second.
+    return settles, and the annual health settlement. Nothing where the figure the second is taken
+    from is missing, in a year whose published bases nobody entered.
 
     Positive is money going out and negative is money that stays: an overpaid year the return
     claims back, a settlement that comes out a refund, and the wakacje application, which is
@@ -266,9 +265,8 @@ class Obligation:
     """
 
     kind: Kind
-    # Nothing where the figure cannot be worked out - a year at two ryczałt rates for the
-    # first, a missing wage, start date or choice of reliefs for the second - and `reason` says
-    # which.
+    # Nothing where the składki cannot be worked out - a missing wage, start date or choice of
+    # reliefs - and `reason` says which.
     amount: decimal.Decimal | None
     reason: str
 
@@ -1565,8 +1563,8 @@ def _grouped(pairs: Iterable[tuple[int, decimal.Decimal]]) -> dict[int, decimal.
 def _price_cuts(
     entries: Iterable[ewidencja.Entry], months: Iterable[int]
 ) -> dict[int, tuple[decimal.Decimal, decimal.Decimal]]:
-    """What each month takes off its revenue at one rate of the price cuts of the months before it, and what
-    it leaves for the ones after.
+    """What each month takes off its revenue at one rate of the price cuts of the months before it,
+    and what it leaves for the ones after.
 
     A price cut, a correction for a later event (art. 14 ust. 1m PIT), larger than the revenue of
     its month is taken off the months after it (art. 6 ust. 1e of the ryczałt act). It is compared

@@ -927,12 +927,12 @@ class KasiaTests(JourneyTestCase):
 
     persona = "joiner-typed"
 
-    def test_two_rates_leave_the_ryczalt_steps_out_and_the_rest_matches(self) -> None:
+    def test_two_rates_are_worked_out_and_every_figure_matches(self) -> None:
         """Every invoice typed in, the workshop at 8.5%, which the check names as outside the
-        contract's rate; Ryczałt paid and Check e-Urząd Skarbowy not needed, so Check DRAs leads to
-        Done; Paid to ZUS answered No, the unpaid November emptied; every row of the DRAs matches,
-        February's, insured in part, included; the Done page states the records, and nothing of
-        ryczałt paid, none being recorded on the months' pages."""
+        contract's rate; Paid to ZUS answered No, the unpaid November emptied; every row of the DRAs
+        matches, February's, insured in part, included, and every row of the tax account, the
+        workshop's month included, its deductions split between the rates; the Done page states the
+        records."""
         with today_is(SEEDED):
             self._seed(SEEDED)
             records = self._records()
@@ -948,11 +948,10 @@ class KasiaTests(JourneyTestCase):
             mismatch = self.client.get(self._url("joining_revenue_check", seller)).context["mismatch"]
             self._check_revenue(seller, records, "joining_zus")
             zus = self._paid_to_zus(seller, records)
-            dras = self._check_dras(seller, "joining_done")
-            not_needed = [
-                self.client.get(self._url(name, seller)).status_code
-                for name in ("joining_ryczalt", "joining_tax_office")
-            ]
+            dras = self._check_dras(seller, "joining_ryczalt")
+            # First, as it counts November, due but not in the file yet, as paid.
+            account = self._check_tax_office(seller).context
+            self._ryczalt_paid(seller, records)
             brought = self._done(seller)
 
         [workshop] = [each.sale for each in records.sales if each.sale.rate == elsewhere.OTHER_SERVICES]
@@ -960,8 +959,10 @@ class KasiaTests(JourneyTestCase):
         assert zus == "no"
         assert table(dras) == dra_table(records)
         assert differing(dras) == set()
-        assert not_needed == [404, 404]
-        self._assert_brought_over(records, brought, ryczalt=D(0))
+        assert "refusal" not in account, account["refusal"]
+        assert table(account["differences"]) == tax_office_table(records)
+        assert differing(account["differences"]) == set()
+        self._assert_brought_over(records, brought, ryczalt=tax_paid(records))
 
 
 class PawelTests(JourneyTestCase):
