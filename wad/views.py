@@ -2321,7 +2321,8 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
 
     Rewriting reaches the same row and keeps its number, the same way resubmitting an invoice
     does, so a correction reopened and saved again is one document rather than two. The frozen
-    XML goes with it: what it holds is a document nobody has now agreed to.
+    XML goes with it where anything changed: what it holds is a document nobody has now agreed to.
+    Unchanged, it is kept, as `drafting.save` keeps an invoice's.
 
     Written inside a transaction because a correction that changes nothing is only discovered
     to change nothing once its lines are stored, that being where the difference is worked out.
@@ -2347,14 +2348,16 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
 
             # Its own number stays: it may already have been quoted, and the sequence it came
             # from has moved on since.
+            kept = {name: value for name, value in fields.items() if name != "number"}
+            changed = any(getattr(editing, name) != value for name, value in kept.items()) or lines != [
+                (line.position, line.description, line.quantity, line.unit_net_price) for line in editing.lines.all()
+            ]
             Invoice.objects.filter(pk=editing.pk).update(
-                **{name: value for name, value in fields.items() if name != "number"},
+                **kept,
                 state=Invoice.State.DRAFT,
                 error="",
                 session_state="",
-                xml=None,
-                xml_sha256="",
-                frozen_at=None,
+                **({"xml": None, "xml_sha256": "", "frozen_at": None} if changed else {}),
             )
             editing.refresh_from_db()
             record = editing
