@@ -68,7 +68,7 @@ differ from the monthly ryczałt added up.
 | Period                                                                                                                  | Podstawa                                   | Kod&nbsp;tytułu                               |
 | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
 | **Ulga na start**: [6 months from the start](https://www.biznes.gov.pl/pl/portal/00285), plus the month started in part | None: składka zdrowotna only               | 05&nbsp;40&nbsp;00,&nbsp;on&nbsp;ZUS&nbsp;ZZA |
-| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286)                              | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
+| **Preferencyjne składki**: [the next 24 months](https://www.biznes.gov.pl/pl/portal/00286), plus, without ulga na start, the month started in part | 30% of the minimum wage, without FP and FS | 05 70 00                                      |
 | **Pełne składki**                                                                                                       | 60% of the forecast average wage           | 05 10 00                                      |
 
 - Ulga na start comes from art. 18 ust. 1 of the Prawo przedsiębiorców.

@@ -247,7 +247,8 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
     `month` is the first of it. The whole sequence follows from the day the business started
     and the two reliefs elected: art. 18 ust. 2 keeps the month a mid-month start fell in out
     of the six, and art. 18aa runs the 24 preferential months from the end of the ulga period
-    rather than from the start of the business, so the two are consecutive.
+    rather than from the start of the business, so the two are consecutive. Without ulga the 24
+    are counted as the six are (`_preferential_months`).
 
     Full contributions from the month after those, and for good. A taxpayer who elected
     neither relief is on them from the month the business started. One who has not said yet is
@@ -264,8 +265,7 @@ def regime_on(seller: Seller, month: datetime.date) -> Regime | None:
     if elapsed < ulga:
         return Regime.ULGA
 
-    preferential = PREFERENTIAL_MONTHS if seller.preferential_contributions else 0
-    if elapsed < ulga + preferential:
+    if elapsed < ulga + _preferential_months(seller):
         return Regime.PREFERENTIAL
 
     return Regime.FULL
@@ -281,10 +281,32 @@ def _ulga_months(seller: Seller) -> int:
     if not seller.ulga_na_start:
         return 0
 
-    started = seller.business_started_on
-    partial = started is not None and started.day != 1
+    return ULGA_MONTHS + 1 if _started_mid_month(seller) else ULGA_MONTHS
 
-    return ULGA_MONTHS + 1 if partial else ULGA_MONTHS
+
+def _preferential_months(seller: Seller) -> int:
+    """How many months the preferential period covers: 24, plus the month the business started in
+    where it did not start on the first of one and ulga na start did not cover that month.
+
+    Art. 18a ust. 1 ustawy o sus gives the first 24 calendar months from the day the business
+    started, and a month started in part is not one of them: a business started on 25 January 2024
+    pays from the preferential base to 31 January 2026 (example 43 of ZUS's "Zasady podlegania
+    ubezpieczeniom społecznym i ubezpieczeniu zdrowotnemu", 2026). After ulga na start the period
+    opens on the first of a month, so it holds 24.
+    """
+    if not seller.preferential_contributions:
+        return 0
+
+    partial = _started_mid_month(seller) and not seller.ulga_na_start
+
+    return PREFERENTIAL_MONTHS + 1 if partial else PREFERENTIAL_MONTHS
+
+
+def _started_mid_month(seller: Seller) -> bool:
+    """Whether the business started after the first of a month."""
+    started = seller.business_started_on
+
+    return started is not None and started.day != 1
 
 
 @dataclasses.dataclass(frozen=True)
@@ -306,7 +328,7 @@ def stretches(seller: Seller) -> tuple[Stretch, ...]:
 
     first = started.replace(day=1)
     ulga = _ulga_months(seller)
-    preferential = PREFERENTIAL_MONTHS if seller.preferential_contributions else 0
+    preferential = _preferential_months(seller)
 
     found = []
     if ulga:
@@ -346,17 +368,18 @@ class Change:
 def changes(seller: Seller) -> tuple[Change, ...]:
     """Every day the elections move the taxpayer from one regime to the next, oldest first.
 
-    Read off `regime_on` month by month, up to the first month both reliefs together could have
-    run out by, so the two cannot disagree about where a regime ends. Nothing without a start
-    date or before the reliefs are chosen, and nothing for a taxpayer who elected neither
-    relief, who is on full contributions from the start and for good.
+    Read off `regime_on` month by month, up to the first month after both reliefs, so the two
+    cannot disagree about where a regime ends. Nothing without a start date or before the reliefs
+    are chosen, and nothing for a taxpayer who elected neither relief, who is on full contributions
+    from the start and for good.
     """
     started = seller.business_started_on
     if started is None:
         return ()
 
     first = started.replace(day=1)
-    months = [_shifted(first, offset) for offset in range(_ulga_months(seller) + PREFERENTIAL_MONTHS + 1)]
+    reliefs = _ulga_months(seller) + _preferential_months(seller)
+    months = [_shifted(first, offset) for offset in range(reliefs + 1)]
     regimes = [(month, regime_on(seller, month)) for month in months]
 
     return tuple(
@@ -550,4 +573,8 @@ def _is_partial(seller: Seller, month: datetime.date) -> bool:
     """
     started = seller.business_started_on
 
-    return started is not None and started.day != 1 and (started.year, started.month) == (month.year, month.month)
+    return (
+        started is not None
+        and _started_mid_month(seller)
+        and (started.year, started.month) == (month.year, month.month)
+    )

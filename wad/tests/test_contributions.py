@@ -127,6 +127,25 @@ class RegimeSequenceTests(ContributionTestCase):
         assert contributions.regime_on(self.seller, month(2028, 7)) is Regime.PREFERENTIAL
         assert contributions.regime_on(self.seller, month(2028, 8)) is Regime.FULL
 
+    def test_without_ulga_a_mid_month_start_does_not_count_towards_the_24(self) -> None:
+        """ZUS's own example 43 (Zasady podlegania ubezpieczeniom społecznym, 2026): started on 25
+        January 2024, preferential to 31 January 2026."""
+        self._elects(business_started_on=datetime.date(2024, 1, 25), preferential_contributions=True)
+
+        assert contributions.regime_on(self.seller, month(2024, 1)) is Regime.PREFERENTIAL
+        assert contributions.regime_on(self.seller, month(2026, 1)) is Regime.PREFERENTIAL
+        assert contributions.regime_on(self.seller, month(2026, 2)) is Regime.FULL
+        assert [stretch.last for stretch in contributions.stretches(self.seller)] == [month(2026, 1), None]
+        assert [change.on for change in contributions.changes(self.seller)] == [month(2026, 2)]
+
+    def test_after_ulga_the_24_are_whole_months(self) -> None:
+        """Ulga na start takes the month started in part, so the preferential period starts on a 1st."""
+        self._elects(
+            business_started_on=datetime.date(2024, 1, 25), ulga_na_start=True, preferential_contributions=True
+        )
+
+        assert [change.on for change in contributions.changes(self.seller)] == [month(2024, 8), month(2026, 8)]
+
     def test_ulga_alone_is_followed_by_full_contributions(self) -> None:
         self._elects(ulga_na_start=True)
 
