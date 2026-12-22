@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     import decimal
     from collections.abc import Callable
 
+    from django.db.models import QuerySet
+
     from wad.models import Contract
 
 
@@ -85,16 +87,25 @@ def log_hours(contract: Contract, day: datetime.date, typed: str) -> decimal.Dec
     return hours
 
 
-def clear_outside_term(contract: Contract, *, logged: bool) -> None:
-    """Delete the days off a shortened term left outside it, and the hours logged there where `logged`.
+def outside_term(contract: Contract) -> QuerySet[TimeOff] | QuerySet[LoggedHours]:
+    """What a term edited inward left outside it: the days off of a contract in days, the hours logged on one in hours.
 
-    For a change of the unit or the length of day they are recorded in: the term extended again
-    would bring them back in the wrong one. Nothing shows them meanwhile.
+    A contract holds no records of the other kind, as what is recorded fixes its unit.
     """
-    term = (contract.start_date, contract.end_date)
-    contract.time_off.exclude(date__range=term).delete()
-    if logged:
-        contract.logged_hours.exclude(date__range=term).delete()
+    records = contract.logged_hours if contract.tracked_in_hours else contract.time_off
+
+    return records.exclude(date__range=(contract.start_date, contract.end_date))
+
+
+def deletes_outside_term(contract: Contract, unit: str, day_length: int) -> bool:
+    """Whether changing the contract to this unit and length of day deletes what is outside its term.
+
+    The term extended again would bring it back in the wrong unit or length. Hours logged are the
+    hours themselves, whatever the length of day.
+    """
+    changed = unit != contract.unit or (not contract.tracked_in_hours and day_length != contract.working_hours_per_day)
+
+    return changed and outside_term(contract).exists()
 
 
 def _ensure_in_term(contract: Contract, day: datetime.date) -> None:

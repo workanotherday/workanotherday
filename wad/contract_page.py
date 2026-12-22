@@ -30,6 +30,8 @@ from wad.calendar_utils import (
 from wad.countries import country_name
 from wad.models import POLAND, Invoice, InvoiceLine
 from wad.templatetags.money import GAP
+from wad.templatetags.wad_filters import short_date
+from wad.timekeeping import outside_term
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -201,6 +203,26 @@ def booked_off(contract: Contract, time_off: list, first: datetime.date, last: d
     hours = sum(entry.hours for entry in time_off if first <= entry.date <= last)
 
     return hours / (contract.working_hours_per_day or 8)
+
+
+def deleted_outside_term(contract: Contract) -> str:
+    """What changing the unit or the length of day deletes (`timekeeping.deletes_outside_term`), as
+    the form says it before saving. Empty where nothing is outside the term."""
+    records = list(outside_term(contract).order_by("date"))
+    if not records:
+        return ""
+
+    hours = sum(record.hours for record in records)
+    if contract.tracked_in_hours:
+        what = f"{figure(hours)} {_plural(hours, 'hour', 'hours')} logged"
+    else:
+        days = hours / (contract.working_hours_per_day or 8)
+        what = f"{figure(days)} {_plural(days, 'day', 'days')} off"
+
+    first, last = records[0].date, records[-1].date
+    when = f"on {short_date(first)}" if first == last else f"between {short_date(first)} and {short_date(last)}"
+
+    return f"This change deletes {what} outside the contract's dates, {when}."
 
 
 def days_months(

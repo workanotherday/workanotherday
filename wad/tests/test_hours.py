@@ -453,28 +453,54 @@ class UnitTests(HoursTestCase):
 
         assert LoggedHours.objects.get().hours == 8
 
-    def test_what_a_shortened_term_leaves_outside_it_fixes_nothing(self) -> None:
-        """Nothing shows it, so nothing could remove it. It goes with the unit or the length of day it
-        is recorded in, so extending the contract again does not bring it back as another length."""
-        ended = datetime.date(YEAR, 1, 31)
-        Contract.objects.filter(pk__in=(self.daily.pk, self.hourly.pk)).update(end_date=ended)
+    JANUARY_ENDS = datetime.date(YEAR, 1, 31)
 
-        for contract, changed in (
-            (self.daily, {"working_hours_per_day": "4"}),
-            (self.daily, {"unit": "hour"}),
-            (self.hourly, {"unit": "day"}),
+    def _record_after_the_end(self) -> None:
+        """A day and a half off, and nine and a half hours, left after a term shortened to January."""
+        for day, off, worked in ((MONDAY, 8, "8"), (SATURDAY, 4, "1.5")):
+            TimeOff.objects.update_or_create(contract=self.daily, date=day, defaults={"hours": off})
+            LoggedHours.objects.update_or_create(contract=self.hourly, date=day, defaults={"hours": D(worked)})
+        Contract.objects.filter(pk__in=(self.daily.pk, self.hourly.pk)).update(
+            end_date=self.JANUARY_ENDS, working_hours_per_day=8
+        )
+
+    def test_a_change_deletes_what_is_outside_the_term_only_once_the_form_has_named_it(self) -> None:
+        """Extending the term again would bring it back in the wrong unit or length of day, so it
+        goes. A form that named nothing, opened before the term was shortened, is turned back."""
+        between = f"outside the contract's dates, between {short_date(MONDAY)} and {short_date(SATURDAY)}."
+        days, hours = f"This change deletes 1.5 days off {between}", f"This change deletes 9.5 hours logged {between}"
+
+        for contract, field, value, named in (
+            (self.daily, "working_hours_per_day", "4", days),
+            (self.daily, "unit", "hour", days),
+            (self.hourly, "unit", "day", hours),
         ):
-            with self.subTest(contract=contract.name, changed=changed):
-                TimeOff.objects.get_or_create(contract=self.daily, date=MONDAY, defaults={"hours": 8})
-                LoggedHours.objects.get_or_create(contract=self.hourly, date=MONDAY, defaults={"hours": D("8")})
-                Contract.objects.update(working_hours_per_day=8)
+            with self.subTest(contract=contract.name, field=field):
+                self._record_after_the_end()
+                records = contract.logged_hours if contract == self.hourly else contract.time_off
+                change = {"end_date": self.JANUARY_ENDS.isoformat(), field: value}
 
-                assert self._edit(contract, end_date=ended.isoformat()).status_code == 302
-                assert contract.time_off.exists() or contract.logged_hours.exists()
+                refused = self._edit(contract, **change)
 
-                assert self._edit(contract, end_date=ended.isoformat(), **changed).status_code == 302
-                assert not contract.time_off.exists()
-                assert not contract.logged_hours.exists()
+                assert refused.context["errors"] == {field: f"{named} Save again to confirm."}
+                assert refused.context["deletes"] == named
+                assert records.count() == 2
+
+                assert self._edit(contract, **change, deletes=named).status_code == 302
+                assert not records.exists()
+
+    def test_any_other_change_keeps_what_is_outside_the_term(self) -> None:
+        """The hours in a working day too, on a contract in hours: what is logged is the hours themselves."""
+        self._record_after_the_end()
+
+        for contract, change in (
+            (self.daily, {"max_working_days": "200"}),
+            (self.hourly, {"working_hours_per_day": "6"}),
+        ):
+            unit = contract.unit
+            assert self._edit(contract, end_date=f"{YEAR}-02-01", unit=unit, **change).status_code == 302
+
+        assert (self.daily.time_off.count(), self.hourly.logged_hours.count()) == (2, 2)
 
 
 class CalendarTests(HoursTestCase):

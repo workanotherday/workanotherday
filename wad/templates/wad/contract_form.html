@@ -26,6 +26,11 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
     <form id="contract-form" method="post" action="{% if contract %}{% url 'contract_settings' pk=contract.pk %}{% else %}{% url 'contract_create' %}{% endif %}"
           class="mt-6 flex flex-col gap-8" data-weekdays="{{ weekdays }}" novalidate>
         {% csrf_token %}
+        {% comment %}
+        What a change of the unit or of the hours in a working day deletes. Asked about before it is
+        sent (static/js/contract-form.js), where either differs from its data-kept.
+        {% endcomment %}
+        {% if deletes %}<input type="hidden" id="deletes" name="deletes" value="{{ deletes }}">{% endif %}
         <section>
             <div class="card"><div class="card-head"><h2>Contract</h2></div><div class="p-5 flex flex-col gap-5">
                 <div class="grid gap-x-6 gap-y-5 md:grid-cols-2">
@@ -64,7 +69,7 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
                         The choice is sent as the hidden field; greyed, it sends nothing, and the
                         contract keeps its unit.
                         {% endcomment %}
-                        <input type="hidden" id="unit-value" name="unit" value="{{ selected_unit }}"{% if unit_locked %} disabled{% endif %}>
+                        <input type="hidden" id="unit-value" name="unit" value="{{ selected_unit }}"{% if deletes %} data-kept="{{ contract.unit }}"{% endif %}{% if unit_locked %} disabled{% endif %}>
                         <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
                             {% for value, label in units %}
                             <button type="button" data-value="{{ value }}" aria-current="{% if value == selected_unit %}true{% else %}false{% endif %}"{% if unit_locked and value != selected_unit %} disabled aria-disabled="true"{% endif %}>{{ label }}</button>
@@ -79,7 +84,7 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
                         <div class="shrink-0 @md:w-44">
                             <label for="working_hours_per_day" class="form-label">Hours in a working day</label>
                             <input type="number" id="working_hours_per_day" name="working_hours_per_day" min="1" max="24"
-                                   value="{{ working_hours }}"
+                                   value="{{ working_hours }}"{% if deletes and not contract.tracked_in_hours %} data-kept="{{ contract.working_hours_per_day }}"{% endif %}
                                    class="field w-full figures" {% invalid "working_hours_per_day" %}{% if day_length_locked %} disabled{% endif %}>
                             {% if day_length_locked %}<span class="reason">{{ day_length_locked }}</span>{% endif %}
                             {% field_error "working_hours_per_day" %}

@@ -1318,20 +1318,20 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
             )
 
         contract.name = request.POST["name"]
-        time_fields = _contract_time_fields(request, contract)
-        unit_changed = time_fields["unit"] != contract.unit
-        day_changed = time_fields["working_hours_per_day"] != contract.working_hours_per_day
+        deletes = timekeeping.deletes_outside_term(
+            contract, _submitted_unit(request.POST, contract), int(_submitted_working_hours(request.POST, contract))
+        )
         fields = (
             _contract_dates(request.POST)
-            | time_fields
+            | _contract_time_fields(request, contract)
             | _contract_party_fields(request, seller, buyer)
             | _contract_rate_fields(request, seller)
             | _contract_tax_fields(request, seller)
             | _contract_message_fields(request, seller)
         )
         with transaction.atomic():
-            if unit_changed or day_changed:
-                timekeeping.clear_outside_term(contract, logged=unit_changed)
+            if deletes:
+                timekeeping.outside_term(contract).delete()
             for field, value in fields.items():
                 setattr(contract, field, value)
             contract.save()
@@ -9992,6 +9992,14 @@ def _validate_contract_form(
     elif contract is not None and hours != contract.working_hours_per_day and contract.day_length_lock_reason:
         errors["working_hours_per_day"] = "You can't change this once a day off is booked."
 
+    # The form asks before a change that deletes records, and sends back what it named. One opened
+    # before those records were outside the term named nothing, or something else.
+    if contract is not None and not errors.keys() & {"unit", "working_hours_per_day"}:
+        named = contract_page.deleted_outside_term(contract)
+        if timekeeping.deletes_outside_term(contract, unit, hours) and post_data.get("deletes") != named:
+            field = "unit" if unit != contract.unit else "working_hours_per_day"
+            errors[field] = f"{named} Save again to confirm."
+
     # Offered from a fixed list, so anything else did not come from the form.
     if seller.on_ryczalt and _submitted_ryczalt_rate(post_data) is None:
         errors["ryczalt_rate"] = "Choose a ryczałt rate."
@@ -10197,6 +10205,8 @@ def _contract_form_options(
         if submitted and not day_length_locked
         else (contract.working_hours_per_day if contract else DEFAULT_WORKING_HOURS),
         "day_length_locked": day_length_locked,
+        # What a change of either deletes, which the form asks about first.
+        "deletes": contract_page.deleted_outside_term(contract) if contract is not None else "",
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),
