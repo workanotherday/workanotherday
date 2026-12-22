@@ -10,10 +10,9 @@ month that can change has a Change button at the end of its row, opening a dialo
 its amount and month paid, an amount left empty saying it isn't paid, whose Save changes the
 month's row and keeps the change in the page's address, with the page's digest, until Continue
 saves it (views.joining_zus_month); hidden fields (`kept`) send the months changed so far with the
-step's form and every dialog's, and the No link keeps them. A month of several payments links to its page to change them. A month
-whose składki społeczne aren't worked out says why in place of its amount, and once the step is
-answered a month with no payment recorded, like one emptied in its dialog, shows as not paid, its
-amount field empty. The table scrolls sideways on a phone. Where no month can be answered for, the
+step's form and every dialog's, and the No link keeps them. A month of several payments links to its page to change them. Once the
+step is answered, a month with no payment recorded, like one emptied in its dialog, shows as not
+paid, its amount field empty. The table scrolls sideways on a phone. Where no month can be answered for, the
 reason alone is shown. Each form posts a digest of what it shows (`revision`). A month's dialog
 refused comes back open, with no box at the page's head unless the question itself was refused.
 {% endcomment %}
@@ -45,13 +44,9 @@ refused comes back open, with no box at the page's head unless the question itse
             {% for row in rows %}
             <tr class="{% if not forloop.last %}border-b border-line{% endif %}">
                 <td class="py-3 pr-4 whitespace-nowrap">{{ row.month|date:"F Y" }}</td>
-                {% if row.reason %}
-                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %} text-muted" colspan="2">{{ row.reason }}</td>
-                {% elif row.unpaid %}
+                {% if row.unpaid %}
                 <td class="py-3 px-4 text-right text-muted">Not paid</td>
                 <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %}"></td>
-                {% elif row.amount is None %}
-                <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %}" colspan="2"></td>
                 {% else %}
                 <td class="py-3 px-4 text-right"><span class="money amount"><span>PLN</span><span class="money">{{ row.amount|money }}</span></span></td>
                 <td class="py-3 {% if answer == "no" %}px-4{% else %}pl-4{% endif %} whitespace-nowrap">{{ row.paid_in|date:"F Y" }}</td>

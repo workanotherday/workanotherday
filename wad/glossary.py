@@ -789,7 +789,8 @@ SECTIONS: Final = (
                 "Fundusz Solidarnościowy",
                 "The Solidarity Fund, 1.45%. FP and FS are declared and paid as one 2.45% "
                 "figure, and are owed only where the base reaches the minimum wage in force - "
-                "which the preferential base never does.",
+                "which the preferential base never does - and only up to the month a woman "
+                "turns 55 or a man turns 60.",
                 english="Solidarity Fund",
             ),
             Term(

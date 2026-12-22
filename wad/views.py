@@ -108,6 +108,7 @@ from wad.invoicing import (
     PaymentDateError,
     draft_missing,
     fill_gaps,
+    lines_at_zero,
     missing_sentence,
     next_number,
     record_revenue,
@@ -115,7 +116,6 @@ from wad.invoicing import (
     refresh_drafts,
     restate_payment,
     settle,
-    unpriced_lines,
     unsettleable_reason,
 )
 from wad.jpk_gateway import sending as gateway
@@ -230,6 +230,8 @@ if TYPE_CHECKING:
 # fictional, and a rehearsed draft is real. Only the seller can list it: a buyer with no Polish NIP
 # has no access in KSeF, and invoices to buyers in Poland are refused here.
 REHEARSAL_ENVIRONMENT = KsefEnvironment.DEMO
+# Why a draft dated another day is neither sent nor marked as issued.
+ISSUE_DATE_NOT_TODAY = "The issue date must be today."
 # What a contract's rate is stated to, which is what its column holds and what the form steps
 # by.
 RATE_STEP = decimal.Decimal("0.01")
@@ -1945,7 +1947,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), unpriced_lines(record))
+    return missing_sentence(draft_missing(record), lines_at_zero(record))
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:
@@ -2319,7 +2321,8 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
 
     Rewriting reaches the same row and keeps its number, the same way resubmitting an invoice
     does, so a correction reopened and saved again is one document rather than two. The frozen
-    XML goes with it: what it holds is a document nobody has now agreed to.
+    XML goes with it where anything changed: what it holds is a document nobody has now agreed to.
+    Unchanged, it is kept, as `drafting.save` keeps an invoice's.
 
     Written inside a transaction because a correction that changes nothing is only discovered
     to change nothing once its lines are stored, that being where the difference is worked out.
@@ -2345,14 +2348,16 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
 
             # Its own number stays: it may already have been quoted, and the sequence it came
             # from has moved on since.
+            kept = {name: value for name, value in fields.items() if name != "number"}
+            changed = any(getattr(editing, name) != value for name, value in kept.items()) or lines != [
+                (line.position, line.description, line.quantity, line.unit_net_price) for line in editing.lines.all()
+            ]
             Invoice.objects.filter(pk=editing.pk).update(
-                **{name: value for name, value in fields.items() if name != "number"},
+                **kept,
                 state=Invoice.State.DRAFT,
                 error="",
                 session_state="",
-                xml=None,
-                xml_sha256="",
-                frozen_at=None,
+                **({"xml": None, "xml_sha256": "", "frozen_at": None} if changed else {}),
             )
             editing.refresh_from_db()
             record = editing
@@ -5736,9 +5741,8 @@ def _transfer_step(
     was paid: the ryczałt whatever its figure, unless the joining mid-year wizard's Ryczałt paid
     takes it in its total (`in_wizard`, `ryczalt_paid`); the składki once the month's DRA's health
     contribution is entered (`undeclared`), which the payment is divided by. Składki
-    with no figure for another reason, such as a month the business started part way through, are
-    not recorded (`unstated`); where the reason is reliefs not chosen yet, the step gives it
-    (`none`).
+    with no figure for another reason, such as a year whose wages aren't entered, are not recorded
+    (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
 
     The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
     recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
@@ -8171,7 +8175,6 @@ def _zus_page(  # noqa: PLR0913
                 "month": each.month,
                 "amount": amount,
                 "paid_in": paid_in,
-                "reason": each.reason,
                 "editable": each.editable,
                 "unpaid": unpaid,
                 "several": len(each.payments) > 1,
@@ -9326,8 +9329,7 @@ def _short_day(day: datetime.date, today: datetime.date) -> str:
 def _issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """KSeF, or for an invoice that does not go there, issuing it by hand.
 
-    A rejected invoice is put right by editing it, which makes it a draft to send again: sent as it
-    stands, it would be rejected again.
+    A rejected invoice is put right by editing it: saved, it is a draft to send again.
     """
     if record.is_issued:
         verb = "Accepted" if record.state == Invoice.State.ACCEPTED else "Issued"
@@ -9347,20 +9349,20 @@ def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
     A draft to a buyer in Poland is held up by that alone, as nothing added to it would get it
-    issued. Any other is held up by a detail it lacks or a line priced 0, each named with where to
-    put it right; by whatever else stops it being issued; or, going to KSeF, by an issue date that
-    has passed, KSeF taking an invoice dated the day it is sent.
+    issued. Any other is held up by a detail it lacks or a line at 0, each named with where to put it
+    right; by whatever else stops it being issued; or by an issue date that has passed, an invoice
+    being dated the day it is issued.
     """
     if record.domestic:
         return InvoiceStep("current", blocked=POLISH_BUYER_REFUSAL)
 
     missing = tuple(draft_missing(record))
-    unpriced = unpriced_lines(record)
-    if missing or unpriced:
+    at_zero = lines_at_zero(record)
+    if missing or at_zero:
         return InvoiceStep(
             "current",
-            blocked=missing_sentence(missing, unpriced),
-            fix=dashboard.fix_draft(record, missing, unpriced),
+            blocked=missing_sentence(missing, at_zero),
+            fix=dashboard.fix_draft(record, missing, at_zero),
             missing=missing,
         )
 
@@ -9368,9 +9370,9 @@ def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     if refusal:
         return InvoiceStep("current", blocked=refusal)
 
-    if record.goes_to_ksef and record.issue_date != today:
+    if record.issue_date != today:
         edit = dashboard.Action("Edit", reverse("invoice_edit", kwargs={"pk": record.pk}), primary=True)
-        return InvoiceStep("current", blocked="The issue date must be today.", fix=edit)
+        return InvoiceStep("current", blocked=ISSUE_DATE_NOT_TODAY, fix=edit)
 
     return InvoiceStep("current")
 
@@ -9658,6 +9660,10 @@ def invoice_mark_issued(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
             )
 
         reason = _invoice_unissuable_reason(record)
+        # A draft saved on an earlier day still states it, and a correction for a later event counts
+        # in the month of its issue date.
+        if not reason and record.issue_date != today_in_poland():
+            reason = ISSUE_DATE_NOT_TODAY
         if reason:
             return feedback.refuse(
                 request, feedback.not_done("issued", reason), "invoice_detail", pk=record.pk, field="issue"
@@ -9736,7 +9742,7 @@ def invoice_send_stored(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
         return _not_sent(request, record, reason)
 
     if record.state == Invoice.State.DRAFT and record.issue_date != today_in_poland():
-        return _not_sent(request, record, "The issue date must be today.")
+        return _not_sent(request, record, ISSUE_DATE_NOT_TODAY)
 
     return _send(request, record)
 
@@ -9823,7 +9829,8 @@ def invoice_rehearse_stored(request: AuthenticatedHttpRequest, pk: str) -> HttpR
 
 @require_GET
 def invoice_status(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Report where an invoice stands, asking KSeF about it while it is still in flight."""
+    """Report where an invoice stands, asking KSeF about it while it is still in flight, and for its
+    receipt once accepted without one."""
     record = _owned(request, Invoice, pk)
 
     if record.state == Invoice.State.SENDING:
@@ -9838,8 +9845,26 @@ def invoice_status(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             return JsonResponse({**_invoice_state(record), "error": sending.error_message(error)}, status=502)
         except submission.InvoiceStateError as error:
             return JsonResponse({**_invoice_state(record), "error": str(error)}, status=502)
+    elif record.awaits_upo:
+        _fetch_missing_upo(request, record)
 
     return JsonResponse(_invoice_state(record))
+
+
+def _fetch_missing_upo(request: AuthenticatedHttpRequest, record: Invoice) -> None:
+    """Ask KSeF again for an accepted invoice's receipt, which can lag behind the acceptance.
+
+    Nobody waits for it, so a failure is logged and not said, the next visit to the invoice's page
+    asks again, and a session that cannot unseal the token does not ask.
+    """
+    data_key = keys.data_key(request)
+    if data_key is None:
+        return
+
+    try:
+        sending.fetch_missing_upo(record, _seller_token(record, data_key))
+    except KSeFException, submission.InvoiceStateError:
+        logger.warning("No UPO fetched for invoice %s", record.pk, exc_info=True)
 
 
 def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
