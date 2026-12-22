@@ -430,6 +430,9 @@ If the filed return leaves anything to pay, pay it to your mikrorachunek podatko
 enter the amount you paid too. It stays due until you do. If a correction raises the amount, record the rest the same
 way.
 
+This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. If you paid
+one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
+
 ### Pouczenia {#pouczenia}
 
 A PIT-28 states these in Polish, worded by the year's form, under Pouczenia on its last page. In English:

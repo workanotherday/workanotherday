@@ -289,6 +289,11 @@ VAT_FIELDS = (
     "the day nothing was left. vat_to_pay is null while it is not known yet, and vat_due_on is null "
     "for a month with nothing to pay."
 )
+# How a ryczalt no payment is recorded for reads once the return covers it (`Obligation.settled_in_return`).
+SETTLED_IN_RETURN = (
+    "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed: the "
+    "PIT-28 payment covers it, and the month's is_settled does not wait for it."
+)
 # The most days one call of a calendar tool changes: a year's. Each is written in the call's
 # transaction, which holds the database's one write lock until the last is.
 MOST_DAYS = 366
@@ -2152,7 +2157,7 @@ TOOLS: tuple[Tool, ...] = (
             "settled_bracket, the band of its final revenue, which is below bracket where the year fell back "
             "under a threshold it crossed. health_monthly and health_provision are "
             "null while such a DRA's figure is not entered, or while the year's health bases are "
-            "not, and health_unknown_because says which."
+            "not, and health_unknown_because says which. " + SETTLED_IN_RETURN
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=get_tax_year,
@@ -2166,7 +2171,10 @@ TOOLS: tuple[Tool, ...] = (
             "A single month of a taxpayer's year, with the ZUS contributions broken into the "
             "components that make them up, each against the rate that charged it, and the "
             "accounts both transfers go to, and where the month's VAT-UE stands: its due date, "
-            "when it was filed, and whether the month changed since and needs a VAT-UEK. " + VAT_FIELDS
+            "when it was filed, and whether the month changed since and needs a VAT-UEK. "
+            + VAT_FIELDS
+            + " "
+            + SETTLED_IN_RETURN
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR, "month": MONTH}, required=["seller_id", "month"]),
         answer=get_month,
@@ -2256,7 +2264,9 @@ TOOLS: tuple[Tool, ...] = (
             "the month's page in the app does. It is recorded at the figure get_month states for it. "
             "Give amount, what was paid, only for a month before the seller's first_month "
             "(handled_elsewhere) or a ryczalt get_month states no amount for, the year being at more "
-            "than one rate. The day must be from the first of the month to today. Refused for a "
+            "than one rate. The day must be from the first of the month to today, or, for the ryczalt of a "
+            "year whose PIT-28 is filed, to the day it was filed: the PIT-28 payment covers what was unpaid "
+            "then, and is recorded in the app. Refused for a "
             "transfer already recorded, one with no figure, an amount where none is asked for, and the "
             "ryczalt of a month before the first_month while the joining wizard's Ryczalt paid takes it. "
             "Recording the ryczalt of a month before the first_month clears a total entered in Ryczalt "

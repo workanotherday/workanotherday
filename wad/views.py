@@ -5681,6 +5681,8 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "month": due,
             "year": year,
             "ryczalt": ryczalt,
+            # The last day a month's ryczałt was paid on: a later transfer pays what the PIT-28 left.
+            "return_filed_on": obligations.return_filed_on(seller, year),
             "skladki": skladki,
             "steps": steps,
             "primary": next((name for name, state in steps.items() if state in {"open", "typed"}), ""),
@@ -5735,9 +5737,12 @@ def _transfer_step(
 
     The ryczałt of a year at more than one rate has no figure, and where the month owes some it is
     recorded at the amount the taxpayer works out (`typed`, `Obligation.typed`).
+
+    A ryczałt never recorded as paid that the year's filed PIT-28 settles is not due (`returned`),
+    but one paid before the filing can still be recorded.
     """
-    if obligation.is_settled:
-        return "done"
+    if obligation.is_settled or obligation.settled_in_return:
+        return "done" if obligation.is_settled else "returned"
 
     if not obligation.owed:
         if obligation.kind is obligations.Kind.RYCZALT or obligation.amount is not None:

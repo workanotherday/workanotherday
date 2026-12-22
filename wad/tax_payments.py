@@ -103,7 +103,9 @@ def record(
     disagreement between the two to be visible at all.
 
     The day is typed, never one that has not arrived, and never one before the month it covers
-    began.
+    began. A ryczałt's is never one after the year's PIT-28 was filed (`obligations.return_filed_on`):
+    a transfer made since pays what the return left, and is recorded against the year
+    (`record_return_payment`).
 
     A month handled elsewhere is the exception: it was paid elsewhere, at a figure worked out
     there, so the amount paid is typed as well (`asks_amount`) and recorded as it was
@@ -134,6 +136,14 @@ def record(
     paid_on = read_paid_on(typed_on, due.date)
     if isinstance(paid_on, str):
         raise RefusedError(paid_on, "paid_on")
+
+    filed_on = obligations.return_filed_on(seller, due.year) if kind is obligations.Kind.RYCZALT else None
+    if filed_on is not None and paid_on > filed_on:
+        too_late = (
+            f"PIT-28 for {due.year} was filed on {filed_on:%-d %B %Y}. "
+            "Record a later payment under PIT-28 on the year's Overview."
+        )
+        raise RefusedError(too_late, "paid_on")
 
     # A typed ryczałt may come to nothing once rounded (`Obligation.typed`).
     paid = read_paid_amount(typed_amount or "", none_paid=obligation.typed) if asked else obligation.amount

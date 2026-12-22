@@ -21,6 +21,8 @@ import decimal
 import enum
 from typing import TYPE_CHECKING
 
+from django.db.models import Min
+
 from wad import contributions, ewidencja, vatue
 from wad.calendar_utils import is_weekend, today_in_poland
 from wad.ewidencja import GROSZ, PERCENT
@@ -280,8 +282,8 @@ class Obligation:
     # podstawa (`Month.obligations`). The amount may round to nothing, which is recorded too.
     typed: bool = False
 
-    # Whether the year's PIT-28 is filed, which settles what this ryczałt rose by after it was paid:
-    # the return's balance is the year's tax less what was paid.
+    # Whether the year's PIT-28 is filed, which settles what is left to pay of this ryczałt: the
+    # return's balance is the year's tax less what was paid.
     returned: bool = False
 
     @property
@@ -293,7 +295,7 @@ class Obligation:
     def is_payable(self) -> bool:
         """Whether it is owed here with a transfer left to make: a figure with nothing recorded
         against it yet, or the rest of one that has risen past what was recorded (`shortfall`),
-        unless the year's filed PIT-28 settled it (`returned`).
+        unless the year's filed PIT-28 settles it (`returned`), whose own payment covers it.
 
         A month owing nothing is not payable: there is no transfer to make, so there is
         nothing for a press to record. The składki waiting only on the reliefs being chosen are
@@ -301,13 +303,18 @@ class Obligation:
         składka zdrowotna at least, so the month stays due until the reliefs give them one. So is
         a ryczałt whose amount is typed (`typed`), until it is recorded.
         """
-        if not self.owed:
+        if not self.owed or self.returned:
             return False
 
         if self.is_settled:
-            return bool(self.shortfall) and not self.returned
+            return bool(self.shortfall)
 
         return bool(self.amount) or self.reason == NO_RELIEFS or self.typed
+
+    @property
+    def settled_in_return(self) -> bool:
+        """Whether it was never recorded as paid and the year's filed PIT-28 settles it instead."""
+        return self.returned and self.owed and not self.is_settled and (bool(self.amount) or self.typed)
 
     @property
     def shortfall(self) -> decimal.Decimal:
@@ -527,13 +534,14 @@ class Month:
         reason rather than an amount - unless it is still payable without one, as składki
         waiting on the reliefs are: those leave the month unsettled until they have a figure. A
         transfer whose figure rose past what was paid leaves it unsettled until the rest is paid.
+        A ryczałt the year's filed PIT-28 settles counts as settled.
         """
         if any(obligation.is_payable for obligation in self.obligations):
             return False
 
         owed = [obligation for obligation in self.obligations if obligation.amount]
 
-        return bool(owed) and all(obligation.is_settled for obligation in owed)
+        return bool(owed) and all(obligation.is_settled or obligation.settled_in_return for obligation in owed)
 
     @property
     def is_payable(self) -> bool:
@@ -1235,6 +1243,14 @@ def filed_return(seller: Seller, year: int) -> TaxReturn | None:
     returns = seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED)
 
     return returns.order_by("-filed_on", "-created_at").first()
+
+
+def return_filed_on(seller: Seller, year: int) -> datetime.date | None:
+    """The day the year's PIT-28 was first filed, or nothing until it is. A ryczałt transfer made
+    after it pays what the return left (`DeadlineKind.RETURN_PAYMENT`) rather than a month."""
+    returns = seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED)
+
+    return returns.aggregate(first=Min("filed_on"))["first"]
 
 
 def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal | None:

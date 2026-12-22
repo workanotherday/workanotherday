@@ -379,7 +379,8 @@ def _vat_note(deadline: obligations.Deadline) -> str:
 def month_note(month: obligations.Month) -> str:
     """Where the month's DRA stands, what was paid of each of its transfers, and what is left to
     pay. A transfer paid short of a figure that has grown since is both: what was paid, and the
-    rest still to pay, as the month's page says. A transfer that comes to nothing says so in words.
+    rest still to pay, as the month's page says. A transfer that comes to nothing says so in words,
+    as does a ryczałt the year's filed PIT-28 settled.
 
     The DRA first, being filed before the składki are paid. The transfers are named separately
     rather than totalled, the two going to different offices, so a figure covering both is one
@@ -403,6 +404,10 @@ def month_note(month: obligations.Month) -> str:
     nothing = []
     for obligation in month.obligations:
         label = obligation.kind.label
+        if obligation.settled_in_return:
+            nothing.append(f"{capfirst(label)} settled in PIT-28")
+            continue
+
         # A ryczałt typed in for a year at more than one rate has no figure, but what was paid.
         if obligation.amount is None and obligation.is_settled:
             paid.append(f"{label} {money(obligation.paid)}")
@@ -431,7 +436,7 @@ def month_note(month: obligations.Month) -> str:
     sentences.extend(
         _unknown(obligation, month.year)
         for obligation in month.obligations
-        if obligation.amount is None and not obligation.is_settled
+        if obligation.amount is None and not obligation.is_settled and not obligation.settled_in_return
     )
 
     return ". ".join(sentences) + "."

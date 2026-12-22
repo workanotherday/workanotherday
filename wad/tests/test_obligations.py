@@ -1044,6 +1044,37 @@ class ObligationTests(ScheduleTestCase):
         assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
         assert self._month(3).is_settled
 
+    def test_a_filed_pit_28_settles_a_ryczalt_never_recorded_as_paid(self) -> None:
+        """The return's balance took it in whole, so there is no transfer of its own left to make.
+        The składki are not the return's, so they still leave the month unsettled."""
+        self._issued(3)
+        TaxReturn.objects.create(
+            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
+        )
+
+        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
+        assert self._obligations(3)[obligations.Kind.SKLADKI].is_payable
+        assert not self._month(3).is_settled
+
+        self._settles(datetime.date(YEAR, 3, 1))
+
+        assert not self._month(3).is_payable
+        assert self._month(3).is_settled
+
+    def test_a_filed_pit_28_settles_a_ryczalt_at_two_rates(self) -> None:
+        """One with no figure here, which asks for the amount until the return is filed."""
+        self._issued(3)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+        assert self._obligations(3)[obligations.Kind.RYCZALT].is_payable
+
+        TaxReturn.objects.create(
+            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
+        )
+
+        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
+
     def test_a_figure_fallen_below_what_was_paid_leaves_nothing_to_pay(self) -> None:
         """An overpayment is no transfer to make: the month stays settled."""
         self._issued(3)
@@ -2775,6 +2806,32 @@ class PaymentRecordTests(PageTestCase):
         assert TaxPayment.objects.get().amount == D(4800)
         assert self._month(3).tax == D(0)
 
+    def test_a_ryczalt_paid_before_the_pit_28_was_filed_is_recorded_after_it(self) -> None:
+        """A later one pays what the return left, so it is recorded against the year. The first
+        filing decides: a correction filed since moves nothing."""
+        self._issued(3)
+        first = datetime.date(YEAR + 1, 4, 1)
+        for filed_on in (first, datetime.date(YEAR + 1, 6, 1)):
+            TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+
+        refused = self.client.get(
+            self._record(3, obligations.Kind.RYCZALT, paid_on=first + datetime.timedelta(days=1)).url
+        )
+
+        assert not TaxPayment.objects.exists()
+        self.assertContains(
+            refused,
+            f"PIT-28 for {YEAR} was filed on 1 April {YEAR + 1}. "
+            "Record a later payment under PIT-28 on the year&#x27;s Overview.",
+        )
+        self.assertContains(refused, '<details class="fold-line" open>')
+
+        self._record(3, obligations.Kind.SKLADKI, paid_on=first + datetime.timedelta(days=1))
+        self._record(3, obligations.Kind.RYCZALT, paid_on=first)
+
+        assert TaxPayment.objects.get().paid_on == first
+        assert ContributionPayment.objects.get().paid_on == first + datetime.timedelta(days=1)
+
     def test_december_lands_on_the_year_it_covers(self) -> None:
         """Paid in January, and it is the year it settles that the page for it belongs to."""
         self._issued(12)
@@ -3035,6 +3092,28 @@ class PaymentRecordTests(PageTestCase):
         self.assertContains(response, "Settled in PIT-28.")
         self.assertNotContains(response, "Transfer the remaining")
         self.assertContains(response, '<span class="chip chip-paid">Settled</span>')
+
+    def test_a_ryczalt_unpaid_when_the_pit_28_was_filed_is_settled_by_it(self) -> None:
+        """The PIT-28 payment is what is due, so neither the month's page nor the year's row asks
+        for the month's transfer too. One made before the filing can still be recorded, in a fold."""
+        self.seller.business_started_on = datetime.date(YEAR, 3, 1)
+        self.seller.save()
+        self._issued(3)
+        for month in range(3, 13):
+            self._declares(datetime.date(YEAR, month, 1))
+            self._settles(datetime.date(YEAR, month, 1))
+        TaxReturn.objects.create(
+            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
+        )
+
+        month_page = self._month_page(3)
+
+        self.assertContains(month_page, "Settled in PIT-28.")
+        self.assertContains(month_page, '<span class="chip chip-paid">Settled</span>')
+        self.assertContains(month_page, "Paid before the PIT-28 was filed")
+        self.assertContains(month_page, f'max="{YEAR + 1}-04-01"')
+        self.assertNotContains(month_page, "Transfer details")
+        self.assertContains(self._page(), f"Every month of {YEAR} is settled.")
 
     def test_each_transfer_can_be_taken_off_as_paid_on_its_own(self) -> None:
         """One marked wrongly misstates what the return settles, and the other one stands."""

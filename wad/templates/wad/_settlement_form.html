@@ -1,8 +1,8 @@
 {% load feedback money %}
 {% comment %}
 Recording the year's rozliczenie składki zdrowotnej as paid, in its dialog on the year's
-Overview: the day it was paid, at the figure worked out for it, or what is left of it. A year settled elsewhere, the one
-before the first month's year, takes the amount paid as well.
+Overview: the day it was paid, at the figure worked out for it, or what is left of it. A year settled
+elsewhere, the one before the first month's year, takes the amount paid as well.
 {% endcomment %}
 {% if not settles_elsewhere %}
 <p class="-mt-2 text-sm text-muted"><span class="money">{{ settlement_deadline.amount|money }}</span> for {{ year }}.</p>
