@@ -399,14 +399,22 @@ VAT_NUMBER_FORMATS = {
 }
 
 
+# How the VAT numbers of a member state begin after the prefix, where not with a digit: Austria's with
+# U, Spain's with a letter or a digit, France's with a key of two letters or digits. The U, the letter
+# and the key may be missing, as a mistyped number can lack them.
+VAT_NUMBER_BEGINNINGS = {"AT": r"U?\d", "ES": r"[A-Z]?\d", "FR": r"[0-9A-Z]{0,2}\d"}
+
+
 def is_prefixed_vat_number(number: str) -> bool:
-    """Whether a tax number typed with no country is a VAT number of a member state other than Poland:
-    its prefix, Greece's as GR too, then a number built as that state's are, however it is spaced."""
+    """Whether a tax number typed with no country is meant as a VAT number of a member state other
+    than Poland: its prefix, Greece's as GR too, then a beginning as that state's numbers have, however
+    it is spaced. The rest is not checked, so that a number a digit short or too long is one too. A
+    German register number, HRB 12345, is not Croatian: those begin with a digit."""
     typed = VAT_FORMATTING.sub("", number).upper()
 
     return any(
-        typed.startswith(prefix) and built.pattern.fullmatch(typed[len(prefix) :])
-        for country, built in VAT_NUMBER_FORMATS.items()
+        re.match(prefix + VAT_NUMBER_BEGINNINGS.get(country, r"\d"), typed)
+        for country in VAT_NUMBER_FORMATS
         for prefix in (vat_prefix(country), country)
     )
 

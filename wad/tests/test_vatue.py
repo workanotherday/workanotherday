@@ -347,6 +347,27 @@ class SaleOutsideTheRowsTests(VatUeTestCase):
         assert len(vatue.month(self.seller, YEAR, NOVEMBER).elsewhere) == 7
         assert vatue.applies(self.seller)
 
+    def test_a_mistyped_number_with_a_member_states_prefix_still_sends_its_month_elsewhere(self) -> None:
+        """A digit short or one too many, an Austrian number without its U, a French one without half
+        its key."""
+        mistyped = (
+            "DE25382148",
+            "de 2538214840",
+            "BE 123456789",
+            "ATU1234567",
+            "AT12345675",
+            "ES B1234567",
+            "ESB123456789",
+            "FR AB 12345678",
+            "FR B 123456789",
+            "GR09425921",
+            "NL123456789B1",
+        )
+        for number, tax_id in enumerate(mistyped):
+            self._entry("", tax_id, document=f"X/{number}")
+
+        assert len(vatue.month(self.seller, YEAR, NOVEMBER).elsewhere) == len(mistyped)
+
     def test_an_entry_a_vat_ue_does_not_report_refuses_nothing(self) -> None:
         """One with no VAT number, to a buyer outside the EU or in Poland, an FX difference, or a
         month's before the first kept here."""
