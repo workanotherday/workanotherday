@@ -12,7 +12,8 @@ KSeF accepts it.
 - Until the end of 2026,
   [a month's invoices up to 10&nbsp;000&nbsp;zł gross](https://ksef.podatki.gov.pl/ponizej-10-000-zl/) may stay outside
   it. Work Another Day sends them all.
-- Penalties for an invoice issued outside it apply from 2027.
+- Penalties for an invoice issued outside it apply
+  [from 1 January 2028](https://eli.gov.pl/eli/DU/2026/1745).
 
 ## The token {#token}
 
@@ -47,7 +48,11 @@ reading invoices, revoke the token in KSeF.
 - For a buyer in the EU, enter the VAT number without the country's prefix.
 - An invoice must be dated the day it is sent. If a draft has an earlier date, edit it and save it with today's date.
 - If KSeF cannot be reached, the invoice stays a draft. Send it later.
-- If KSeF rejects it, its reason is shown. Edit the invoice and send it again.
+- If KSeF rejects it, its reason is shown. Edit the invoice and send it again. If the reason was not the invoice, save it
+  unchanged.
+- KSeF takes each number once. If it already has a different invoice with the same number, change the number and send the
+  invoice again. If your token can't read invoices, first check in Aplikacja Podatnika that the one KSeF has is
+  different.
 
 ![An accepted invoice: its KSeF number, and the steps left](screenshot:ksef-accepted)
 
@@ -64,6 +69,7 @@ link can open the invoice.
 ## Trying it out {#demo}
 
 **Test in KSeF demo** sends a draft to KSeF's demo, where invoices have no legal effect. The draft stays a draft.
+If you edit a draft you have tested, change its number to test it again: KSeF takes each number once.
 
 You need a token from [the demo's Aplikacja Podatnika](https://ap-demo.ksef.mf.gov.pl/). Enter it each time: it is not
 saved.
