@@ -50,6 +50,9 @@ A month's przychód is the sum of the register's entries dated in it. An FX diff
 arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
 przychód does not carry over.
 
+A [correction](/guide/invoices/#corrections) for a later event, such as a discount, can be larger than the month's
+przychód. The rest comes off the next months (art. 6 ust. 1e). What December cannot take comes off in the PIT-28.
+
 Składki come off the month they are paid in, not the month they are for. The składki on a month's Składki card are due
 on the 20th of the next month, so they usually come off that month; December's come off January, in the next year.
 Składki społeczne come off in full, FP and FS don't, and half of the składka zdrowotna does (art. 11 ust. 1 and 1a). If
@@ -317,7 +320,8 @@ go on the [VAT-UE](#vat-ue).
 ### Each month {#vat-month}
 
 File a JPK_V7M for every month from the one your registration took effect in, even with nothing to report. It lists your
-invoices to buyers abroad and your purchases. It is due by the 25th of the next month.
+invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
+amount is left out of it.
 
 If a client has its seat in Poland, you issue its invoices elsewhere. Add them to the register before you file.
 
@@ -489,6 +493,8 @@ you were an active VAT payer on 1 January 2026, or on the day you started your b
 2. Enter the przychód from your PIT return for the year two years before the year you send it, or 0 if you filed none.
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+
+If the year's register changes after producing the file, delete the file and produce it again.
 
 <div class="off-demo" markdown>
 
@@ -694,6 +700,8 @@ page.
 - FX differences on your own funds, when you sell currency you were paid in
   ([różnice kursowe od środków własnych](https://poradnikprzedsiebiorcy.pl/-roznice-kursowe-od-srodkow-wlasnych)). They
   are przychód all the same.
+- FX differences on money you return to a client in another currency.
+- A correction for a later event larger than the whole year's przychód. The rest does not come off the next year's.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP.

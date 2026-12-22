@@ -70,6 +70,7 @@ TODAY = 20
 HOME_COUNTRY, CLIENT_COUNTRY = "Poland", "Germany"
 HOME_HOLIDAYS = {1: "All Saints' Day", 11: "Independence Day", 25: "Example holiday", 27: "Example holiday"}
 CLIENT_HOLIDAYS = {18: "Day of Prayer and Repentance", 27: "Example holiday"}
+CLIENT_REGIONS = {18: ["DE-SN"]}
 TIME_OFF = {6: 4, 12: 8, 13: 8, 25: 8}
 
 # The hours logged on each weekday of the month in hours, up to the day before today: a working
@@ -338,7 +339,15 @@ def _calendar() -> dict[str, object]:
     contract = _contract(max_working_days=CAP)
     holidays = (
         [Holiday(date=datetime.date(year, month, day), name=name) for day, name in HOME_HOLIDAYS.items()],
-        [Holiday(date=datetime.date(year, month, day), name=name) for day, name in CLIENT_HOLIDAYS.items()],
+        [
+            Holiday(
+                date=datetime.date(year, month, day),
+                name=name,
+                kind=Holiday.Kind.REGIONAL if day in CLIENT_REGIONS else Holiday.Kind.NATIONWIDE,
+                regions=CLIENT_REGIONS.get(day, []),
+            )
+            for day, name in CLIENT_HOLIDAYS.items()
+        ],
     )
 
     time_off = [TimeOff(date=datetime.date(year, month, day), hours=hours) for day, hours in TIME_OFF.items()]

@@ -69,7 +69,8 @@ An invoice of a seller in Poland in another currency is restated in złote:
 - at the [NBP table A](https://nbp.pl/statystyka-i-sprawozdawczosc/kursy/tabela-a/) rate of the last working day before
   it (art. 11a ust. 1).
 
-The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**.
+The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**. A payment
+without its rate shows the same.
 
 ## Payments {#payments}
 

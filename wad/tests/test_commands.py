@@ -838,18 +838,21 @@ class SeedDevRateTests(TestCase):
         """The first payments find NBP failing, so they land with no conversion at first."""
         record_payment = seed_dev.record_payment
         recorded: list[int] = []
+        unconverted: list[int] = []
 
         def failing_at_first(record: Invoice, paid_on: datetime.date | None) -> None:
             recorded.append(record.pk)  # ty: ignore[invalid-argument-type]
             if len(recorded) <= PAYMENTS_FAILING:
                 self.publisher.fails("api.nbp.pl", times=1)
             record_payment(record, paid_on)
+            if record.payment_pln is None:
+                unconverted.append(record.pk)  # ty: ignore[invalid-argument-type]
 
         with mock.patch.object(seed_dev, "record_payment", side_effect=failing_at_first):
             seller = self._seed()
 
         paid = Invoice.objects.filter(seller=seller, paid_on__isnull=False)
-        assert len(recorded) > paid.count()
+        assert unconverted
         for record in paid:
             assert record.payment_pln is not None, record.number
         assert TaxPayment.objects.filter(seller=seller, covers__year=SEEDED_ON.year - 1).count() == 12
