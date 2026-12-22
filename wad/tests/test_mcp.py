@@ -1728,6 +1728,14 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
         assert result["content"][0]["text"] == "lines: An invoice can have up to 100 lines.\nNothing was saved."
         assert [line.description for line in self._lines()] == ["Consulting"]
 
+    def test_more_lines_are_refused_with_what_else_is_wrong(self) -> None:
+        result = self._update(lines=[{}] * (MAX_LINES + 1), number="")
+
+        assert result["isError"] is True
+        refused = result["content"][0]["text"].splitlines()
+        assert "lines: An invoice can have up to 100 lines." in refused
+        assert any(line.startswith("number: ") for line in refused), refused
+
     def test_a_figure_given_as_a_small_or_large_float_is_read_in_full(self) -> None:
         """Python would write both in exponent form, which the form does not read as a number."""
         result = self._update(lines=[{"description": "Hosting", "quantity": 0.00005, "price": 1e11}])
