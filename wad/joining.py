@@ -1280,14 +1280,15 @@ class Difference:
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
 SOCIAL_DIFFERS = (
-    "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, and wakacje on {where}."
+    "Check the PESEL, ZUS reliefs, chorobowe, any job or pension and any suspension on the seller's page, "
+    "and wakacje on {where}."
 )
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
 NOT_PAID = "No payment recorded. Check {step}."
-SUSPENDED = "Suspended all month, so no składki are owed. Check your suspension."
-SUSPENDED_YEAR = "Suspended all year, so no rozliczenie is owed. Check your suspension."
+SUSPENDED = "Suspended all month, so no składki are owed. Check the suspension on the seller's page."
+SUSPENDED_YEAR = "Suspended all year, so no rozliczenie is owed. Check the suspension on the seller's page."
 
 
 def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:

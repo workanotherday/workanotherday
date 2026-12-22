@@ -3588,7 +3588,7 @@ class HolidayRecordTests(PageTestCase):
 
         assert refused(response, to=self._month_url(8)) == (
             "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-            "Months on ulga na start or insured elsewhere don't count."
+            "Months on ulga na start, insured elsewhere or suspended don't count."
         )
         assert not ContributionHoliday.objects.exists()
         assert obligations.is_claimable(self.seller, datetime.date(YEAR, 9, 1))

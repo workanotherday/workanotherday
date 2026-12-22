@@ -32,7 +32,7 @@ DECEMBER = datetime.date(BEFORE, 12, 1)
 TODAY = datetime.date(YEAR + 1, 3, 10)
 
 MONTH_REFUSED = "Choose a month from the list."
-PAYMENTS_CHANGED = "Not saved: your payments changed since you opened this page. Check them again."
+PAYMENTS_CHANGED = "Not saved: your payments or suspensions changed since you opened this page. Check them again."
 
 
 class PaidForTestCase(YearBeforeTestCase):
@@ -475,7 +475,7 @@ class StaleTests(PaidForTestCase):
 
         response = self.client.post(self._step_url(), {"revision": revision, "december_none": "1"})
 
-        self.assertContains(response, "Not saved: your payments changed since you opened this page.")
+        self.assertContains(response, "Not saved: your payments or suspensions changed since you opened this page.")
         self.seller.refresh_from_db()
         assert not self.seller.joining_no_december_payment
 
@@ -486,7 +486,7 @@ class StaleTests(PaidForTestCase):
 
         response = self.client.post(self._step_url(), {"revision": revision})
 
-        self.assertContains(response, "Not saved: your payments changed since you opened this page.")
+        self.assertContains(response, "Not saved: your payments or suspensions changed since you opened this page.")
         self.seller.refresh_from_db()
         assert self.seller.joining_no_december_payment
 
@@ -545,7 +545,7 @@ class StaleTests(PaidForTestCase):
         response = self.client.post(self._step_url(), {"revision": revision, "december_none": "1"})
 
         self.assertRedirects(response, self._step_url("joining"), fetch_redirect_response=False)
-        self.assertContains(self._hub(), "Not saved: your business start date or first month changed.")
+        self.assertContains(self._hub(), "Not saved: your business start date, first month or suspensions changed.")
         self.seller.refresh_from_db()
         assert not self.seller.joining_no_december_payment
 
@@ -564,7 +564,7 @@ class StaleTests(PaidForTestCase):
     def test_a_page_without_the_digest_is_refused(self) -> None:
         response = self.client.post(self._step_url(), {"december_none": "1"})
 
-        self.assertContains(response, "Not saved: your payments changed since you opened this page.")
+        self.assertContains(response, "Not saved: your payments or suspensions changed since you opened this page.")
 
 
 class SettlementTests(PaidForTestCase):

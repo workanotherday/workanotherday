@@ -6041,7 +6041,7 @@ def _holiday_taken(seller: Seller, granted: datetime.date) -> str:
 # Why a month cannot be recorded as under wakacje składkowe (art. 17a ust. 1 pkt 4 ustawy o sus).
 HOLIDAY_NOT_CLAIMABLE = (
     "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-    "Months on ulga na start or insured elsewhere don't count."
+    "Months on ulga na start, insured elsewhere or suspended don't count."
 )
 
 
@@ -7769,11 +7769,11 @@ DECEMBER_NONE_TYPED = "Clear the amount, or untick the box below."
 DECEMBER_NEEDED = "Enter the amount paid, or tick the box below."
 
 # Why Paid for <year before> refuses a save sent from a page drawn before what it shows changed.
-PAYMENTS_CHANGED = "Not saved: your payments changed since you opened this page. Check them again."
+PAYMENTS_CHANGED = "Not saved: your payments or suspensions changed since you opened this page. Check them again."
 
-# Why a step of the joining mid-year wizard refuses a save sent after the start date or the first
-# month changed so that the step no longer applies.
-STEP_GONE = "Not saved: your business start date or first month changed."
+# Why a step of the joining mid-year wizard refuses a save sent after the start date, the first
+# month or a suspension changed so that the step no longer applies.
+STEP_GONE = "Not saved: your business start date, first month or suspensions changed."
 
 
 @require_http_methods(["GET", "POST"])

@@ -330,7 +330,7 @@ class SuspensionTests(PageTestCase):
     def test_the_tab_leaves_the_month_out_and_says_why(self) -> None:
         page = html.unescape(self.client.get(self._url("vat_list")).content.decode())
 
-        assert "Not for a month your business was suspended all of, with nothing to report." in page
+        assert "If your business was suspended all month, file one only if there is something to report." in page
         assert self._url(month=NOVEMBER) in page
         assert self._url(month=DECEMBER) not in page
 

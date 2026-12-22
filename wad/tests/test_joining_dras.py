@@ -278,7 +278,8 @@ class DifferencesTests(DrasTestCase):
 
         assert (social.what, social.theirs, social.ours) == ("Społeczne + FP + FS", D("1500.00"), SOCIAL_TOTAL)
         assert (
-            social.details == "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, "
+            social.details
+            == "Check the PESEL, ZUS reliefs, chorobowe, any job or pension and any suspension on the seller's page, "
             "and wakacje on the month's page."
         )
 
@@ -459,7 +460,7 @@ class DecemberDifferencesTests(YearBeforeTestCase, DrasTestCase):
         social, _ = self._differences(dra(12, year=YEAR - 1, total=str(DECLARED)))
 
         assert social.details == (
-            "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, "
+            "Check the PESEL, ZUS reliefs, chorobowe, any job or pension and any suspension on the seller's page, "
             f"and wakacje on the {YEAR - 1} Overview."
         )
 

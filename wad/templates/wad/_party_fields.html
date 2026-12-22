@@ -426,7 +426,7 @@ takes them all off (`suspensions.store`).
         <div class="flex items-center gap-1.5">
             <label class="choice"><input type="checkbox" id="suspended" class="check"{% if suspended %} checked{% endif %}{% invalid "suspended" %}><span>Suspended in CEIDG, now or before</span></label>
             {% url 'guide_chapter' 'taxes' as guide_taxes %}
-            {% hint "hint-suspended" about="About suspension" guide=guide_taxes|add:"#suspension" %}You owe no składki and file no DRA for a month your business was suspended all of.{% endhint %}
+            {% hint "hint-suspended" about="About suspension" guide=guide_taxes|add:"#suspension" %}A month suspended from its first day to its last owes no składki and no DRA.{% endhint %}
         </div>
         {% field_error "suspended" %}
     </div>
