@@ -32,13 +32,15 @@ from typing import TYPE_CHECKING
 from django.db.models import Q
 
 from wad.countries import EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal
-from wad.models import POLAND, Invoice, RegisterEntry, Seller
+from wad.models import POLAND, RISING_RATE, Invoice, RegisterEntry, Seller
 from wad.nip import valid_nip
 
 if TYPE_CHECKING:
     import datetime
     import uuid
     from collections.abc import Iterable, Mapping, Sequence
+
+    from wad.models import Contract
 
 # Art. 63 § 1 Ordynacji podatkowej rounds tax to whole złote, halves upward.
 ZLOTY = decimal.Decimal(1)
@@ -84,8 +86,8 @@ def apportioned(total: decimal.Decimal, weights: Sequence[decimal.Decimal]) -> l
 
 @dataclasses.dataclass(frozen=True)
 class RateShare:
-    """What a year or a month taxes at one rate: its revenue, never below nothing, and its part of
-    the deductions."""
+    """What a year or a month taxes at one rate it has revenue at: that revenue, and its part of the
+    deductions."""
 
     rate: decimal.Decimal
     revenue: decimal.Decimal
@@ -109,8 +111,8 @@ class RateShare:
 def month_by_rate(
     revenue: Mapping[decimal.Decimal, decimal.Decimal], deducted: decimal.Decimal
 ) -> tuple[RateShare, ...]:
-    """A month's revenue at each rate with its part of what the month deducts, which is no more than
-    the revenue.
+    """A month's revenue at each rate that has any, with its part of what the month deducts, which is
+    no more than the revenue.
 
     Split by the month's own revenue: art. 21 ust. 1 of the ryczałt act taxes each month by itself,
     and a rate that earned nothing in it has nothing to deduct from. The PIT-28 then splits the
@@ -121,6 +123,7 @@ def month_by_rate(
     return tuple(
         RateShare(rate=rate, revenue=amount, deducted=part)
         for (rate, amount), part in zip(revenue.items(), parts, strict=True)
+        if amount
     )
 
 
@@ -227,13 +230,14 @@ class Year:
         A rate whose corrections outweigh its invoices has no revenue to tax or to deduct from, and
         takes nothing off the others.
         """
-        revenue = [max(self.revenue_at(rate), ZERO) for rate in self.rates]
+        earning = {rate: amount for rate in self.rates if (amount := self.revenue_at(rate)) > 0}
+        revenue = list(earning.values())
         percents = apportioned(PERCENT, revenue)
         social = apportioned(min(self.social_paid, sum(revenue, ZERO)), percents)
         health = apportioned(self.health_deduction, revenue)
 
         shares = []
-        for rate, earned, social_part, health_part in zip(self.rates, revenue, social, health, strict=True):
+        for rate, earned, social_part, health_part in zip(earning, revenue, social, health, strict=True):
             social_at = min(social_part, earned)
             health_at = min(health_part, earned - social_at)
             shares.append(RateShare(rate=rate, revenue=earned, deducted=social_at + health_at))
@@ -544,6 +548,16 @@ def incomplete(seller: Seller) -> list[Invoice]:
     )
 
     return [invoice for invoice in issued.order_by("period_end", "number") if gaps(invoice)]
+
+
+def issued_at_plain_rate(contract: Contract, year: int) -> bool:
+    """Whether an invoice of the contract with revenue in the year was issued at the 8.5% that stays
+    (`RISING_RATE`): it doesn't count towards `RISING_LIMIT`, even if its services are of pkt 4."""
+    issued = contract.invoices.filter(
+        state__in=Invoice.ISSUED_STATES, ryczalt_rate=RISING_RATE.rate, rate_rises=False
+    ).select_related("corrects__corrects")
+
+    return any(invoice.revenue_date.year == year for invoice in issued)
 
 
 def unconverted(invoices: Iterable[Invoice], year: int) -> list[Invoice]:

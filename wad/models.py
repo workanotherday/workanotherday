@@ -1021,9 +1021,10 @@ class RegisterEntry(models.Model):
     seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="register_entries")
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.DOCUMENT)
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.TYPED)
-    # An entry imported from KSeF and changed in its form since, which the next import keeps rather
-    # than replacing: the rate, which no invoice states, is what a change to one usually is. An
-    # upload still replaces it with the other tool's row, which is what was filed.
+    # An entry imported from KSeF or uploaded, and changed in its form since. The next import keeps an
+    # imported one rather than replacing it: the rate, which no invoice states, is what a change to one
+    # usually is. An upload still replaces it with the other tool's row, which is what was filed, but
+    # keeps `rate_rises`, which no file states, as it was left on an uploaded one.
     changed = models.BooleanField(default=False)
     # A document typed in on the Register tab dated in a month kept here: an invoice issued outside
     # Work Another Day, such as one to a buyer in Poland. It stays one wherever the first month

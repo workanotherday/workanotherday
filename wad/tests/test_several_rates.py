@@ -15,6 +15,7 @@ from django.urls import reverse
 from wad import entries, ewidencja, export, joining, jpk, obligations
 from wad.mcp import tools
 from wad.models import RISING_RATE, RYCZALT_RATE, Invoice, RegisterEntry, RyczaltRate, Seller
+from wad.tests.clock import today_is
 from wad.tests.factories import store_correction, store_invoice
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase, last_day, month
 from wad.tests.test_register_entries import EntriesTestCase
@@ -125,7 +126,7 @@ class TestYear:
         """A correction follows the rate of its invoice, so it takes nothing off the other rate."""
         built = year(entry("50000.00", RYCZALT_12), entry("-4000.00", RYCZALT_8_5), social="2000.00")
 
-        assert [share.deducted for share in built.by_rate] == [D("2000.00"), D(0)]
+        assert [(share.rate, share.deducted) for share in built.by_rate] == [(RYCZALT_12, D("2000.00"))]
         assert built.tax == D(5760)
 
 
@@ -198,6 +199,11 @@ class TestOverLimit:
 
 
 class TestMonth:
+    def test_a_rate_with_no_revenue_in_the_month_has_no_share(self) -> None:
+        shares = ewidencja.month_by_rate({RYCZALT_12_5: D(0), RYCZALT_8_5: D("20000.00")}, D("700.00"))
+
+        assert [(share.rate, share.base) for share in shares] == [(RYCZALT_8_5, D(19300))]
+
     def test_a_month_splits_its_deduction_by_its_own_revenue(self) -> None:
         """30 000 at 17% and 20 000 at 8.5% take 3/5 and 2/5 of 1 750: 1 050 and 700. 17% of
         28 950 is 4 921.50 and 8.5% of 19 300 is 1 640.50, together 6 562."""
@@ -277,6 +283,39 @@ class ChoiceTests(TaxpayerTestCase):
             record.refresh_from_db()
             assert (record.ryczalt_rate, record.rate_rises) == (RYCZALT_8_5, rises)
 
+    def test_the_form_says_that_this_years_invoices_at_plain_8_5_are_left_out_of_the_limit(self) -> None:
+        """They keep the rate they were issued at, so the figures can come out too low."""
+        said = f"Invoices issued in {YEAR} at plain 8.5% don't count towards the 100 000 zł"
+        url = reverse("contract_settings", kwargs={"pk": self.contract.pk})
+        record = self._issued(3)
+
+        for rate, rises, issued_at_plain in (
+            (RYCZALT_8_5, False, True),
+            (RYCZALT_8_5, True, False),
+            (RYCZALT_12, False, False),
+        ):
+            with self.subTest(rate=rate, rises=rises):
+                Invoice.objects.filter(pk=record.pk).update(ryczalt_rate=rate, rate_rises=rises)
+                with today_is(datetime.date(YEAR, 6, 1)):
+                    page = self.client.get(url).content.decode()
+                assert (said in page) == issued_at_plain
+
+    def test_an_assistant_is_not_told_to_produce_the_pit_28_of_a_year_at_several_rates(self) -> None:
+        self._choose()
+        self._issued(3, days="10")
+        arguments = {"seller_id": str(self.seller.pk), "year": YEAR}
+
+        def note() -> str:
+            dates = tools.list_deadlines(self.user, arguments)["deadlines"]
+            return next(each["note"] for each in dates if each["what"] == f"PIT-28 for {YEAR}")
+
+        assert "Produce it on the year's PIT-28 tab" in note()
+
+        self._issued(4, days="20")
+
+        assert "Produce it" not in note()
+        assert "File it in e-Urząd Skarbowy" in note()
+
     @override_settings(CANONICAL_HOST="wad.example.com")
     def test_a_draft_an_assistant_creates_follows_the_contract(self) -> None:
         self._choose()
@@ -348,6 +387,49 @@ class ChoiceTests(TaxpayerTestCase):
         schedule = obligations.schedule(self.seller, YEAR, holidays=set())
         assert schedule.annual_tax == D(13500)
         assert schedule.annual_tax == sum(each.tax for each in schedule.months)
+
+    def test_a_month_tells_a_cut_it_takes_from_one_it_leaves_at_another_rate(self) -> None:
+        """April cuts 10 000 off January's 12%, with nothing else billed. May bills 10 000 at 12%,
+        which takes it, and cuts 8 000 off March's 8.5%, which waits for June."""
+        january = self._issued(1)
+        march = self._issued(3)
+        Invoice.objects.filter(pk=march.pk).update(ryczalt_rate=RYCZALT_8_5)
+        march.refresh_from_db()
+        for record, amount, on in ((january, "-10000.00", (4, 10)), (march, "-8000.00", (5, 10))):
+            store_correction(
+                record, amount, cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(YEAR, *on)
+            )
+        self._issued(5, days="2.5")
+
+        assert self._month(5).cut_sources == ((None, "from April"), (D("8000.00"), "moves to June"))
+
+    def test_a_month_before_the_limit_is_crossed_has_one_line(self) -> None:
+        """March's line is the first of the sum: under a rule, and with no plus."""
+        self._choose()
+        self._issued(3)
+        self._issued(4, days="20")
+
+        page = self.client.get(reverse("month", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3}))
+
+        sums = page.content.decode().split("Przychód</td>")[1].split("Ryczałt</td>")[0]
+        assert "8.50% of" in sums
+        assert "12.50% of" not in sums
+        assert ">+<" not in sums
+
+    def test_the_lines_of_a_month_come_to_its_ryczalt(self) -> None:
+        """8.5% of 10 017 is 851.445 and 5.5% of 10 019 is 551.045: 1 402.49, so 1 402. To the grosz
+        each, they would seem to come to 1 402.50."""
+        for number, rate, amount in ((3, RYCZALT_8_5, "10017.00"), (4, D("5.50"), "10019.00")):
+            record = self._issued(number)
+            Invoice.objects.filter(pk=record.pk).update(
+                ryczalt_rate=rate, revenue_pln=D(amount), period_end=last_day(3), issue_date=last_day(3)
+            )
+
+        page = self.client.get(reverse("month", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3}))
+
+        assert self._month(3).tax == D(1402)
+        self.assertContains(page, "851.445")
+        self.assertContains(page, "551.045")
 
     def test_the_jpk_ewp_states_an_invoice_that_crosses_the_limit_in_two_rows(self) -> None:
         self._choose()
@@ -453,6 +535,36 @@ class EntryChoiceTests(EntriesTestCase):
         self._upload(xml)
 
         assert self._held() == [(f"2/{YEAR}", True)]
+
+    def test_the_file_uploaded_again_keeps_the_choice_made_on_an_entry(self) -> None:
+        """The file states neither 8.5%, so what it is taken for gives way to what the seller chose."""
+        self._contract_at(RISING_RATE)
+        february, april = entry("9000.00", RYCZALT_8_5, month=2), entry("7000.00", RYCZALT_8_5, month=4)
+        self._upload(self._file(february))
+        held = RegisterEntry.objects.get()
+        self.client.post(
+            reverse("register_entry_edit", kwargs={"pk": held.pk}),
+            {
+                "revenue_date": held.revenue_date.isoformat(),
+                "document": held.document,
+                "amount": "9000.00",
+                "rate": "8.50",
+            },
+        )
+
+        self._upload(self._file(february))
+        assert self._held() == [(f"2/{YEAR}", False)]
+
+        self._upload(self._file(february, april))
+        assert self._held() == [(f"2/{YEAR}", False), (f"4/{YEAR}", True)]
+
+    def test_a_file_follows_the_entries_only_of_the_months_it_covers(self) -> None:
+        """One of an invoice issued elsewhere since the first month says nothing of them."""
+        self._entry(revenue_date=self.seller.taxes_from, rate=RYCZALT_8_5, rate_rises=True, issued_elsewhere=True)
+
+        self._upload(self._file(entry("9000.00", RYCZALT_8_5, month=2)))
+
+        assert (f"2/{YEAR}", False) in self._held()
 
     def test_entries_at_plain_8_5_beside_a_contract_whose_rate_rises_are_noticed(self) -> None:
         """Up to 100 000 zl it is one rate, whose PIT-28 is produced, so the notice doesn't say it

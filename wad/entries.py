@@ -790,7 +790,7 @@ class Uploaded:
     for no row of the file being alike, how many rows of the file it left out for being dated
     outside the months kept elsewhere or being in the register already, the numbers of the
     invoices whose payment date it could not keep (`_keep_payments`), and whether it added entries
-    at the 8.5% that rises (`_file_rises`)."""
+    at the 8.5% that rises (`_set_rises`)."""
 
     added: int
     removed: int
@@ -821,7 +821,7 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
     the register, and Earlier revenue's check of it (`joining.revenue_revision`), as they were.
 
     The file doesn't tell the 8.5% that rises over 100,000 zł a year from any other, so which its
-    rows are at is taken from the seller's records (`_file_rises`), and returned for the seller to
+    rows are at is taken from the seller's records (`_set_rises`), and returned for the seller to
     check.
 
     Raises UploadError saying what is wrong with the file, or that it holds nothing new, leaving
@@ -859,14 +859,12 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
                 message = f"The amount in row {position} is too large."
                 raise UploadError(message)
 
-        rises = _file_rises(seller, rows)
-        for _, row in kept:
-            row.rate_rises = rises and row.rate == RISING_RATE.rate
+        previous = seller.register_entries.filter(source=RegisterEntry.Source.UPLOADED)
+        _set_rises(seller, rows, [row for _, row in kept], previous)
 
         replaced = _replaced_imports(seller, kept)
         _refuse_paid_differences(seller, kept, replaced)
         dropped = _keep_payments(seller, [row for _, row in kept], replaced)
-        previous = seller.register_entries.filter(source=RegisterEntry.Source.UPLOADED)
         unchanged, added = _unchanged(previous, [row for _, row in kept])
         removed = previous.exclude(pk__in=unchanged)
         removed_count = removed.count()
@@ -888,9 +886,27 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
     )
 
 
+def _set_rises(
+    seller: Seller, rows: list[RegisterEntry], kept: list[RegisterEntry], previous: QuerySet[RegisterEntry]
+) -> None:
+    """Say which of the file's rows to add (`kept`) are at the 8.5% that rises: as the seller left it
+    on the last upload's entry alike that was changed in its form since, and otherwise as the file and
+    the seller's records have it (`_file_rises`)."""
+    chosen = collections.defaultdict(list)
+    for entry in previous.filter(changed=True, rate=RISING_RATE.rate):
+        chosen[entry.document, entry.revenue_date, entry.amount].append(entry.rate_rises)
+
+    rises = _file_rises(seller, rows)
+    for row in kept:
+        if row.rate == RISING_RATE.rate:
+            left = chosen[row.document, row.revenue_date, row.amount]
+            row.rate_rises = left.pop() if left else rises
+
+
 def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
     """Whether a file's rows at 8.5% are taken as the 8.5% that rises: where it has rows at 12.5%,
-    or a contract of the year is at that rate, or no contract is at 8.5% but an entry is at it."""
+    or a contract of the year is at that rate, or no contract is at 8.5% but an entry of the months
+    kept elsewhere, which the file covers, is at it."""
     if any(row.rate == RATE_OVER_LIMIT for row in rows):
         return True
 
@@ -898,15 +914,15 @@ def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
     if at_that_rate:
         return RISING_RATE in at_that_rate
 
-    return seller.register_entries.filter(rate_rises=True).exists()
+    return seller.register_entries.filter(rate_rises=True, revenue_date__lt=seller.taxes_from).exists()
 
 
 # The columns an uploaded entry is compared on with the file's row that would replace it: all but
-# who it is of, its identity and when it was saved.
+# who it is of, its identity, when it was saved and whether it was changed since.
 COMPARED_COLUMNS = tuple(
     field.attname
     for field in RegisterEntry._meta.concrete_fields  # noqa: SLF001
-    if field.name not in {"id", "seller", "created_at"}
+    if field.name not in {"id", "seller", "created_at", "changed"}
 )
 
 

@@ -220,7 +220,7 @@ month kept here does.
                                     <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.deducted|money }}</td>
                                 </tr>
                                 {% if schedule.mixed_rates %}
-                                {% include "wad/_ryczalt_by_rate.html" with shares=month.by_rate %}
+                                {% include "wad/_ryczalt_by_rate.html" with shares=month.by_rate exact=True %}
                                 {% else %}
                                 <tr class="border-t border-edge">
                                     <td class="py-2 font-semibold">Podstawa<div class="text-xs font-normal text-subtle mt-0.5"><span class="money">{{ month.taxable|money }}</span>, rounded to whole złote</div></td>

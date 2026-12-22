@@ -116,6 +116,7 @@ def month(
         month=first.month,
         revenue=D(0),
         revenue_entries=(),
+        cut_in=D(0),
         cut=D(0),
         cut_left=D(0),
         deducted=D(0),

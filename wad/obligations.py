@@ -339,8 +339,9 @@ class Month:
     revenue: decimal.Decimal
     # The register's entries `revenue` adds up.
     revenue_entries: tuple[ewidencja.Entry, ...]
-    # Price cuts from earlier months taken off this month's revenue, and what this month leaves
-    # for the ones after it, its own included (`_price_cuts`).
+    # Price cuts the month before left, what of them is taken off this month's revenue, and what this
+    # month leaves for the ones after it, its own included (`_price_cuts`): each over all the rates.
+    cut_in: decimal.Decimal
     cut: decimal.Decimal
     cut_left: decimal.Decimal
     # Contributions taken off this month's revenue, and what is left to be taxed. Never more
@@ -627,10 +628,11 @@ class Month:
 
     @property
     def cut_sources(self) -> tuple[tuple[decimal.Decimal | None, str], ...]:
-        """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it."""
+        """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it.
+        At several rates, one can take a cut of the month before while another leaves one of its own."""
         sources: list[tuple[decimal.Decimal | None, str]] = []
         if self.cut:
-            sources.append((self.cut + self.cut_left if self.cut_left else None, f"from {self.previous_name}"))
+            sources.append((self.cut_in if self.cut_in != self.cut else None, f"from {self.previous_name}"))
         if self.cut_left:
             sources.append((self.cut_left, self._moves_to))
 
@@ -971,7 +973,7 @@ def schedule(
     for month in span:
         earned = revenue.get(month, ZERO)
 
-        left_at = {rate: max(revenue_at[rate].get(month, ZERO) - cuts_at[rate][month][0], ZERO) for rate in rates}
+        left_at = {rate: max(revenue_at[rate].get(month, ZERO) - cuts_at[rate][month][1], ZERO) for rate in rates}
         left = sum(left_at.values(), ZERO)
 
         # Contributions paid but not yet used stay available: what art. 11 deducts is what was
@@ -1015,8 +1017,9 @@ def schedule(
                 month=month,
                 revenue=earned,
                 revenue_entries=tuple(entry for entry in register.entries if entry.revenue_date.month == month),
-                cut=sum((cuts[month][0] for cuts in cuts_at.values()), ZERO),
-                cut_left=sum((cuts[month][1] for cuts in cuts_at.values()), ZERO),
+                cut_in=sum((cuts[month][0] for cuts in cuts_at.values()), ZERO),
+                cut=sum((cuts[month][1] for cuts in cuts_at.values()), ZERO),
+                cut_left=sum((cuts[month][2] for cuts in cuts_at.values()), ZERO),
                 deducted=deducted,
                 deductible=deductible.get(month, ZERO),
                 carried_in=carried_in,
@@ -1242,9 +1245,14 @@ def _deadlines(
             on=due,
             what=f"PIT-28 for {year}",
             note=(
-                f"Filed from {opens:%-d %B %Y}. Produce it on the year's PIT-28 tab and send it from there, "
-                "or file it in Twój e-PIT, where the przychód from the business is entered by hand. The amount "
-                "due is the year's ryczałt less the ryczałt recorded as paid for its months."
+                f"Filed from {opens:%-d %B %Y}. "
+                + (
+                    "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
+                    if built.mixed_rates
+                    else "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, "
+                    "where the przychód from the business is entered by hand."
+                )
+                + " The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
             ),
             amount=_return_balance(built, tax_return),
         ),
@@ -1562,9 +1570,9 @@ def _grouped(pairs: Iterable[tuple[int, decimal.Decimal]]) -> dict[int, decimal.
 
 def _price_cuts(
     entries: Iterable[ewidencja.Entry], months: Iterable[int]
-) -> dict[int, tuple[decimal.Decimal, decimal.Decimal]]:
-    """What each month takes off its revenue at one rate of the price cuts of the months before it,
-    and what it leaves for the ones after.
+) -> dict[int, tuple[decimal.Decimal, decimal.Decimal, decimal.Decimal]]:
+    """The price cuts at one rate each month is left by the months before it, what of them it takes
+    off its revenue, and what it leaves for the ones after.
 
     A price cut, a correction for a later event (art. 14 ust. 1m PIT), larger than the revenue of
     its month is taken off the months after it (art. 6 ust. 1e of the ryczałt act). It is compared
@@ -1581,9 +1589,10 @@ def _price_cuts(
     left = ZERO
     for month in months:
         earned = revenue.get(month, ZERO)
-        taken = min(left, max(earned, ZERO))
+        brought = left
+        taken = min(brought, max(earned, ZERO))
         left += max(-earned, ZERO) - taken
-        found[month] = (taken, left)
+        found[month] = (brought, taken, left)
 
     return found
 

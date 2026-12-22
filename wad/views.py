@@ -2859,8 +2859,8 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
             if not errors:
                 for name, value in fields.items():
                     setattr(entry, name, value)
-                # Kept by the next import from KSeF (`RegisterEntry.changed`).
-                entry.changed = entry.source == RegisterEntry.Source.KSEF
+                # What the next import or upload keeps of it (`RegisterEntry.changed`).
+                entry.changed = entry.source != RegisterEntry.Source.TYPED
                 entry.save(force_update=True)
     except RegisterEntry.NotUpdated as error:
         raise Http404 from error
@@ -5622,6 +5622,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     # year's page to find out - February being spent on last year, for the return.
     unpublished_year = today.year if today.year != year and not obligations.is_published(today.year) else None
 
+    tax_return = seller.tax_returns.filter(year=year).first()
     application = schedule.holiday_application
     december = seller.contribution_payments.filter(covers=datetime.date(year, obligations.DECEMBER, 1))
 
@@ -5637,12 +5638,15 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_payment": deadlines.get(obligations.DeadlineKind.RETURN_PAYMENT),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
+            # A year at several rates whose return is still to file: none can be produced here, and one
+            # produced while the year held a single rate no longer states it.
+            "files_elsewhere": schedule.mixed_rates and (tax_return is None or tax_return.is_sendable),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": _return_corrected(seller, year),
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
             "settlement_deadline": deadlines.get(obligations.DeadlineKind.SETTLEMENT),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
-            "tax_return": seller.tax_returns.filter(year=year).first(),
+            "tax_return": tax_return,
             # The file that stands for the year, the newest of its files, and the day the last of
             # them to go was filed, which a correction produced since is shown beside.
             "filing": seller.filings.filter(year=year).first(),
@@ -10246,6 +10250,7 @@ def _contract_form_options(
         rate = ryczalt_rate_value(RyczaltRate(contract.ryczalt_rate or RYCZALT_RATE, contract.rate_rises))
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
+    this_year = today_in_poland().year
     unit_locked = contract.unit_lock_reason if contract is not None else ""
     day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
@@ -10264,6 +10269,7 @@ def _contract_form_options(
         "currencies": CURRENCIES,
         "ryczalt_rates": ryczalt_rates(),
         "selected_ryczalt_rate": rate,
+        "limit_misses_in": this_year if contract and ewidencja.issued_at_plain_rate(contract, this_year) else "",
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
         # Changing it corrects the months already filed, whose files state each invoice with it.
         "gtu_12_filed": contract is not None and vat.is_filed_for(contract),

@@ -265,6 +265,18 @@ class SeveralRatesTests(TabTestCase):
                     not in page.content.decode()
                 )
 
+    def test_a_return_produced_while_the_year_had_one_rate_is_not_the_one_to_file(self) -> None:
+        TaxReturn.objects.create(
+            seller=self.seller, year=FORM_YEAR, xml=b"<Deklaracja/>", produced_at=datetime.datetime.now(datetime.UTC)
+        )
+
+        with today_is(AFTER_IT):
+            page = self.client.get(self._url("obligations"))
+
+        self.assertContains(page, "File your PIT-28 in e-Urząd Skarbowy.")
+        self.assertContains(page, "View the file</a>")
+        self.assertNotContains(page, "File it</a>")
+
 
 class ProduceGuardTests(TabTestCase):
     def test_the_pouczenia_have_to_be_accepted(self) -> None:
