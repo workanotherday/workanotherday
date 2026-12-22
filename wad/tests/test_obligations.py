@@ -3778,6 +3778,9 @@ class FiledHealthTests(PageTestCase):
     corrected DRA for it.
     """
 
+    # The last day it does (art. 81 ust. 2y), which a weekend moves.
+    CORRECT_BY = obligations.working_day(datetime.date(YEAR + 1, 6, 30), set())
+
     def setUp(self) -> None:
         super().setUp()
         self.enterContext(today_is(datetime.date(YEAR + 1, 1, 15)))
@@ -3819,7 +3822,7 @@ class FiledHealthTests(PageTestCase):
             f'Now <span class="money">{money(MIDDLE_AMOUNT)}</span>: '
             f'9% of <span class="money">{money(MIDDLE)}</span>, przychód for the band '
             f'<span class="money">{money(self._month(1).declared_revenue)}</span>. '
-            f"If that's right, file a corrected DRA by 30 June {YEAR + 1} and enter its składka zdrowotna.",
+            f"If that's right, file a corrected DRA by {self.CORRECT_BY:%-d %B %Y} and enter its składka zdrowotna.",
         )
         self.assertContains(response, f'value="{MIDDLE_AMOUNT}"')
 
@@ -3831,10 +3834,10 @@ class FiledHealthTests(PageTestCase):
 
     def test_past_the_last_day_for_a_correction_nothing_asks_for_one(self) -> None:
         """ZUS takes one until 30 June of the year after (art. 81 ust. 2y ustawy o świadczeniach)."""
-        with today_is(datetime.date(YEAR + 1, 6, 30)):
+        with today_is(self.CORRECT_BY):
             self.assertContains(self._month_page(1), "file a corrected DRA")
 
-        with today_is(datetime.date(YEAR + 1, 7, 1)):
+        with today_is(self.CORRECT_BY + datetime.timedelta(days=1)):
             response = self._month_page(1)
 
         self.assertNotContains(response, "file a corrected DRA")

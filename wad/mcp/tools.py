@@ -2148,9 +2148,10 @@ TOOLS: tuple[Tool, ...] = (
             "declared, or the one its band gives where it was left unpaid with no DRA figure entered, "
             "and its payments are what was paid. A month whose DRA is recorded as filed "
             "takes its health from that DRA (health_declared) too; where health_worked_out differs, "
-            "the band moved after filing and a corrected DRA may be due, by 30 June of the next year. "
-            "health_settled is the year at settled_bracket, the band of its final revenue, which is below "
-            "bracket where the year fell back under a threshold it crossed. health_monthly and health_provision are "
+            "the band moved after filing and a corrected DRA may be due, by 30 June of the next year "
+            "or the next working day after it. health_settled is the year at settled_bracket, the band of "
+            "its final revenue, which is below bracket where the year fell back under a threshold it "
+            "crossed. health_monthly and health_provision are "
             "null while such a DRA's figure is not entered, or while the year's health bases are "
             "not, and health_unknown_because says which."
         ),
