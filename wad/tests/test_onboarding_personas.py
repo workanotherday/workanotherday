@@ -35,7 +35,7 @@ from wad.fakes import edeklaracje as fake_edeklaracje
 from wad.fakes import elsewhere, ppe
 from wad.fakes import gateway as fake_gateway
 from wad.management.commands import seed_dev
-from wad.models import Filing, RegisterEntry, Seller, TaxReturn
+from wad.models import Filing, RegisterEntry, RyczaltRate, Seller, TaxReturn
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
 from wad.tests.factories import log_in
@@ -955,7 +955,7 @@ class KasiaTests(JourneyTestCase):
             brought = self._done(seller)
 
         [workshop] = [each.sale for each in records.sales if each.sale.rate == elsewhere.OTHER_SERVICES]
-        assert mismatch.rates == ((elsewhere.OTHER_SERVICES, (workshop.revenue_on.replace(day=1),)),)
+        assert mismatch.rates == ((RyczaltRate(elsewhere.OTHER_SERVICES), (workshop.revenue_on.replace(day=1),)),)
         assert zus == "no"
         assert table(dras) == dra_table(records)
         assert differing(dras) == set()

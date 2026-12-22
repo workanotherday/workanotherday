@@ -22,7 +22,7 @@ from django.db import models
 from wad import contributions, entries, ewidencja, obligations, parties, ppe_import
 from wad.calendar_utils import today_in_poland
 from wad.feedback import listed
-from wad.models import ContributionPayment, RegisterEntry
+from wad.models import RISING_RATE, ContributionPayment, RegisterEntry, RyczaltRate
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -204,13 +204,15 @@ def revenue_revision(seller: Seller) -> str:
     added, changed or deleted since, other months, or another answer, leave the step not done until
     it is passed again."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
+    rising = [entry.pk for entry in earlier_entries(seller).filter(rate_rises=True).order_by("pk")]
     issued = [
         (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
         for row in _earlier_rows(seller)
         if row.invoice_id is not None
     ]
     # Added only where there are any, so a check passed before they were part of it stays passed.
-    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *issued))
+    added = [*issued, *(["rising", *rising] if rising else [])]
+    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *added))
 
     return hashlib.sha256(shown.encode()).hexdigest()
 
@@ -1028,30 +1030,41 @@ class RateMismatch:
     with, each with the months holding it: those other than the year's contracts' rates, or every
     rate where there is no contract and the entries hold more than one."""
 
-    contract_rates: tuple[decimal.Decimal, ...]
+    contract_rates: tuple[RyczaltRate, ...]
     several_contracts: bool
-    rates: tuple[tuple[decimal.Decimal, tuple[datetime.date, ...]], ...]
+    rates: tuple[tuple[RyczaltRate, tuple[datetime.date, ...]], ...]
+
+    @property
+    def several_rates(self) -> bool:
+        """Whether the year is at several rates, which have no PIT-28 here, whatever its revenue:
+        not where they are 8.5% and the 8.5% that rises."""
+        return len({each.rate for each in (*self.contract_rates, *(rate for rate, _ in self.rates))}) > 1
 
     @property
     def held(self) -> tuple[tuple[str, str], ...]:
         """Each rate as the notice names it, 8.5%, with its months: March and May 2026."""
-        return tuple((_percent(rate), named(months)) for rate, months in self.rates)
+        return tuple((rate.percent, named(months)) for rate, months in self.rates)
 
     @property
     def contracts_at(self) -> str:
         """The contracts' rates as the notice names them: 12%, or 12% and 15%."""
-        return listed([_percent(rate) for rate in sorted(self.contract_rates)])
+        return listed([rate.percent for rate in sorted(self.contract_rates)])
 
 
 def rate_mismatch(seller: Seller) -> RateMismatch | None:
     """Where the entries of the months handled elsewhere, however they came in, leave the year at
     two rates, which the PIT-28 is not produced for here (`pit28.refusal`):
-    the rates and the months holding them. Nothing where they don't."""
-    held: dict[decimal.Decimal, set[datetime.date]] = collections.defaultdict(set)
-    for revenue_date, rate in earlier_entries(seller).values_list("revenue_date", "rate"):
-        held[rate].add(revenue_date.replace(day=1))
+    the rates and the months holding them. Nothing where they don't. So are 8.5% and the 8.5% that
+    rises, one of which is likely wrong."""
+    held: dict[RyczaltRate, set[datetime.date]] = collections.defaultdict(set)
+    for entry in earlier_entries(seller):
+        held[entry.taxed_at].add(entry.revenue_date.replace(day=1))
 
     contracts = entries.year_contracts(seller)
+    if RISING_RATE in (*held, *contracts.rates):
+        # The part over the limit of the same services, entered at 12.5% already.
+        held.pop(RyczaltRate(ewidencja.RATE_OVER_LIMIT), None)
+
     contract_rates = contracts.rates
     if contract_rates:
         outside = {rate: months for rate, months in held.items() if rate not in contract_rates}
@@ -1067,19 +1080,18 @@ def rate_mismatch(seller: Seller) -> RateMismatch | None:
     )
 
 
-def _percent(rate: decimal.Decimal) -> str:
-    return f"{rate.normalize():f}%"
-
-
 def named(months: tuple[datetime.date, ...]) -> str:
     """Months of one year in a sentence: March and May 2026."""
     return f"{listed([f'{month:%B}' for month in months])} {months[-1]:%Y}"
 
 
-def entries_rate(seller: Seller) -> decimal.Decimal | None:
+def entries_rate(seller: Seller) -> RyczaltRate | None:
     """The one rate the entries of the months handled elsewhere hold, which a first contract is
-    offered at. Nothing where they hold none, or several."""
-    rates = set(earlier_entries(seller).values_list("rate", flat=True))
+    offered at. Nothing where they hold none, or several, the 8.5% that rises and the 12.5% it
+    rises to being one."""
+    rates = {entry.taxed_at for entry in earlier_entries(seller)}
+    if RISING_RATE in rates:
+        rates.discard(RyczaltRate(ewidencja.RATE_OVER_LIMIT))
 
     return rates.pop() if len(rates) == 1 else None
 

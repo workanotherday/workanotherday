@@ -1,15 +1,23 @@
 """The ryczalt of a year with several rates, in figures worked out by hand from the ryczalt act:
 the deductions split between the rates (art. 11 ust. 3), and the 12.5% on what the services of
-art. 12 ust. 1 pkt 4 earn over 100 000 zl a year."""
+art. 12 ust. 1 pkt 4 earn over 100 000 zl a year, from the choice on a contract or an entry on."""
 
 from __future__ import annotations
 
 import datetime
 import decimal
+import json
+import zipfile
 
-from wad import ewidencja
-from wad.models import Seller
-from wad.tests.taxpayer import YEAR
+from django.test import override_settings
+from django.urls import reverse
+
+from wad import entries, ewidencja, export, joining, jpk, obligations
+from wad.mcp import tools
+from wad.models import RISING_RATE, RYCZALT_RATE, Invoice, RegisterEntry, RyczaltRate, Seller
+from wad.tests.factories import store_correction, store_invoice
+from wad.tests.taxpayer import YEAR, TaxpayerTestCase, last_day, month
+from wad.tests.test_register_entries import EntriesTestCase
 
 D = decimal.Decimal
 
@@ -162,6 +170,28 @@ class TestOverLimit:
             (RYCZALT_12_5, D("-30000.00")),
         ]
 
+    def test_a_correction_is_taken_off_what_another_register_entered_over_the_limit(self) -> None:
+        """Another register split its 130 000 already. The 45 000 taken off are 30 000 of the part it
+        entered at 12.5% and 15 000 of the rest."""
+        assert split(
+            entry("100000.00", RYCZALT_8_5, month=1, rises=True),
+            entry("30000.00", RYCZALT_12_5, month=1),
+            entry("-45000.00", RYCZALT_8_5, month=2, rises=True),
+        )[2:] == [(RYCZALT_8_5, D("-15000.00")), (RYCZALT_12_5, D("-30000.00"))]
+
+    def test_an_invoice_another_register_split_keeps_its_two_rows(self) -> None:
+        """Whichever of the two comes first, the 20 000 that fill the limit stay under it."""
+        assert split(
+            entry("80000.00", RYCZALT_8_5, month=1, rises=True),
+            entry("30000.00", RYCZALT_12_5, month=2),
+            entry("20000.00", RYCZALT_8_5, month=2, rises=True),
+            entry("10000.00", RYCZALT_8_5, month=3, rises=True),
+        )[1:] == [
+            (RYCZALT_12_5, D("30000.00")),
+            (RYCZALT_8_5, D("20000.00")),
+            (RYCZALT_12_5, D("10000.00")),
+        ]
+
     def test_an_entry_of_nothing_stays_one_row(self) -> None:
         """A correction of the description alone is still a document in the register."""
         assert split(entry("0.00", RYCZALT_8_5, rises=True)) == [(RYCZALT_8_5, D("0.00"))]
@@ -175,3 +205,282 @@ class TestMonth:
 
         assert [(share.deducted, share.base) for share in shares] == [(D("1050.00"), D(28950)), (D("700.00"), D(19300))]
         assert ewidencja.month_tax(shares) == D(6562)
+
+
+RISES = "8.50-rising"
+
+
+class ChoiceTests(TaxpayerTestCase):
+    """The 8.5% that rises chosen on a contract, and what its invoices then are in the register."""
+
+    def _save_contract(self, rate: str):  # noqa: ANN202
+        return self.client.post(
+            reverse("contract_settings", kwargs={"pk": self.contract.pk}),
+            {
+                "name": "FENNWERK",
+                "start_date": self.contract.start_date.isoformat(),
+                "end_date": self.contract.end_date.isoformat(),
+                "seller": str(self.seller.pk),
+                "buyer": str(self.buyer.pk),
+                "invoicing_enabled": "1",
+                "rate": "1000",
+                "currency": "CHF",
+                "ryczalt_rate": rate,
+            },
+        )
+
+    def _choose(self) -> None:
+        self.contract.ryczalt_rate, self.contract.rate_rises = RISING_RATE
+        self.contract.save()
+
+    def _rows(self, year: int = YEAR) -> list[tuple[str, decimal.Decimal, decimal.Decimal]]:
+        return [(row.document, row.rate, row.amount) for row in ewidencja.register(self.seller, year).entries]
+
+    def _month(self, number: int) -> obligations.Month:
+        return next(
+            each for each in obligations.schedule(self.seller, YEAR, holidays=set()).months if each.month == number
+        )
+
+    def test_the_contract_form_saves_the_choice_and_shows_it_chosen(self) -> None:
+        assert self._save_contract(RISES).status_code == 302
+
+        self.contract.refresh_from_db()
+        assert (self.contract.ryczalt_rate, self.contract.rate_rises) == (RYCZALT_8_5, True)
+        page = self.client.get(reverse("contract_settings", kwargs={"pk": self.contract.pk}))
+        assert page.context["selected_ryczalt_rate"] == RISES
+
+    def test_plain_8_5_stays_plain(self) -> None:
+        """It clears the choice, and is what a contract that never made it is shown at."""
+        self._choose()
+        self._save_contract("8.50")
+
+        self.contract.refresh_from_db()
+        assert (self.contract.ryczalt_rate, self.contract.rate_rises) == (RYCZALT_8_5, False)
+        page = self.client.get(reverse("contract_settings", kwargs={"pk": self.contract.pk}))
+        assert page.context["selected_ryczalt_rate"] == "8.50"
+
+    def test_no_other_rate_rises_and_a_contract_is_not_at_12_5(self) -> None:
+        for sent in ("12.00-rising", "12.50", "8.50-", "8.50+"):
+            with self.subTest(sent):
+                self.assertContains(self._save_contract(sent), "Choose a ryczałt rate.")
+
+    def test_choosing_it_reaches_the_drafts_and_nothing_issued(self) -> None:
+        self.contract.ryczalt_rate = RYCZALT_8_5
+        self.contract.save()
+        issued = self._issued(3)
+        self._rate(last_day(4), "4.0000")
+        draft = store_invoice(self.contract, month=month(4), lines=[("Research", D(10), D("1000.00"))])
+
+        self._save_contract(RISES)
+
+        for record, rises in ((draft, True), (issued, False)):
+            record.refresh_from_db()
+            assert (record.ryczalt_rate, record.rate_rises) == (RYCZALT_8_5, rises)
+
+    @override_settings(CANONICAL_HOST="wad.example.com")
+    def test_a_draft_an_assistant_creates_follows_the_contract(self) -> None:
+        self._choose()
+        self._rate(last_day(5), "4.0000")
+
+        answer = tools.create_invoice_draft(
+            self.user,
+            {
+                "contract_id": str(self.contract.pk),
+                "year": YEAR,
+                "month": 5,
+            },
+        )
+
+        assert Invoice.objects.get(pk=answer["id"]).rate_rises
+        assert "rate_rises" not in json.dumps(answer, default=str)
+
+    def test_an_invoice_stored_without_a_rate_takes_both_from_its_contract(self) -> None:
+        record = self._issued(3)
+        Invoice.objects.filter(pk=record.pk).update(ryczalt_rate=None)
+        self._choose()
+
+        self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk}))
+
+        record.refresh_from_db()
+        assert (record.ryczalt_rate, record.rate_rises) == (RYCZALT_8_5, True)
+
+    def test_a_correction_and_an_fx_difference_follow_the_invoice(self) -> None:
+        """120 000 in March, corrected to 108 000, and paid in May for 2 000 more. The correction takes
+        12 000 off the 20 000 over the limit, whatever the contract is at when it is drawn up."""
+        self._choose()
+        record = self._issued(3, days="30")
+        self._save_contract("12.00")
+        self.client.post(
+            reverse("invoice_correct", kwargs={"pk": record.pk}),
+            {
+                "reason": "Wrong number of days",
+                "cause": Invoice.CorrectionCause.MISTAKE,
+                "position": ["1"],
+                "description": ["Research"],
+                "days": ["27"],
+                "rate": ["1000.00"],
+            },
+        )
+        correction = record.corrections.get()
+        assert (correction.ryczalt_rate, correction.rate_rises) == (RYCZALT_8_5, True)
+        Invoice.objects.filter(pk=correction.pk).update(state=Invoice.State.ISSUED)
+        self._paid(record, datetime.date(YEAR, 5, 5), "4.1000")
+
+        assert self._rows() == [
+            (record.number, RYCZALT_8_5, D("100000.00")),
+            (record.number, RYCZALT_12_5, D("20000.00")),
+            (correction.number, RYCZALT_12_5, D("-12000.00")),
+            (record.number, RYCZALT_12_5, D("2700.00")),
+        ]
+
+    def test_a_price_cut_larger_than_its_month_comes_off_the_next_at_each_rate(self) -> None:
+        """120 000 in January, 40 000 of it cut in February, and 60 000 in March: 140 000 for the year.
+        February's cut takes the 20 000 over the limit and 20 000 of the rest. March fills the limit
+        again with 20 000, and earns 40 000 over it, so it owes 12.5% of 20 000 and nothing at 8.5%."""
+        self._choose()
+        january = self._issued(1, days="30")
+        store_correction(
+            january, "-40000.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(YEAR, 2, 10)
+        )
+        self._issued(3, days="15")
+
+        assert [self._month(number).tax for number in (1, 2, 3)] == [D(11000), D(0), D(2500)]
+        schedule = obligations.schedule(self.seller, YEAR, holidays=set())
+        assert schedule.annual_tax == D(13500)
+        assert schedule.annual_tax == sum(each.tax for each in schedule.months)
+
+    def test_the_jpk_ewp_states_an_invoice_that_crosses_the_limit_in_two_rows(self) -> None:
+        self._choose()
+        record = self._issued(3, days="30")
+        Invoice.objects.filter(pk=record.pk).update(ksef_number="5206611611-20260331-0100A0ABCDEF-12")
+
+        xml = jpk.render(ewidencja.register(self.seller, YEAR), produced_at=datetime.datetime.now(datetime.UTC))
+
+        jpk.validate(xml)
+        _, rows = entries._file_rows(xml)
+        assert [(row["document"], row["amount"], row["rate"]) for row in rows] == [
+            (record.number, D("100000.00"), RYCZALT_8_5),
+            (record.number, D("20000.00"), RYCZALT_12_5),
+        ]
+        assert len({(row["revenue_date"], row["ksef_number"]) for row in rows}) == 1
+
+    def test_the_register_and_the_month_list_both_rows(self) -> None:
+        self._choose()
+        self._issued(3, days="30")
+
+        for url in (
+            reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": YEAR}),
+            reverse("month", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3}),
+        ):
+            page = self.client.get(url)
+            self.assertContains(page, "20\u2009000.00")
+
+    def test_the_export_says_which_rate_rises(self) -> None:
+        self._choose()
+        self._issued(3)
+
+        with export.archive(self.user) as made, zipfile.ZipFile(made) as zipped:
+            records = json.loads(zipped.read("records.json"))
+
+        contract = records["contracts"][0]
+        assert contract["rate_rises"] is True
+        assert contract["invoices"][0]["conversion"]["rate_rises"] is True
+
+
+class EntryChoiceTests(EntriesTestCase):
+    """The same choice on an entry kept elsewhere: typed, or read off another tool's JPK_EWP."""
+
+    def _contract_at(self, rate: RyczaltRate) -> None:
+        self.contract.ryczalt_rate, self.contract.rate_rises = rate
+        self.contract.save()
+
+    def _held(self) -> list[tuple[str, bool]]:
+        return [(each.document, each.rate_rises) for each in RegisterEntry.objects.order_by("document", "rate")]
+
+    def test_a_typed_entry_uses_the_limit_up(self) -> None:
+        """90 000 typed in for March leave July's 40 000 only 10 000 at 8.5%."""
+        self._contract_at(RISING_RATE)
+        self._post(amount="90000.00", rate=RISES)
+        self._issued(7)
+
+        register = ewidencja.register(self.seller, YEAR)
+
+        assert RegisterEntry.objects.get().rate_rises
+        assert (register.revenue_at(RYCZALT_8_5), register.revenue_at(RYCZALT_12_5)) == (D("100000.00"), D("30000.00"))
+
+    def test_an_entry_is_changed_to_it_and_back(self) -> None:
+        held = self._entry(rate=RYCZALT_8_5)
+        url = reverse("register_entry_edit", kwargs={"pk": held.pk})
+        data = {"revenue_date": f"{YEAR}-03-31", "document": "FV/3/2026", "amount": "70000.00"}
+
+        for sent, rises in ((RISES, True), ("8.50", False)):
+            assert self.client.post(url, {**data, "rate": sent}).status_code == 302
+            held.refresh_from_db()
+            assert (held.rate, held.rate_rises) == (RYCZALT_8_5, rises)
+            assert self.client.get(url).context["selected_rate"] == sent
+
+    def test_a_file_with_12_5_tells_its_8_5_apart(self) -> None:
+        response = self._upload(
+            self._file(entry("100000.00", RYCZALT_8_5, month=2), entry("5000.00", RYCZALT_12_5, month=3))
+        )
+
+        self.assertContains(response, "Entries at 8.5% are taxed at 12.5% over 100")
+        assert self._held() == [(f"2/{YEAR}", True), (f"3/{YEAR}", False)]
+
+    def test_a_file_follows_the_contract(self) -> None:
+        self._contract_at(RISING_RATE)
+
+        self._upload(self._file(entry("9000.00", RYCZALT_8_5, month=2), entry("5000.00", RYCZALT_12, month=3)))
+
+        assert self._held() == [(f"2/{YEAR}", True), (f"3/{YEAR}", False)]
+
+    def test_a_file_with_nothing_to_tell_it_by_stays_plain(self) -> None:
+        for rate in (RyczaltRate(RYCZALT_RATE), RyczaltRate(RYCZALT_8_5)):
+            with self.subTest(rate):
+                self._contract_at(rate)
+                response = self._upload(self._file(entry("9000.00", RYCZALT_8_5, month=2)))
+
+                self.assertNotContains(response, "are taxed at 12.5%")
+                assert self._held() == [(f"2/{YEAR}", False)]
+                RegisterEntry.objects.all().delete()
+
+    def test_the_file_uploaded_again_follows_the_contract_as_it_now_is(self) -> None:
+        self._contract_at(RyczaltRate(RYCZALT_8_5))
+        xml = self._file(entry("9000.00", RYCZALT_8_5, month=2))
+        self._upload(xml)
+        self._contract_at(RISING_RATE)
+
+        self._upload(xml)
+
+        assert self._held() == [(f"2/{YEAR}", True)]
+
+    def test_entries_at_plain_8_5_beside_a_contract_whose_rate_rises_are_noticed(self) -> None:
+        """Up to 100 000 zl it is one rate, whose PIT-28 is produced, so the notice doesn't say it
+        isn't."""
+        self._contract_at(RISING_RATE)
+        self._entry(rate=RYCZALT_8_5)
+
+        response = self.client.get(reverse("joining_revenue_check", kwargs={"pk": self.seller.pk}))
+
+        self.assertContains(
+            response,
+            f"Your entries for March {YEAR} are at 8.5%. Your contract is at 8.5%, 12.5% over 100 000 zł.",
+        )
+        self.assertContains(response, "If one of them is wrong, change it.")
+        self.assertNotContains(response, "two rates")
+
+    def test_the_part_over_the_limit_is_no_other_rate(self) -> None:
+        self._contract_at(RISING_RATE)
+        self._entry(rate=RYCZALT_8_5, rate_rises=True)
+        self._entry(rate=RYCZALT_12_5)
+
+        assert joining.rate_mismatch(self.seller) is None
+        assert joining.entries_rate(self.seller) == RISING_RATE
+
+    def test_the_check_of_earlier_revenue_is_of_the_choice_too(self) -> None:
+        held = self._entry(rate=RYCZALT_8_5)
+        before = joining.revenue_revision(self.seller)
+
+        RegisterEntry.objects.filter(pk=held.pk).update(rate_rises=True)
+
+        assert joining.revenue_revision(self.seller) != before

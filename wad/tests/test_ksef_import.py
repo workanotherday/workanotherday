@@ -39,7 +39,7 @@ from wad.calendar_utils import today_in_poland
 from wad.fakes import fa3
 from wad.fakes.ksef import Ksef, Outcome
 from wad.ksef import reading
-from wad.models import RYCZALT_RATE, RegisterEntry, Seller
+from wad.models import RYCZALT_RATE, RegisterEntry, RyczaltRate, Seller
 from wad.tests.clock import today_is
 from wad.tests.factories import log_in, seal_token
 from wad.tests.http import NBP_API
@@ -745,7 +745,7 @@ class PageTests(ImportTestCase):
         response = self._register_page()
 
         self.assertContains(response, 'data-opens="import-dialog">Import from KSeF</button>')
-        self.assertContains(response, '<option value="8.5" selected>8.5%</option>', html=False)
+        self.assertContains(response, '<option value="8.50" selected>8.5%</option>', html=False)
 
     def test_without_a_token_it_says_what_it_needs(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"")
@@ -929,7 +929,7 @@ class CanReadTests(TestCase):
 
 class EntryRatesTests(TestCase):
     def test_the_rate_offered_without_a_contract_rate_is_twelve_percent(self) -> None:
-        assert entries.chosen_rate("12") == RYCZALT_RATE
+        assert entries.chosen_rate("12") == RyczaltRate(RYCZALT_RATE)
 
 
 @pytest.mark.live
@@ -1006,7 +1006,7 @@ class PublishedKSeFTests(TestCase):
         """Import until KSeF's export holds the invoice, which it may not the moment it is accepted."""
         for attempt in range(self.ATTEMPTS):
             try:
-                return entries.import_from_ksef(seller, token, RYCZALT_RATE)
+                return entries.import_from_ksef(seller, token, RyczaltRate(RYCZALT_RATE))
             except entries.ImportRefusedError:
                 if attempt == self.ATTEMPTS - 1:
                     raise

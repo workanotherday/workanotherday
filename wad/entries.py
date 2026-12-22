@@ -40,10 +40,10 @@ from wad import figures, jpk, nbp, schema, turns
 from wad.calendar_utils import today_in_poland
 from wad.countries import COUNTRY_NAMES
 from wad.currencies import CURRENCY_CODES
-from wad.ewidencja import NOTE_LENGTH, cut
+from wad.ewidencja import NOTE_LENGTH, RATE_OVER_LIMIT, cut
 from wad.jpk import NAMESPACE, RATES
 from wad.ksef import reading
-from wad.models import RYCZALT_RATE, Invoice, RegisterEntry
+from wad.models import RISING_RATE, RYCZALT_RATE, Invoice, RegisterEntry, RyczaltRate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -89,8 +89,12 @@ MOST_ENTRIES = 5000
 # the period it bills (ust. 8), which is rare enough to be entered by hand.
 IN_ADVANCE = datetime.timedelta(days=60)
 
-# The rates the form offers, highest first, as the register's file takes them.
-ENTRY_RATES = tuple(sorted(RATES, reverse=True))
+# The rates the form offers, highest first: those the register's file takes, and the 8.5% that rises,
+# which the file states as any other 8.5%.
+ENTRY_RATES = tuple(sorted([*map(RyczaltRate, RATES), RISING_RATE], reverse=True))
+
+# What a form's rate ends in where it is the one that rises.
+RISING = "-rising"
 
 
 def joined_late(seller: Seller) -> bool:
@@ -390,7 +394,8 @@ def submitted(
         "buyer_country": buyer_country,
         "buyer_tax_id": buyer_tax_id,
         "amount": amount,
-        "rate": rate,
+        "rate": rate.rate if rate else None,
+        "rate_rises": rate is not None and rate.rises,
         "note": note,
         "currency": _currency(post_data) if currency_amount is not None else "",
         "currency_amount": currency_amount,
@@ -700,16 +705,22 @@ class YearContracts:
     """
 
     contracts: tuple[Contract, ...]
-    rates: tuple[decimal.Decimal, ...]
+    rates: tuple[RyczaltRate, ...]
 
     @property
-    def rate(self) -> decimal.Decimal | None:
+    def several_rates(self) -> bool:
+        """Whether their revenue is taxed at more than one rate whatever it comes to. Not where some
+        are at 8.5% and others at the 8.5% that rises, which are one rate up to 100,000 zł."""
+        return len({each.rate for each in self.rates}) > 1
+
+    @property
+    def rate(self) -> RyczaltRate | None:
         """The rate an entry imported or typed in is offered at: the contracts' one rate, or 12% where
         there is no contract. Nothing where they have several, which leaves the choice to the seller."""
         if len(self.rates) > 1:
             return None
 
-        return self.rates[0] if self.rates else RYCZALT_RATE
+        return self.rates[0] if self.rates else RyczaltRate(RYCZALT_RATE)
 
     @property
     def currency(self) -> str:
@@ -736,15 +747,25 @@ def year_contracts(seller: Seller) -> YearContracts:
 
     return YearContracts(
         contracts=contracts,
-        rates=tuple(sorted({contract.ryczalt_rate for contract in contracts}, reverse=True)),  # ty: ignore[invalid-argument-type]
+        rates=tuple(
+            sorted(
+                {RyczaltRate(contract.ryczalt_rate, contract.rate_rises) for contract in contracts},  # ty: ignore[invalid-argument-type]
+                reverse=True,
+            )
+        ),
     )
 
 
-def chosen_rate(value: object) -> decimal.Decimal | None:
-    """The ryczałt rate a form sent, one JPK_EWP takes, or nothing."""
-    rate = figures.read(str(value))
+def chosen_rate(value: object) -> RyczaltRate | None:
+    """The ryczałt rate a form sent, one an entry takes, or nothing."""
+    sent = str(value)
+    rate = figures.read(sent.removesuffix(RISING))
+    if rate is None:
+        return None
 
-    return rate if rate in RATES else None
+    chosen = RyczaltRate(rate, sent.endswith(RISING))
+
+    return chosen if chosen in ENTRY_RATES else None
 
 
 def _most_entries_refusal(seller: Seller, year: int) -> str:
@@ -767,13 +788,15 @@ class UploadError(Exception):
 class Uploaded:
     """What an upload did: the entries it added, how many of the last upload's entries it removed
     for no row of the file being alike, how many rows of the file it left out for being dated
-    outside the months kept elsewhere or being in the register already, and the numbers of the
-    invoices whose payment date it could not keep (`_keep_payments`)."""
+    outside the months kept elsewhere or being in the register already, the numbers of the
+    invoices whose payment date it could not keep (`_keep_payments`), and whether it added entries
+    at the 8.5% that rises (`_file_rises`)."""
 
     added: int
     removed: int
     left_out: int
     payments_dropped: tuple[str, ...]
+    rises: bool
 
 
 # What K_10 says on an FX difference, as this application notes one and as the other tools are
@@ -796,6 +819,10 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
     payment on to the file's row (`_keep_payments`). An entry the last upload brought in that a row
     is alike in every column stays as it is (`_unchanged`), so the same file uploaded again leaves
     the register, and Earlier revenue's check of it (`joining.revenue_revision`), as they were.
+
+    The file doesn't tell the 8.5% that rises over 100,000 zł a year from any other, so which its
+    rows are at is taken from the seller's records (`_file_rises`), and returned for the seller to
+    check.
 
     Raises UploadError saying what is wrong with the file, or that it holds nothing new, leaving
     the register as it was.
@@ -832,6 +859,10 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
                 message = f"The amount in row {position} is too large."
                 raise UploadError(message)
 
+        rises = _file_rises(seller, rows)
+        for _, row in kept:
+            row.rate_rises = rises and row.rate == RISING_RATE.rate
+
         replaced = _replaced_imports(seller, kept)
         _refuse_paid_differences(seller, kept, replaced)
         dropped = _keep_payments(seller, [row for _, row in kept], replaced)
@@ -848,7 +879,26 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
         if refusal := _most_entries_refusal(seller, kept_from.year):
             raise UploadError(refusal)
 
-    return Uploaded(added=len(added), removed=removed_count, left_out=len(rows) - len(added), payments_dropped=dropped)
+    return Uploaded(
+        added=len(added),
+        removed=removed_count,
+        left_out=len(rows) - len(added),
+        payments_dropped=dropped,
+        rises=any(row.rate_rises for row in added),
+    )
+
+
+def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
+    """Whether a file's rows at 8.5% are taken as the 8.5% that rises: where it has rows at 12.5%,
+    or a contract of the year is at that rate, or no contract is at 8.5% but an entry is at it."""
+    if any(row.rate == RATE_OVER_LIMIT for row in rows):
+        return True
+
+    at_that_rate = [each for each in year_contracts(seller).rates if each.rate == RISING_RATE.rate]
+    if at_that_rate:
+        return RISING_RATE in at_that_rate
+
+    return seller.register_entries.filter(rate_rises=True).exists()
 
 
 # The columns an uploaded entry is compared on with the file's row that would replace it: all but
@@ -1202,7 +1252,7 @@ class Imported:
     to_enter: tuple[str, ...]
 
 
-def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> Imported:
+def import_from_ksef(seller: Seller, ksef_token: str, rate: RyczaltRate) -> Imported:
     """Add the invoices the seller issued in KSeF before the first month in Work Another Day, from
     whatever software, in place of those the last import added, each at `rate`.
 
@@ -1444,7 +1494,7 @@ def _held(seller: Seller) -> _Held:
 
 
 def _imported(
-    seller: Seller, sale: reading.Sale, amount: decimal.Decimal, conversion: nbp.Rate | None, rate: decimal.Decimal
+    seller: Seller, sale: reading.Sale, amount: decimal.Decimal, conversion: nbp.Rate | None, rate: RyczaltRate
 ) -> RegisterEntry:
     """A sale as an entry, unsaved: entered on the day it was issued, as an invoice issued here is,
     and noting the services it bills. One in another currency keeps its net amount in it and the
@@ -1460,7 +1510,8 @@ def _imported(
         buyer_country=sale.buyer_country,
         buyer_tax_id=sale.buyer_tax_id if len(sale.buyer_tax_id) <= TAX_ID_LENGTH else "",
         amount=amount,
-        rate=rate,
+        rate=rate.rate,
+        rate_rises=rate.rises,
         note=cut("; ".join(sale.services)),
         currency=sale.currency if conversion else "",
         currency_amount=sale.net if conversion else None,

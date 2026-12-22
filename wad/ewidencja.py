@@ -297,18 +297,25 @@ def over_limit(entries: Iterable[Entry]) -> list[Entry]:
 
     The entry that crosses the limit becomes two, since a row of the register holds one rate. The
     limit is on the year's revenue before deductions, so a correction takes off the part over it
-    first.
+    first. That part includes what the register kept elsewhere entered at 12.5% itself, which leaves
+    the room under the limit to the entries it holds at 8.5%.
     """
     found = []
-    earned = ZERO
+    earned_under = earned_over = ZERO
     for entry in entries:
+        if entry.rate == RATE_OVER_LIMIT:
+            earned_over += entry.amount
         if not entry.rate_rises or not entry.amount:
             found.append(entry)
             continue
 
-        under = min(earned + entry.amount, RISING_LIMIT) - min(earned, RISING_LIMIT)
-        over = entry.amount - under
-        earned += entry.amount
+        if entry.amount > 0:
+            over = max(entry.amount - (RISING_LIMIT - earned_under), ZERO)
+        else:
+            over = max(entry.amount, -max(earned_over, ZERO))
+        under = entry.amount - over
+        earned_under += under
+        earned_over += over
         if under:
             found.append(dataclasses.replace(entry, amount=under))
         if over:
@@ -391,6 +398,7 @@ def _invoice_entries(invoices: Iterable[Invoice], year: int) -> list[Entry]:
             document=invoice.number,
             amount=invoice.revenue_pln,
             rate=invoice.ryczalt_rate,  # ty: ignore[invalid-argument-type]
+            rate_rises=invoice.rate_rises,
             kind=EntryKind.CORRECTION if invoice.is_correction else EntryKind.INVOICE,
             ksef_number=invoice.ksef_number,
             counterparty_country=invoice.buyer_country,
@@ -459,6 +467,7 @@ def _difference_entries(invoices: Iterable[Invoice], year: int) -> list[Entry]:
             document=invoice.number,
             amount=invoice.exchange_difference,
             rate=invoice.ryczalt_rate,  # ty: ignore[invalid-argument-type]
+            rate_rises=invoice.rate_rises,
             kind=EntryKind.DIFFERENCE,
             note=EXCHANGE_DIFFERENCE_NOTE,
             invoice_id=invoice.pk,
@@ -481,6 +490,7 @@ def _carried_entries(seller: Seller, year: int) -> list[Entry]:
             document=entry.document,
             amount=entry.amount,
             rate=entry.rate,
+            rate_rises=entry.rate_rises,
             kind=EntryKind.DIFFERENCE if entry.kind == RegisterEntry.Kind.DIFFERENCE else EntryKind.EARLIER,
             ksef_number=entry.ksef_number,
             counterparty_country=entry.buyer_country,
@@ -505,6 +515,7 @@ def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
             document=entry.document,
             amount=entry.exchange_difference,
             rate=entry.rate,
+            rate_rises=entry.rate_rises,
             kind=EntryKind.DIFFERENCE,
             note=EXCHANGE_DIFFERENCE_NOTE,
             entry_id=entry.pk,

@@ -681,8 +681,8 @@ class RateTests(WaysInTestCase):
         response = self._way_in("?from=typed")
 
         rates = [value for value, _ in response.context["ryczalt_rates"]]
-        assert [D(value) for value in rates] == list(entries.ENTRY_RATES)
-        self.assertContains(response, '<option value="12.50">12.5% · Rental over 100 000 zł</option>', html=True)
+        assert [entries.chosen_rate(value) for value in rates] == list(entries.ENTRY_RATES)
+        self.assertContains(response, '<option value="12.50">12.5% · Part over 100 000 zł</option>', html=True)
 
     def test_a_rate_no_contract_takes_is_carried_back(self) -> None:
         """An entry added at 12.5% comes back with the menu open at it."""
@@ -695,9 +695,7 @@ class RateTests(WaysInTestCase):
         assert RegisterEntry.objects.get().rate == D("12.5")
         self.assertRedirects(response, f"{self._url('joining_revenue_entries')}?from=typed&rate=12.50")
         self.assertContains(response, '<details class="fold-line mt-2" data-rate-fold="12.00" open>')
-        self.assertContains(
-            response, '<option value="12.50" selected>12.5% · Rental over 100 000 zł</option>', html=True
-        )
+        self.assertContains(response, '<option value="12.50" selected>12.5% · Part over 100 000 zł</option>', html=True)
 
     def test_a_rate_the_menu_does_not_hold_is_ignored(self) -> None:
         response = self._way_in("?from=ksef&rate=13")

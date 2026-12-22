@@ -179,6 +179,7 @@ from wad.models import (
     PurchaseFile,
     RecordableDocument,
     RegisterEntry,
+    RyczaltRate,
     Seller,
     SocialContributionYear,
     TaxDocument,
@@ -2155,6 +2156,7 @@ def _correction_fields(corrected: Invoice, reason: str, cause: str) -> dict[str,
         "buyer_tax_id": corrected.buyer_tax_id,
         "buyer_tax_ids": corrected.buyer_tax_ids,
         "ryczalt_rate": corrected.ryczalt_rate,
+        "rate_rises": corrected.rate_rises,
         "vat_note": corrected.vat_note,
         "account_holder": corrected.account_holder,
         "iban": corrected.iban,
@@ -2786,7 +2788,7 @@ def ewidencja_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> Htt
             # invoice in KSeF.
             "uploads_entries": entries.offered_in(seller, year) and entries.takes_documents(seller),
             "rates": _entry_rates(),
-            "import_rate": _rate_value(offered) if offered else "",
+            "import_rate": ryczalt_rate_value(offered),
             **_tax_year_header(request, seller, year, "ewidencja"),
         },
     )
@@ -2993,7 +2995,14 @@ def _upload_entries(request: AuthenticatedHttpRequest, seller: Seller) -> str:
         rows = "row" if uploaded.left_out == 1 else "rows"
         said.append(f"Left out {uploaded.left_out} {rows} from other months or already in the register.")
 
+    if uploaded.rises:
+        said.append(RISES_SAID)
+
     return " ".join(said) + _dropped_sentence(uploaded.payments_dropped)
+
+
+# What an upload says where it took the file's 8.5% as the rate that rises (`entries.upload`).
+RISES_SAID = "Entries at 8.5% are taxed at 12.5% over 100 000 zł a year. If that's wrong, change their rate."
 
 
 def _dropped_sentence(documents: tuple[str, ...]) -> str:
@@ -3071,19 +3080,16 @@ def _named_year(request: AuthenticatedHttpRequest) -> int | None:
 
 def _entry_rates() -> list[tuple[str, str]]:
     """The rates an entry takes, as a choice's values and labels, highest first."""
-    return [(_rate_value(rate), f"{_rate_value(rate)}%") for rate in entries.ENTRY_RATES]
+    return [(ryczalt_rate_value(rate), rate.percent) for rate in entries.ENTRY_RATES]
 
 
-def _rate_value(rate: decimal.Decimal) -> str:
-    """A rate as a choice's value: 12, 8.5."""
-    return f"{rate.normalize():f}"
-
-
-def ryczalt_rates(kinds: Mapping[decimal.Decimal, str] = RYCZALT_RATES) -> list[tuple[str, str]]:
+def ryczalt_rates(kinds: Mapping[RyczaltRate, str] = RYCZALT_RATES) -> list[tuple[str, str]]:
     """The statutory rates `kinds` names, a contract's unless told otherwise, as a choice's values
     and labels, highest first, each label naming the kind of service the rate is for: 8.5% · Other
     services."""
-    return [(str(rate), f"{_rate_value(rate)}% · {kind}") for rate, kind in sorted(kinds.items(), reverse=True)]
+    return [
+        (ryczalt_rate_value(rate), f"{rate.percent} · {kind}") for rate, kind in sorted(kinds.items(), reverse=True)
+    ]
 
 
 def _register_entry_form(
@@ -3130,7 +3136,7 @@ def _register_entry_form(
             if entry and entry.currency and entry.currency not in CURRENCY_CODES
             else CURRENCIES,
             "rates": _entry_rates(),
-            "selected_rate": _rate_value(entry.rate if entry else RYCZALT_RATE),
+            "selected_rate": ryczalt_rate_value(entry.taxed_at if entry else RyczaltRate(RYCZALT_RATE)),
             "earliest": entries.earliest(seller),
             "kept_from": kept_from,
             # The days of the register kept elsewhere a document may be dated in, for the date's hint.
@@ -7545,7 +7551,7 @@ def _revenue_url(seller: Seller, way: str, request: AuthenticatedHttpRequest | N
     """The address of Earlier revenue's way in for one of its answers (`ENTRY_WAYS`), and the rate
     the request sent where it is one the menu holds, so coming back keeps the rate chosen."""
     url = f"{reverse('joining_revenue_entries', kwargs={'pk': seller.pk})}?from={way}"
-    rate = ryczalt_rate_value(entries.chosen_rate(request.POST.get("rate")), ENTRY_RYCZALT_RATES) if request else ""
+    rate = ryczalt_rate_value(entries.chosen_rate(request.POST.get("rate"))) if request else ""
 
     return f"{url}&rate={rate}" if rate else url
 
@@ -7566,9 +7572,9 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
     way = way or str(request.GET.get("from", "")) or seller.joining_register_kept
     way = way if way in ENTRY_WAYS else ""
     contracts = entries.year_contracts(seller)
-    offered = ryczalt_rate_value(contracts.rate, ENTRY_RYCZALT_RATES)
+    offered = ryczalt_rate_value(contracts.rate)
     sent = request.POST.get("rate") if request.method == "POST" else request.GET.get("rate")
-    chosen = ryczalt_rate_value(entries.chosen_rate(sent), ENTRY_RYCZALT_RATES)
+    chosen = ryczalt_rate_value(entries.chosen_rate(sent))
     first = seller.taxes_from
     brought_over = joining.entries_brought_over(seller)
     without_tax_id = brought_over.filter(kind=RegisterEntry.Kind.DOCUMENT, buyer_tax_id="").exclude(
@@ -7590,7 +7596,7 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
         "ryczalt_rates": ryczalt_rates(ENTRY_RYCZALT_RATES),
         "selected_ryczalt_rate": chosen or offered,
         "offered_rate": offered,
-        "offered_percent": f"{_rate_value(contracts.rates[0])}%" if len(contracts.rates) == 1 else "",
+        "offered_percent": contracts.rates[0].percent if len(contracts.rates) == 1 else "",
         "other_rate": bool(chosen) and chosen != offered,
         "ksef_app_url": KSEF_APPS[settings.KSEF_ENVIRONMENT],
         "today": today_in_poland(),
@@ -7599,13 +7605,13 @@ def _revenue_page(request: AuthenticatedHttpRequest, seller: Seller, *, way: str
     }
 
 
-def ryczalt_rate_value(rate: decimal.Decimal | None, kinds: Mapping[decimal.Decimal, str] = RYCZALT_RATES) -> str:
-    """A rate as the menu of the rates `kinds` names takes it (`ryczalt_rates`), a contract's
-    unless told otherwise: 12.00. Nothing for no rate, or one the menu does not hold."""
+def ryczalt_rate_value(rate: RyczaltRate | None, kinds: Mapping[RyczaltRate, str] = ENTRY_RYCZALT_RATES) -> str:
+    """A rate as the menus of rates send it, which `entries.chosen_rate` reads: 12.00, or
+    8.50-rising. Nothing for no rate, or one `kinds`, an entry's unless told otherwise, does not hold."""
     if rate is None or rate not in kinds:
         return ""
 
-    return str(rate.quantize(GROSZ))
+    return f"{rate.rate.quantize(GROSZ)}{entries.RISING if rate.rises else ''}"
 
 
 def _revenue_joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:
@@ -10100,9 +10106,9 @@ def _validate_contract_form(
     return errors
 
 
-def _submitted_ryczalt_rate(post_data: QueryDict) -> decimal.Decimal | None:
+def _submitted_ryczalt_rate(post_data: QueryDict) -> RyczaltRate | None:
     """The statutory ryczałt rate a contract form chose, or nothing where it chose none of them."""
-    rate = figures.read(str(post_data.get("ryczalt_rate", "")))
+    rate = entries.chosen_rate(post_data.get("ryczalt_rate"))
 
     return rate if rate in RYCZALT_RATES else None
 
@@ -10209,7 +10215,7 @@ def _first_contract_rate(seller: Seller) -> str:
     if seller.contracts.exists():
         return ""
 
-    return ryczalt_rate_value(joining.entries_rate(seller))
+    return ryczalt_rate_value(joining.entries_rate(seller), RYCZALT_RATES)
 
 
 def _contract_form_options(
@@ -10236,7 +10242,7 @@ def _contract_form_options(
     if submitted:
         rate = request.POST.get("ryczalt_rate")
     elif contract is not None:
-        rate = str(contract.ryczalt_rate or RYCZALT_RATE)
+        rate = ryczalt_rate_value(RyczaltRate(contract.ryczalt_rate or RYCZALT_RATE, contract.rate_rises))
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     unit_locked = contract.unit_lock_reason if contract is not None else ""
@@ -10441,7 +10447,11 @@ def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | Non
     if seller is None or not seller.on_ryczalt:
         return {}
 
-    fields: dict[str, object] = {"ryczalt_rate": _submitted_ryczalt_rate(request.POST)}
+    chosen = _submitted_ryczalt_rate(request.POST)
+    fields: dict[str, object] = {
+        "ryczalt_rate": chosen.rate if chosen else None,
+        "rate_rises": chosen is not None and chosen.rises,
+    }
     if seller.keeps_vat:
         fields["gtu_12"] = "gtu_12" in request.POST
 

@@ -45,6 +45,21 @@ The rate follows the [PKWiU](https://klasyfikacje.stat.gov.pl/pkwiu2015) of the 
 [ryczałt act](https://eli.gov.pl/eli/DU/2025/843)), and is set on each contract. An FX difference carries the rate of the
 invoice it comes from.
 
+For some services the rate is 8.5% up to 100 000 zł a year and 12.5% on what is over it (art. 12 ust. 1 pkt 4). Choose
+**8.5%, 12.5% over 100 000 zł** on the contract if you bill for:
+
+- research and development (PKWiU 72). Programming (PKWiU 62) is not one of them;
+- renting out your business's assets, vehicles without a driver, containers, or intellectual property other than
+  copyright works (parts of PKWiU 77);
+- renting out and running your own or leased property (PKWiU 68.20.1);
+- accommodation (PKWiU 55) or residential social care (PKWiU 87).
+
+They share one limit of 100 000 zł, counted before the składki come off. An invoice that crosses it has two rows in the
+register and the JPK_EWP, one at each rate. An invoice keeps the rate it was issued at, so a new choice on the contract
+applies to its drafts and later invoices. For the months before your first month, choose the same rate for the entries
+you add. An uploaded JPK_EWP doesn't say which 8.5% it means: Work Another Day follows your contract, or takes this
+one if the file has rows at 12.5%.
+
 If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
 each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.
 A correction comes off the przychód at its invoice's rate. Work Another Day doesn't produce the PIT-28 for such a year:
@@ -782,16 +797,13 @@ page.
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
-- The 12.5% rate on what you earn over 100 000 zł a year from the services that take 8.5% up to that amount (art. 12
-  ust. 1 pkt 4 of the ryczałt act). Work Another Day works out 8.5% on all of it, which is too little: once you pass
-  100 000 zł, work out the ryczałt yourself and file the PIT-28 and JPK_EWP elsewhere. These services are:
-  - research and development (PKWiU 72);
-  - accommodation (PKWiU 55), and residential social care (PKWiU 87);
-  - renting out and running your own or leased property (PKWiU 68.20.1);
-  - hiring out vehicles without a driver, containers, or intellectual property other than copyright works (parts of
-    PKWiU 77).
+- From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
+  [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting
+  intellectual property other than copyright works
+  ([Dz.U. 2026 poz. 1585](https://eli.gov.pl/eli/DU/2026/1585)).
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
-  - przychód at more than one ryczałt [rate](#month-by-month);
+  - przychód at more than one ryczałt [rate](#month-by-month), which includes 8.5% and 12.5% once you pass
+    100 000 zł;
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
   - a home address abroad;

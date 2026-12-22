@@ -5,8 +5,9 @@ What the application does not do, where that is not obvious. The README lists th
 
 - **A year at several ryczałt rates has no PIT-28.** Its ryczałt is worked out for each month and the year, with the
   deductions split between the rates by revenue (art. 11 ust. 3), but the return is not produced. File it elsewhere.
-- **The 12.5% rate over 100,000 zł a year is not worked out** (art. 12 ust. 1 pkt 4), as for research and development
-  services. All of a contract's revenue is taxed at its one rate, 8.5%.
+- **The ryczałt rates for related parties are not worked out.** From 1 January 2027, revenue from a related party is
+  taxed at 15% instead of 12.5% over 100,000 zł a year (art. 12 ust. 1 pkt 4), and at 17% from the first złoty for
+  letting intellectual property other than copyright works (pkt 1 lit. b). Dz.U. 2026 poz. 1585 art. 3 and 4.
 - **Suspension is not recorded.** A business suspended in CEIDG owes no social or health contributions for a full
   calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
   not count towards the health contribution. Here every month is counted as active, so the dues and the health

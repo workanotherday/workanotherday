@@ -19,7 +19,7 @@ entries and the months the page is about (`revision`).
 {% if mismatch %}
 <div class="notice">
     <p>{% for rate, months in mismatch.held %}{% if not forloop.first %} {% endif %}Your entries for {{ months }} are at {{ rate }}.{% endfor %}{% if mismatch.contract_rates %} Your contract{% if mismatch.several_contracts %}s are{% else %} is{% endif %} at {{ mismatch.contracts_at }}.{% endif %}</p>
-    <p class="mt-1">{% if mismatch.several_contracts %}If a contract's rate is wrong, change it.{% elif mismatch.contract_rates %}If your contract's rate is wrong, change it.{% else %}If an entry's rate is wrong, change it.{% endif %} Otherwise, file your PIT-28 in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with two rates.</p>
+    <p class="mt-1">{% if not mismatch.several_rates %}If one of them is wrong, change it.{% else %}{% if mismatch.several_contracts %}If a contract's rate is wrong, change it.{% elif mismatch.contract_rates %}If your contract's rate is wrong, change it.{% else %}If an entry's rate is wrong, change it.{% endif %} Otherwise, file your PIT-28 in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with two rates.{% endif %}</p>
 </div>
 {% endif %}
 {% if unpaid %}

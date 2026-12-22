@@ -1,8 +1,8 @@
 {% load feedback hint %}
 {% comment %}
 A contract's ryczałt rate, on the contract form and on the setup wizard's Contract step: each rate
-with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen. Beside
-8.5%, what it leaves out (`models.RYCZALT_RATES`).
+with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen. Under
+either 8.5%, which services the one that rises is for (`models.RYCZALT_RATES`).
 {% endcomment %}
 <div class="group">
     {% url "guide_chapter" "taxes" as guide_taxes %}
@@ -12,6 +12,6 @@ with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_ra
         <option value="{{ value }}" {% if value == selected_ryczalt_rate %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
-    <p class="field-note group-not-has-[option[value='8.50']:checked]:hidden!">Not worked out here: the 12.5% on research and development over 100 000 zł a year.</p>
+    <p class="field-note group-not-has-[option[value^='8.50']:checked]:hidden!">12.5% over 100 000 zł a year is only for rental and PKWiU 55, 68.20.1, 72 and 87.</p>
     {% field_error "ryczalt_rate" %}
 </div>
