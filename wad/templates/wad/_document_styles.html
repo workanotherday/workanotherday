@@ -57,8 +57,10 @@ among a contract's records.
     .invoice-page .money { font-variant-numeric: tabular-nums; }
     {% comment %}
     A long seller name breaks before the dates beside it do. On a phone's screen they may break too.
+    A word of a name too long for its column breaks inside, not over what is beside it.
     {% endcomment %}
     .invoice-page [data-part="dates"] { white-space: nowrap; }
+    .invoice-page :is([data-part="issuer"], [data-part="seller"], [data-part="buyer"]) { overflow-wrap: anywhere; }
     {% comment %}
     Each block of the document stays on one sheet: the parties, the totals, the notes,
     the payment details, the KSeF code. What may be split is the table of billed lines,

@@ -449,6 +449,16 @@ class PrintedLayoutTests(DocumentTestCase):
 
         assert _lines(name) == 1
 
+    def test_a_long_word_of_a_name_stops_short_of_what_is_beside_it(self) -> None:
+        self.invoice.seller_name = "Softwareentwicklungsdienstleistungsgesellschaft"
+
+        for part, beside in (("issuer", "dates"), ("seller", "buyer")):
+            name = self._box(**{"data-part": part})
+            words = [box for box in name.descendants() if isinstance(box, TextBox)]
+            right = max(box.position_x + box.width for box in words)
+
+            assert right <= self._box(**{"data-part": beside}).content_box_x()
+
     def test_the_document_starts_at_the_page_margin(self) -> None:
         """The stylesheet's reset zeroes every margin, the body's included. WeasyPrint drops it
         for its ::backdrop selector, and the body's default margin then sets the whole document
