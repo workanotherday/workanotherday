@@ -22,9 +22,18 @@ from weasyprint import HTML
 from weasyprint.formatting_structure.boxes import Box, LineBox, TextBox
 
 from wad.calendar_utils import today_in_poland
-from wad.documents import RenderError, invoice_html, invoice_pdf, printable, records_html
-from wad.models import Buyer, Invoice, Seller, TimeOff
-from wad.templatetags.wad_filters import quantity
+from wad.documents import (
+    RenderError,
+    invoice_html,
+    invoice_pdf,
+    printable,
+    records_html,
+    service_period,
+    verification_url,
+)
+from wad.ksef.submission import freeze
+from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
+from wad.templatetags.wad_filters import quantity, unit
 from wad.tests.clock import today_is
 from wad.tests.factories import make_contract, seal_token, store_invoice
 from wad.tests.pages import refused
@@ -171,7 +180,7 @@ class TaxNumberTests(DocumentTestCase):
     file a download gives, and off the invoice's page, which draws the same document.
     """
 
-    def _stated(self, **fields: str) -> Invoice:
+    def _stated(self, **fields: str | bytes) -> Invoice:
         """The invoice with its copy of the parties changed, as a draft takes a party's save."""
         Invoice.objects.filter(pk=self.invoice.pk).update(**fields)
 
@@ -227,6 +236,36 @@ class TaxNumberTests(DocumentTestCase):
         assert "NIP 1234563218" in printed
         assert "VAT ID" not in printed
 
+    def test_a_buyer_in_a_member_state_is_given_the_nip_with_its_prefix(self) -> None:
+        """Art. 106e ust. 1 pkt 24 lit. a. Tax IDs stating the NIP without PL do not stand in for it."""
+        german = {"buyer_country": "DE", "buyer_tax_id": "123456789"}
+
+        assert "VAT ID PL5206611611" in self._printed(self._stated(**german))
+        assert "VAT ID PL5206611611" in self._printed(self._stated(**german, seller_tax_ids="NIP: 5206611611"))
+        assert "VAT ID PL" not in self._printed(self._stated(**german, seller_tax_ids="VAT UE: PL5206611611"))
+
+    def test_an_invoice_sent_prints_the_seller_s_number_its_file_states(self) -> None:
+        """An invoice sent before the file stated the prefix keeps its NIP without one."""
+        record = self._stated(buyer_country="DE", buyer_tax_id="123456789")
+        freeze(record)
+        assert record.xml is not None
+        sent = bytes(record.xml)
+        assert "VAT ID PL5206611611" in self._printed(record)
+
+        earlier = sent.replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")
+        assert earlier != sent
+        record = self._stated(xml=earlier, state=Invoice.State.ACCEPTED)
+        printed = self._printed(record)
+
+        assert "NIP 5206611611" in printed
+        assert "VAT ID PL" not in printed
+
+    def test_an_invoice_issued_outside_ksef_keeps_the_nip_without_a_prefix(self) -> None:
+        """Its buyer already holds a copy, and no file says what that copy states."""
+        record = self._stated(buyer_country="DE", buyer_tax_id="123456789", state=Invoice.State.ISSUED)
+
+        assert "NIP 5206611611" in self._printed(record)
+
     def test_the_tax_ids_follow_the_numbers(self) -> None:
         record = self._stated(seller_tax_ids="REGON 123456785", buyer_tax_ids="Handelsregister CH-020.3.000.000-0")
 
@@ -270,6 +309,7 @@ class TaxNumberTests(DocumentTestCase):
         it twice."""
         german = {"buyer_country": "DE", "buyer_tax_id": "123456789"}
         cases = (
+            ({"seller_tax_ids": "Registry no. 052066116110"}, "NIP 5206611611"),
             ({**german, "buyer_tax_ids": "Reg. 12 3456 7890"}, "VAT ID DE123456789"),
             ({**german, "buyer_tax_ids": "Registry no: 123456789-0"}, "VAT ID DE123456789"),
             ({**german, "buyer_tax_ids": "Reg. 9 123 456 789"}, "VAT ID DE123456789"),
@@ -285,7 +325,6 @@ class TaxNumberTests(DocumentTestCase):
                 {"buyer_country": "GR", "buyer_tax_id": "123456789", "buyer_tax_ids": "GR123456789"},
                 "VAT ID EL123456789",
             ),
-            ({"seller_tax_ids": "Registry no. 052066116110"}, "NIP 5206611611"),
         )
 
         for fields, line in cases:
@@ -300,6 +339,49 @@ class TaxNumberTests(DocumentTestCase):
         assert "NIP" not in printed
         assert "Tax ID" not in printed
         assert "VAT ID" not in printed
+
+
+class ServicePeriodTests(DocumentTestCase):
+    """The period billed, whose end is the day the service was completed (art. 106e ust. 1 pkt 6)."""
+
+    def test_a_whole_month_is_named(self) -> None:
+        assert service_period(datetime.date(2026, 6, 1), datetime.date(2026, 6, 30)) == "June 2026"
+        assert service_period(datetime.date(2028, 2, 1), datetime.date(2028, 2, 29)) == "February 2028"
+
+    def test_part_of_a_month_is_stated_by_its_days(self) -> None:
+        cases = (
+            (datetime.date(2026, 6, 10), datetime.date(2026, 6, 30), "10 to 30 June 2026"),
+            (datetime.date(2026, 6, 1), datetime.date(2026, 6, 15), "1 to 15 June 2026"),
+            (datetime.date(2026, 6, 30), datetime.date(2026, 6, 30), "30 June 2026"),
+        )
+
+        for start, end, stated in cases:
+            assert service_period(start, end) == stated
+
+    def test_the_document_prints_it(self) -> None:
+        self.contract.start_date = LAST_MONTH.replace(day=10)
+        self.contract.save()
+        self.invoice.delete()
+        record = store_invoice(self.contract, month=LAST_MONTH)
+
+        assert f">10 to {record.period_end.day} {LAST_MONTH:%B %Y}<" in invoice_html(record)
+
+
+class VerificationTests(DocumentTestCase):
+    """The link to an accepted invoice in KSeF and its KSeF number."""
+
+    def test_the_ksef_number_stands_directly_below_the_link(self) -> None:
+        """Par. 9 ust. 1 pkt 2 of the KSeF regulation (Dz.U. 2025 poz. 1815)."""
+        number = "5206611611-20260813-0100AA-BBCCDD-EF"
+        freeze(self.invoice)
+        Invoice.objects.filter(pk=self.invoice.pk).update(state=Invoice.State.ACCEPTED, ksef_number=number)
+        self.invoice.refresh_from_db()
+
+        texts = [box.text for box in _laid_out(invoice_html(self.invoice)) if isinstance(box, TextBox)]
+        stamp = texts[texts.index("Verify this invoice") + 1 :]
+
+        assert "".join(stamp[: stamp.index("KSeF number ")]) == verification_url(self.invoice)
+        assert stamp[stamp.index("KSeF number ") + 1] == number
 
 
 class PrintedDocumentTests(DocumentTestCase):
@@ -571,6 +653,9 @@ class RecordsPageTests(RecordsTestCase):
         page = _body(records_html(self.contract, self.NOVEMBER, self.DECEMBER))
 
         assert page.index(self.november.number) < page.index(correction.number) < page.index("December 2025")
+        # Each state of the lines in its unit.
+        assert ">18</span>&nbsp;days<" in page[page.index("Before correction") : page.index("After correction")]
+        assert ">17</span>&nbsp;days<" in page[page.index("After correction") :]
 
     def test_the_days_worked_are_listed_with_their_hours(self) -> None:
         # December 2025 has 23 weekdays, starting on a Monday. One is booked off in full and
@@ -822,3 +907,19 @@ class QuantityTests(SimpleTestCase):
         typed = ("22.000000", "1.500000", "1.234567", "100")
 
         assert [quantity(decimal.Decimal(each)) for each in typed] == ["22", "1.50", "1.234567", "100"]
+
+
+class UnitTests(SimpleTestCase):
+    """The unit after a line's quantity, which art. 106e ust. 1 pkt 8 requires beside it."""
+
+    def test_it_agrees_with_the_quantity(self) -> None:
+        cases = (
+            ("18.000000", "day", "days"),
+            ("1.000000", "day", "day"),
+            ("0.500000", "day", "days"),
+            ("7.500000", "hour", "hours"),
+            ("2", "licence, per seat", "licence, per seat"),
+        )
+
+        for number, stored, printed in cases:
+            assert unit(InvoiceLine(quantity=decimal.Decimal(number), unit=stored)) == printed

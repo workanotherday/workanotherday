@@ -56,6 +56,10 @@ among a contract's records.
     }
     .invoice-page .money { font-variant-numeric: tabular-nums; }
     {% comment %}
+    A long seller name breaks before the dates beside it do. On a phone's screen they may break too.
+    {% endcomment %}
+    .invoice-page [data-part="dates"] { white-space: nowrap; }
+    {% comment %}
     Each block of the document stays on one sheet: the parties, the totals, the notes,
     the payment details, the KSeF code. What may be split is the table of billed lines,
     because it is the only part that can grow without limit - and its rows are held

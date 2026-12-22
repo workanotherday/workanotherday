@@ -39,9 +39,9 @@ among a contract's records, so the document is defined once.
                 {% endcomment %}
                 <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-1">{% if invoice.is_correction %}Correction invoice / Faktura koryguj&#261;ca{% else %}Invoice{% endif %}</div>
                 <div class="text-[20px] font-bold leading-none mb-3">#<span>{{ invoice.number }}</span></div>
-                <div class="inline-block text-left text-sm space-y-0.5">
+                <div class="inline-block text-left text-sm space-y-0.5" data-part="dates">
                     <div><span class="inline-block w-[110px] text-[#888]">Issue date</span><span>{{ invoice.issue_date|date:'j F Y' }}</span></div>
-                    <div><span class="inline-block w-[110px] text-[#888]">Service period</span><span>{{ invoice.period_start|date:'F Y' }}</span></div>
+                    <div><span class="inline-block w-[110px] text-[#888]">Service period</span><span>{{ service_period }}</span></div>
                     <div><span class="inline-block w-[110px] text-[#888]">Due date</span><span>{{ invoice.due_date|date:'j F Y' }}</span></div>
                 </div>
             </div>
@@ -134,7 +134,7 @@ among a contract's records, so the document is defined once.
                 {% for line in before_lines %}
                 <tr class="border-b border-[#eee] text-[#888]">
                     <td class="py-3 px-3 align-top"><div class="line-through">{{ line.description }}</div></td>
-                    <td class="py-3 px-3 text-right align-top money line-through">{{ line.quantity|quantity }}</td>
+                    <td class="py-3 px-3 text-right align-top line-through"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
                     <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
                     <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.net_value|money }}</td>
                 </tr>
@@ -155,7 +155,7 @@ among a contract's records, so the document is defined once.
                 {% for line in lines %}
                 <tr class="border-b border-[#eee]">
                     <td class="py-3 px-3 align-top"><div class="font-semibold">{{ line.description }}</div></td>
-                    <td class="py-3 px-3 text-right align-top money">{{ line.quantity|quantity }}</td>
+                    <td class="py-3 px-3 text-right align-top"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
                     <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
                     <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.net_value|money }}</td>
                 </tr>
@@ -237,11 +237,10 @@ among a contract's records, so the document is defined once.
         </div>
 
         {% comment %}
-        The verification code required by art. 106gb ust. 5 for an invoice handed over
-        outside KSeF. It may be a direct link or a QR graphic; this is the link, which has
-        only to carry the KSeF number along with it, in no prescribed order. MF's rule that
-        the number sits "bezpośrednio pod" the code is written for the graphic form, so
-        putting a QR here would mean moving the number back underneath it.
+        The verification code required by art. 106gb ust. 5 for an invoice handed over outside
+        KSeF, as the direct link par. 9 ust. 8 of the KSeF regulation (Dz.U. 2025 poz. 1815)
+        allows in place of a QR graphic. The KSeF number has to stand directly below the code
+        (ust. 1 pkt 2), whichever of the two it is.
 
         Wording is English because nothing requires otherwise: the invoice in the legal
         sense is the XML, where the reverse-charge annotation is a numeric flag rather
@@ -253,14 +252,13 @@ among a contract's records, so the document is defined once.
         {% if verification %}
         <div class="pt-5 mt-5 border-t border-[#eee] text-[11px] leading-relaxed" data-part="stamp">
             <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">National e-Invoicing System (KSeF)</div>
-            <div class="text-[#888]">KSeF number</div>
-            <div class="money">{{ invoice.ksef_number }}</div>
             {% if verification.verification_url %}
-            <div class="text-[#888] mt-2">Verify this invoice</div>
+            <div class="text-[#888]">Verify this invoice</div>
             <a class="money break-all link text-[#0f3b2e]"
                target="_blank" rel="noopener"
                href="{{ verification.verification_url }}">{{ verification.verification_url }}</a>
             {% endif %}
+            <div><span class="text-[#888]">KSeF number </span><span class="money">{{ invoice.ksef_number }}</span></div>
         </div>
         {% endif %}
     </article>

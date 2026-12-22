@@ -18,7 +18,7 @@ from weasyprint.urls import URLFetcher
 
 from wad.calendar_utils import WorkedDay, compute_monthly_summary, days_in, logged_days, worked_days
 from wad.countries import EU_COUNTRY_CODES, VAT_FORMATTING, country_name, eu_vat_number, vat_prefix
-from wad.ksef import verification
+from wad.ksef import fa3, verification
 from wad.models import POLAND, Contract, Invoice
 
 if TYPE_CHECKING:
@@ -76,16 +76,33 @@ def verification_url(record: Invoice) -> str:
 
 
 def seller_tax_number(record: Invoice) -> str:
-    """The seller's NIP as the document prints it, which art. 106e ust. 1 pkt 4 requires.
+    """The seller's NIP as the document prints it, which art. 106e ust. 1 pkt 4 requires, with PL
+    before it for a business in another member state (pkt 24 lit. a).
 
     Empty for a seller without one, and where the seller's tax IDs on the invoice already
     state it, so the number is not printed twice.
     """
     nip = record.seller_nip
-    if not nip or _states(record.seller_tax_ids, nip, f"{POLAND}{nip}", prefix=POLAND):
+    if not nip:
         return ""
 
-    return f"NIP {nip}"
+    full = f"{POLAND}{nip}"
+    if _seller_prefixed(record):
+        return "" if _states(record.seller_tax_ids, full, prefix=POLAND) else f"VAT ID {full}"
+
+    return "" if _states(record.seller_tax_ids, nip, full, prefix=POLAND) else f"NIP {nip}"
+
+
+def _seller_prefixed(record: Invoice) -> bool:
+    """Whether the seller's NIP is stated with PL before it.
+
+    An invoice whose file is frozen states what the file does, one sent before the file stated
+    the prefix included. One still to be frozen states what its file will.
+    """
+    if record.xml:
+        return fa3.states_seller_prefix(bytes(record.xml))
+
+    return record.goes_to_ksef and not record.domestic and record.buyer_country in EU_COUNTRY_CODES
 
 
 def buyer_tax_number(record: Invoice) -> str:
@@ -135,6 +152,20 @@ def _compact(text: str) -> str:
     return VAT_FORMATTING.sub("", text).upper()
 
 
+def service_period(start: datetime.date, end: datetime.date) -> str:
+    """The period billed, as the document prints it: June 2026, or for part of the month its first
+    and last day (10 to 30 June 2026).
+
+    Its end is the day the service was completed, which art. 106e ust. 1 pkt 6 requires. An
+    invoice bills one month at most, so the month is named once.
+    """
+    if start.day == 1 and end.day == calendar.monthrange(end.year, end.month)[1]:
+        return f"{end:%B %Y}"
+
+    first = "" if start == end else f"{start.day} to "
+    return f"{first}{end.day} {end:%B %Y}"
+
+
 def document_context(record: Invoice) -> dict[str, object]:
     """Values for the printable invoice, named as the document template expects them."""
     lines = list(record.lines.all())
@@ -154,6 +185,7 @@ def document_context(record: Invoice) -> dict[str, object]:
         "buyer_country_name": country_name(record.buyer_country),
         "seller_tax_number": seller_tax_number(record),
         "buyer_tax_number": buyer_tax_number(record),
+        "service_period": service_period(record.period_start, record.period_end),
         "net_total": record.net_total,
         "verification": (
             {"verification_url": verification_url(record)} if record.state == Invoice.State.ACCEPTED else None

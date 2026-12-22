@@ -4,6 +4,7 @@ import re
 from typing import TYPE_CHECKING
 
 from ksef2.fa3 import InvoiceBuilder, SaleCategory
+from lxml import etree
 
 from wad.countries import eu_vat_number
 from wad.ksef.invoice import TaxTreatment
@@ -94,6 +95,9 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
             name=invoice.seller.name,
             country_code="PL",
             tax_id=invoice.seller.nip,
+            # Art. 106e ust. 1 pkt 24 lit. a: PL before the NIP on an invoice for services to a
+            # business in another member state (art. 97 ust. 10 pkt 3). FA(3) keeps it apart.
+            vat_prefix="PL" if treatment is TaxTreatment.EU_SERVICES else None,
             address_line_1=seller_line_1,
             address_line_2=seller_line_2,
         )
@@ -136,6 +140,11 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     # the schema refuses without quoting what the invoice states.
     xml = rows.done().done().to_xml(pretty_print=False, validate=False)
     return xml.encode()
+
+
+def states_seller_prefix(xml: bytes) -> bool:
+    """Whether an invoice's FA(3) XML states PL before the seller's NIP."""
+    return etree.fromstring(xml).find(f"{{{NAMESPACE}}}Podmiot1/{{{NAMESPACE}}}PrefiksPodatnika") is not None
 
 
 def _lines(
