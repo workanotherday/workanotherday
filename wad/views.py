@@ -167,6 +167,7 @@ from wad.models import (
     Filing,
     HealthContributionYear,
     Holiday,
+    InsuredElsewhere,
     Invite,
     Invoice,
     InvoiceLine,
@@ -1013,6 +1014,7 @@ SETUP_SUMMARY = (
             ("zus_account", "ZUS account"),
             ("reliefs", "Reliefs"),
             ("chorobowe", "Chorobowe"),
+            ("insured_elsewhere", "Also insured through"),
         ),
         "Needed for your składki and DRA.",
     ),
@@ -1049,7 +1051,16 @@ SETUP_JDG_FIELDS = ("regon", "first_name", "last_name", "business_started_on", "
 SETUP_TAXES_FIELDS = ("taxes_enabled", "tax_form", "first_month_month", "first_month_year")
 SETUP_TAX_STEP_FIELDS = {
     "about-you": ("date_of_birth", "pesel", *parties.RESIDENCE_FIELDS, "kod_urzedu"),
-    "zus": ("short_name", "zus_account", "ulga_na_start", "preferential_contributions", "chorobowe"),
+    "zus": (
+        "short_name",
+        "zus_account",
+        "ulga_na_start",
+        "preferential_contributions",
+        "chorobowe",
+        "insured_elsewhere",
+        "insured_elsewhere_from",
+        "insured_elsewhere_until",
+    ),
 }
 
 
@@ -1109,6 +1120,7 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
         # The tax steps' fields, as the seller form offers them.
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "month_names": MONTH_NAMES,
         "first_month": _first_month_shown(None),
         "ryczalt_rates": ryczalt_rates(),
@@ -2536,6 +2548,7 @@ def _party_context(
         "selected_country": country,
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "list_url": reverse(f"{kind}_list"),
         "delete_url": reverse(f"{kind}_delete", kwargs={"pk": party.pk}) if party else "",
         # What the elections come to in months, which is the whole of the derivation being

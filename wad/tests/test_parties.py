@@ -427,6 +427,93 @@ class VatRegistrationTests(SellerFormTestCase):
         )
 
 
+class InsuredElsewhereTests(SellerFormTestCase):
+    """The job or pension beside the business, asked for under the reliefs."""
+
+    JOB: ClassVar = {
+        "insured_elsewhere": "job",
+        "insured_elsewhere_from": "2025-03-01",
+        "insured_elsewhere_until": "2026-09-10",
+    }
+
+    def _stored(self) -> tuple[str, datetime.date | None, datetime.date | None]:
+        seller = Seller.objects.get()
+
+        return seller.insured_elsewhere, seller.insured_elsewhere_from, seller.insured_elsewhere_until
+
+    def test_it_is_stored_and_shown(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+
+        assert self._stored() == ("job", datetime.date(2025, 3, 1), datetime.date(2026, 9, 10))
+
+        page = self.client.get(reverse("seller_edit", args=[Seller.objects.get().pk]))
+        self.assertContains(
+            page, '<option value="job" selected>A job paying at least the minimum wage</option>', html=True
+        )
+        self.assertContains(page, 'value="2025-03-01"')
+        self.assertContains(page, 'value="2026-09-10"')
+
+    def test_the_last_day_may_be_left_open(self) -> None:
+        self._post(reverse("seller_create"), **{**self.JOB, "insured_elsewhere_until": ""})
+
+        assert self._stored() == ("job", datetime.date(2025, 3, 1), None)
+
+    def test_unticked_it_is_taken_off(self) -> None:
+        """The form then sends none of the three."""
+        self._post(reverse("seller_create"), **self.JOB)
+        self._post(reverse("seller_edit", args=[Seller.objects.get().pk]))
+
+        assert self._stored() == ("", None, None)
+
+    def test_a_seller_moved_abroad_loses_it(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+        self._post(reverse("seller_edit", args=[Seller.objects.get().pk]), **{**self.JOB, "country": "NL", "nip": ""})
+
+        assert self._stored() == ("", None, None)
+
+    def test_taxes_turned_off_keep_it(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+        self.client.post(
+            reverse("seller_edit", args=[Seller.objects.get().pk]),
+            data={"name": "S", "address": "ul. X 1", "country": "PL", "nip": NIP, "invoicing_enabled": "1"},
+        )
+
+        assert not Seller.objects.get().taxes_enabled
+        assert self._stored()[0] == "job"
+
+    def test_what_is_wrong_is_refused(self) -> None:
+        late = views.today_in_poland().year + 11
+        for sent, refused in (
+            ({"insured_elsewhere": ""}, {"insured_elsewhere": "Choose a job or a pension."}),
+            ({"insured_elsewhere": "zlecenie"}, {"insured_elsewhere": "Choose a job or a pension."}),
+            ({"insured_elsewhere_from": ""}, {"insured_elsewhere_from": "Enter the first day."}),
+            ({"insured_elsewhere_from": "2025-02-30"}, {"insured_elsewhere_from": "Enter a valid date."}),
+            ({"insured_elsewhere_until": "x"}, {"insured_elsewhere_until": "Enter a valid date."}),
+            (
+                {"insured_elsewhere_until": "2025-02-28"},
+                {"insured_elsewhere_until": "Enter 1 March 2025 or later."},
+            ),
+            ({"insured_elsewhere_until": "9999-12-31"}, {"insured_elsewhere_until": f"Enter a date before {late}."}),
+            (
+                {"insured_elsewhere_from": "9999-12-31", "insured_elsewhere_until": ""},
+                {"insured_elsewhere_from": f"Enter a date before {late}."},
+            ),
+        ):
+            with self.subTest(sent=sent):
+                response = self._post(reverse("seller_create"), **{**self.JOB, **sent})
+
+                assert response.context["errors"] == refused
+                assert not Seller.objects.exists()
+
+    def test_a_refused_form_shows_what_it_sent(self) -> None:
+        response = self._post(reverse("seller_create"), **{**self.JOB, "insured_elsewhere_from": ""})
+
+        self.assertContains(response, 'value="2026-09-10"')
+        self.assertContains(
+            response, '<option value="job" selected>A job paying at least the minimum wage</option>', html=True
+        )
+
+
 class VatUeRegistrationTests(SellerFormTestCase):
     """The day the taxpayer's VAT-UE registration took effect, kept with the taxes."""
 

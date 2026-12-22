@@ -167,6 +167,7 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                         </div>
                     </div>
                     {% include "wad/_reliefs.html" %}
+                    {% include "wad/_party_fields.html#insured-elsewhere" %}
                     {% if party and not party.reliefs_chosen %}
                     <p class="notice">Tick your reliefs, if any, and save.</p>
                     {% endif %}
@@ -209,12 +210,13 @@ established there. What is not built yet (the VAT exemption, the other tax forms
     const invoicing = document.getElementById('invoicing_enabled');
     const taxes = document.getElementById('taxes_enabled');
     const vat = document.getElementById('vat_registered');
+    const insured = document.getElementById('insured');
 
     // A NIP, VAT, a KSeF token and taxes are Polish, so for a seller established elsewhere they
     // are absent rather than shown as something that does not apply. What issuing needs shows
-    // while the seller invoices, the date of its VAT registration while it has one, and the
-    // taxpayer's details while its taxes are kept here. Taxes
-    // need invoicing, so the box is off and greyed while invoicing is, its reason under it.
+    // while the seller invoices, the date of its VAT registration while it has one, the
+    // taxpayer's details while its taxes are kept here, and what else insures the taxpayer while
+    // something does. Taxes need invoicing, so the box is off and greyed while invoicing is, its reason under it.
     //
     // A hidden block's fields are disabled too. A constraint on a field out of sight stops the
     // form submitting, and the browser cannot show which one is at fault because it cannot focus
@@ -226,13 +228,14 @@ established there. What is not built yet (the VAT exemption, the other tax forms
         for (const block of form.querySelectorAll('[data-polish]')) block.hidden = country.value !== 'PL';
         for (const block of form.querySelectorAll('[data-taxes]')) block.hidden = !taxes.checked;
         for (const block of form.querySelectorAll('[data-vat-payer]')) block.hidden = !vat.value;
+        for (const block of form.querySelectorAll('[data-insured]')) block.hidden = !insured.checked;
         for (const field of form.querySelectorAll('input, select, textarea')) {
             field.disabled = field.closest('[hidden]') !== null;
         }
         taxes.disabled ||= !invoicing.checked;
     }
 
-    for (const control of [country, invoicing, taxes, vat]) control.addEventListener('change', sync);
+    for (const control of [country, invoicing, taxes, vat, insured]) control.addEventListener('change', sync);
     sync();
 
     // The mikrorachunek is the account of the NIP it was drawn for, so another NIP typed hides it
