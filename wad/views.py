@@ -8683,7 +8683,11 @@ def _stranding(request: AuthenticatedHttpRequest, party: Seller | Buyer) -> dict
         # Said under the field at fault: the start date, where an entry is dated before it.
         return {"business_started_on" if stranding.of_start else "first_month_month": stranding.message}
 
-    message = tax_payments.stranding(party, started=started_on) if started_on is not None else ""
+    # Asked only as the start date changes or the taxes are turned on, the ways to leave a payment
+    # behind. A seller holding one from before this was refused can still save the rest of its form.
+    stored = Seller.objects.get(pk=party.pk)
+    unchanged = stored.keeps_taxes and stored.business_started_on == started_on
+    message = "" if started_on is None or unchanged else tax_payments.stranding(party, started=started_on)
 
     return {"business_started_on": message} if message else {}
 

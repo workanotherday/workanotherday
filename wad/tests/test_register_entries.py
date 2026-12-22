@@ -861,6 +861,18 @@ class StartDateTests(SellerFormTestCase):
         self.seller.refresh_from_db()
         assert self.seller.business_started_on == datetime.date(2020, 1, 1)
 
+    def test_a_payment_left_before_the_date_stored_keeps_nothing_else_from_being_saved(self) -> None:
+        """Left there before such a date was refused: its page is gone, so the form can't ask for it to
+        be removed first. Turning the taxes off, changing the date and turning them on is refused."""
+        self._paid(YEAR, 1)
+        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=datetime.date(YEAR, 4, 10))
+
+        assert self._start(f"{YEAR}-04-10").status_code == 302
+
+        Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=False)
+
+        assert "January" in self._start(f"{YEAR}-04-10").context["errors"]["business_started_on"]
+
     def test_a_date_within_the_earliest_month_paid_is_taken(self) -> None:
         """December of the year before, paid as Joining mid-year asks for it, is a month it ran in."""
         self._paid(YEAR - 1, 12)
