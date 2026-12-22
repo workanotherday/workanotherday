@@ -37,7 +37,8 @@ Font sizes: 28px page title, 21px guide section, 20px a card's main figure, 18px
   to a reader who asks, and never repeats what the controls say.
 - A value the application works out is text with a copy button, never a greyed field.
 - **Tables**: in a card, full width. Labels are `.label`, numbers align right, an amount in a column is in `.amount`. On
-  a phone a table scrolls sideways inside its card.
+  a phone a table scrolls sideways inside its card. The invoice document's lines instead stack where its card is narrow,
+  so the amount is always in view.
 - Put `data-unmarked` on a name somebody typed, or the glossary's terms are marked in it: a buyer called RSA is not the
   ZUS report.
 
