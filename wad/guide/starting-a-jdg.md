@@ -140,6 +140,10 @@ For example, if you start on 5 May 2027, ulga na start ends on 30 November 2027,
   [depends on your przychód](/guide/taxes/#health).
 - **ZUS does not move you to the next period.** You file ZUS ZWUA and ZUS ZUA yourself, within 7 days. See
   [Składki społeczne](/guide/taxes/#contributions).
+- **If you also have a job in Poland or a pension**, you may owe only the składka zdrowotna, and file ZUS ZZA
+  instead of ZUS ZUA. A pension from another country counts too (page 31 of
+  [ZUS's guide](https://www.zus.pl/documents/10182/167567/Poradnik_pozarolnicza_dzialalnosc.pdf/253af031-8550-40d2-b261-29e5fe81769c?t=1770898984692)).
+  See [A job or a pension beside the business](/guide/taxes/#insured-elsewhere).
 - **After preferencyjne składki, you may pay less than pełne składki.** That is
   [Mały ZUS Plus](https://www.biznes.gov.pl/pl/portal/00284), for a przychód of up to 120&nbsp;000&nbsp;zł the year
   before (art. 18c of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)). Work Another Day
@@ -171,9 +175,9 @@ If you ran a business in any other country, ask ZUS: +48 22 560 16 00.
   lists the ones that count.
 - **You pay social insurance in another country.** ZUS asks for an A1 certificate or its equivalent. Without it, you
   register and pay in Poland.
-- **You also have a job or a pension.** You may owe only the składka zdrowotna.
 
-**In Work Another Day:** choose your reliefs on the **ZUS** step of the setup. It shows when each one ends.
+**In Work Another Day:** choose your reliefs on the **ZUS** step of the setup, and enter a job or a pension there. It
+shows when each relief ends.
 
 ## VAT {#vat}
 
@@ -252,7 +256,7 @@ your invoices to KSeF for you. If KSeF stops accepting your token, generate a ne
 | By the 20th of the next month | File the [DRA](/guide/taxes/#dra), and [pay](/guide/taxes/#paying) the składki and the ryczałt |
 | By the 25th of the next month | File [VAT-UE](/guide/taxes/#vat-ue), if you had services to businesses in other EU countries |
 | By the 25th of the month after the one the purchase counts in | File [VAT-9M](#vat-purchases) and pay the VAT, if you bought services such as software from abroad |
-| When ulga na start ends, within 7 days | File ZUS ZWUA and ZUS ZUA |
+| When ulga na start ends, within 7 days | File ZUS ZWUA and ZUS ZUA, or ZUS ZZA beside a job or a pension |
 | By 30 April of the next year | File [PIT-28](/guide/taxes/#pit-28) and, for 2027 and later years, [JPK_EWP](/guide/taxes/#jpk-ewp) |
 
 A DRA is due during ulga na start too, for the składka zdrowotna. All the dates are in
