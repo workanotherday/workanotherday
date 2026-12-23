@@ -480,8 +480,11 @@ If the filed return leaves anything to pay, pay it to your mikrorachunek podatko
 or corrected since, enter the amount you paid too. It stays due until you do. If a correction raises the amount, record
 the rest the same way.
 
-This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. If you paid
-one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
+This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. December's is
+still due by 20 January. You may owe
+[interest](https://podatki.gov.pl/narzedzia/kalkulator-odsetek-za-zwloke-od-zaleglosci-podatkowych-oraz-oplaty-prolongacyjnej)
+on a month's ryczałt from the day after its due date. If you paid one before filing but did not record it, open the
+month and use **Paid before the PIT-28 was filed**.
 
 ### Pouczenia {#pouczenia}
 
@@ -552,7 +555,8 @@ invoice with its PLN figure, your earlier revenue if you joined during the year,
 its DRAs. April's page says what is missing. If Work Another Day has no przychód for the year,
 [fill the DRA in by hand](#dra-by-hand).
 
-If it rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the same way.
+If the amount rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the
+same way.
 
 ## The register {#register}
 

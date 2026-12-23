@@ -293,7 +293,8 @@ class Obligation:
     typed: bool = False
 
     # Whether the year's PIT-28 is filed, which settles what is left to pay of this ryczałt: the
-    # return's balance is the year's tax less what was paid.
+    # return's balance is the year's tax less what was paid. Not before the ryczałt's own date has
+    # passed (`Month.returned`).
     returned: bool = False
 
     @property
@@ -427,7 +428,9 @@ class Month:
     # filed, so until its figure is entered it takes the health contribution worked out here.
     left_unpaid: bool = False
 
-    # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
+    # Whether the year's PIT-28 is filed, which settled the year's ryczałt, and the month's own date
+    # has passed: December's is due by 20 January (art. 21 ust. 1 of the ryczałt act) even where the
+    # return was sent before then.
     returned: bool = False
 
     # The last day ZUS takes another health contribution for the month in a corrected DRA
@@ -1042,6 +1045,8 @@ def schedule(
         if from_dra and owed is not None and health_entered is None:
             reason = UNDECLARED
 
+        due_on = working_day(_payment_date(year, month), holidays)
+
         months.append(
             Month(
                 year=year,
@@ -1066,13 +1071,13 @@ def schedule(
                 social=owed,
                 dra_reason=reason,
                 dra_filed_on=declared.get(month),
-                due_on=working_day(_payment_date(year, month), holidays),
+                due_on=due_on,
                 deadlines=(*vat_ue.get(month, ()), *vat.get(month, ())),
                 handled_elsewhere=elsewhere,
                 health_declared=health_entered,
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
-                returned=tax_return is not None,
+                returned=tax_return is not None and day > due_on,
                 correct_by=correct_by if day <= correct_by else None,
             )
         )
@@ -1325,11 +1330,19 @@ def _corrected(seller: Seller, year: int) -> bool:
 
 
 def return_filed_on(seller: Seller, year: int) -> datetime.date | None:
-    """The day the year's PIT-28 was first filed, or nothing until it is. A ryczałt transfer made
-    after it pays what the return left (`DeadlineKind.RETURN_PAYMENT`) rather than a month."""
+    """The day the year's PIT-28 was first filed, or nothing until it is."""
     returns = seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED)
 
     return returns.aggregate(first=Min("filed_on"))["first"]
+
+
+def ryczalt_until(seller: Seller, due: Month) -> datetime.date | None:
+    """The last day a transfer pays a month's ryczałt, once the year's PIT-28 is filed: the day it
+    was first filed, or the month's own date where that is later, as December's is for a return sent
+    before 20 January. A later one pays what the return left (`DeadlineKind.RETURN_PAYMENT`)."""
+    filed_on = return_filed_on(seller, due.year)
+
+    return None if filed_on is None else max(filed_on, due.due_on)
 
 
 def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal | None:

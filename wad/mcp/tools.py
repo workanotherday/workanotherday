@@ -298,8 +298,9 @@ VAT_FIELDS = (
 )
 # How a ryczalt no payment is recorded for reads once the return covers it (`Obligation.settled_in_return`).
 SETTLED_IN_RETURN = (
-    "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed: the "
-    "PIT-28 payment covers it, its settled_in_return is true, and the month's is_settled does not wait for it."
+    "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed and the "
+    "month's due_on has passed: the PIT-28 payment covers it, its settled_in_return is true, and the "
+    "month's is_settled does not wait for it."
 )
 # The most days one call of a calendar tool changes: a year's. Each is written in the call's
 # transaction, which holds the database's one write lock until the last is.
@@ -2286,8 +2287,8 @@ TOOLS: tuple[Tool, ...] = (
             "Give amount, what was paid, only for a month before the seller's first_month "
             "(handled_elsewhere) or a ryczalt get_month states no amount for, the year being at more "
             "than one rate. The day must be from the first of the month to today, or, for the ryczalt of a "
-            "year whose PIT-28 is filed, to the day it was filed: the PIT-28 payment covers what was unpaid "
-            "then, and is recorded in the app. Refused for a "
+            "year whose PIT-28 is filed, to the day it was filed or the month's due_on, the later: the PIT-28 "
+            "payment covers what was unpaid then, and is recorded in the app. Refused for a "
             "transfer already recorded, one with no figure, an amount where none is asked for, and the "
             "ryczalt of a month before the first_month while the joining wizard's Ryczalt paid takes it. "
             "Recording the ryczalt of a month before the first_month clears a total entered in Ryczalt "

@@ -142,19 +142,19 @@ class ScheduleTestCase(TaxpayerTestCase):
     ) -> obligations.Schedule:
         """The year under test, read on a named day where the day matters.
 
-        Only the wakacje application and the last day to correct a DRA read it, and the year under
-        test is one that is over, so a schedule that did not name the day would state no
-        application at all.
+        Only the wakacje application, the last day to correct a DRA and what a filed PIT-28 settles
+        read it, and the year under test is one that is over, so a schedule that did not name the
+        day would state no application at all.
         """
         return obligations.schedule(self.seller, YEAR, holidays or set(), today=today or datetime.date(YEAR, 1, 1))
 
-    def _month(self, month: int) -> obligations.Month:
+    def _month(self, month: int, today: datetime.date | None = None) -> obligations.Month:
         """The schedule's entry for one month of the year.
 
         Found by its number rather than by its place in the list: the schedule runs from the
         month the business started, which is not the month the first invoice was raised.
         """
-        return next(each for each in self._schedule().months if each.month == month)
+        return next(each for each in self._schedule(today=today).months if each.month == month)
 
     def _paid_zus(self, on: datetime.date, *, social: str = "0", health: str = "0") -> None:
         ContributionPayment.objects.create(seller=self.seller, paid_on=on, social=D(social), health=D(health))
@@ -1158,8 +1158,10 @@ class ContributionDueTests(ScheduleTestCase):
 class ObligationTests(ScheduleTestCase):
     """The transfers a month owes, which is what the page lists and one press records."""
 
-    def _obligations(self, month: int) -> dict[obligations.Kind, obligations.Obligation]:
-        return {each.kind: each for each in self._month(month).obligations}
+    def _obligations(
+        self, month: int, today: datetime.date | None = None
+    ) -> dict[obligations.Kind, obligations.Obligation]:
+        return {each.kind: each for each in self._month(month, today).obligations}
 
     def test_a_month_owes_a_ryczalt_transfer_and_a_skladki_one(self) -> None:
         """Two payees, so two transfers, both falling due on the same day."""
@@ -1217,29 +1219,27 @@ class ObligationTests(ScheduleTestCase):
         self._issued(3)
         self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4700")
         self._settles(datetime.date(YEAR, 3, 1))
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
-        assert self._month(3).is_settled
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
+        assert self._month(3, filed_on).is_settled
 
     def test_a_filed_pit_28_settles_a_ryczalt_never_recorded_as_paid(self) -> None:
         """The return's balance took it in whole, so there is no transfer of its own left to make.
         The składki are not the return's, so they still leave the month unsettled."""
         self._issued(3)
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
-        assert self._obligations(3)[obligations.Kind.SKLADKI].is_payable
-        assert not self._month(3).is_settled
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
+        assert self._obligations(3, filed_on)[obligations.Kind.SKLADKI].is_payable
+        assert not self._month(3, filed_on).is_settled
 
         self._settles(datetime.date(YEAR, 3, 1))
 
-        assert not self._month(3).is_payable
-        assert self._month(3).is_settled
+        assert not self._month(3, filed_on).is_payable
+        assert self._month(3, filed_on).is_settled
 
     def test_a_filed_pit_28_settles_a_ryczalt_at_two_rates(self) -> None:
         """One with no figure here, which asks for the amount until the return is filed."""
@@ -1249,20 +1249,19 @@ class ObligationTests(ScheduleTestCase):
         self._issued(4)
         assert self._obligations(3)[obligations.Kind.RYCZALT].is_payable
 
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
 
         # With no składki figure either, the return is all that settles the month.
         SocialContributionYear.objects.all().delete()
-        assert self._obligations(3)[obligations.Kind.SKLADKI].amount is None
-        assert self._month(3).is_settled
+        assert self._obligations(3, filed_on)[obligations.Kind.SKLADKI].amount is None
+        assert self._month(3, filed_on).is_settled
 
         # Nor does recording one paid before the filing leave it unsettled.
         self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4000")
-        assert self._month(3).is_settled
+        assert self._month(3, filed_on).is_settled
 
     def test_a_figure_fallen_below_what_was_paid_leaves_nothing_to_pay(self) -> None:
         """An overpayment is no transfer to make: the month stays settled."""
@@ -3072,6 +3071,39 @@ class PaymentRecordTests(PageTestCase):
 
         assert TaxPayment.objects.get().paid_on == first
         assert ContributionPayment.objects.get().paid_on == first + datetime.timedelta(days=1)
+
+    def test_decembers_ryczalt_stays_due_on_its_own_date_after_a_pit_28_sent_before_it(self) -> None:
+        """It is due by 20 January whatever is filed (art. 21 ust. 1). Recorded then, it comes off what
+        the return left to pay, which covers November's, due already when the return was sent."""
+        self._issued(11)
+        self._issued(12)
+        filed_on = datetime.date(YEAR + 1, 1, 5)
+        paid_on = datetime.date(YEAR + 1, 1, 18)
+        with today_is(filed_on):
+            balance = self._schedule().balance
+            TaxReturn.objects.create(
+                seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on, balance=balance
+            )
+
+        with today_is(paid_on):
+            assert not self._month(11, paid_on).obligations[0].is_payable
+            december = self._month(12, paid_on).obligations[0]
+            assert december.is_payable
+            self.assertContains(self._month_page(12), f'value="{paid_on.isoformat()}"')
+
+            self._record(12, obligations.Kind.RYCZALT, paid_on=paid_on)
+
+            assert TaxPayment.objects.get().covers == datetime.date(YEAR, 12, 1)
+            left = [each.amount for each in self._schedule().deadlines if each.what.startswith("PIT-28 payment")]
+            assert balance is not None
+            assert december.amount
+            assert left == [balance - december.amount]
+            TaxPayment.objects.all().delete()
+
+        overdue = datetime.date(YEAR + 1, 2, 1)
+        with today_is(overdue):
+            assert self._month(12, overdue).obligations[0].settled_in_return
+            self.assertContains(self._month_page(12), f'max="{self._month(12).due_on.isoformat()}"')
 
     @today_is(datetime.date(YEAR + 1, 7, 1))
     def test_a_ryczalt_recorded_with_a_day_after_the_filing_stays_readable_and_can_be_taken_off(self) -> None:

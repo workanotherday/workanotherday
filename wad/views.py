@@ -5727,6 +5727,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     # year's figures can.
     settlement = dra.settlement(due, seller, today=today) if dra_owed else ""
 
+    until = obligations.ryczalt_until(seller, due)
     regime = contributions.regime_on(seller, due.date)
     taken = seller.contribution_holidays.filter(month__year=year).exclude(month=due.date).first()
 
@@ -5747,8 +5748,8 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "month": due,
             "year": year,
             "ryczalt": ryczalt,
-            # The last day a month's ryczałt was paid on: a later transfer pays what the PIT-28 left.
-            "return_filed_on": obligations.return_filed_on(seller, year),
+            # The last day a transfer paid the month's ryczałt, where it has passed.
+            "ryczalt_until": until if until is not None and until < today else None,
             "skladki": skladki,
             "steps": steps,
             "primary": next((name for name, state in steps.items() if state in {"open", "typed"}), ""),

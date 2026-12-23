@@ -14,7 +14,7 @@ copy. Its składki wait for its DRA's składka zdrowotna (`undeclared`), and wit
 another reason are not recorded (`unstated`). The ryczałt of a year at more than one rate has no
 figure, and is recorded at the amount worked out by its payer (`typed`). A ryczałt never recorded
 as paid that the year's filed PIT-28 settles is not due (`returned`): a fold records it where it was
-paid before the filing (`return_filed_on`).
+paid before the filing (`ryczalt_until`).
 {% endcomment %}
 <div class="flex flex-col gap-3 min-w-0">
     <div>
@@ -56,8 +56,8 @@ paid before the filing (`return_filed_on`).
         <div>
             <label for="{{ field }}" class="form-label">Paid on</label>
             <input type="date" id="{{ field }}" name="paid_on" class="field"
-                   min="{{ month.date|date:'Y-m-d' }}" max="{% if kind == 'ryczalt' and return_filed_on %}{{ return_filed_on|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}"
-                   value="{% if kind == 'ryczalt' and return_filed_on %}{% typed field %}{% else %}{% typed field today|date:'Y-m-d' %}{% endif %}" {% invalid field %}>
+                   min="{{ month.date|date:'Y-m-d' }}" max="{% if kind == 'ryczalt' and ryczalt_until %}{{ ryczalt_until|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}"
+                   value="{% if kind == 'ryczalt' and ryczalt_until %}{% typed field %}{% else %}{% typed field today|date:'Y-m-d' %}{% endif %}" {% invalid field %}>
             {% field_error field %}
         </div>
         {% if state == "elsewhere" or obligation.typed %}
