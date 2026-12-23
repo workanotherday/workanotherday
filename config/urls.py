@@ -10,6 +10,7 @@ from django.views.generic import RedirectView
 from wad import addons, oauth
 from wad.accounts import (
     AddKeyView,
+    ChangePasswordView,
     InviteSignupView,
     ReauthenticateWithKeyView,
     RecoveryCodesView,
@@ -46,8 +47,10 @@ urlpatterns = [
     path(".well-known/oauth-protected-resource/mcp", oauth.protected_resource),
     path(".well-known/oauth-authorization-server", oauth.server_metadata, name="oauth_server_metadata"),
     # Ahead of allauth's own, which they stand in for: signing up takes an invitation or
-    # open sign-up, and the page saying a reset link was sent names the address it was asked for.
+    # open sign-up, the page changing a password says when another change got there first, and the page
+    # saying a reset link was sent names the address it was asked for.
     path("accounts/signup/", InviteSignupView.as_view(), name="account_signup"),
+    path("accounts/password/change/", ChangePasswordView.as_view(), name="account_change_password"),
     path("accounts/password/reset/", ResetLinkView.as_view(), name="account_reset_password"),
     path("accounts/password/reset/done/", ResetLinkSentView.as_view(), name="account_reset_password_done"),
     # A password set from a reset link goes on to log in with it, where the page says it was set.

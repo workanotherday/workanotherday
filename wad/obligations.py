@@ -309,7 +309,8 @@ class Obligation:
     typed: bool = False
 
     # Whether the year's PIT-28 is filed, which settles what is left to pay of this ryczałt: the
-    # return's balance is the year's tax less what was paid.
+    # return's balance is the year's tax less what was paid. Not before the ryczałt's own date has
+    # passed (`Month.returned`).
     returned: bool = False
 
     # Whether this ryczałt is not what that return states for the month, which its correction puts
@@ -453,7 +454,9 @@ class Month:
     # filed, so until its figure is entered it takes the health contribution worked out here.
     left_unpaid: bool = False
 
-    # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
+    # Whether the year's PIT-28 is filed, which settled the year's ryczałt, and the month's own date
+    # has passed: December's is due by 20 January (art. 21 ust. 1 of the ryczałt act) even where the
+    # return was sent before then, unless what that return left to pay, December's with it, is paid.
     returned: bool = False
     # Whether that return states another ryczałt for the month (`Obligation.restated`).
     restated: bool = False
@@ -1019,7 +1022,6 @@ def schedule(
     # deductions apportioned between them. A year holding none billed nothing, and any rate on
     # nothing comes to nothing, so those months owe zero rather than an unknown.
     rate = rates[0] if len(rates) == 1 else None
-    mixed = len(rates) > 1
 
     # What was paid before the first month listed is deducted from the months that follow it,
     # art. 11 taking off what was paid during the tax year: it opens the year as carried in.
@@ -1055,7 +1057,9 @@ def schedule(
         carried -= deducted
 
         taxable = left - deducted
-        tax = None if mixed else ewidencja.whole_zlote(ewidencja.whole_zlote(taxable) * (rate or ZERO) / PERCENT)
+        tax = (
+            None if len(rates) > 1 else ewidencja.whole_zlote(ewidencja.whole_zlote(taxable) * (rate or ZERO) / PERCENT)
+        )
 
         cumulative += earned - social.get(month, ZERO)
         band = bracket_at(brackets, cumulative, reached=band)
@@ -1082,6 +1086,8 @@ def schedule(
         if from_dra and owed is not None and health_entered is None:
             reason = UNDECLARED
 
+        due_on = working_day(_payment_date(year, month), holidays)
+
         months.append(
             Month(
                 year=year,
@@ -1106,13 +1112,13 @@ def schedule(
                 social=owed,
                 dra_reason=reason,
                 dra_filed_on=declared.get(month),
-                due_on=working_day(_payment_date(year, month), holidays),
+                due_on=due_on,
                 deadlines=(*vat_ue.get(month, ()), *vat.get(month, ())),
                 handled_elsewhere=elsewhere,
                 health_declared=health_entered,
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
-                returned=tax_return is not None,
+                returned=tax_return is not None and (day > due_on or _return_paid_up(seller, year, tax_return)),
                 # With no podstawa it is nothing, in a year at more than one rate too.
                 restated=stated is not None and (tax if taxable else ZERO) != stated.get(month, ZERO),
                 correct_by=correct_by if day <= correct_by else None,
@@ -1129,7 +1135,7 @@ def schedule(
         months=tuple(months),
         brackets=brackets,
         rate=rate,
-        mixed_rates=mixed,
+        mixed_rates=len(rates) > 1,
         register=register,
         contributions_paid=tuple(contributions_paid),
         paid=sum(settled.values(), _earlier_paid(seller, year)),
@@ -1240,7 +1246,9 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     """Whether a year the seller keeps here owes a JPK_EWP: every one from `JPK_EWP_FROM`, and 2026
     for a seller who was an active VAT payer the day its 2026 books were opened, 1 January or the
     day a business started during the year. One registered later in 2026 owes none for it, as the
-    duty is settled the day the books are opened."""
+    duty is settled the day the books are opened. Nor does one who settles VAT every quarter
+    (JPK_V7K), who starts with 2027 (https://eureka.mf.gov.pl/informacje/podglad/668277): nothing
+    here records that, so it is counted as owing one, and the guide tells it so."""
     if year != JPK_EWP_FROM_FOR_VAT:
         return year >= JPK_EWP_FROM
 
@@ -1251,11 +1259,28 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     return seller.vat_registered_from is not None and seller.vat_registered_from <= opened
 
 
+def lists_jpk_ewp(seller: Seller, year: int, today: datetime.date, *, register: ewidencja.Year | None = None) -> bool:
+    """Whether a year lists the JPK_EWP it owes (`owes_jpk_ewp`) among its dates: not once it is over
+    with nothing in its register. The file takes at least one entry, so none could be produced, sent or
+    recorded as filed, and the date would stay open for good; whether such a year owes one is not
+    settled. A file already filed for the year keeps its date, and an invoice still without its PLN
+    figure is one the register is short, not nothing. `register` is the year's where it is already built."""
+    if not owes_jpk_ewp(seller, year):
+        return False
+
+    return (
+        today.year <= year
+        or seller.filings.filter(year=year, filed_on__isnull=False).exists()
+        or bool((register or ewidencja.register(seller, year)).entries)
+        or bool(ewidencja.unconverted(ewidencja.incomplete(seller), year))
+    )
+
+
 def _deadlines(
     built: Schedule, holidays: Container[datetime.date], tax_return: TaxReturn | None
 ) -> tuple[Deadline, ...]:
     """The three dates the year itself carries, all of them in the spring after it, the JPK_EWP
-    only for a year that owes one (`owes_jpk_ewp`), and the payment the filed PIT-28 leaves to make
+    only for a year that lists one (`lists_jpk_ewp`), and the payment the filed PIT-28 leaves to make
     (`_return_payment`). None for a year with no months: one the business did not run in, or
     one before the seller's first month in Work Another Day, whose return and settlement went
     elsewhere.
@@ -1304,7 +1329,7 @@ def _deadlines(
             amount=_return_balance(built, tax_return),
         ),
         *_return_payment(built, due, tax_return),
-        *((filing,) if owes_jpk_ewp(seller, year) else ()),
+        *((filing,) if lists_jpk_ewp(seller, year, built.today, register=built.register) else ()),
         _settlement(built, holidays),
     )
 
@@ -1349,8 +1374,7 @@ def _corrected(seller: Seller, year: int) -> bool:
 
 
 def return_filed_on(seller: Seller, year: int) -> datetime.date | None:
-    """The day the year's PIT-28 was first filed, or nothing until it is. A ryczałt transfer made
-    after it pays what the return left (`DeadlineKind.RETURN_PAYMENT`) rather than a month."""
+    """The day the year's PIT-28 was first filed, or nothing until it is."""
     returns = seller.tax_returns.filter(year=year, state=TaxReturn.State.FILED)
 
     return returns.aggregate(first=Min("filed_on"))["first"]
@@ -1420,6 +1444,15 @@ def needs_correction(seller: Seller, year: int) -> bool:
     )
 
 
+def ryczalt_until(seller: Seller, due: Month) -> datetime.date | None:
+    """The last day a transfer pays a month's ryczałt, once the year's PIT-28 is filed: the day it
+    was first filed, or the month's own date where that is later, as December's is for a return sent
+    before 20 January. A later one pays what the return left (`DeadlineKind.RETURN_PAYMENT`)."""
+    filed_on = return_filed_on(seller, due.year)
+
+    return None if filed_on is None else max(filed_on, due.due_on)
+
+
 def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal | None:
     """What the year's PIT-28 leaves to pay, negative for a refund: the balance the filed return
     stated, which is what the tax office collects, or before then, or for a return recorded by hand,
@@ -1467,13 +1500,21 @@ def return_paid(seller: Seller, year: int, tax_return: TaxReturn) -> ReturnPaid:
     )
 
 
+def _return_paid_up(seller: Seller, year: int, tax_return: TaxReturn) -> bool:
+    """Whether what the year's filed return left to pay is recorded as paid in full. Not where it
+    left nothing: a refund claimed before 20 January is no payment of December's ryczałt."""
+    paid = return_paid(seller, year, tax_return)
+
+    return paid.settled and paid.paid_on is not None
+
+
 def _months_paid_since(seller: Seller, year: int, tax_return: TaxReturn) -> list[TaxPayment]:
     """The payments recorded against the year's months that paid what the return states: made on the
     day the PIT-28 was first filed or after it, and recorded after `tax_return` was produced, whose
     balance would otherwise have taken them off. One made that day is taken to have paid the balance,
-    as the day does not say which came first and a return is often paid the day it is filed. The
-    month's page records none made later once the filing is recorded, but one recorded before then can
-    turn out to be one.
+    as the day does not say which came first and a return is often paid the day it is filed. Once the
+    filing is recorded, the month's page records only December's made later, by its own date
+    (`ryczalt_until`), but one recorded before then can turn out to be one.
 
     Not those the return took off already, removed and recorded again since: the ones made by the day it
     was produced that, with the rest, come to exactly what it states as paid.

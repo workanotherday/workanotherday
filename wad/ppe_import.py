@@ -16,9 +16,9 @@ would put ryczałt never paid into the PIT-28. Its caller refuses one it would c
 status (`check_booked`), naming the status.
 
 An XLSX file is a zip of XML parts. Only the worksheets and the shared strings are opened, each
-held to a size and to a ratio of what it unpacks to against what it is packed in, so a file made
-to unpack to far more than it holds is refused before it is; the parts are parsed without
-resolving entities, and one declaring a document type is refused.
+stored or deflated, and held to a size and to a ratio of what it unpacks to against what it is packed
+in, so a file made to unpack to far more than it holds is refused before it is; the parts are parsed
+without resolving entities, and one declaring a document type is refused.
 """
 
 from __future__ import annotations
@@ -49,6 +49,9 @@ MAX_MEMBERS: Final = 100
 MAX_PART: Final = 1024 * 1024
 MAX_OPENED: Final = 2 * 1024 * 1024
 MAX_RATIO: Final = 200
+
+# How the parts opened may be packed: an XLSX file's are stored or deflated.
+COMPRESSIONS: Final = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
 # The parts opened: each worksheet, and the strings the cells share.
 WORKSHEET: Final = re.compile(r"xl/worksheets/sheet(\d+)\.xml")
@@ -166,6 +169,9 @@ class _Parts:
         member = self.members.get(name)
         if member is None:
             return None
+
+        if member.compress_type not in COMPRESSIONS:
+            raise ImportRefusedError(CHOOSE)
 
         packed = max(member.compress_size, 1)
         if member.file_size > MAX_PART or member.file_size / packed > MAX_RATIO:

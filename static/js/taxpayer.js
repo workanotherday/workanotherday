@@ -24,6 +24,7 @@
             }
         });
         offerOffices();
+        window.addEventListener('pageshow', offerOffices);
     }
 
     // The home address's parts are each narrowed to the one above it, so a part changed clears the one
@@ -36,6 +37,9 @@
     if (parts.every(Boolean)) {
         parts.slice(0, -1).forEach((part, index) => {
             let was = part.value;
+            window.addEventListener('pageshow', () => {
+                was = part.value;
+            });
             part.addEventListener('change', () => {
                 const under = parts[index + 1];
                 if (part.value === was) return;

@@ -1,9 +1,10 @@
 {% load feedback hint %}
 {% comment %}
 A contract's ryczałt rate, on the contract form and on the setup wizard's Contract step: each rate
-with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen.
+with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_rate` chosen. Beside
+8.5%, what it leaves out (`models.RYCZALT_RATES`).
 {% endcomment %}
-<div>
+<div class="group">
     {% url "guide_chapter" "taxes" as guide_taxes %}
     <div class="field-head"><label for="ryczalt_rate">Ryczałt rate</label>{% hint "hint-ryczalt_rate" about="About the ryczałt rate" guide=guide_taxes|add:"#month-by-month" %}Set by the PKWiU of the service you bill. Beside each rate is the most common service it covers.{% endhint %}</div>
     <select data-dropdown id="ryczalt_rate" name="ryczalt_rate" class="field w-full" {% invalid "ryczalt_rate" %}>
@@ -11,5 +12,6 @@ with the kind of service it is for (`views.ryczalt_rates`), `selected_ryczalt_ra
         <option value="{{ value }}" {% if value == selected_ryczalt_rate %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
+    <p class="field-note group-not-has-[option[value='8.50']:checked]:hidden!">Not worked out here: the 12.5% on research and development over 100 000 zł a year.</p>
     {% field_error "ryczalt_rate" %}
 </div>

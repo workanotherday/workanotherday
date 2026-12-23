@@ -1,0 +1,25 @@
+{% load icons %}
+{% comment %}
+A `document` the gateway has held for a day or more: recorded as filed, as e-Urząd Skarbowy shows it, or
+as not sent, to send it again. Both post to `action`, name the document under `names`, where the view
+reads it, and name the send they were drawn for by its reference. `summary` is the fold's label.
+{% endcomment %}
+<details class="fold-line">
+    <summary>{% icon "chevron-right" class="fold-chevron" %}{{ summary|default:"Record what e-Urząd Skarbowy shows" }}</summary>
+    <form method="post" action="{{ action }}" class="mt-3 flex flex-col gap-3" novalidate>
+        {% csrf_token %}
+        {% if names %}<input type="hidden" name="{{ names }}" value="{{ document.pk }}">{% endif %}
+        <input type="hidden" name="after" value="{{ document.pk }}">
+        <input type="hidden" name="reference" value="{{ document.reference_number }}">
+        {% include "wad/_filed_fields.html" %}
+        <button type="submit" class="btn btn-secondary self-start">Record filing</button>
+    </form>
+    <form method="post" action="{{ action }}" class="mt-3" novalidate>
+        {% csrf_token %}
+        {% if names %}<input type="hidden" name="{{ names }}" value="{{ document.pk }}">{% endif %}
+        <input type="hidden" name="after" value="{{ document.pk }}">
+        <input type="hidden" name="reference" value="{{ document.reference_number }}">
+        <input type="hidden" name="unrecord" value="1">
+        <button type="submit" class="btn btn-secondary">Mark as not sent</button>
+    </form>
+</details>

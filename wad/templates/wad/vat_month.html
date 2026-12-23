@@ -90,6 +90,9 @@ its correction: the next month takes over the excess it carries.
                         </div>
                         {% url 'vat_return_send' pk=document.pk as send_url %}
                         {% include "wad/_send_form.html" with action=send_url %}
+                        {% if waited_long %}
+                        {% include "wad/_long_wait.html" with action=record_url names="vat_return" %}
+                        {% endif %}
                         {% if document.is_filed %}
                         <div class="flex flex-wrap gap-3">
                             {% if document.upo %}<button type="button" class="btn btn-secondary" data-opens="upo-{{ document.pk }}-dialog">Show UPO</button>{% endif %}

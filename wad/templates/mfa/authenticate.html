@@ -6,11 +6,13 @@ account with keys too. With keys alone: Use security key first, and a recovery c
 lost key. Use security key asks the browser for the key and posts what it answers in a form of
 its own (mfa/webauthn/_key_form.html), whose refusal is listed with the code's. Back to log in is
 a button drawn as a link: it posts to log out of the login the password began, since the login
-page sends a half-finished login straight back here, and then opens Log in.
+page sends a half-finished login straight back here, and then opens Log in. Under it, who to write to,
+where the instance has an address for it (SUPPORT_EMAIL).
 {% endcomment %}
 {% block head_title %}{% if form.has_app %}Two-factor code{% else %}Security key{% endif %}{% endblock head_title %}
 {% block scripts %}{% if form.has_keys %}{% include "mfa/webauthn/_scripts.html" %}{% endif %}{% endblock %}
 {% block content %}
+    {% load sites %}{% support_email as support %}
     {% url 'mfa_authenticate' as authenticate_url %}
     <h1 class="text-2xl font-bold tracking-tight">{% if form.has_app %}Two-factor code{% else %}Security key{% endif %}</h1>
     {% include "wad/_notices.html" with class="mt-5" %}
@@ -38,4 +40,5 @@ page sends a half-finished login straight back here, and then opens Log in.
         <input type="hidden" name="next" value="{% url 'account_login' %}">
         <button type="submit" class="mt-5 inline-block text-sm text-muted link">Back to log in</button>
     </form>
+    {% if support %}<p class="mt-5 text-sm text-muted">Can't log in? Write to {{ support }}.</p>{% endif %}
 {% endblock content %}

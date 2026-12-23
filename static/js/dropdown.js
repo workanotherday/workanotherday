@@ -428,6 +428,13 @@
         });
     });
 
+    // Coming back to a page through the browser's history, the browser may load it again and put back
+    // what its fields held, saying nothing. It has done so by "pageshow", on which the scripts that
+    // follow a select read it again too.
+    window.addEventListener('pageshow', () => {
+        for (const dropdown of document.querySelectorAll('[data-dropdown-drawn]')) showChoice(dropdown);
+    });
+
     // A list placed over the page closes as the dialog or the table holding it scrolls, as the
     // browser's own select does, rather than stand apart from its button. It is placed again as the
     // page scrolls, or as what can be seen of it moves or changes size: a phone scrolls the page

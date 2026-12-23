@@ -5,6 +5,7 @@ import re
 import urllib.parse
 from typing import TYPE_CHECKING
 
+from django.db.models import F
 from django.urls import reverse
 from django.utils.text import capfirst
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 from django.conf import settings
 
 from wad import addons, obligations
-from wad.calendar_utils import today_in_poland
+from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.models import POLAND, Contract, Holiday, Seller, TimeOff
 
 MAX_LINE_OCTETS = 75
@@ -74,13 +75,25 @@ def _fold(line: str) -> str:
 
 
 def _calendar(name: str, events: list[str]) -> str:
-    """Wrap events in a calendar object, folded and terminated as the format requires."""
+    """Wrap events in a calendar object, folded and terminated as the format requires.
+
+    Each event, an add-on's included, is given its DTSTAMP here, which RFC 5545 3.6.1 requires: the
+    time its information was last revised (3.8.7.2). That is now, as the events are worked out
+    anew each time, most of them from many records.
+    """
+    stamp = f"DTSTAMP:{now_in_poland().astimezone(datetime.UTC):%Y%m%dT%H%M%SZ}"
+    stamped = []
+    for line in events:
+        stamped.append(line)
+        if line == "BEGIN:VEVENT":
+            stamped.append(stamp)
+
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Work Another Day//WAD//EN",
         f"X-WR-CALNAME:{escape(name)}",
-        *events,
+        *stamped,
         "END:VCALENDAR",
     ]
 
@@ -152,9 +165,16 @@ def page_url(base_url: str, name: str, **kwargs: object) -> str:
 
 
 def _time_off_events(user: User) -> list[str]:
-    """Every day off booked against the user's contracts, named for the contract it was booked
-    against."""
-    entries = TimeOff.objects.filter(contract__user=user).select_related("contract").order_by("date")
+    """Every day off booked inside the terms of the user's contracts, named for the contract it was
+    booked against."""
+    entries = (
+        TimeOff.objects.filter(
+            contract__user=user,
+            date__range=(F("contract__start_date"), F("contract__end_date")),
+        )
+        .select_related("contract")
+        .order_by("date")
+    )
 
     return [
         line

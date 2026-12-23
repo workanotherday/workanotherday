@@ -31,8 +31,8 @@ from wad.models import (
     hash_token,
 )
 from wad.obligations import working_day
-from wad.tests.clock import today_is
-from wad.tests.factories import confirm_who_is_there, make_contract
+from wad.tests.clock import now_is, today_is
+from wad.tests.factories import confirm_who_is_there, enter_revenue, make_contract
 from wad.tests.taxpayer import YEAR
 from wad.tests.test_obligations import ScheduleTestCase, enter_bases
 
@@ -148,6 +148,15 @@ class ExportViewTests(TestCase):
         assert "BEGIN:VCALENDAR" in content
         assert "X-WAD-HOURS:8" in content
 
+    def test_a_day_off_after_a_shortened_end_is_left_out(self) -> None:
+        TimeOff.objects.create(contract=self.contract, date="2026-03-05", hours=8)
+        TimeOff.objects.create(contract=self.contract, date="2026-09-03", hours=8)
+        Contract.objects.filter(pk=self.contract.pk).update(end_date=datetime.date(2026, 6, 30))
+
+        content = self.client.get(f"/contracts/{self.contract.pk}/export/").content.decode()
+
+        assert re.findall(r"DTSTART;VALUE=DATE:(\d+)", content) == ["20260305"]
+
     def test_export_empty_contract(self) -> None:
         response = self.client.get(f"/contracts/{self.contract.pk}/export/")
         assert response.status_code == 200
@@ -190,6 +199,27 @@ class ExportUserTimeOffTests(TestCase):
         result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=True)
         assert "Acme - Time Off (8h)" in result
         assert "Beta Corp - Time Off (4h)" in result
+
+    def test_a_day_off_outside_its_contracts_term_is_left_out(self) -> None:
+        for contract in (self.contract1, self.contract2):
+            for day in ("2026-03-05", "2026-09-03"):
+                TimeOff.objects.create(contract=contract, date=day, hours=8)
+        Contract.objects.filter(pk=self.contract1.pk).update(end_date=datetime.date(2026, 6, 30))
+        Contract.objects.filter(pk=self.contract2.pk).update(start_date=datetime.date(2026, 6, 1))
+
+        result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=False)
+
+        assert re.findall(r"DTSTART;VALUE=DATE:(\d+)", result) == ["20260305", "20260903"]
+
+    def test_every_event_says_when_it_was_written(self) -> None:
+        """RFC 5545 3.6.1 and 3.8.7.2: each event has one DTSTAMP, in UTC."""
+        for day in ("2026-03-05", "2026-06-01"):
+            TimeOff.objects.create(contract=self.contract1, date=day, hours=8)
+
+        with now_is(datetime.datetime(2026, 7, 1, 10, 0, 30, tzinfo=datetime.UTC)):
+            result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=False)
+
+        assert len(re.findall(r"BEGIN:VEVENT\r\nDTSTAMP:20260701T1000\d\dZ\r\nUID:", result)) == 2
 
     def test_empty_when_no_time_off(self) -> None:
         result = export_user_calendar(self.user, BASE_URL, time_off=True, deadlines=True)
@@ -435,6 +465,7 @@ class ExportDeadlineTests(TestCase):
         """JPK_EWP states no amount and never did, and the link is the event's URL rather than
         something written in its body, so there is nothing left for a body to hold."""
         self.today = datetime.date(obligations.JPK_EWP_FROM + 1, 5, 15)
+        enter_revenue(self.seller, datetime.date(obligations.JPK_EWP_FROM, 3, 31))
 
         block = self._event(f"JPK_EWP for {obligations.JPK_EWP_FROM}")
 
@@ -1020,8 +1051,8 @@ class MonthNoteTests(ScheduleTestCase):
     """What the calendar feed and the reminder emails say of a month under its title
     (`ical.month_note`), on the register's taxpayer, in business since the year before."""
 
-    def _note(self, number: int) -> str:
-        return ical.month_note(self._month(number))
+    def _note(self, number: int, today: datetime.date | None = None) -> str:
+        return ical.month_note(self._month(number, today))
 
     def test_both_transfers_to_pay_are_named_apart(self) -> None:
         self._issued(3)
@@ -1049,20 +1080,18 @@ class MonthNoteTests(ScheduleTestCase):
         self._issued(3)
         self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4700")
         self._settles(datetime.date(YEAR, 3, 1))
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert self._note(3) == "DRA to file in eZUS. Paid: ryczałt 4700.00 PLN, składki 2286.64 PLN."
+        assert self._note(3, filed_on) == "DRA to file in eZUS. Paid: ryczałt 4700.00 PLN, składki 2286.64 PLN."
 
     def test_a_ryczalt_unpaid_when_the_pit_28_was_filed_is_settled_in_it(self) -> None:
         self._issued(3)
         self._settles(datetime.date(YEAR, 3, 1))
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert self._note(3) == "DRA to file in eZUS. Paid: składki 2286.64 PLN. Ryczałt settled in PIT-28."
+        assert self._note(3, filed_on) == "DRA to file in eZUS. Paid: składki 2286.64 PLN. Ryczałt settled in PIT-28."
 
     def test_a_year_at_two_ryczalt_rates_says_the_ryczalt_is_not_calculated(self) -> None:
         self._issued(3)

@@ -76,7 +76,6 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                             <h2 class="font-semibold leading-7">File</h2>
                             {% if document.is_in_flight %}
                             {% include "wad/_awaiting_upo.html" %}
-                            {% if waited_long %}<p class="mt-1 text-sm text-muted">Sent {{ document.sent_at|timezone:"Europe/Warsaw"|date:"j M" }} with reference <span class="figures">{{ document.reference_number }}</span>. Check e-Urząd Skarbowy.</p>{% endif %}
                             {% elif document and not document.is_filed %}
                             <p class="text-sm text-muted">{% if correction %}Due now.{% else %}By {{ standing.due_on|date:"j M Y" }}.{% endif %}</p>
                             {% elif standing.filed %}
@@ -106,29 +105,7 @@ after a buyer's VAT number turned out wrong, stops the month being tracked here.
                         </div>
                         {% endif %}
                         {% if waited_long %}
-                        {% comment %}
-                        A return the gateway has held for a day or more: recorded as filed, as
-                        e-Urząd Skarbowy shows it, or as not sent, to send it again.
-                        {% endcomment %}
-                        <details class="fold-line">
-                            <summary>{% icon "chevron-right" class="fold-chevron" %}Record what e-Urząd Skarbowy shows</summary>
-                            <form method="post" action="{{ record_url }}" class="mt-3 flex flex-col gap-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
-                                <input type="hidden" name="after" value="{{ document.pk }}">
-                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
-                                {% include "wad/_filed_fields.html" %}
-                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
-                            </form>
-                            <form method="post" action="{{ record_url }}" class="mt-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="vat_ue_return" value="{{ document.pk }}">
-                                <input type="hidden" name="after" value="{{ document.pk }}">
-                                <input type="hidden" name="reference" value="{{ document.reference_number }}">
-                                <input type="hidden" name="unrecord" value="1">
-                                <button type="submit" class="btn btn-secondary">Mark as not sent</button>
-                            </form>
-                        </details>
+                        {% include "wad/_long_wait.html" with action=record_url names="vat_ue_return" %}
                         {% endif %}
                         {% if document.is_sendable %}
                         {% comment %}

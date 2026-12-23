@@ -204,6 +204,27 @@ class ProduceTests(TabTestCase):
         assert 'value="0009999999"' in page
         assert 'value="Cel szczegółowy"' in page
 
+    def test_a_correction_claiming_back_over_10_000_is_filed_and_recorded_elsewhere(self) -> None:
+        """The first return may claim as much; its correction is not produced, and Filed elsewhere is offered,
+        though the filed return was produced here."""
+        self._issued_in(3)
+        self._paid_ryczalt(3, "15000.00")
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        TaxReturn.objects.filter(pk=first.pk).update(reference_number="R", upo="<Potwierdzenie/>")
+
+        page = self._page().content.decode()
+        response = self._produce()
+        self._record({"filed_on": "2027-03-02"})
+
+        reason = "correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"A {reason}" in page
+        assert 'id="correction-dialog"' not in page
+        assert ">Filed elsewhere</summary>" in page
+        assert refused(response, to=self._url()) == f"Not produced: a {reason}"
+        assert TaxReturn.objects.filter(xml=b"").get().filed_on == datetime.date(2027, 3, 2)
+
     def test_the_correction_is_offered_in_the_row_of_the_download(self) -> None:
         """Once a produced return is filed, Download and Produce a correction are one row of buttons, as on
         the JPK_EWP tab."""
@@ -271,6 +292,44 @@ class OutdatedTests(TabTestCase):
         Seller.objects.filter(pk=self.seller.pk).update(earlier_ryczalt_paid=D("4800.00"))
 
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
+
+    def test_a_return_the_seller_lacks_a_detail_for_asks_for_it_and_not_to_delete_the_return(self) -> None:
+        """With the detail back, it can be sent as it is."""
+        self._issued_in(3)
+        self._produce()
+        Seller.objects.filter(pk=self.seller.pk).update(residence_postcode="")
+
+        page = self._page().content.decode()
+
+        assert '<p class="notice notice-error">Enter the seller&#x27;s postcode' in page
+        assert "Delete this return" not in page
+
+    def test_a_correction_not_sent_that_now_claims_back_over_10_000_says_why(self) -> None:
+        """Producing it again would be refused, so it isn't asked for. Once it is deleted, the one filed
+        elsewhere is recorded with no balance, not the deleted one's."""
+        self._issued_in(3)
+        self._produce()
+        first = TaxReturn.objects.get()
+        self._record({"tax_return": str(first.pk), "filed_on": "2027-03-02"})
+        self._produce()
+        draft = TaxReturn.objects.exclude(pk=first.pk).get()
+        # Of two made at the one frozen moment, neither is the newest.
+        TaxReturn.objects.filter(pk=first.pk).update(created_at=first.created_at - datetime.timedelta(days=1))
+        self._paid_ryczalt(3, "15000.00")
+
+        page = self._page().content.decode()
+
+        reason = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        assert f"Delete this return. {reason}" in page
+        assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in page
+        assert "You can produce it again." not in page
+        assert 'id="send-form"' not in page
+
+        self.client.post(reverse("tax_return_delete", kwargs={"pk": draft.pk}))
+        self._record({"filed_on": "2027-03-02"})
+
+        recorded = TaxReturn.objects.exclude(pk=first.pk).get()
+        assert (recorded.filed_on, recorded.balance) == (datetime.date(2027, 3, 2), None)
 
 
 class PouczeniaTests(TabTestCase):
@@ -1120,6 +1179,113 @@ class CorrectionDueTests(TabTestCase):
         self._issued_in(6, days="1")
 
         assert f"PIT-28 correction for {FORM_YEAR}" in event()
+
+
+class EarlyReturnTests(TabTestCase):
+    """A return filed before December's ryczałt is due, 20 January: that ryczałt stays due on its own
+    date, and paying it pays part of what the return left rather than changing the year."""
+
+    FILED = datetime.date(FORM_YEAR + 1, 1, 5)
+    PAID = datetime.date(FORM_YEAR + 1, 1, 18)
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        # 4 800 each for November and December, neither paid, so the return leaves 9 600 to pay.
+        with today_is(self.FILED):
+            self._issued_in(11)
+            self._issued_in(12)
+        self._produce(on=self.FILED)
+        self.filed = TaxReturn.objects.get()
+        self._record({"tax_return": str(self.filed.pk), "filed_on": self.FILED.isoformat()}, on=self.FILED)
+        self.filed.refresh_from_db()
+        assert self.filed.is_filed
+        assert self.filed.balance == D(9600)
+
+    def _on(self, day: datetime.date) -> obligations.Schedule:
+        return obligations.schedule(self.seller, FORM_YEAR, frozenset(), today=day)
+
+    def _december(self, day: datetime.date) -> obligations.Obligation:
+        return self._on(day).months[-1].obligations[0]
+
+    def _deadline(self, kind: obligations.DeadlineKind, day: datetime.date) -> obligations.Deadline:
+        return next(each for each in self._on(day).deadlines if each.kind is kind)
+
+    def _pay_december(self, on: datetime.date) -> None:
+        # In the afternoon, as the return is produced earlier the same day.
+        with now_is(datetime.datetime.combine(on, datetime.time(15), tzinfo=POLAND_TZ)):
+            self.client.post(
+                reverse(
+                    "payments_record",
+                    kwargs={"pk": self.seller.pk, "year": FORM_YEAR, "month": 12, "kind": "ryczalt"},
+                ),
+                {"paid_on": on.isoformat()},
+            )
+        assert TaxPayment.objects.filter(covers=datetime.date(FORM_YEAR, 12, 1), paid_on=on).exists()
+
+    def _pay_return(self, on: datetime.date) -> None:
+        with today_is(on):
+            self.client.post(
+                reverse("return_payment_record", kwargs={"pk": self.seller.pk, "year": FORM_YEAR}),
+                {"paid_on": on.isoformat()},
+            )
+        assert TaxPayment.objects.filter(settles_year=FORM_YEAR, paid_on=on).exists()
+
+    def test_decembers_ryczalt_paid_by_its_date_needs_no_correction(self) -> None:
+        """Paid the day the return was filed, or later and on its own date at the latest."""
+        for paid_on in (self.FILED, self.PAID, datetime.date(FORM_YEAR + 1, 1, 20)):
+            with self.subTest(paid_on=paid_on):
+                self._pay_december(paid_on)
+
+                for day in (paid_on, AFTER_IT):
+                    assert self._deadline(obligations.DeadlineKind.RETURN, day).is_settled
+                    assert not self._on(day).awaits_correction
+                    assert not self._december(day).is_payable
+                    # November's is what is left of the return.
+                    assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT, day).amount == D(4800)
+                assert not obligations.needs_correction(self.seller, FORM_YEAR)
+                TaxPayment.objects.all().delete()
+
+    def test_a_correction_filed_after_it_takes_it_off_once(self) -> None:
+        self._pay_december(self.PAID)
+        self._issued_in(6, days="1")
+        corrected_on = datetime.date(FORM_YEAR + 1, 1, 25)
+        assert self._deadline(obligations.DeadlineKind.RETURN, corrected_on).amount == D(480)
+
+        self._produce(on=corrected_on)
+        correction = TaxReturn.objects.get(state=TaxReturn.State.PRODUCED)
+        self._record({"tax_return": str(correction.pk), "filed_on": corrected_on.isoformat()}, on=corrected_on)
+
+        assert self._deadline(obligations.DeadlineKind.RETURN, corrected_on).is_settled
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT, corrected_on).amount == D(5280)
+
+    def test_paying_the_whole_return_first_leaves_december_nothing_to_pay(self) -> None:
+        assert self._december(self.PAID).is_payable
+
+        self._pay_return(self.PAID)
+
+        assert self._december(self.PAID).settled_in_return
+        assert self._deadline(obligations.DeadlineKind.RETURN, self.PAID).is_settled
+
+    def test_a_refund_leaves_december_due_by_its_date(self) -> None:
+        TaxReturn.objects.update(balance=D(-100))
+
+        assert self._december(self.PAID).is_payable
+
+    def test_december_changed_before_its_date_states_what_is_due(self) -> None:
+        """It is still paid on its own, so Next due gives its new amount and not the correction alone."""
+        with today_is(self.PAID):
+            self._issued_in(12, days="1")
+        self.seller.first_month = datetime.date(FORM_YEAR, 12, 1)
+        self.seller.save()
+
+        with today_is(self.PAID):
+            page = self.client.get(reverse("obligations", kwargs={"pk": self.seller.pk, "year": FORM_YEAR}))
+
+        assert self._december(self.PAID).awaits_correction
+        assert '<div class="label">Ryczałt</div> <div class="money text-sm mt-1">5 280.00</div>' in " ".join(
+            page.content.decode().replace("\xa0", " ").split()
+        )
 
 
 def test_a_seller_names_what_pit28_needs_of_it() -> None:

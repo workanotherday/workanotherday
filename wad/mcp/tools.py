@@ -87,7 +87,7 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import User
 
-    from wad.models import Filing, InvoiceEmail, TaxReturn, VatReturn, VatUeReturn
+    from wad.models import Filing, InvoiceEmail, LoggedHours, TaxReturn, TimeOff, VatReturn, VatUeReturn
 
 
 class ToolError(Exception):
@@ -168,11 +168,18 @@ class Tool:
         }
 
     def run(self, user: User, arguments: dict) -> dict:
-        """Answer this tool for one account.
+        """Answer this tool for one account. Arguments the schema does not name are refused.
 
         A tool that writes runs in a transaction (`atomic`), so one refused or failing part way
         through a list of changes leaves none of them made. A refusal names the day it is about.
         """
+        names = self.schema["properties"]
+        unknown = sorted(arguments.keys() - names.keys())
+        if unknown:
+            takes = feedback.listed(list(names)) if names else "no arguments"
+            named = f"{self.name} does not take {feedback.listed(unknown)}. It takes {takes}."
+            raise ToolError(named)
+
         if not self.writes:
             return self.answer(user, arguments)
 
@@ -291,8 +298,9 @@ VAT_FIELDS = (
 )
 # How a ryczalt no payment is recorded for reads once the return covers it (`Obligation.settled_in_return`).
 SETTLED_IN_RETURN = (
-    "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed: the "
-    "PIT-28 payment covers it, its settled_in_return is true, and the month's is_settled does not wait for it. "
+    "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed and the "
+    "month's due_on has passed, or the PIT-28 payment is recorded in full: the PIT-28 payment covers it, "
+    "its settled_in_return is true, and the month's is_settled does not wait for it. "
     "Where the month changed after the filing, a correction of the PIT-28 covers the change (list_deadlines)."
 )
 # The most days one call of a calendar tool changes: a year's. Each is written in the call's
@@ -529,7 +537,7 @@ def list_time_off(user: User, arguments: dict) -> dict:
     """The days booked off against a contract, and what they come to in days."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.time_off.all()
+    entries = contract.time_off_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -543,17 +551,18 @@ def list_time_off(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "working_hours_per_day": full_day,
-        "days": [
-            {
-                "date": entry.date,
-                "hours": entry.hours,
-                "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
-                "is_full_day": entry.hours >= full_day,
-            }
-            for entry in booked
-        ],
+        "days": [_day_off(entry, full_day) for entry in booked],
         "total_hours": sum(entry.hours for entry in booked),
         "total_days": decimal.Decimal(sum(entry.hours for entry in booked)) / decimal.Decimal(full_day),
+    }
+
+
+def _day_off(entry: TimeOff, full_day: int) -> dict:
+    return {
+        "date": entry.date,
+        "hours": entry.hours,
+        "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
+        "is_full_day": entry.hours >= full_day,
     }
 
 
@@ -561,7 +570,7 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     """The hours logged on a contract tracked in hours, day by day."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.logged_hours.all()
+    entries = contract.logged_hours_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -574,9 +583,13 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "unit": contract.unit,
-        "days": [{"date": entry.date, "hours": entry.hours} for entry in logged],
+        "days": [_day_logged(entry) for entry in logged],
         "total_hours": sum((entry.hours for entry in logged), start=decimal.Decimal(0)),
     }
+
+
+def _day_logged(entry: LoggedHours) -> dict:
+    return {"date": entry.date, "hours": entry.hours}
 
 
 def book_time_off(user: User, arguments: dict) -> dict:
@@ -617,6 +630,11 @@ def log_hours(user: User, arguments: dict) -> dict:
     for entry in _list(arguments, "entries"):
         if not isinstance(entry, dict):
             raise ToolError("Each entry of entries must be an object with a date and hours.")
+
+        unknown = sorted(entry.keys() - {"date", "hours"})
+        if unknown:
+            named = f"An entry does not take {feedback.listed(unknown)}. It takes date and hours."
+            raise ToolError(named)
 
         day = _day(entry.get("date"), "Each entry's date")
         if day in logged:
@@ -1244,12 +1262,6 @@ def update_invoice_draft(user: User, arguments: dict) -> dict:
     record = _owned_invoice(user, arguments)
     address = accounts.instance_address()
 
-    unknown = sorted(arguments.keys() - {"invoice_id", "lines", *DRAFT_TEXT_FIELDS})
-    if unknown:
-        fields = ", ".join(DRAFT_TEXT_FIELDS)
-        named = f"{feedback.listed(unknown)} cannot be changed here. The fields are {fields} and lines."
-        raise ToolError(named)
-
     drafting.ensure_editable(record)
     if record.is_correction:
         correction = f"Invoice {record.number} is a correction, which is edited on its page."
@@ -1705,7 +1717,7 @@ def create_purchase(user: User, arguments: dict) -> dict:
     """Add a purchase, as Add purchase on the page does."""
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(_owned_taxpayer(user, arguments)))
-        _save_purchase(purchase, {}, arguments, "seller_id")
+        _save_purchase(purchase, {}, arguments)
 
     return _saved_purchase(purchase)
 
@@ -1714,7 +1726,7 @@ def update_purchase(user: User, arguments: dict) -> dict:
     """Save a purchase's form with the fields given changed, as Save on the page does."""
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
-        _save_purchase(purchase, purchases.stored_form(purchase), arguments, "purchase_id")
+        _save_purchase(purchase, purchases.stored_form(purchase), arguments)
 
     return _saved_purchase(purchase)
 
@@ -1739,14 +1751,9 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
     return purchase
 
 
-def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict, record: str) -> None:
+def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) -> None:
     """Save a purchase as its form would send it, `form` with the fields given put over it, or
-    refuse with what to enter in each field. `record` is the argument naming what is saved."""
-    unknown = sorted(arguments.keys() - {record, *PURCHASE_FIELDS})
-    if unknown:
-        named = f"{feedback.listed(unknown)} cannot be set here. The fields are {', '.join(PURCHASE_FIELDS)}."
-        raise ToolError(named)
-
+    refuse with what to enter in each field."""
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
         if name == "deduct":
@@ -1990,8 +1997,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "One invoice in full: both parties as they stood when it was drawn up, its lines, "
             "its PLN conversion with the NBP rate and table used, the exchange difference once "
-            "it has been paid, any corrections issued against it, sales of the currency it "
-            "brought in, delivery attempts, payment reminders sent and its KSeF number."
+            "it has been paid, any corrections issued against it, delivery attempts, payment "
+            "reminders sent and its KSeF number."
         ),
         schema=input_schema({"invoice_id": INVOICE_ID}, required=["invoice_id"]),
         answer=get_invoice,
@@ -2244,7 +2251,7 @@ TOOLS: tuple[Tool, ...] = (
             "produced here states revenue, ryczalt due and the balance (to pay, or negative where "
             "overpaid). A PIT-28 recorded as filed elsewhere states none of them and no purpose. "
             "may_have_arrived is true for a PIT-28 or a VAT-UE a send may have delivered without an "
-            "answer coming back: it is not deleted, and sending it again gets its UPO. A VAT-UE is "
+            "answer coming back: sending it again gets its UPO. A VAT-UE is "
             "for a month, its purpose first for a VAT-UE and correction for a VAT-UEK; its rows "
             "are the month's buyers by country and VAT number with their totals in whole zloty, "
             "as they stood after it, and are null for a return filed elsewhere after which the "
@@ -2283,8 +2290,8 @@ TOOLS: tuple[Tool, ...] = (
             "Give amount, what was paid, only for a month before the seller's first_month "
             "(handled_elsewhere) or a ryczalt get_month states no amount for, the year being at more "
             "than one rate. The day must be from the first of the month to today, or, for the ryczalt of a "
-            "year whose PIT-28 is filed, to the day it was filed: the PIT-28 payment covers what was unpaid "
-            "then, and is recorded in the app. Refused for a "
+            "year whose PIT-28 is filed, to the day it was filed or the month's due_on, the later: the PIT-28 "
+            "payment covers what was unpaid then, and is recorded in the app. Refused for a "
             "transfer already recorded, one with no figure, an amount where none is asked for, and the "
             "ryczalt of a month before the first_month while the joining wizard's Ryczalt paid takes it. "
             "Recording the ryczalt of a month before the first_month clears a total entered in Ryczalt "

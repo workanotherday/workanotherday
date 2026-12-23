@@ -186,7 +186,8 @@ class Addon(AppConfig):
         base_url: str,  # noqa: ARG002
         today: datetime.date,  # noqa: ARG002
     ) -> list[tuple[datetime.date, list[str]]]:
-        """Its events among the tax dates of the calendar feed, each with its day."""
+        """Its events among the tax dates of the calendar feed, each with its day. They have no DTSTAMP,
+        which the feed gives every event."""
         return []
 
     def tools(self) -> tuple[Tool, ...]:

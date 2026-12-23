@@ -4,14 +4,14 @@ One of a tax month's two transfers on the dashboard and in the tax year's Next d
 (obligations.Obligation): what it comes to, or that it is paid, none where it comes to nothing, and
 a dash where the figure cannot be worked out, as on the tax year's page. A ryczałt the year's filed
 PIT-28 settled (`settled_in_return`) says so, and one that goes into a correction, paid or not, says
-that (`awaits_correction`). One paid whose figure has since risen states what is left to pay, unless
+that (`awaits_correction`), unless it is still due on its own. One paid whose figure has since risen states what is left to pay, unless
 the filed PIT-28 settled it.
 {% endcomment %}
 <div>
     <div class="label">{{ label }}</div>
     {% if transfer.rest %}
     <div class="money text-sm mt-1">{{ transfer.rest|money }} left</div>
-    {% elif transfer.awaits_correction %}
+    {% elif transfer.awaits_correction and not transfer.is_payable %}
     <div class="text-sm mt-1 text-subtle">PIT-28 correction</div>
     {% elif transfer.is_settled %}
     <div class="text-sm mt-1 text-subtle">paid</div>

@@ -466,13 +466,14 @@ in the guide, behind each card's mark.
                         </div>
                         {% if settlement_deadline.is_settled %}
                         {% if settlement_overpaid %}<div class="mt-1 text-sm text-muted"><span class="money">{{ settlement_overpaid|money }}</span> overpaid.</div>{% endif %}
+                        {% include "wad/_settlement_payments.html" %}
                         {% else %}
                         <div class="mt-1 text-sm text-muted">In April's DRA.{% if settlement_deadline.amount is None and schedule.undeclared %} {{ schedule.health_reason }}{% elif settlement_deadline.amount > 0 %} <span class="money">{{ settlement_deadline.amount|money }}</span> {% if settlement_payments %}left to pay{% else %}to pay{% endif %}.{% elif settlement_deadline.amount < 0 %} <span class="money">{{ settlement_deadline.amount|money|cut:"-" }}</span> {% if schedule.refund_claimed %}to claim back by 1 June{% else %}overpaid{% endif %}.{% endif %}</div>
                         {% if settlement_deadline.amount > 0 %}
                         <span class="mt-3 flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="settlement-dialog"{% if not schedule.settlement_payable %} disabled{% endif %}>Record payment</button><span class="reason">From 1 January {{ year|add:1 }}.</span></span>
                         {% endif %}
+                        {% include "wad/_settlement_payments.html" with under_button=True %}
                         {% endif %}
-                        {% include "wad/_settlement_payments.html" %}
                     </div>
                 </div>
             </div>

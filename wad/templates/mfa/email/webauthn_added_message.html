@@ -1,1 +1,1 @@
-{% extends "account/email/base_notification.html" %}{% block notification_message %}A security key was added to your Work Another Day account on {{ when }}.{% endblock notification_message %}
+{% extends "account/email/base_notification.html" %}{% block notification_message %}A security key was added to your Work Another Day account on {{ when }}.{% endblock notification_message %}{% block then %}{% include "mfa/email/_turned_on.html" %}{% endblock then %}

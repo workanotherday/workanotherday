@@ -17,8 +17,8 @@ You pay and file the rest, and record each step on the month's or the year's pag
 Setup and the seller's page ask for the details ZUS and the tax office need: your first and last name, date of birth,
 PESEL, REGON, tax office, nazwa skrócona, ZUS account and home address.
 
-Work Another Day works only from the invoices issued in it and the payments you record. Check its figures before you
-file or pay.
+Work Another Day works only from the invoices issued in it, the entries you add to the register and the payments you
+record. Check its figures before you file or pay.
 
 ![The tax year's Overview: Next due and the months](screenshot:taxes-year)
 
@@ -163,6 +163,9 @@ Download the KEDU file from the month's page. In [eZUS](https://www.zus.pl/ezus/
 If you don't see ePłatnik in eZUS, [turn it on](https://www.zus.pl/portal/pomoc/epl0017.html) under **Ustawienia**,
 **Konfiguracja profilu**, **Aktywacja ePłatnika**.
 
+Keep a copy of each DRA for five years from the day you filed it (art. 47 ust. 3c of the ustawa o systemie ubezpieczeń
+społecznych).
+
 ![A month's DRA step with Download KEDU file](screenshot:taxes-month-dra)
 
 ### Filling it in by hand {#dra-by-hand}
@@ -240,7 +243,7 @@ them needs none.
      record it under **Filed elsewhere**. If it is another, delete this return and record that one under **Filed
      elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
      Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
      send it again.
@@ -349,6 +352,11 @@ If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_
 3. Enter the przychód from your PIT return for the year the form names (two years back), or 0 if you filed none. Select
    **Send**.
 4. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the page an hour later. If the file did not reach the Ministry, the
+     page says so and you can send it again.
+   - If the page is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the page shows.
+     Under **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to
+     send it again.
 
 <div class="off-demo" markdown>
 
@@ -437,7 +445,7 @@ File it between 15 February and 30 April. A return sent before 15 February count
    - Error 410 on a correction means it can't be sent from here. File it in e-Urząd Skarbowy and record it under
      **Filed elsewhere**.
    - If the connection is lost while sending, send the return again. It may have reached the Ministry, and sending it
-     again gets its UPO. Until then, it can't be deleted.
+     again gets its UPO. Delete it only if e-Urząd Skarbowy doesn't show it.
    - If the tab is still waiting a day after you sent it, check e-Urząd Skarbowy for the reference the tab shows. Under
      **Record what e-Urząd Skarbowy shows**, record the filing if it is there, or select **Mark as not sent** to send
      it again.
@@ -472,8 +480,11 @@ If the filed return leaves anything to pay, pay it to your mikrorachunek podatko
 or corrected since, enter the amount you paid too. It stays due until you do. If a correction raises the amount, record
 the rest the same way.
 
-This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. If you paid
-one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
+This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. December's is
+still due by 20 January, unless you have paid the PIT-28 in full. You may owe
+[interest](https://podatki.gov.pl/narzedzia/kalkulator-odsetek-za-zwloke-od-zaleglosci-podatkowych-oraz-oplaty-prolongacyjnej)
+on a month's ryczałt from the day after its due date. If you paid one before filing but did not record it, open the
+month and use **Paid before the PIT-28 was filed**.
 
 If the year changes after you file, for example because you add an invoice, or a payment you made before filing, the
 PIT-28 tab and the Overview ask for a correction and say how much more or less it leaves to pay or gives back. Select
@@ -512,13 +523,22 @@ On page 10 of the [PIT-28(27) form](https://www.gov.pl/attachment/c556126b-8438-
 The ewidencja przychodów as a file, filed separately from the PIT-28 by the same deadline. Work Another Day reminds you
 of it from tax year 2027. You
 [must file it for 2026 too](https://www.gov.pl/web/kas/struktury-jpk-w-podatkach-dochodowych), and are reminded of it, if
-you were an active VAT payer on 1 January 2026, or on the day you started your business if that was later in 2026.
+you were an active VAT payer who files every month (JPK_V7M) on 1 January 2026, or on the day you started your business
+if that was later in 2026. If you file every quarter (JPK_V7K), you
+[start with 2027](https://eureka.mf.gov.pl/informacje/podglad/668277): ignore the reminder for 2026.
+
+For a year with nothing in the register there is no file to produce and no reminder, as a JPK_EWP needs at least one
+entry. The rules don't settle whether such a year needs one: ask your tax office.
 
 1. Once the year is over, select **Produce the file** on the year's JPK_EWP tab. **Produce a correction** makes a
    second file that corrects the first.
 2. Enter the przychód from your PIT return for the year two years before the year you send it, or 0 if you filed none.
    Select **Send**. Your name, date of birth and NIP are taken from the seller.
 3. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
+   - If the connection is lost while sending, reload the tab an hour later. If the file did not reach the Ministry, the
+     tab says so and you can send it again.
+   - If the tab is still waiting a day after you sent it, ask your tax office whether it has the file. Under **Record
+     what the tax office says**, record the filing if it does, or select **Mark as not sent** to send it again.
 
 If the year's register changes after producing the file, delete the file and produce it again.
 
@@ -543,7 +563,8 @@ invoice with its PLN figure, your earlier revenue if you joined during the year,
 its DRAs. April's page says what is missing. If Work Another Day has no przychód for the year,
 [fill the DRA in by hand](#dra-by-hand).
 
-If it rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the same way.
+If the amount rises after you recorded it as paid, the year's Overview shows what is left to pay. Record the rest the
+same way.
 
 ## The register {#register}
 
@@ -739,7 +760,8 @@ page.
 - Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
 - Paying the składka zdrowotna on the previous year's przychód.
-- JPK_ST, the wykaz środków trwałych, due with JPK_EWP.
+- JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
+  [the years 2026-2028 are exempt](https://eli.gov.pl/eli/DU/2026/1697). You must still keep the wykaz itself.
 - Liniowy and skala.
 - A VAT-UE for a month with any of these. File it in e-Urząd Skarbowy instead:
   - an invoice issued or paid before the end of the period it bills;
@@ -772,9 +794,20 @@ page.
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.
 - The ryczałt of a year whose register holds more than one [rate](#month-by-month).
+- The 12.5% rate on what you earn over 100 000 zł a year from the services that take 8.5% up to that amount (art. 12
+  ust. 1 pkt 4 of the ryczałt act). Work Another Day works out 8.5% on all of it, which is too little: once you pass
+  100 000 zł, work out the ryczałt yourself and file the PIT-28 and JPK_EWP elsewhere. These services are:
+  - research and development (PKWiU 72);
+  - accommodation (PKWiU 55), and residential social care (PKWiU 87);
+  - renting out and running your own or leased property (PKWiU 68.20.1);
+  - hiring out vehicles without a driver, containers, or intellectual property other than copyright works (parts of
+    PKWiU 77).
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
+  - a home address abroad;
+  - a correction claiming back more than 10 000 zł, which needs written reasons (art. 81 &sect; 2b of the
+    [Ordynacja podatkowa](https://eli.gov.pl/eli/DU/2026/846)). Record it under **Filed elsewhere**;
   - the adjustments in part H for unpaid invoices and purchases, or for an unpaid invoice deducted in an earlier year
     and paid since;
   - quarterly ryczałt;
