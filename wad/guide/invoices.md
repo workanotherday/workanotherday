@@ -15,7 +15,8 @@ The invoice bills the part of the month inside the contract, for the days worked
 rate. The note, the bank account and the payment terms are copied from the contract's last invoice.
 
 Each line's description is copied from the contract's last invoice too. A month written as "November 2026" becomes the
-month you invoice. On a contract's first invoice, enter the description: your przychód register repeats it.
+month you invoice, unless a day comes before it. On a contract's first invoice, enter the description: your przychód
+register repeats it.
 
 If the contract's time is not tracked, the last invoice's lines are copied whole, with their quantities, units and
 prices.

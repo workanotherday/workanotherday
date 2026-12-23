@@ -1422,23 +1422,26 @@ def contract_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 @require_POST
 def toggle_day(request: AuthenticatedHttpRequest, pk: str, date: str, portion: str | None = None) -> HttpResponse:
-    contract = _owned(request, Contract, pk)
+    # The contract is read and its time written under the database's write lock, taken as a transaction
+    # starts, so its settings can't change between the two.
+    with transaction.atomic():
+        contract = _owned(request, Contract, pk)
 
-    refused = _unless_tracked_in(contract, TimeUnit.DAY)
-    if refused is not None:
-        return refused
+        refused = _unless_tracked_in(contract, TimeUnit.DAY)
+        if refused is not None:
+            return refused
 
-    try:
-        target_date = datetime.date.fromisoformat(date)
-    except ValueError as e:
-        raise Http404 from e
+        try:
+            target_date = datetime.date.fromisoformat(date)
+        except ValueError as e:
+            raise Http404 from e
 
-    existing = TimeOff.objects.filter(contract=contract, date=target_date).first()
-    try:
-        timekeeping.set_day_off(contract, target_date, _toggled(contract, existing, portion))
-    except timekeeping.RefusedError:
-        # A weekend or a day outside the term, which the calendar does not offer to press.
-        return redirect("calendar", pk=contract.pk)
+        existing = TimeOff.objects.filter(contract=contract, date=target_date).first()
+        try:
+            timekeeping.set_day_off(contract, target_date, _toggled(contract, existing, portion))
+        except timekeeping.RefusedError:
+            # A weekend or a day outside the term, which the calendar does not offer to press.
+            return redirect("calendar", pk=contract.pk)
 
     return _days_changed(request, contract, [target_date], target_date.year)
 
@@ -1557,16 +1560,19 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
 @require_POST
 def bulk_book(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
-
-    refused = _unless_tracked_in(contract, TimeUnit.DAY)
-    if refused is not None:
-        return refused
-
+    # Before the write lock (`toggle_day`), as the holidays may have to be fetched.
     weekday_dates, year = _bookable_holidays(request, contract)
-    TimeOff.objects.bulk_create(
-        [TimeOff(contract=contract, date=d, hours=contract.working_hours_per_day) for d in weekday_dates],
-        ignore_conflicts=True,
-    )
+
+    with transaction.atomic():
+        contract.refresh_from_db()
+        refused = _unless_tracked_in(contract, TimeUnit.DAY)
+        if refused is not None:
+            return refused
+
+        TimeOff.objects.bulk_create(
+            [TimeOff(contract=contract, date=d, hours=contract.working_hours_per_day) for d in weekday_dates],
+            ignore_conflicts=True,
+        )
 
     return _days_changed(request, contract, weekday_dates, year)
 
@@ -1623,21 +1629,23 @@ def log_hours(request: AuthenticatedHttpRequest, pk: str, date: str) -> HttpResp
 
     Answers with the day and its month as they then stand, for the page to redraw its sums from.
     """
-    contract = _owned(request, Contract, pk)
+    # Under the write lock, as `toggle_day`.
+    with transaction.atomic():
+        contract = _owned(request, Contract, pk)
 
-    refused = _unless_tracked_in(contract, TimeUnit.HOUR)
-    if refused is not None:
-        return refused
+        refused = _unless_tracked_in(contract, TimeUnit.HOUR)
+        if refused is not None:
+            return refused
 
-    try:
-        day = datetime.date.fromisoformat(date)
-    except ValueError as e:
-        raise Http404 from e
+        try:
+            day = datetime.date.fromisoformat(date)
+        except ValueError as e:
+            raise Http404 from e
 
-    try:
-        hours = timekeeping.log_hours(contract, day, request.POST.get("hours", ""))
-    except timekeeping.RefusedError as error:
-        return JsonResponse({"error": error.described(short_date)}, status=400)
+        try:
+            hours = timekeeping.log_hours(contract, day, request.POST.get("hours", ""))
+        except timekeeping.RefusedError as error:
+            return JsonResponse({"error": error.described(short_date)}, status=400)
 
     return JsonResponse({"date": day, "hours": hours, "month": _logged_month(contract, day.year, day.month)})
 
@@ -1655,10 +1663,6 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     """
     contract = _owned(request, Contract, pk)
 
-    refused = _unless_tracked_in(contract, TimeUnit.HOUR)
-    if refused is not None:
-        return refused
-
     days = _term_days(contract, year, month)
     needed = {year, (days[0] - datetime.timedelta(days=1)).year, (days[-1] + datetime.timedelta(days=1)).year}
 
@@ -1671,17 +1675,24 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             return JsonResponse({"error": error}, status=503)
         off |= {holiday.date for holiday in found.holidays if holiday.is_nationwide}
 
-    logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
     today = today_in_poland()
 
-    LoggedHours.objects.bulk_create(
-        [
-            LoggedHours(contract=contract, date=day, hours=decimal.Decimal(contract.working_hours_per_day))
-            for day in days
-            if day <= today and not is_weekend(day) and day not in off and day not in logged
-        ],
-        ignore_conflicts=True,
-    )
+    # Under the write lock, as `toggle_day`, taken once the holidays are had.
+    with transaction.atomic():
+        contract.refresh_from_db()
+        refused = _unless_tracked_in(contract, TimeUnit.HOUR)
+        if refused is not None:
+            return refused
+
+        logged = set(contract.logged_hours.filter(date__in=days).values_list("date", flat=True))
+        LoggedHours.objects.bulk_create(
+            [
+                LoggedHours(contract=contract, date=day, hours=decimal.Decimal(contract.working_hours_per_day))
+                for day in days
+                if day <= today and not is_weekend(day) and day not in off and day not in logged
+            ],
+            ignore_conflicts=True,
+        )
 
     return JsonResponse({"month": _logged_month(contract, year, month)})
 
@@ -9312,6 +9323,12 @@ def _latest_month_over() -> datetime.date:
     return (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
 
 
+def _latest_recorded(contract: Contract) -> datetime.date:
+    """The latest month a contract's records can be asked for: the latest over, or this one where its
+    time is not tracked, as its records are its invoices alone."""
+    return _latest_month_over() if contract.tracks_time else today_in_poland().replace(day=1)
+
+
 def _records_months(contract: Contract) -> list[datetime.date]:
     """The months a contract's records can be asked for: those that are over, of its term where its
     time is tracked.
@@ -9319,7 +9336,7 @@ def _records_months(contract: Contract) -> list[datetime.date]:
     And of any invoice issued for it, which stays on record however the term is edited
     afterwards.
     """
-    latest = _latest_month_over()
+    latest = _latest_recorded(contract)
     months = {
         period_start.replace(day=1)
         for period_start in contract.invoices.filter(state__in=Invoice.ISSUED_STATES).values_list(
@@ -9371,7 +9388,7 @@ def contract_records(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse
     What is asked for when the services an invoice bills have to be shown to have been
     supplied. The stretch is a whole year, given as `period`, or a range of months, given as
     `from` and `to` inclusive, because a month is what an invoice bills, of at most
-    `MAX_RECORDS_MONTHS`. Either way it stops at the latest month that is over.
+    `MAX_RECORDS_MONTHS`. Either way it stops at the latest month on record (`_latest_recorded`).
     """
     contract = _owned(request, Contract, pk)
 
@@ -9399,7 +9416,7 @@ def contract_records(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse
             request, f"Not produced: choose at most {MAX_RECORDS_MONTHS} months.", "invoice_list", pk=contract.pk
         )
 
-    last = min(last, _latest_month_over())
+    last = min(last, _latest_recorded(contract))
     if first > last:
         return feedback.refuse(
             request, "Not produced: no month of that period is over yet.", "invoice_list", pk=contract.pk

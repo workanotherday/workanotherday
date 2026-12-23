@@ -240,7 +240,11 @@ class SeededDevTests(TestCase):
         assert invoice.state == Invoice.State.ISSUED
         assert invoice.issue_date == datetime.date(2026, 11, 2)
         assert invoice.paid_on is None
-        assert invoice.lines.get().quantity == sum(entry.hours for entry in logged)
+        line = invoice.lines.get()
+        assert (line.description, line.quantity) == (
+            "Software development services",
+            sum(entry.hours for entry in logged),
+        )
 
     def test_the_contract_not_tracked_has_two_months_paid_and_the_last_to_invoice(self) -> None:
         untracked = Contract.objects.get(user__username=USERNAME, name=UNTRACKED_CONTRACT_NAME)

@@ -24,6 +24,8 @@ from wad.models import POLAND, Contract, Invoice
 if TYPE_CHECKING:
     import decimal
 
+    from wad.models import LoggedHours, TimeOff
+
 # The built stylesheet, read out of the source tree rather than through the static manifest
 # so that a document renders whether or not collectstatic has run.
 STYLESHEET = "css/output.css"
@@ -255,8 +257,6 @@ def recorded_months(contract: Contract, first: datetime.date, last: datetime.dat
     A contract whose time is not tracked has only its invoices on record, so only the months that
     have any are listed.
     """
-    time_off = list(contract.time_off.all())
-    logged = list(contract.logged_hours.all())
     last_day = last.replace(day=calendar.monthrange(last.year, last.month)[1])
 
     invoices = (
@@ -272,11 +272,16 @@ def recorded_months(contract: Contract, first: datetime.date, last: datetime.dat
     for record in invoices:
         billing[record.period_start.replace(day=1)].append(record)
 
-    term = {
-        datetime.date(summary["year"], summary["month"], 1)
-        for summary in compute_monthly_summary(contract, time_off)
-        if contract.tracks_time
-    }
+    time_off: list[TimeOff] = []
+    logged: list[LoggedHours] = []
+    term: set[datetime.date] = set()
+    if contract.tracks_time:
+        time_off = list(contract.time_off.all())
+        logged = list(contract.logged_hours.all())
+        term = {
+            datetime.date(summary["year"], summary["month"], 1)
+            for summary in compute_monthly_summary(contract, time_off)
+        }
 
     months: list[RecordedMonth] = []
     for start in sorted({month for month in term if first <= month <= last} | billing.keys()):

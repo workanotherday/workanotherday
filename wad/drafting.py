@@ -87,7 +87,8 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
 
     That line keeps the description it had last month. Where the contract's time is not tracked, there
     is no such line: every one carries over whole, and the first invoice starts with an empty one. In
-    each description, the last invoice's month becomes this one where it is written as "November 2026".
+    each description, the last invoice's month becomes this one where it is written as "November 2026"
+    (`_moved_on`).
 
     Figures carry over only while the currency does. A contract billing in something other than
     what the last invoice was raised in leaves last month's prices at nothing rather than
@@ -97,21 +98,26 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     Corrections are passed over. One carries the lines of the invoice it corrects rather than a
     month's own, so a month starting from one would start from a figure that was withdrawn.
     """
-    last = contract.invoices.filter(corrects__isnull=True).order_by("-period_start", "-issue_date").first()
+    last = (
+        contract.invoices.filter(corrects__isnull=True).order_by("-period_start", "-issue_date", "-created_at").first()
+    )
     currency = contract.currency or (last.currency if last is not None else DEFAULT_CURRENCY)
     restated = last is not None and currency != last.currency
 
-    last_month = f"{last.period_start:%B %Y}" if last is not None else ""
-
-    lines = [
-        DraftLine(
-            line.description.replace(last_month, f"{month_start:%B %Y}"),
-            line.quantity,
-            decimal.Decimal(0) if restated else line.unit_net_price,
-            line.unit,
-        )
-        for line in (last.lines.all() if last is not None else [])
-    ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0), contract.line_unit)]
+    carried = (
+        [
+            DraftLine(
+                _moved_on(line.description, last.period_start, month_start),
+                line.quantity,
+                decimal.Decimal(0) if restated else line.unit_net_price,
+                line.unit,
+            )
+            for line in last.lines.all()
+        ]
+        if last is not None
+        else []
+    )
+    lines = carried or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0), contract.line_unit)]
 
     if contract.tracks_time:
         # Without a rate on the contract, last month's price stands, but only one of the same unit.
@@ -137,6 +143,13 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
         "iban": last.iban if last is not None else "",
         "bic": last.bic if last is not None else "",
     }, lines
+
+
+def _moved_on(description: str, last: datetime.date, month: datetime.date) -> str:
+    """A line's description with the last invoice's month made this one, where it is written as "November
+    2026". A day before it ("15 November 2026", "1-30 November 2026") makes it a date, which is left as it
+    is: moved, it would name a day nobody worked, or one that does not exist."""
+    return re.sub(rf"(?<!\d )(?<!\d[a-z]{{2}} )\b{last:%B %Y}\b", f"{month:%B %Y}", description)
 
 
 def ensure_invoiced_here(contract: Contract) -> None:

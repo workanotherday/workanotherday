@@ -270,13 +270,12 @@ def _rank(contract: Contract, today: datetime.date) -> int:
 
 def _card(contract: Contract, today: datetime.date, month_over: datetime.date, sellers: int) -> Card | None:
     ended = contract.end_date < today
-    # With invoicing off, only a contract that tracks its time has anything to show.
-    if not contract.invoicing_enabled and (ended or not contract.tracks_time):
-        return None
-
     # An ended contract is about its last month, once that is over.
     last = contract.end_date.replace(day=1)
     month = min(month_over, last)
+    if _nothing_to_show(contract, month, ended=ended):
+        return None
+
     base = Card(
         contract=contract,
         month=month,
@@ -324,6 +323,18 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         return None
 
     return _with_corrections(card, card.invoice) if card.invoice else card
+
+
+def _nothing_to_show(contract: Contract, month: datetime.date, *, ended: bool) -> bool:
+    """Whether a contract has no card whatever was invoiced: with invoicing off, once it has ended or
+    where its time is not tracked; and before its first month is over, where its time is not tracked and
+    it is invoiced elsewhere for good, its seller's taxes kept elsewhere too."""
+    if not contract.invoicing_enabled:
+        return ended or not contract.tracks_time
+
+    elsewhere = contract.unissuable and not contract.seller.keeps_taxes
+
+    return elsewhere and not contract.tracks_time and contract.start_date > _month_end(month)
 
 
 def _month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:

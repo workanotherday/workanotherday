@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import datetime
 import decimal
+from unittest import mock
 
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from wad import dashboard, drafting, notifications
+from wad import dashboard, drafting, notifications, services
 from wad.documents import records_html
 from wad.drafting import DraftLine
-from wad.models import Contract, Invoice, LoggedHours, RegisterEntry, TimeOff, TimeUnit
+from wad.models import Contract, Holiday, Invoice, LoggedHours, RegisterEntry, TimeOff, TimeUnit
 from wad.tests.clock import today_is
 from wad.tests.factories import make_buyer, make_contract, make_seller, store_invoice
 from wad.tests.pages import refused
@@ -113,6 +116,42 @@ class SwitchTests(UntrackedTestCase):
         assert page.context["unit_fixed"] is False
 
 
+class RecordingTests(UntrackedTestCase):
+    """Time is recorded under the write lock, so none lands on a contract that has just stopped tracking."""
+
+    def test_a_day_is_recorded_on_the_contract_read_under_the_lock(self) -> None:
+        in_days, in_hours = self._contract(), self._contract(unit=TimeUnit.HOUR)
+
+        for name, contract in (("toggle_day", in_days), ("log_hours", in_hours)):
+            page = reverse(name, kwargs={"pk": contract.pk, "date": "2026-10-05"})
+            with self.subTest(name), CaptureQueriesContext(connection) as queries:
+                self.client.post(page, {"hours": "8"})
+
+            statements = [query["sql"] for query in queries]
+            read = next(at for at, sql in enumerate(statements) if 'FROM "wad_contract"' in sql)
+            assert any(sql.startswith("SAVEPOINT") for sql in statements[:read])
+
+    def test_a_contract_that_stops_tracking_while_the_holidays_are_read_records_nothing(self) -> None:
+        in_days, in_hours = self._contract(), self._contract(unit=TimeUnit.HOUR)
+        posts = (
+            reverse("bulk_book", kwargs={"pk": in_days.pk}),
+            reverse("fill_hours", kwargs={"pk": in_hours.pk, "year": 2026, "month": 10}),
+        )
+        holiday = Holiday(date=datetime.date(2026, 10, 5))
+
+        def stop(contract: Contract, *_: object) -> services.YearHolidays:
+            Contract.objects.filter(pk=contract.pk).update(unit=TimeUnit.NONE)
+            return services.YearHolidays(holidays=[holiday], stale=False, missing=set())
+
+        for page in posts:
+            with self.subTest(page), mock.patch("wad.views.holidays_in_year", side_effect=stop) as read:
+                self.client.post(page, {"mode": "union", "year": "2026"})
+                read.assert_called()
+
+        assert not TimeOff.objects.exists()
+        assert not LoggedHours.objects.exists()
+
+
 class CreateTests(UntrackedTestCase):
     """A contract made not tracked, whatever the fields its form hides sent."""
 
@@ -178,6 +217,20 @@ class DraftTests(UntrackedTestCase):
             ("Retainer - October 2026", D(1), "month", D(5000)),
             ("Hosting, October 2026, since August 2026 (09/2026)", D(2), "item", D(40)),
         ]
+
+    def test_a_full_date_keeps_its_month(self) -> None:
+        """Moved, it would name a day nobody worked, or one that does not exist."""
+        dated = ["Retainer, 1-31 October 2026", "Workshop on 15th October 2026"]
+        store_invoice(self.contract, month=OCTOBER, lines=[DraftLine(each, D(1), D(500), "item") for each in dated])
+
+        with today_is(datetime.date(2026, 12, 1)):
+            assert [line[0] for line in self._lines(self.contract, 11)] == dated
+
+    def test_of_two_invoices_of_a_day_the_later_is_copied(self) -> None:
+        for description in ("Retainer", "Workshop", "Audit"):
+            store_invoice(self.contract, month=SEPTEMBER, lines=[DraftLine(description, D(1), D(500), "item")])
+
+        assert self._lines(self.contract, 10) == [("Audit", D(1), "item", D(500))]
 
     def test_prices_start_at_0_once_the_currency_changed(self) -> None:
         store_invoice(self.contract, month=SEPTEMBER, currency="EUR", lines=[DraftLine("Fee", D(1), D(5000), "month")])
@@ -299,6 +352,10 @@ class ElsewhereTests(UntrackedTestCase):
 
         assert self._states() == {}
 
+        for start in (datetime.date(2026, 11, 2), datetime.date(2026, 12, 1)):
+            Contract.objects.update(start_date=start)
+            assert self._states() == {}
+
     def test_its_month_may_need_an_entry_in_the_register_as_another_buyers_does(self) -> None:
         """Two private persons in one country, whose entries can't be told apart: with one entry, neither
         month is known to be in the register."""
@@ -345,6 +402,17 @@ class RecordsTests(UntrackedTestCase):
         Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
 
         assert self._offered()
+
+    def test_an_invoice_issued_before_its_month_is_over_is_in_them(self) -> None:
+        """October 2026 ends on a Saturday, so it can be invoiced on Friday the 30th."""
+        invoice = store_invoice(self.contract, month=OCTOBER)
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+
+        with today_is(datetime.date(2026, 10, 30)), mock.patch("wad.views.records_pdf", return_value=b"%PDF") as pdf:
+            assert self._offered()
+            self.client.get(reverse("contract_records", kwargs={"pk": self.contract.pk}), {"period": "2026"})
+
+        pdf.assert_called_once_with(self.contract, datetime.date(2026, 1, 1), OCTOBER)
 
     def test_they_hold_the_invoices_with_no_timesheet(self) -> None:
         invoice = store_invoice(self.contract, month=SEPTEMBER)

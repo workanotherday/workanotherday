@@ -984,8 +984,9 @@ class Command(BaseCommand):
             return
 
         month = (self.today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
-        fields, lines = drafted(contract, month)
+        fields, (first, *rest) = drafted(contract, month)
         details = {"account_holder": contract.seller.name, "iban": IBAN, "bic": BIC, "vat_note": VAT_NOTE}
+        lines = [first._replace(description=DESCRIPTION), *rest]
         self._issue(draw_up(contract, month, fields | details, lines))
 
     def _untracked_invoices(self, contract: Contract) -> None:

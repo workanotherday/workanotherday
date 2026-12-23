@@ -292,6 +292,33 @@ def test_a_contract_not_tracked_is_asked_only_its_currency(setup: Page) -> None:
     expect(contract.locator("[data-shows=rate]")).to_be_hidden()
 
 
+def test_a_currency_refused_does_not_hold_up_a_contract_not_tracked(setup: Page) -> None:
+    """The form comes back with a rate refused for having no currency, which Not tracked hides."""
+    choose(setup, "country", "Germany")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill("Hauptstrasse 1\n10115 Berlin")
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    setup.locator("#buyer-name").fill("Alderpine Systems")
+    choose(setup, "buyer-country", "Switzerland")
+    _press(setup, "Business")
+    _press(setup, "Continue")
+    setup.locator("#start_date").fill("2026-01-01")
+    setup.locator("#end_date").fill("2026-12-31")
+    setup.locator("#rate").fill("700")
+    choose(setup, "currency", "None")
+    _press(setup, "Continue")
+    _press(setup, "Create")
+    expect(setup.locator("#currency")).to_have_attribute("aria-invalid", "true")
+
+    _press(setup, "Not tracked")
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Check and create")).to_be_focused()
+    expect(setup.locator("[data-error-summary]")).to_be_hidden()
+
+
 @pytest.mark.usefixtures("lookup")
 def test_a_job_beside_the_business_is_asked_for_once_its_box_is_ticked(setup: Page) -> None:
     """Its kind and first day are then required, and Check names it; unticked, it is left out."""
