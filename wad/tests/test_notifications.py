@@ -460,7 +460,7 @@ class YearDateTests(NotificationsTestCase):
         assert (line.title, line.due) == ("Rozliczenie składki zdrowotnej for 2025", datetime.date(2026, 5, 20))
 
         ContributionPayment.objects.create(
-            seller=self.seller, settles_year=2025, paid_on=datetime.date(2026, 5, 15), health=D(100)
+            seller=self.seller, settles_year=2025, paid_on=datetime.date(2026, 5, 15), health=D(10000)
         )
         assert key not in self._keys(datetime.date(2026, 5, 15))
 
@@ -1120,7 +1120,7 @@ class TaxesDueTests(NotificationsTestCase):
         )
 
         ContributionPayment.objects.create(
-            seller=self.seller, settles_year=2025, paid_on=datetime.date(2026, 5, 25), health=D(100)
+            seller=self.seller, settles_year=2025, paid_on=datetime.date(2026, 5, 25), health=D(10000)
         )
         assert what not in self._dates(datetime.date(2026, 5, 25))
 

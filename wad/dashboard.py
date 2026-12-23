@@ -179,13 +179,8 @@ class MonthDue:
 
     @property
     def only_dra(self) -> bool:
-        """Whether the DRA is all that is left: no transfer with a figure to pay, the ryczałt of a
-        filed year counting as paid."""
-        ryczalt_open = self.ryczalt.is_payable and not self.month.returned
-
-        dra_open = self.month.owes_declaration and not self.month.is_declared
-
-        return dra_open and not ryczalt_open and not self.skladki.is_payable
+        """Whether the DRA is all that is left: no transfer with a figure to pay."""
+        return self.month.owes_declaration and not self.month.is_declared and not self.month.is_payable
 
 
 @dataclasses.dataclass(frozen=True)
@@ -792,23 +787,16 @@ def undone_months(taxed: TaxedSeller, schedules: list[Schedule]) -> list[obligat
 
     What `obligations.Month.is_open` asks: the DRA, or a transfer with a figure that is not
     recorded as paid, or not in full. A transfer with no figure has nothing to record. In a year
-    whose PIT-28 is filed (`Month.returned`), the return settled the ryczałt, so only the DRA and
-    the składki are asked for.
+    whose PIT-28 is filed, the return settled the ryczałt, so only the DRA and the składki are
+    asked for.
     """
     return [
         month
         for schedule in schedules
         if schedule.year in taxed.open_years
         for month in schedule.months
-        if _undone(month)
+        if month.is_open
     ]
-
-
-def _undone(month: obligations.Month) -> bool:
-    if not month.returned:
-        return month.is_open
-
-    return (month.owes_declaration and not month.is_declared) or month.obligations[1].is_payable
 
 
 def is_coming(month: obligations.Month, today: datetime.date) -> bool:
