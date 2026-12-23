@@ -157,7 +157,8 @@ SECTIONS: Final = (
             Term(
                 "Karta Polaka",
                 "",
-                "A document that lets a foreigner run a JDG on the same terms as a Polish citizen.",
+                "A document for foreigners of Polish origin. It lets them run a JDG on the same terms as a "
+                "Polish citizen.",
                 english="Card of the Pole",
             ),
             Term(

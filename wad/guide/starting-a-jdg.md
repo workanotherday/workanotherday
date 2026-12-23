@@ -140,6 +140,10 @@ For example, if you start on 5 May 2027, ulga na start ends on 30 November 2027,
   [depends on your przychód](/guide/taxes/#health).
 - **ZUS does not move you to the next period.** You file ZUS ZWUA and ZUS ZUA yourself, within 7 days. See
   [Składki społeczne](/guide/taxes/#contributions).
+- **After preferencyjne składki, you may pay less than pełne składki.** That is
+  [Mały ZUS Plus](https://www.biznes.gov.pl/pl/portal/00284), for a przychód of up to 120&nbsp;000&nbsp;zł the year
+  before (art. 18c of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)). Work Another Day
+  [does not cover it](/guide/taxes/#not-covered).
 
 ### Who can use the reliefs {#zus-conditions}
 
