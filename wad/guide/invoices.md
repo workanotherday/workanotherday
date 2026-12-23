@@ -3,7 +3,7 @@
 ## Creating an invoice {#creating}
 
 A month can be invoiced from its last working day: the last weekday not booked off or, on a contract in hours, the last
-weekday.
+weekday or a later day with hours logged.
 
 If your taxes are kept in Work Another Day, these invoices wait for the month's last day, as their VAT-UE or JPK_V7M
 can't include one issued earlier:

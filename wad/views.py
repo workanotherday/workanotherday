@@ -2006,7 +2006,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), lines_at_zero(record))
+    return missing_sentence(draft_missing(record), lines_at_zero(record)) or drafting.early_refusal(record)
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:

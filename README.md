@@ -1,7 +1,7 @@
 # Work Another Day
 
 A web application for independent contractors who bill by the day or by the hour. Book your days off or log your hours on
-a calendar with your holidays and your client's, and invoice each month once it is over.
+a calendar with your holidays and your client's, and invoice each month from its last working day.
 
 For a sole trader in Poland (JDG) taxed on ryczałt it also:
 

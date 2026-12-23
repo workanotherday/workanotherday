@@ -460,7 +460,7 @@ class InvoiceMonthTests(HostileInputTestCase):
         """The days it would bill have not been worked yet."""
         response = self._create(self.next_month.year, self.next_month.month)
 
-        assert "is not over yet" in self._refused(response)
+        assert "can't be invoiced yet" in self._refused(response)
 
     def test_a_month_that_does_not_exist_is_refused(self) -> None:
         """Said in a sentence, rather than as whatever the calendar module raises."""

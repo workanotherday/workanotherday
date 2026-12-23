@@ -17,7 +17,7 @@ from django.conf import settings
 from django.db import transaction
 from django.http import QueryDict
 
-from wad import figures, lengths
+from wad import figures, lengths, vat
 from wad.calendar_utils import today_in_poland, worked_days, worked_in
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import (
@@ -563,7 +563,7 @@ def _invoiceable_period(contract: Contract, year: int, month: int) -> tuple[date
         raise InvoiceInputError(message)
 
     if not can_invoice_month(contract, year, month):
-        message = f"{month_start:%B %Y} is not over yet."
+        message = f"{month_start:%B %Y} can't be invoiced yet."
         raise InvoiceInputError(message)
 
     return max(month_start, contract.start_date), min(last, contract.end_date)
@@ -629,27 +629,45 @@ def work_is_done(contract: Contract, year: int, month: int, today: datetime.date
     """Whether the month's last working day on this contract has come, so its invoice bills no day
     still to be worked.
 
-    In days, that is the last one not booked off in full; in hours, the last weekday. A month
-    without one, and a contract `_needs_whole_month` names, wait for the month's last day.
+    In days, that is the last one not booked off in full; in hours, the last weekday, or a later
+    day with hours logged ahead. A month without one, and one whose VAT `_needs_whole_month`, wait
+    for the month's last day.
     """
-    last = month_end(year, month)
+    first, last = datetime.date(year, month, 1), month_end(year, month)
     if last <= today:
         return True
-    if last.replace(day=1) > today or _needs_whole_month(contract):
+    if first > today or _needs_whole_month(contract.seller, contract.buyer.country, first):
         return False
 
-    time_off = [] if contract.tracked_in_hours else contract.time_off.all()
-    worked = worked_days(contract, time_off, year, month)
+    if contract.tracked_in_hours:
+        ends = min(last, contract.end_date)
+        days = [day.date for day in worked_days(contract, [], year, month)]
+        days += [entry.date for entry in contract.logged_hours.all() if first <= entry.date <= ends]
+    else:
+        days = [day.date for day in worked_days(contract, contract.time_off.all(), year, month)]
 
-    return bool(worked) and worked[-1].date <= today
+    return bool(days) and max(days) <= today
 
 
-def _needs_whole_month(contract: Contract) -> bool:
-    """Whether the contract's invoices go into a VAT-UE or a JPK_V7M produced here.
+def early_refusal(record: Invoice) -> str:
+    """Why a draft cannot be issued before its period ends. Empty when it can, or the period has ended.
+
+    Create invoice holds a month to the same rule (`work_is_done`), but the buyer's country and the
+    seller's taxes and VAT can change on a draft drawn up since.
+    """
+    if settings.DEBUG or record.is_correction or record.seller is None or record.period_end <= today_in_poland():
+        return ""
+    if not _needs_whole_month(record.seller, record.buyer_country, record.period_end.replace(day=1)):
+        return ""
+
+    return f"This invoice can be issued from {record.period_end:%-d %B %Y}."
+
+
+def _needs_whole_month(seller: Seller, buyer_country: str, month: datetime.date) -> bool:
+    """Whether the seller's invoice of `month`, its first day, to a buyer in this country goes into a
+    VAT-UE or a JPK_V7M produced here.
 
     One issued before its period ends is converted for VAT at another day's rate (art. 31a ust. 2
     of the VAT act), so its month would have to be filed elsewhere (`vatue.filed_elsewhere`).
     """
-    seller = contract.seller
-
-    return seller.keeps_vat or (seller.keeps_taxes and contract.buyer.country in REPORTED)
+    return vat.covers(seller, month) or (seller.keeps_taxes and buyer_country in REPORTED)

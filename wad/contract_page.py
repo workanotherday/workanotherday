@@ -5,7 +5,7 @@ the term worked unless booked off, under a card saying what is left of the year'
 it draws one month, each day a box its hours are typed into, with each week's and the month's
 total, a strip of the year's months above it, and the card saying what is left of the month's
 cap. The Invoices tab lists the contract's invoices by the year of the month each bills, with
-every month that is over and not invoiced yet as a row of its own to create one from.
+every month that can be invoiced and is not yet as a row of its own to create one from.
 """
 
 from __future__ import annotations

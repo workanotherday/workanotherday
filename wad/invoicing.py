@@ -622,6 +622,13 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
     one recorded can be moved or cleared. Raises PaymentDateError for a day the money cannot have
     landed on.
     """
+    earliest = f"{record.revenue_date:%-d %B %Y}"
+    # An invoice issued on its month's last working day is issued before its revenue arises, and no
+    # day up to today will do until then.
+    if paid_on and record.revenue_date > today_in_poland():
+        message = f"You can record the payment from {earliest}."
+        raise PaymentDateError(message)
+
     # A day still to come has no rate published for the working day before it, and no money
     # has landed on it either.
     if paid_on and paid_on > today_in_poland():
@@ -633,12 +640,7 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
     # before the revenue date is not an early payment but a date entered wrongly - and it would
     # put the difference in the ewidencja before the invoice it arose on.
     if paid_on and paid_on < record.revenue_date:
-        earliest = f"{record.revenue_date:%-d %B %Y}"
-        # An invoice issued on its month's last working day can be paid before the month ends.
-        if record.revenue_date > today_in_poland():
-            message = f"You can record the payment from {earliest}."
-        else:
-            message = f"Enter a date from {earliest} to today."
+        message = f"Enter a date from {earliest} to today."
         raise PaymentDateError(message)
 
     record_payment(record, paid_on)

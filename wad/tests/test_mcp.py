@@ -1789,13 +1789,13 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
         assert self.draft.vat_note == ""
 
     def test_a_month_the_contract_has_nothing_to_bill_for_is_refused(self) -> None:
-        """One it was not running in, and one not over yet."""
+        """One it was not running in, and one with days still to be worked."""
         before = datetime.date(YEAR - 2, 6, 1)
         self._refused(self._create(6, year=YEAR - 2), f"FENNWERK was not running in {before:%B %Y}. Nothing was saved.")
 
         ahead = datetime.date(YEAR + 1, 12, 1)
         with today_is(ahead):
-            self._refused(self._create(12, year=YEAR + 1), f"{ahead:%B %Y} is not over yet. Nothing was saved.")
+            self._refused(self._create(12, year=YEAR + 1), f"{ahead:%B %Y} can't be invoiced yet. Nothing was saved.")
 
         assert Invoice.objects.count() == 2
 
@@ -2102,7 +2102,7 @@ class InvoicePaymentTests(InvoiceWriteTestCase):
         # Issued before its month was over: no day up to today will do yet.
         Invoice.objects.filter(pk=self.issued.pk).update(period_end=tomorrow)
         self._refused(
-            self._record(self.issued, TODAY.isoformat()),
+            self._record(self.issued, tomorrow.isoformat()),
             f"You can record the payment from {tomorrow:%-d %B %Y}. Nothing was saved.",
         )
         Invoice.objects.filter(pk=self.issued.pk).update(period_end=last_day(3))

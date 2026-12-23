@@ -152,7 +152,7 @@ class InvoicesTabTests(TestCase):
         assert (row.chip, row.chip_class, row.paid) == ("10 days late", "chip-overdue", "was due 9 Nov")
 
     def test_each_month_over_and_not_invoiced_is_a_row_to_create_one_from(self) -> None:
-        """Its work and what it would come to; November is not over yet."""
+        """Its work and what it would come to; November can't be invoiced yet."""
         TimeOff.objects.create(contract=self.contract, date=datetime.date(2026, 8, 3), hours=8)
 
         page, years = self._get()

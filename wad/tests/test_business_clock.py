@@ -477,7 +477,8 @@ def _seconds_into_the_day(moment: datetime.datetime) -> float:
 
 @override_settings(DEBUG=False, LOCAL=True)
 class LocalInstanceSeedTests(TestCase):
-    """Seeding a local instance without DEBUG, which invoices a month only once it is over, as a deployment does."""
+    """Seeding a local instance without DEBUG, which invoices a month only from its last working
+    day, as a deployment does."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -486,12 +487,14 @@ class LocalInstanceSeedTests(TestCase):
         self.enterContext(override_settings(FAKE_SUBMISSIONS=True, FAKES_DB_PATH=path, FAKE_CLOCK=True))
 
     def test_in_january_the_ksef_contract_is_left_without_a_draft_and_the_seed_goes_on(self) -> None:
-        """The contract starts with the year, so in January it has no month that is over yet."""
+        """The contract starts with the year, so on 15 January it has no month to invoice yet."""
         out = StringIO()
 
         with today_is(datetime.date(REAL_TODAY.year + 3, 1, 15)):
             call_command("seed_dev", stdout=out)
 
-        assert f"No draft on {KSEF_CONTRACT_NAME}: January {REAL_TODAY.year + 3} is not over yet." in out.getvalue()
+        assert (
+            f"No draft on {KSEF_CONTRACT_NAME}: January {REAL_TODAY.year + 3} can't be invoiced yet." in out.getvalue()
+        )
         assert not Invoice.objects.filter(contract__name=KSEF_CONTRACT_NAME).exists()
         assert User.objects.filter(email="new@example.com").exists()

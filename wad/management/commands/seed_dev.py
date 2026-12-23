@@ -908,8 +908,8 @@ class Command(BaseCommand):
         seed that marked it issued would be claiming a verdict nobody gave.
 
         In January the contract, which starts with the year, has only January, and a local
-        instance without DEBUG invoices a month only once it is over, as a deployment does. Until
-        then the contract has no draft.
+        instance without DEBUG invoices a month only from its last working day, as a deployment
+        does. Until then the contract has no draft.
         """
         if contract.invoices.exists():
             return
