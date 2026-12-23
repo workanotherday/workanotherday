@@ -54,6 +54,7 @@
             field.id = `line-${position}-${field.dataset.field}`;
         }
         lines.append(line);
+        dropdown.drawAll(line);
         line.querySelector('input').focus();
         follow();
     });

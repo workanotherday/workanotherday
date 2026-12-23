@@ -40,7 +40,6 @@ What the application does not do, where that is not obvious. The README lists th
   for another.
 - **A payment that arrives before the end of the period billed** can't be recorded on its own date, only from the
   period's last day. An invoice issued on the month's last working day can be paid that early.
-- **Every line of an invoice is in the contract's unit.** An expense is stated, and sent to KSeF, as days or hours.
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,

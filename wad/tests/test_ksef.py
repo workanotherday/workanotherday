@@ -206,18 +206,25 @@ class RenderSwissInvoiceTests(TestCase):
         assert _text(self.xml, "fa:Fa/fa:FaWiersz/fa:P_12") == "np I"
 
     def test_each_line_is_sent_in_its_own_unit(self) -> None:
-        """A month of a contract billed by the hour goes as hours, and one billed by the day as days."""
+        """A month of a contract billed by the hour goes as hours, one billed by the day as days, and
+        an expense beside them as an item."""
         hours = InvoiceLine(
             description="Consulting",
             quantity=decimal.Decimal("37.5"),
             unit="hour",
             unit_net_price=decimal.Decimal("95.00"),
         )
-        xml = fa3.render(_invoice(lines=(*_days(18), hours)), CREATED_AT)
+        travel = InvoiceLine(
+            description="Travel",
+            quantity=decimal.Decimal(1),
+            unit="item",
+            unit_net_price=decimal.Decimal("320.00"),
+        )
+        xml = fa3.render(_invoice(lines=(*_days(18), hours, travel)), CREATED_AT)
 
         validate(xml)
         units = [row.text for row in etree.fromstring(xml).findall("fa:Fa/fa:FaWiersz/fa:P_8A", NS)]
-        assert units == ["day", "hour"]
+        assert units == ["day", "hour", "item"]
 
     def test_net_total_goes_to_the_non_eu_summary_field(self) -> None:
         assert _text(self.xml, "fa:Fa/fa:P_13_8") == "14400.00"

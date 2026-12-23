@@ -417,6 +417,9 @@
         }
     };
 
+    // For the script of a page that adds a select to it.
+    window.dropdown = { drawAll };
+
     drawAll(document);
     // Markup htmx swaps in, such as a dialog's contents fetched as it opens.
     document.addEventListener('htmx:load', event => drawAll(event.detail.elt));

@@ -69,7 +69,7 @@ from wad import (
 from wad.accounts import delete_fakes
 from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.documents import printable
-from wad.drafting import drafted, draw_up
+from wad.drafting import DraftLine, drafted, draw_up
 from wad.edeklaracje import sending as edeklaracje
 from wad.fakes import clock as fake_clock
 from wad.fakes import edeklaracje as fake_edeklaracje
@@ -856,7 +856,7 @@ class Command(BaseCommand):
                 "bic": bic,
                 "vat_note": vat_note,
             },
-            [(DESCRIPTION, D(BILLED_DAYS[month.month - 1]), contract.rate)],  # ty: ignore[invalid-argument-type]
+            [DraftLine(DESCRIPTION, D(BILLED_DAYS[month.month - 1]), contract.rate, contract.unit)],  # ty: ignore[invalid-argument-type]
         )
 
     def _issue(self, record: Invoice, *, on: datetime.date | None = None) -> Invoice:
@@ -1025,7 +1025,7 @@ class Command(BaseCommand):
                 "iban": IBAN,
                 "bic": BIC,
             },
-            [(DESCRIPTION, D(days), KSEF_DAY_RATE)],
+            [DraftLine(DESCRIPTION, D(days), KSEF_DAY_RATE, contract.unit)],
         )
 
     def _sent_to_ksef(self, contract: Contract, data_key: bytes, *, first_run: bool) -> None:

@@ -10,7 +10,7 @@ from wad.calendar_utils import today_in_poland
 from wad.countries import country_name
 from wad.ewidencja import EntryKind
 from wad.invoicing import formatted_iban
-from wad.models import TimeUnit
+from wad.models import LineUnit
 
 if TYPE_CHECKING:
     import datetime
@@ -50,8 +50,8 @@ def quantity(value: decimal.Decimal) -> str:
 
 @register.filter
 def unit(line: InvoiceLine) -> str:
-    """The unit of a line, as a document prints it after the quantity: 18 days, 1 day, 7.50 hours."""
-    return f"{line.unit}s" if line.unit in TimeUnit and line.quantity != 1 else line.unit
+    """The unit of a line, as a document prints it after the quantity: 18 days, 1 day, 3 items."""
+    return f"{line.unit}s" if line.unit in LineUnit and line.quantity != 1 else line.unit
 
 
 @register.filter

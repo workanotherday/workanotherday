@@ -1065,6 +1065,7 @@ class EditingTests(CorrectionTestCase):
                 "due_date": TODAY.isoformat(),
                 "description": ["Software development services"],
                 "quantity": ["10"],
+                "unit": ["day"],
                 "price": ["1000.00"],
                 "account_holder": "Sarniecki Software",
                 "iban": "CH9300762011623852957",

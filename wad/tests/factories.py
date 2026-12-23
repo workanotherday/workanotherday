@@ -23,12 +23,13 @@ from django.urls import reverse
 
 from wad import keys
 from wad.calendar_utils import today_in_poland
-from wad.drafting import draw_up
+from wad.drafting import DraftLine, draw_up
 from wad.invoicing import formatted_iban, restate_payment
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 
 if TYPE_CHECKING:
     import datetime
+    from collections.abc import Sequence
 
     from django.contrib.auth.models import User
     from django.test import Client
@@ -171,6 +172,7 @@ def draft_form(record: Invoice, **changes: object) -> dict[str, object]:
         "due_date": (record.due_date or today()).isoformat(),
         "description": [line.description for line in lines],
         "quantity": [str(line.quantity) for line in lines],
+        "unit": [line.unit for line in lines],
         "price": [str(line.unit_net_price) for line in lines],
         "vat_rate": "0",
         "vat_note": record.vat_note,
@@ -201,14 +203,15 @@ def store_invoice(
     *,
     month: datetime.date,
     currency: str = "CHF",
-    lines: list[tuple[str, decimal.Decimal, decimal.Decimal]] | None = None,
+    lines: Sequence[DraftLine | tuple[str, decimal.Decimal, decimal.Decimal]] = LINES,
     number: str | None = None,
 ) -> Invoice:
     """Draw up a draft for a contract's month, as Create invoice does, dated today.
 
     The period comes from the month and the contract, because that is what decides it in
     the application; passing one in would let a test assert a period no request can
-    produce. Its payment details are filled in, so it can be issued.
+    produce. Its payment details are filled in, so it can be issued. A line given without a unit
+    is in the contract's.
     """
     fields = {
         "issue_date": today(),
@@ -220,7 +223,9 @@ def store_invoice(
     if number is not None:
         fields["number"] = number
 
-    return draw_up(contract, month, fields, lines if lines is not None else LINES)
+    in_units = [line if isinstance(line, DraftLine) else DraftLine(*line, contract.unit) for line in lines]
+
+    return draw_up(contract, month, fields, in_units)
 
 
 def issue_outside_ksef(record: Invoice) -> None:

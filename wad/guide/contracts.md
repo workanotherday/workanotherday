@@ -5,8 +5,8 @@
 - **Days**: every weekday of the contract is a working day unless you book it off.
 - **Hours**: you log the hours worked on any day, weekends and holidays included.
 
-The rate and each invoice line use the same unit: per day or per hour. You can't switch between days and hours once a day off
-is booked, an hour is logged or an invoice is created.
+The rate uses the same unit: per day or per hour. You can't switch between days and hours once a day off is booked, an
+hour is logged or an invoice is created.
 
 **Hours in a working day** is the length of a day off. A half day off is half of it, rounded down, so use an even
 number. On a contract in hours, it is also what **Fill weekdays** logs on each day. You can't change it once a day off is

@@ -257,9 +257,20 @@ class InvoiceFormTests(HostileInputTestCase):
 
     def test_lines_sent_short_of_a_field_are_refused(self) -> None:
         """A line short of one cannot be told from its neighbours, so none is guessed at."""
-        response = self._save(description=["One", "Two"], quantity=["1", "2"], price=["3"])
+        for short in ({"price": ["3"]}, {"unit": []}):
+            response = self._save(**self._lines(2) | short)
 
-        assert self._refused(response, "lines") == "Each line needs a description, quantity and price."
+            assert self._refused(response, "lines") == "Each line needs a description, quantity, unit and price."
+
+    def test_a_unit_outside_the_list_is_refused(self) -> None:
+        """Under the unit of its own line, and with the draft's lines left as they were."""
+        for sent in ("", "week", "Day", "days"):
+            response = self._save(**self._lines(2) | {"unit": ["day", sent]})
+
+            assert self._refused(response, "line-2-unit") == "Choose a unit."
+            assert list(response.context["errors"]) == ["line-2-unit"]
+
+        assert self._stored_lines() == 1
 
     def test_payment_terms_are_whole_days(self) -> None:
         """Terms the form cannot move the due date by would save the old one as if applied."""
@@ -293,13 +304,18 @@ class InvoiceFormTests(HostileInputTestCase):
         assert (self.record.xml_sha256, self.record.iban) == ("digest", "CH9300762011623852957")
 
     def test_an_invoice_needs_a_line(self) -> None:
-        response = self._save(description=[], quantity=[], price=[])
+        response = self._save(**self._lines(0))
 
         assert self._refused(response, "lines") == "Add a line."
 
     def _lines(self, count: int) -> dict[str, object]:
-        """The form's three columns for so many lines."""
-        return {"description": ["Hosting"] * count, "quantity": ["1"] * count, "price": ["10.00"] * count}
+        """The form's four columns for so many lines."""
+        return {
+            "description": ["Hosting"] * count,
+            "quantity": ["1"] * count,
+            "unit": ["item"] * count,
+            "price": ["10.00"] * count,
+        }
 
     def _stored_lines(self) -> int:
         return InvoiceLine.objects.filter(invoice=self.record).count()

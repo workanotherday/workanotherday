@@ -972,6 +972,10 @@ class UnitTests(SimpleTestCase):
             ("1.000000", "day", "day"),
             ("0.500000", "day", "days"),
             ("7.500000", "hour", "hours"),
+            ("1", "month", "month"),
+            ("2", "month", "months"),
+            ("1", "item", "item"),
+            ("3", "item", "items"),
             ("2", "licence, per seat", "licence, per seat"),
         )
 

@@ -53,10 +53,10 @@ IBAN field is as wide as the longest IBAN, 34 characters, written in groups of f
 
         <section>
             <div class="card"><div class="card-head"><h2>Lines</h2></div><div class="p-5 flex flex-col gap-3">
-                <div class="hidden sm:grid grid-cols-[minmax(0,1fr)_96px_140px_28px] gap-3 text-sm font-medium text-muted">
-                    <span>Description</span><span class="text-right">Quantity</span><span class="text-right">Price</span><span></span>
+                <div class="hidden lg:grid grid-cols-[minmax(0,1fr)_96px_112px_140px_28px] gap-3 text-sm font-medium text-muted">
+                    <span>Description</span><span class="text-right">Quantity</span><span>Unit</span><span class="text-right">Price</span><span></span>
                 </div>
-                <div class="flex flex-col gap-3" data-lines>
+                <div class="flex flex-col gap-6 lg:gap-3" data-lines>
                     {% for line in lines %}
                     {% include "wad/_invoice_line.html" %}
                     {% endfor %}

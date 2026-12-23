@@ -1789,8 +1789,8 @@ class Buyer(models.Model):
 class TimeUnit(models.TextChoices):
     """What a contract's time is tracked in, and so what it is billed in.
 
-    The values are an invoice line's unit too: a month's line bills so many of the contract's
-    unit at its rate.
+    The values are units of an invoice's line too (`LineUnit`): a month's line bills so many of the
+    contract's unit at its rate.
     """
 
     DAY = "day", "Days"
@@ -2476,6 +2476,15 @@ class Invoice(models.Model):
         return min(sent) if sent else None
 
 
+class LineUnit(models.TextChoices):
+    """What an invoice line's quantity counts, as KSeF is sent it: a contract's unit, or another."""
+
+    DAY = "day", "Day"
+    HOUR = "hour", "Hour"
+    MONTH = "month", "Month"
+    ITEM = "item", "Item"
+
+
 class InvoiceLine(models.Model):
     """One billed item on an invoice."""
 
@@ -2484,6 +2493,7 @@ class InvoiceLine(models.Model):
     position = models.PositiveIntegerField()
     description = models.CharField(max_length=512)
     quantity = models.DecimalField(max_digits=12, decimal_places=6)
+    # One of `LineUnit`.
     unit = models.CharField(max_length=50, default="day")
     unit_net_price = models.DecimalField(max_digits=14, decimal_places=2)
 

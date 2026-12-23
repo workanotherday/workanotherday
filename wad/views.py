@@ -177,6 +177,7 @@ from wad.models import (
     Invoice,
     InvoiceLine,
     KsefEnvironment,
+    LineUnit,
     LoggedHours,
     MailLimit,
     Purchase,
@@ -1961,22 +1962,31 @@ def _invoice_form(
         # As many lines as every field was sent for; a count that differs is refused under the
         # lines (`_submitted_lines`).
         typed = zip(
-            submitted.getlist("description"), submitted.getlist("quantity"), submitted.getlist("price"), strict=False
+            submitted.getlist("description"),
+            submitted.getlist("quantity"),
+            submitted.getlist("unit"),
+            submitted.getlist("price"),
+            strict=False,
         )
     else:
-        typed = ((line.description, _typed(line.quantity), str(line.unit_net_price)) for line in record.lines.all())
+        typed = (
+            (line.description, _typed(line.quantity), line.unit, str(line.unit_net_price))
+            for line in record.lines.all()
+        )
 
     # Each field named as a refusal names it (`_submitted_lines`).
     lines = [
         {
             "description": description,
             "quantity": quantity,
+            "unit": unit,
             "price": price,
             "description_id": f"line-{position}-description",
             "quantity_id": f"line-{position}-quantity",
+            "unit_id": f"line-{position}-unit",
             "price_id": f"line-{position}-price",
         }
-        for position, (description, quantity, price) in enumerate(typed, start=1)
+        for position, (description, quantity, unit, price) in enumerate(typed, start=1)
     ]
 
     return render(
@@ -1988,6 +1998,7 @@ def _invoice_form(
             "errors": errors or ({"lines": drafting.TOO_MANY_LINES} if len(lines) > drafting.MAX_LINES else {}),
             "form_data": request.POST if errors else None,
             "lines": lines,
+            "line_units": LineUnit,
             "issue_date": today,
             "payment_terms": shown_terms,
             "due_date": due_date,
