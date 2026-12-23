@@ -108,7 +108,7 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                         {% include "wad/_party_fields.html#first-month" %}
                         {% include "wad/_party_fields.html#tax-office" %}
                         <div>
-                            <div class="field-head"><label for="vat_ue_registered_from">Registered for VAT-UE from</label>{% hint "hint-vat_ue_registered_from" about="About VAT-UE registration" %}<a href="https://www.biznes.gov.pl/pl/portal/ou305" target="_blank" rel="noopener" class="link">Register</a> before your first service to an EU business.{% endhint %}</div>
+                            <div class="field-head"><label for="vat_ue_registered_from">Registered for VAT-UE from</label>{% hint "hint-vat_ue_registered_from" about="About VAT-UE registration" %}<a href="https://www.biznes.gov.pl/pl/portal/ou305" target="_blank" rel="noopener" class="link">Register</a> before your first service to an EU business or first purchase of a service such as software from abroad.{% endhint %}</div>
                             <input type="date" id="vat_ue_registered_from" name="vat_ue_registered_from"
                                    value="{% kept "vat_ue_registered_from" party.vat_ue_registered_from|date:'Y-m-d' %}"
                                    class="field w-full" {% invalid "vat_ue_registered_from" %}>

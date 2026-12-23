@@ -94,6 +94,12 @@ CHAPTERS = (
         "to do each month.",
     ),
     Chapter(
+        "starting-a-jdg",
+        "Starting a JDG",
+        "Registering a JDG in Poland as a foreigner, explained in English: who may, PESEL, CEIDG, ryczałt, ZUS, "
+        "VAT-UE and KSeF.",
+    ),
+    Chapter(
         "contracts",
         "Contracts and days off",
         "Billing by the day or by the hour, a limit on days off, both countries' public holidays and your rate.",

@@ -145,21 +145,27 @@ class FormTests(SetupTestCase):
         """Either case rules both reliefs out, so one Yes or No answers both. The employer case
         counts from the start of the year before the start date to that date, which
         static/js/setup.js writes in once there is one, as art. 18 ust. 1 Prawo przedsiębiorców and
-        art. 18a ust. 2 pkt 2 ustawy o systemie ubezpieczeń społecznych count it. Both count only
-        what Polish social insurance covered, as ZUS has ruled."""
+        art. 18a ust. 2 pkt 2 ustawy o systemie ubezpieczeń społecznych count it. Both leave
+        out what another country's social insurance covered, but ZUS says so of a business only in the
+        EU, the EEA and Switzerland, so one elsewhere is named and is a question for ZUS."""
         response = self.client.get(reverse("setup"))
 
         self.assertContains(response, "Does either of these apply to you?")
         self.assertContains(
             response,
-            "You ran another business in Poland in the 60 months before <span data-started-on>your start date</span>.",
+            "You ran another business in Poland, or outside the EU, the EEA and Switzerland, in the 60 months before "
+            "<span data-started-on>your start date</span>.",
         )
         self.assertContains(
             response,
             "<span data-employment-window>Before your start date, in that year or the year before</span>, you were "
             "employed in Poland by a client you now do the same work for.",
         )
-        self.assertContains(response, "Abroad, under another country's social insurance, doesn't count.")
+        self.assertContains(
+            response,
+            "A job abroad, or a business in the EU, the EEA or Switzerland, doesn't count if another country's social "
+            "insurance covered it. If you ran a business elsewhere abroad, ask ZUS before you answer.",
+        )
         self.assertNotContains(response, 'name="ran_business"')
 
     def test_the_zus_step_offers_a_job_or_a_pension_unticked(self) -> None:
