@@ -476,9 +476,12 @@ This payment covers any month's ryczałt still unpaid when you filed, so those m
 one before filing but did not record it, open the month and use **Paid before the PIT-28 was filed**.
 
 If the year changes after you file, for example because you add an invoice, or a payment you made before filing, the
-PIT-28 tab and the Overview ask for a correction and say how much more or less it leaves to pay. Select **Produce a
-correction** and send it. If it can't be produced here, file it in e-Urząd Skarbowy and record it under **Filed
-elsewhere**. Until you file it, pay what the filed return states. After a return filed elsewhere, changes are not noticed.
+PIT-28 tab and the Overview ask for a correction and say how much more or less it leaves to pay or gives back. Select
+**Produce a correction** and send it. If it can't be produced here, file it in e-Urząd Skarbowy and record it under
+**Filed elsewhere**. Until you file it, pay what the filed return states. If the correction leaves more to pay, you may
+owe interest on the difference. After a return filed elsewhere, changes are not noticed.
+
+If you filed a JPK_EWP for the year too, check whether it needs a correction. Nothing asks you for one.
 
 ### Pouczenia {#pouczenia}
 

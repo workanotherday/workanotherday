@@ -766,6 +766,22 @@ class CorrectionDueTests(TabTestCase):
         assert self._deadline().amount == D(-120)
         assert '<span class="money">120.00</span> less to pay.' in self._overview()
 
+    def test_a_correction_that_changes_a_refund_says_what_comes_back(self) -> None:
+        """Nothing is to pay on either side of it."""
+        TaxReturn.objects.all().delete()
+        self._paid_ryczalt(4, "2000.00")
+        self._file()
+        self._issued_in(6, days="1")
+
+        assert self._deadline().amount == D(480)
+        assert '<span class="money">480.00</span> less to get back.' in self._overview()
+        assert ical.stated(self._deadline()).endswith(" 480.00 PLN less to get back.")
+
+        self.contract.invoices.filter(period_end__month=6).delete()
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="1000.00", health="0.00")
+
+        assert '<span class="money">120.00</span> more to get back.' in self._overview()
+
     def test_revenue_moved_between_months_needs_one_that_changes_no_payment(self) -> None:
         self.contract.invoices.all().delete()
         self._issued_in(4)

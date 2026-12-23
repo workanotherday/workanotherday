@@ -220,9 +220,12 @@ class Deadline:
     # A month's VAT-UE or JPK_V7M filed, the month having changed since: the id of the filed document
     # its correction corrects, which is due at once (art. 101 of the VAT act sets no date for a
     # VAT-UEK, art. 109 ust. 3e 14 days for a JPK_V7M's records), whatever `on` says. The same of a
-    # filed PIT-28 the year no longer comes to, whose `amount` is then how much more its correction
-    # leaves to pay, or, negative, how much less (`_return_correction`). Empty where none is owed.
+    # filed PIT-28 the year no longer comes to, whose `amount` is then how much higher its correction's
+    # balance is, or, negative, lower (`_return_correction`). Empty where none is owed.
     corrects: str = ""
+    # Whether neither a filed PIT-28 nor its correction leaves anything to pay, so that `amount`
+    # changes what comes back (`change`).
+    refunds: bool = False
     # Whether `settled_on` stands for the month it was paid in alone, its day not known: the
     # settlement paid as Joining mid-year brings it over (`ContributionPayment.month_only`).
     month_only: bool = False
@@ -242,6 +245,17 @@ class Deadline:
     def correction(self) -> bool:
         """Whether this is a correction owed at once."""
         return bool(self.corrects)
+
+    @property
+    def change(self) -> str:
+        """What a PIT-28 correction does to the balance, said after how much (`amount`)."""
+        if not self.amount:
+            return ""
+
+        if self.refunds:
+            return "less to get back" if self.amount > 0 else "more to get back"
+
+        return "more to pay" if self.amount > 0 else "less to pay"
 
     @property
     def left(self) -> decimal.Decimal | None:
@@ -1369,6 +1383,8 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
     if not pit28.changed_since(now, bytes(tax_return.xml)):
         return None
 
+    balance = None if now.balance is None else pit28.figures_of(now).balance
+
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
@@ -1376,10 +1392,12 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
         note=(
             f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
             "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
-            "The amount is how much more the correction leaves to pay, or, negative, how much less."
+            "The amount is how much higher the correction's balance is, or, negative, how much lower. A refund is a "
+            "negative balance."
         ),
-        amount=None if now.balance is None else pit28.figures_of(now).balance - tax_return.balance,
+        amount=None if balance is None else balance - tax_return.balance,
         corrects=str(tax_return.pk),
+        refunds=balance is not None and balance <= 0 and tax_return.balance <= 0,
     )
 
 

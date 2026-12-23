@@ -39,6 +39,7 @@ What the application does not do, where that is not obvious. The README lists th
   cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere or a year at
   several ryczałt rates. A free form for contributions was left out on purpose: a transfer entered there and on its
   month's page would be deducted twice, and no page would show it.
+- **A filed JPK_EWP is not compared with its year.** Only the PIT-28 asks for a correction when the year changes.
 - **A PIT-28 refund paid out to you is not recorded.** A correction filed after it states too little left to pay on the
   Overview: add the refund to it.
 - **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but

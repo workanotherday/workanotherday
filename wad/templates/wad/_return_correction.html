@@ -1,7 +1,7 @@
 {% load money %}
 {% comment %}
 What the Overview and the PIT-28 tab say of a filed PIT-28 the year no longer comes to: that it needs
-a correction, and how much more, or less, the correction leaves to pay (`return_deadline`,
+a correction, and how much more, or less, it leaves to pay or gives back (`return_deadline`,
 obligations._return_correction).
 {% endcomment %}
-<p class="notice {{ class }}">The year changed after it was filed. File a correction.{% if return_deadline.amount %} <span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> {% if return_deadline.amount > 0 %}more{% else %}less{% endif %} to pay.{% endif %}</p>
+<p class="notice {{ class }}">The year changed after it was filed. File a correction.{% if return_deadline.amount %} <span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> {{ return_deadline.change }}.{% endif %}</p>

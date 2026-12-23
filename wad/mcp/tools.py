@@ -2219,8 +2219,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "The dates a taxpayer's year carries and what became of each: PIT-28 and JPK_EWP "
             "by 30 April (a filed PIT-28 whose year changed since is open again as its correction, due "
-            "now, with an amount of how much more, or, negative, how much less it leaves to pay), "
-            "the annual health settlement by 20 May, the wakacje skladkowe "
+            "now, with an amount of how much its balance rises or, negative, falls, a refund being a "
+            "negative balance), the annual health settlement by 20 May, the wakacje skladkowe "
             "application where one can still be made, the ZUS ZWUA and ZUA a change of "
             "contribution regime asks for, the day each month's two transfers and its ZUS DRA "
             "fall due, and for a month with services to EU businesses the day its VAT-UE is due "

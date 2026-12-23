@@ -278,7 +278,7 @@ def stated(deadline: obligations.Deadline) -> str:
     """
     amount = deadline.amount
     if deadline.correction:
-        changed = f" {money(abs(amount))} {'more' if amount > 0 else 'less'} to pay." if amount else ""
+        changed = f" {money(abs(amount))} {deadline.change}." if amount else ""
         return f"The year changed after it was filed. File a correction now.{changed}"
 
     if amount is None:
