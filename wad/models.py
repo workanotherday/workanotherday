@@ -2476,8 +2476,11 @@ class Invoice(models.Model):
         Measured against the revenue as corrected, because what was booked for this invoice is
         what its corrections left standing, and what arrived is a payment of that.
         """
+        if self.payment_pln is None or self.revenue_date > today_in_poland():
+            return None
+
         booked = self.revenue_after_corrections
-        if booked is None or self.payment_pln is None or self.revenue_date > today_in_poland():
+        if booked is None:
             return None
 
         return self.payment_pln - booked
