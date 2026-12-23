@@ -3,7 +3,7 @@
 One of a tax month's two transfers on the dashboard and in the tax year's Next due
 (obligations.Obligation): what it comes to, or that it is paid, none where it comes to nothing, and
 a dash where the figure cannot be worked out, as on the tax year's page. A ryczałt the year's filed
-PIT-28 settled (`returned`) says so. One paid whose figure has since risen states what is left to
+PIT-28 settled (`settled_in_return`) says so. One paid whose figure has since risen states what is left to
 pay, unless the filed PIT-28 settled it.
 {% endcomment %}
 <div>
@@ -12,7 +12,7 @@ pay, unless the filed PIT-28 settled it.
     <div class="money text-sm mt-1">{{ transfer.rest|money }} left</div>
     {% elif transfer.is_settled %}
     <div class="text-sm mt-1 text-subtle">paid</div>
-    {% elif transfer.returned and transfer.amount != 0 %}
+    {% elif transfer.settled_in_return %}
     <div class="text-sm mt-1 text-subtle">settled in PIT-28</div>
     {% elif transfer.amount %}
     <div class="money text-sm mt-1">{{ transfer.amount|money }}</div>
