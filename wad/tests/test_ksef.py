@@ -238,6 +238,11 @@ class RenderSwissInvoiceTests(TestCase):
         assert _find(self.xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne/fa:KodUE") is None
         assert _find(self.xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne/fa:NrVatUE") is None
 
+    def test_the_seller_s_nip_carries_no_prefix(self) -> None:
+        """Only an invoice to a business in another member state states PL before it."""
+        assert _text(self.xml, "fa:Podmiot1/fa:DaneIdentyfikacyjne/fa:NIP") == SELLER.nip
+        assert not fa3.states_seller_prefix(self.xml)
+
     def test_carries_invoice_number_dates_and_currency(self) -> None:
         assert _text(self.xml, "fa:Fa/fa:P_2") == "2026-08-001"
         assert _text(self.xml, "fa:Fa/fa:P_1") == "2026-08-12"
@@ -267,6 +272,36 @@ class RenderEuInvoiceTests(TestCase):
     def test_net_total_goes_to_the_eu_summary_field(self) -> None:
         assert _text(self.xml, "fa:Fa/fa:P_13_9") == "14400.00"
         assert _find(self.xml, "fa:Fa/fa:P_13_8") is None
+
+    def test_the_seller_s_nip_is_preceded_by_pl(self) -> None:
+        """Art. 106e ust. 1 pkt 24 lit. a, in the field FA(3) keeps the prefix in."""
+        assert _text(self.xml, "fa:Podmiot1/fa:PrefiksPodatnika") == "PL"
+        assert _text(self.xml, "fa:Podmiot1/fa:DaneIdentyfikacyjne/fa:NIP") == SELLER.nip
+        assert fa3.states_seller_prefix(self.xml)
+
+    def test_a_correction_states_the_prefix_too(self) -> None:
+        xml = fa3.render(dataclasses.replace(_correction(), buyer=GERMAN_BUYER), CREATED_AT)
+
+        validate(xml)
+        assert _text(xml, "fa:Podmiot1/fa:PrefiksPodatnika") == "PL"
+
+    def test_a_correction_that_adds_the_prefix_states_the_seller_as_it_was(self) -> None:
+        """The FA(3) handbook, 2.13.8: the seller in full as the corrected invoice stated it, where
+        that changed even in part."""
+        correction = dataclasses.replace(_correction(), buyer=GERMAN_BUYER)
+        xml = fa3.render(correction, CREATED_AT)
+
+        validate(xml)
+        before = "fa:Fa/fa:Podmiot1K"
+        assert _text(xml, f"{before}/fa:DaneIdentyfikacyjne/fa:NIP") == SELLER.nip
+        assert _text(xml, f"{before}/fa:DaneIdentyfikacyjne/fa:Nazwa") == SELLER.name
+        assert _text(xml, f"{before}/fa:Adres/fa:KodKraju") == "PL"
+        assert _text(xml, f"{before}/fa:Adres/fa:AdresL1") == SELLER.address
+        assert _find(xml, f"{before}/fa:PrefiksPodatnika") is None
+
+        prefixed = dataclasses.replace(CORRECTION, seller_prefixed=True)
+        assert _find(fa3.render(dataclasses.replace(correction, correction=prefixed), CREATED_AT), before) is None
+        assert _find(fa3.render(_correction(), CREATED_AT), before) is None
 
     def test_buyer_is_identified_by_eu_vat_number(self) -> None:
         assert _text(self.xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne/fa:KodUE") == "DE"
