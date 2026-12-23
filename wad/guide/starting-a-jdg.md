@@ -4,6 +4,7 @@ A JDG is a sole trader's business. This chapter is for someone who lives in Pola
 from a JDG, on ryczałt and exempt from VAT. Go through the steps in this order.
 
 This chapter says what the law asks of everyone. It is not advice on your own case.
+
 {{ addons starting-a-jdg-help }}
 
 ## Before you start {#before}
