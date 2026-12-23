@@ -644,8 +644,9 @@ button.htmx-request, [hx-post].htmx-request {
    and its entry. The button holds the punctuation written against the term too, so it stays on
    the term's line; the term alone is underlined. */
 .term { @apply relative; }
-/* In capitals where the label it is in is, which a browser resets on a button. */
-.term-button { @apply cursor-help; text-transform: inherit; }
+/* In capitals where the label it is in is, and aligned as the text around it when it takes two lines, which a
+   browser resets on a button. */
+.term-button { @apply cursor-help; text-align: inherit; text-transform: inherit; }
 .term-written { @apply underline decoration-dotted decoration-faint decoration-1 underline-offset-[3px]; }
 .term-button:hover .term-written, .term-button[aria-expanded="true"] .term-written { @apply decoration-muted; }
 .term-panel { @apply absolute left-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-3rem))] rounded-surface border border-card-edge bg-surface px-3 py-2 text-left text-xs font-normal leading-relaxed text-muted shadow-lg; hyphens: manual; }

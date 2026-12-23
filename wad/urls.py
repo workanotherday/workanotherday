@@ -228,7 +228,7 @@ urlpatterns = [
         views.settlement_remove,
         name="settlement_remove",
     ),
-    # The ZUS ZWUA and ZUS ZUA a change of regime asks for, recorded as filed against the year the
+    # The ZUS forms a change of regime asks for, recorded as filed against the year the
     # old regime ends in: they are filed in eZUS, so all that is kept is that they went.
     path(
         "sellers/<uuid:pk>/taxes/<year:year>/registration/",

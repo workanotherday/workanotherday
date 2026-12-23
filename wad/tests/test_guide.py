@@ -384,7 +384,7 @@ class AddonPlacesTests(SimpleTestCase):
         account = guide.source_of("account")
 
         assert "until you issue it;\n- an invoice KSeF rejected.\n" in account
-        assert "end;\n- overdue invoices, the day after the due date.\n" in account
+        assert "change;\n- overdue invoices, the day after the due date.\n" in account
         assert "resend the invoice.\nA date you miss stays" in account
 
     def test_an_indented_place_indents_what_is_put_there(self) -> None:

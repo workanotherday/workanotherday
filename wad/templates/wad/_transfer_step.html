@@ -1,4 +1,4 @@
-{% load feedback money wad_filters %}
+{% load feedback icons money wad_filters %}
 {% comment %}
 One of a month's two transfers as a step of the month (month.html): what it comes to, where it
 stands, and the one thing to do. `obligation` is the transfer, `state` where it stands
@@ -12,7 +12,9 @@ months, while the wizard offers it (`ryczalt_paid`). Otherwise its payment is re
 amount paid (`elsewhere`), which starts at the figure worked out here, with no transfer details to
 copy. Its składki wait for its DRA's składka zdrowotna (`undeclared`), and without a figure for
 another reason are not recorded (`unstated`). The ryczałt of a year at more than one rate has no
-figure, and is recorded at the amount worked out by its payer (`typed`).
+figure, and is recorded at the amount worked out by its payer (`typed`). A ryczałt never recorded
+as paid that the year's filed PIT-28 settles is not due (`returned`): a fold records it where it was
+paid before the filing (`ryczalt_until`).
 {% endcomment %}
 <div class="flex flex-col gap-3 min-w-0">
     <div>
@@ -25,6 +27,7 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
             {% elif state == "open" %}{{ payee }}, by {{ month.due_on|date:"j M" }}.
             {% elif state == "typed" %}{{ payee }}, by {{ month.due_on|date:"j M" }}. Work out the amount: your {{ month.year }} register has more than one rate.
             {% elif state == "elsewhere" or state == "unstated" or state == "ryczalt_paid" %}Before your first month in Work Another Day.{% if state == "ryczalt_paid" %} Enter what you paid in <a href="{% url 'joining_ryczalt' seller.pk %}" class="link">Ryczałt paid</a>.{% endif %}
+            {% elif state == "returned" %}Settled in PIT-28.
             {% elif state == "undeclared" %}Enter the DRA's składka zdrowotna first.
             {% elif state == "waiting" %}{% if today < month.date %}From {{ month.date|date:"j F" }}.{% else %}Once the DRA is filed.{% endif %}
             {% elif obligation.amount is None %}{{ obligation.reason|default:"No figure." }}
@@ -39,20 +42,25 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
         {% csrf_token %}
         <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
     </form>
-    {% elif state == "open" or state == "elsewhere" or state == "typed" %}
+    {% elif state == "open" or state == "elsewhere" or state == "typed" or state == "returned" %}
     {% if state == "open" %}<button type="button" class="btn btn-secondary self-start" data-opens="{{ dialog }}">Transfer details</button>{% endif %}
-    {% with field=kind|add:"_paid_on" %}
-    <form method="post" action="{% url 'payments_record' pk=seller.pk year=month.year month=month.month kind=kind %}" class="flex flex-wrap items-end gap-3" novalidate>
+    {% with field=kind|add:"_paid_on" amount_field=kind|add:"_amount" %}
+    {% if state == "returned" %}
+    {% refusal field as day_refused %}
+    {% refusal amount_field as amount_refused %}
+    <details class="fold-line"{% if day_refused or amount_refused %} open{% endif %}>
+        <summary>{% icon "chevron-right" class="fold-chevron" %}Paid before the PIT-28 was filed</summary>
+    {% endif %}
+    <form method="post" action="{% url 'payments_record' pk=seller.pk year=month.year month=month.month kind=kind %}" class="{% if state == 'returned' %}mt-3 {% endif %}flex flex-wrap items-end gap-3" novalidate>
         {% csrf_token %}
         <div>
             <label for="{{ field }}" class="form-label">Paid on</label>
             <input type="date" id="{{ field }}" name="paid_on" class="field"
-                   min="{{ month.date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
-                   value="{% typed field today|date:'Y-m-d' %}" {% invalid field %}>
+                   min="{{ month.date|date:'Y-m-d' }}" max="{% if kind == 'ryczalt' and ryczalt_until %}{{ ryczalt_until|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}"
+                   value="{% if kind == 'ryczalt' and ryczalt_until %}{% typed field %}{% else %}{% typed field today|date:'Y-m-d' %}{% endif %}" {% invalid field %}>
             {% field_error field %}
         </div>
-        {% if state == "elsewhere" or state == "typed" %}
-        {% with amount_field=kind|add:"_amount" %}
+        {% if state == "elsewhere" or obligation.typed %}
         <div>
             <label for="{{ amount_field }}" class="form-label">Amount</label>
             <div class="flex">
@@ -62,10 +70,10 @@ figure, and is recorded at the amount worked out by its payer (`typed`).
             </div>
             {% field_error amount_field %}
         </div>
-        {% endwith %}
         {% endif %}
         {% if primary == kind %}<button type="submit" class="btn btn-primary">Record payment</button>{% else %}<button type="submit" class="btn btn-secondary">Record payment</button>{% endif %}
     </form>
+    {% if state == "returned" %}</details>{% endif %}
     {% endwith %}
     {% endif %}
 </div>

@@ -353,6 +353,21 @@ class TaxForm(models.TextChoices):
     RYCZALT = "ryczalt", "Ryczałt"
 
 
+class InsuredElsewhere(models.TextChoices):
+    """What beside the business insures a sole trader, leaving the business owing ZUS the health
+    contribution alone (ustawa o sus).
+
+    A job whose base is the minimum wage or more, art. 9 ust. 1 and 1a, two part-time ones counted
+    together. A right to an emerytura or a renta, art. 9 ust. 5, but for a renta z tytułu
+    niezdolności do pracy, under which ust. 4c keeps the social contributions due, and a renta
+    socjalna, which is no renta here (example 30 of ZUS's guide for sole traders).
+    """
+
+    JOB = "job", "A job (umowa o pracę) paying at least the minimum wage"
+    EMERYTURA = "emerytura", "An emerytura"
+    RENTA = "renta", "A renta, except z tytułu niezdolności do pracy or socjalna"
+
+
 class Seller(models.Model):
     """A taxpayer the user issues invoices as.
 
@@ -511,6 +526,13 @@ class Seller(models.Model):
     # Not dated for the reason the reliefs are not: what a month was actually assessed at is
     # in the payment recorded for it, whatever the elections now say.
     chorobowe = models.BooleanField(default=False)
+
+    # What else insures the payer (`InsuredElsewhere`), from which day and, where it has ended or
+    # will, to which: a job's last day. Empty where the business alone does. One period is kept, so
+    # a second job after a break takes the first's place.
+    insured_elsewhere = models.CharField(max_length=9, choices=InsuredElsewhere.choices, blank=True, default="")
+    insured_elsewhere_from = models.DateField(null=True, blank=True)
+    insured_elsewhere_until = models.DateField(null=True, blank=True)
 
     # Whether the joining mid-year wizard's First month was saved (wad/joining.py). Set aside with the
     # wizard's other answers when the start date or the first month changes (`joining.set_aside`).
@@ -778,7 +800,7 @@ class ContributionHoliday(models.Model):
 
     Dated rather than derived, unlike everything on the seller: which month is claimed is a
     choice made in an application ZUS grants or refuses, and no rule produces it. One a year is
-    the statutory limit and a month under ulga na start cannot be claimed at all, both of which
+    the statutory limit and a month owing no social contributions cannot be claimed at all, both of which
     are checked where the month is recorded; the schema carries only the per-month uniqueness.
     """
 
@@ -863,13 +885,14 @@ class ContributionDeclaration(models.Model):
 
 
 class ZusRegistration(models.Model):
-    """The ZUS ZWUA and ZUS ZUA a change of regime asks for, recorded as filed: the change, by the
-    day it takes effect and the regimes it moves from and to, and the day the forms went.
+    """The ZUS ZWUA, with ZUS ZUA or ZUS ZZA, a change of regime or of kod tytułu ubezpieczenia asks
+    for, recorded as filed: the change, by the day it takes effect and the regimes it moves from and
+    to, with the kod tytułu of each, and the day the forms went.
 
-    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes as
-    well as the day: a start date or reliefs entered differently after the forms went can change
-    the regime left or the one joined that same day, which takes a ZUS ZWUA or a ZUS ZUA under
-    another kod tytułu ubezpieczenia, and the forms recorded no longer stand for that change.
+    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes and
+    both codes as well as the day: a start date, reliefs, or a job or a pension entered differently
+    after the forms went can change what is left or joined that same day, which takes other forms,
+    and those recorded no longer stand for that change.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -880,6 +903,9 @@ class ZusRegistration(models.Model):
     # The regimes the change moves from and to, as `contributions.Regime` names them.
     leaves = models.CharField(max_length=20)
     joins = models.CharField(max_length=20)
+    # The kod tytułu ubezpieczenia of the ZUS ZWUA, and of the ZUS ZUA or ZUS ZZA.
+    leaves_code = models.CharField(max_length=8)
+    joins_code = models.CharField(max_length=8)
     filed_on = models.DateField()
 
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
@@ -888,12 +914,13 @@ class ZusRegistration(models.Model):
         ordering: ClassVar = ["-effective_on"]
         constraints: ClassVar = [
             models.UniqueConstraint(
-                fields=["seller", "effective_on", "leaves", "joins"], name="unique_registration_per_change"
+                fields=["seller", "effective_on", "leaves", "joins", "leaves_code", "joins_code"],
+                name="unique_registration_per_change",
             ),
         ]
 
     def __str__(self) -> str:
-        return f"ZUS ZWUA and ZUS ZUA {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
+        return f"ZUS registration {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
 
 
 class TaxPayment(models.Model):
@@ -2245,6 +2272,20 @@ class Invoice(models.Model):
     def is_in_flight(self) -> bool:
         """Whether KSeF has it and has not yet said what it made of it."""
         return self.state == self.State.SENDING
+
+    @property
+    def keeps_file(self) -> bool:
+        """Whether its stored file must stay as it is, because KSeF may hold it.
+
+        So it is for any invoice past a draft, and for a rejected one saved unchanged: KSeF's copy is
+        recognised by the digest of this file (`sending._duplicate_refusal`). KSeF answered about the
+        file if it settled the invoice after the file was made. An edit discards the file, so one made
+        after a rejection is later than it.
+        """
+        if self.state != self.State.DRAFT:
+            return True
+
+        return self.settled_at is not None and self.frozen_at is not None and self.settled_at >= self.frozen_at
 
     @property
     def awaits_upo(self) -> bool:

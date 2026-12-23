@@ -135,7 +135,7 @@ def export_user_calendar(
     Two kinds of entry, and the second is the reason this feed is worth subscribing to: a date
     computed on a page has to be gone and looked at. The ryczałt, the ZUS DRA and the składki
     fall due every month, and the return, the file that goes with it, the health settlement and the RWS come
-    round once a year, the RWS during one particular month or not at all. The ZWUA and ZUA a
+    round once a year, the RWS during one particular month or not at all. The forms a
     change of regime asks for come round once or twice in the life of the business.
 
     Which of the two the reader asked for is theirs to say, the days off and the dates going to
@@ -403,7 +403,8 @@ def _vat_note(deadline: obligations.Deadline) -> str:
 def month_note(month: obligations.Month) -> str:
     """Where the month's DRA stands, what was paid of each of its transfers, and what is left to
     pay. A transfer paid short of a figure that has grown since is both: what was paid, and the
-    rest still to pay, as the month's page says. A transfer that comes to nothing says so in words.
+    rest still to pay, as the month's page says. A transfer that comes to nothing says so in words,
+    as does a ryczałt the year's filed PIT-28 settled.
 
     The DRA first, being filed before the składki are paid. The transfers are named separately
     rather than totalled, the two going to different offices, so a figure covering both is one
@@ -423,6 +424,10 @@ def month_note(month: obligations.Month) -> str:
     nothing = []
     for obligation in month.obligations:
         label = obligation.kind.label
+        if obligation.settled_in_return:
+            nothing.append(f"{capfirst(label)} settled in PIT-28")
+            continue
+
         # A ryczałt typed in for a year at more than one rate has no figure, but what was paid.
         if obligation.amount is None and obligation.is_settled:
             paid.append(f"{label} {money(obligation.paid)}")
@@ -451,7 +456,7 @@ def month_note(month: obligations.Month) -> str:
     sentences.extend(
         _unknown(obligation, month.year)
         for obligation in month.obligations
-        if obligation.amount is None and not obligation.is_settled
+        if obligation.amount is None and not obligation.is_settled and not obligation.settled_in_return
     )
 
     return ". ".join(sentences) + "."

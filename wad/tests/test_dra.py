@@ -40,6 +40,7 @@ BAND = Bracket(share=60, threshold=None, wage=D("9228.64"))
 
 ULGA = Social(
     regime=Regime.ULGA,
+    code="05 40 00",
     base=D(0),
     accident_rate=D("1.67"),
     pension=D(0),
@@ -53,6 +54,7 @@ ULGA = Social(
 # Preferential, chorobowe elected: 30% of 2026's minimum wage of 4806.00.
 PREFERENTIAL = Social(
     regime=Regime.PREFERENTIAL,
+    code="05 70 00",
     base=D("1441.80"),
     accident_rate=D("1.67"),
     pension=D("281.44"),
@@ -66,6 +68,7 @@ PREFERENTIAL = Social(
 # Full contributions on 2026's base, chorobowe elected, FP and FS owed.
 FULL = Social(
     regime=Regime.FULL,
+    code="05 10 00",
     base=D("5652.00"),
     accident_rate=D("1.67"),
     pension=D("1103.27"),
@@ -500,6 +503,10 @@ class RefusalTests(DraTestCase):
         exempt = dataclasses.replace(PREFERENTIAL, exempt=True)
 
         assert "two ZUS RCA" in self.refused(month(exempt))
+
+    def test_a_month_whose_kod_tytulu_changes(self) -> None:
+        """Blok X takes one, and a pension starting in the month changes its fifth digit."""
+        assert self.refused(month(dataclasses.replace(FULL, code=""))) == dra.TWO_TITLES
 
     def test_april_settling_the_year_before_without_its_settlement(self) -> None:
         """Its DRA carries blok XII, which the file cannot state without the year's figures."""
