@@ -382,7 +382,7 @@ refused save that sent any of it comes back ticked.
     <div class="flex items-center gap-1.5">
         <label class="choice"><input type="checkbox" id="insured" class="check"{% if insured %} checked{% endif %}>Also insured through a job or a pension</label>
         {% url 'guide_chapter' 'taxes' as guide_taxes %}
-        {% hint "hint-insured" about="About a job or a pension" guide=guide_taxes|add:"#insured-elsewhere" %}Your business then owes only składka zdrowotna. A job paying less than the minimum wage doesn't count.{% endhint %}
+        {% hint "hint-insured" about="About a job or a pension" guide=guide_taxes|add:"#insured-elsewhere" %}Your business then owes only the składka zdrowotna. A job paying less than the minimum wage doesn't count.{% endhint %}
     </div>
     <div data-insured class="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2"{% if not insured %} hidden{% endif %}>
         <div class="md:col-span-2">

@@ -5735,6 +5735,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
 
     regime = contributions.regime_on(seller, due.date)
     taken = seller.contribution_holidays.filter(month__year=year).exclude(month=due.date).first()
+    granted = seller.contribution_holidays.filter(month=due.date).exists()
 
     # The month's VAT-UE, which has a page of its own, where the month has one to file: not one
     # handled elsewhere, unless a return for it is kept here.
@@ -5765,9 +5766,10 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "transfer_amounts": {
                 obligation.kind.value: f"{obligation.amount:.2f}" for obligation in due.obligations if obligation.amount
             },
-            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all.
-            "holiday_offered": regime is not None and regime.owes_social,
-            "holiday_granted": seller.contribution_holidays.filter(month=due.date).exists(),
+            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all, or one
+            # recorded as granted before the seller's page said it owes none, to take it off again.
+            "holiday_offered": granted or (regime is not None and regime.owes_social),
+            "holiday_granted": granted,
             "holiday_taken": taken.month if taken else None,
             "holiday_claimable": obligations.is_claimable(seller, due.date),
             "vat_ue": (

@@ -4180,7 +4180,7 @@ class InsuredElsewhereTests(PageTestCase):
         self.seller.save()
 
         page = self._month_page(9)
-        self.assertContains(page, "changes during the month. Fill the ")
+        self.assertContains(page, "changes during the month. Fill in the ")
         self.assertNotContains(page, "Download KEDU file")
 
     def test_both_changes_are_due_on_their_forms(self) -> None:
@@ -4261,6 +4261,12 @@ class InsuredElsewhereTests(PageTestCase):
         june = self._month(6)
         assert june.is_declared
         assert all(due.is_settled for due in june.obligations if due.kind is obligations.Kind.SKLADKI)
+
+    def test_wakacje_granted_before_the_job_was_entered_can_be_taken_off(self) -> None:
+        """Else the year stays used up, with nowhere to free it."""
+        ContributionHoliday.objects.create(seller=self.seller, month=datetime.date(YEAR, 6, 1))
+
+        self.assertContains(self._month_page(6), "Mark as not granted")
 
     def test_wakacje_skladkowe_need_skladki_spoleczne(self) -> None:
         """Art. 17a ust. 1 pkt 4: owed in the month before the application, so in September for
