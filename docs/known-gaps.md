@@ -39,8 +39,6 @@ What the application does not do, where that is not obvious. The README lists th
   one larger than its month's revenue comes off the months after it (art. 6 ust. 1e of the ryczałt act).
 - **A payment the bank converts to PLN on receipt** should use the bank's rate. Only NBP's is used, and there is no field
   for another.
-- **A payment that arrives before the end of the period billed** can't be recorded on its own date, only from the
-  period's last day. An invoice issued on the month's last working day can be paid that early.
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,

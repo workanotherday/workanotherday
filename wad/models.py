@@ -1143,6 +1143,18 @@ class RegisterEntry(models.Model):
 
         return paid - self.amount
 
+    @property
+    def payable_from(self) -> datetime.date:
+        """The first day a payment of it can be recorded on, as `Invoice.payable_from` says it: the
+        day it was entered, which an imported invoice's issue date is, or the day its revenue arose
+        where that is earlier."""
+        return min(self.entered_on, self.revenue_date)
+
+    @property
+    def difference_date(self) -> datetime.date | None:
+        """The day its exchange difference arises, as `Invoice.difference_date` says it."""
+        return max(self.paid_on, self.revenue_date) if self.paid_on else None
+
 
 class Purchase(models.Model):
     """A foreign supplier's invoice for services bought by an active VAT payer: import of services,
@@ -2468,6 +2480,23 @@ class Invoice(models.Model):
             return None
 
         return self.payment_pln - booked
+
+    @property
+    def payable_from(self) -> datetime.date:
+        """The first day a payment of it can be recorded on: the day it was issued, which may be
+        before its period ends, or the day its revenue arose where that is earlier."""
+        return min(self.issue_date, self.revenue_date)
+
+    @property
+    def difference_date(self) -> datetime.date | None:
+        """The day its exchange difference arises, or nothing until it is paid.
+
+        The day the money landed, or the day the revenue arose where the money came first: art. 24c
+        measures the revenue due against its value when received, so until there is revenue there is
+        nothing to measure. The rate is that of the day the money landed either way (ruling
+        IPPB5/423-213/09-2/AM, on the same rule in art. 15a of the CIT act).
+        """
+        return max(self.paid_on, self.revenue_date) if self.paid_on else None
 
     @property
     def delivered_at(self) -> datetime.datetime | None:

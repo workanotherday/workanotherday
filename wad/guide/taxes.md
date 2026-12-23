@@ -72,8 +72,8 @@ A correction comes off the przychód at its invoice's rate.
 If you recorded a month's ryczałt at an amount you worked out yourself, it stays as you recorded it. If the ryczałt
 worked out here is higher, the month's page shows the rest to transfer.
 
-A month's przychód is the sum of the register's entries dated in it. An FX difference is dated the day the payment
-arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
+A month's przychód is the sum of the register's entries dated in it. An FX difference is usually dated the day the
+payment arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
 przychód at its rate does not carry over.
 
 A [correction](/guide/invoices/#corrections) for a later event, such as a discount, can be larger than the month's
@@ -627,12 +627,12 @@ same way.
 The ewidencja przychodów (art. 15 of the ryczałt act, [rozporządzenie](https://eli.gov.pl/eli/DU/2025/1294)), kept from
 your invoices and the [entries you add](#earlier) from before your first month in Work Another Day:
 
-| Entry                          | Dated                               | In PLN at                                             |
-| ------------------------------ | ----------------------------------- | ----------------------------------------------------- |
-| An issued invoice              | The last day of the period it bills | NBP's rate the working day before                     |
-| An FX difference, gain or loss | The day the money arrived           | NBP's rate the working day before, less the invoice's |
-| A correction of a mistake      | As the invoice it corrects          | The corrected invoice's rate                          |
-| A correction for a later event | The day it is issued                | The corrected invoice's rate                          |
+| Entry                          | Dated                                                          | In PLN at                                                              |
+| ------------------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| An issued invoice              | The last day of the period it bills                            | NBP's rate the working day before                                      |
+| An FX difference, gain or loss | The day the money arrived, or the invoice's date if it is later | NBP's rate the working day before the money arrived, less the invoice's |
+| A correction of a mistake      | As the invoice it corrects                                     | The corrected invoice's rate                                           |
+| A correction for a later event | The day it is issued                                           | The corrected invoice's rate                                           |
 
 If you issue an invoice elsewhere, such as to a buyer in Poland, select **Add entry** on the Register tab and fill in
 each column from the invoice.

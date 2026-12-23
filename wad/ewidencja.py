@@ -11,7 +11,8 @@ there, with the difference on the receivable of one imported from KSeF in anothe
 worked out here once its payment is recorded. Art. 6 ust. 1c of the
 ryczałt act applies art. 24c PIT, which makes the difference on the receivable, ust. 2 pkt 1,
 revenue in its own right. It is between what an invoice was booked at and what it was worth when
-the money landed, is entered on the day of payment, and carries the rate of the invoice it came
+the money landed, is entered on the day of payment, or on the revenue date of an invoice paid before
+it (`Invoice.difference_date`), and carries the rate of the invoice it came
 from, the rate following the activity rather than the difference.
 
 A correction invoice is an invoice for this purpose, entered for the difference it made. Which
@@ -526,15 +527,15 @@ def cut(note: str) -> str:
 def _difference_entries(invoices: Iterable[Invoice], year: int) -> list[Entry]:
     """One entry per exchange difference realised in the year.
 
-    Dated the day the money landed, which is when the difference arises, and carrying the
-    rate of the invoice it came from because the rate follows the activity rather than the
-    difference. A difference of nothing is not entered: there is nothing to record.
+    Dated the day the difference arises (`Invoice.difference_date`), and carrying the rate of the
+    invoice it came from because the rate follows the activity rather than the difference. A
+    difference of nothing is not entered: there is nothing to record.
     """
     return [
         Entry(
             position=0,
-            entered_on=invoice.paid_on,
-            revenue_date=invoice.paid_on,
+            entered_on=invoice.difference_date,
+            revenue_date=invoice.difference_date,
             document=invoice.number,
             amount=invoice.exchange_difference,
             rate=invoice.ryczalt_rate,  # ty: ignore[invalid-argument-type]
@@ -544,8 +545,8 @@ def _difference_entries(invoices: Iterable[Invoice], year: int) -> list[Entry]:
             invoice_id=invoice.pk,
         )
         for invoice in invoices
-        if invoice.paid_on is not None
-        and invoice.paid_on.year == year
+        if invoice.difference_date is not None
+        and invoice.difference_date.year == year
         and invoice.exchange_difference not in (None, decimal.Decimal(0))
     ]
 
@@ -581,8 +582,8 @@ def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
     return [
         Entry(
             position=0,
-            entered_on=entry.paid_on,  # ty: ignore[invalid-argument-type]
-            revenue_date=entry.paid_on,  # ty: ignore[invalid-argument-type]
+            entered_on=entry.difference_date,
+            revenue_date=entry.difference_date,
             document=entry.document,
             amount=entry.exchange_difference,
             rate=entry.rate,
@@ -591,8 +592,10 @@ def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
             note=EXCHANGE_DIFFERENCE_NOTE,
             entry_id=entry.pk,
         )
-        for entry in seller.register_entries.filter(paid_on__year=year)
-        if entry.exchange_difference not in (None, decimal.Decimal(0))
+        for entry in seller.register_entries.filter(paid_on__isnull=False)
+        if entry.difference_date is not None
+        and entry.difference_date.year == year
+        and entry.exchange_difference not in (None, decimal.Decimal(0))
     ]
 
 
@@ -815,8 +818,8 @@ def gaps(invoice: Invoice) -> tuple[datetime.date, ...]:
     one; without that it is not ryczałt revenue and there is nothing missing. An invoice with a
     rate but no PLN figure is one NBP could not be reached for.
 
-    On the day it was paid, whose exchange difference cannot be stated while NBP could not be
-    reached for the payment, nor while the revenue it is measured against is missing, a
+    On the day its exchange difference arises, which cannot be stated while NBP could not be reached
+    for the payment, nor while the revenue it is measured against is missing, a
     correction's included.
     """
     if invoice.ryczalt_rate is None and invoice.contract.taxed_at is None:
@@ -824,12 +827,12 @@ def gaps(invoice: Invoice) -> tuple[datetime.date, ...]:
 
     unbooked = invoice.ryczalt_rate is None or invoice.revenue_pln is None
     # A payment is recorded on the invoice at the head of the chain.
-    paid_on = invoice.original.paid_on
+    difference_date = invoice.original.difference_date
     undetermined = unbooked or (not invoice.is_correction and invoice.payment_pln is None)
 
     days = [invoice.revenue_date] if unbooked else []
-    if paid_on is not None and undetermined:
-        days.append(paid_on)
+    if difference_date is not None and undetermined:
+        days.append(difference_date)
 
     return tuple(days)
 
@@ -841,7 +844,7 @@ def years(seller: Seller) -> list[int]:
     the receivable realised in it, one still to be worked out (`gaps`) included. Neither implies
     the other - the last invoice of an engagement, paid after New Year, puts revenue into a year no
     invoice period touches, and that year still owes a register and a file. An entry carried over
-    from elsewhere puts its own year in, and the year it was paid in where its difference is worked
+    from elsewhere puts its own year in, and the year its difference arises in where that is worked
     out here.
     """
     invoices = Invoice.objects.filter(
@@ -853,11 +856,12 @@ def years(seller: Seller) -> list[int]:
     found: set[int] = set()
     for invoice in invoices:
         found.add(invoice.revenue_date.year)
-        if invoice.paid_on is not None and invoice.exchange_difference != 0:
-            found.add(invoice.paid_on.year)
+        if invoice.difference_date is not None and invoice.exchange_difference != 0:
+            found.add(invoice.difference_date.year)
 
     found.update(date.year for date in seller.register_entries.values_list("revenue_date", flat=True))
-    paid = seller.register_entries.filter(paid_on__isnull=False)
-    found.update(entry.paid_on.year for entry in paid if entry.exchange_difference not in (None, decimal.Decimal(0)))  # ty: ignore[missing-union-attribute]
+    for entry in seller.register_entries.filter(paid_on__isnull=False):
+        if entry.difference_date is not None and entry.exchange_difference not in (None, decimal.Decimal(0)):
+            found.add(entry.difference_date.year)
 
     return sorted(found, reverse=True)

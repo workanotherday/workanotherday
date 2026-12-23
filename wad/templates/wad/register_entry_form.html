@@ -119,7 +119,7 @@ out its FX difference.
                 <div class="flex flex-wrap items-end gap-3">
                     <div>
                         <label for="paid_on" class="form-label">Paid on</label>
-                        <input id="paid_on" name="paid_on" type="date" form="payment-form" class="field" min="{{ entry.revenue_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" value="{% typed 'paid_on' entry.paid_on|date:'Y-m-d' %}" {% invalid "paid_on" %}>
+                        <input id="paid_on" name="paid_on" type="date" form="payment-form" class="field" min="{{ entry.payable_from|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" value="{% typed 'paid_on' entry.paid_on|date:'Y-m-d' %}" {% invalid "paid_on" %}>
                         {% field_error "paid_on" %}
                     </div>
                     <button type="submit" form="payment-form" class="btn btn-secondary">{% if entry.paid_on %}Save{% else %}Record payment{% endif %}</button>

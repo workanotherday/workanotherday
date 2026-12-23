@@ -6,12 +6,14 @@ December 2026 throughout: the 31st is a Thursday, and the 23rd the Wednesday bef
 from __future__ import annotations
 
 import datetime
+import decimal
 from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from wad import ewidencja
 from wad.calendar_utils import is_weekend
 from wad.drafting import can_invoice_month, early_refusal
 from wad.invoicing import refresh_drafts
@@ -22,6 +24,7 @@ from wad.tests.pages import refused
 
 if TYPE_CHECKING:
     from wad.models import Contract
+    from wad.tests.http import Publisher
 
 
 def december(day: int) -> datetime.date:
@@ -35,6 +38,8 @@ def early(invoice: Invoice, day: int) -> str:
 
 
 class InvoiceableMonthTests(TestCase):
+    publisher: Publisher
+
     def setUp(self) -> None:
         self.user = User.objects.create_user(username="test")
         self.client.force_login(self.user)
@@ -240,24 +245,70 @@ class InvoiceableMonthTests(TestCase):
         invoice.refresh_from_db()
         assert invoice.state == Invoice.State.DRAFT
 
-    def test_an_early_invoice_takes_a_payment_from_the_day_its_revenue_arises(self) -> None:
-        """Its Payment step says from when in place of the form, and a day posted anyway is refused."""
-        invoice = self._early_draft(self._contract())
-        Invoice.objects.update(state=Invoice.State.ACCEPTED)
+    def _early_invoice(self) -> Invoice:
+        """December's invoice, issued on the 23rd, with NBP's rates for the days its figures need:
+        4.3000 before the 28th and 4.2000 before the 31st."""
+        contract = self._contract()
+        self._keep_taxes(contract)
+        invoice = self._early_draft(contract)
+        Invoice.objects.update(state=Invoice.State.ACCEPTED, ryczalt_rate=decimal.Decimal(12))
+        self.publisher.add_rate("EUR", december(23), "4.3000")
+        self.publisher.add_rate("EUR", december(30), "4.2000")
+        invoice.refresh_from_db()
+
+        return invoice
+
+    def _pay(self, invoice: Invoice, day: int):  # noqa: ANN202
+        return self.client.post(
+            reverse("invoice_payment", kwargs={"pk": invoice.pk}), {"paid_on": december(day).isoformat()}
+        )
+
+    def test_a_payment_before_the_period_ends_is_converted_at_its_own_day(self) -> None:
+        """Paid on Monday the 28th, it takes the rate of the 23rd, the last working day before
+        Christmas. Its revenue and its FX difference are still to arise."""
+        invoice = self._early_invoice()
+
+        with today_is(december(28)):
+            page = self.client.get(reverse("invoice_detail", kwargs={"pk": invoice.pk})).content.decode()
+            assert "Record payment</button>" in page
+            assert 'min="2026-12-23" max="2026-12-28"' in page
+
+            self._pay(invoice, 28)
+            entries = ewidencja.register(invoice.contract.seller, 2026).entries
+
+        invoice.refresh_from_db()
+        assert (invoice.paid_on, invoice.payment_rate) == (december(28), decimal.Decimal("4.3000"))
+        assert (invoice.payment_pln, invoice.exchange_difference) == (invoice.net_total * decimal.Decimal("4.3"), None)
+        assert entries == ()
+
+    def test_the_fx_difference_of_an_early_payment_is_dated_the_periods_last_day(self) -> None:
+        """Opening the register on the 31st converts the revenue, at the 30th's rate, and enters the
+        difference beside it."""
+        invoice = self._early_invoice()
+        with today_is(december(28)):
+            self._pay(invoice, 28)
+
+        with today_is(december(31)):
+            self.client.get(reverse("ewidencja", kwargs={"pk": invoice.contract.seller.pk, "year": 2026}))
+            revenue, difference = ewidencja.register(invoice.contract.seller, 2026).entries
+
+        assert (revenue.kind, revenue.revenue_date) == (ewidencja.EntryKind.INVOICE, december(31))
+        assert revenue.amount == invoice.net_total * decimal.Decimal("4.2")
+        assert (difference.kind, difference.revenue_date) == (ewidencja.EntryKind.DIFFERENCE, december(31))
+        assert difference.entered_on == december(31)
+        assert difference.amount == invoice.net_total * decimal.Decimal("0.1")
+
+    def test_an_early_payment_is_refused_before_the_issue_date_and_after_today(self) -> None:
+        invoice = self._early_invoice()
         page = reverse("invoice_detail", kwargs={"pk": invoice.pk})
 
         with today_is(december(28)):
-            body = self.client.get(page).content.decode()
-            assert "You can record the payment from 31 Dec." in body
-            assert "Record payment</button>" not in body
-
-            for day in (28, 31):
-                response = self.client.post(
-                    reverse("invoice_payment", kwargs={"pk": invoice.pk}), {"paid_on": december(day).isoformat()}
-                )
-                assert (
-                    refused(response, to=page, field="paid_on") == "You can record the payment from 31 December 2026."
-                )
+            for day, refusal in (
+                (22, "Enter a date from 23 December 2026 to today."),
+                (29, "Enter a date up to today."),
+            ):
+                with self.subTest(day=day):
+                    assert refused(self._pay(invoice, day), to=page, field="paid_on") == refusal
 
         invoice.refresh_from_db()
         assert invoice.paid_on is None
