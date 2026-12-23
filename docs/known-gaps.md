@@ -38,8 +38,9 @@ What the application does not do, where that is not obvious. The README lists th
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,
-  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere. A free form for contributions was left out on purpose: a transfer entered there and on its
-  month's page would be deducted twice, and no page would show it.
+  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere. A free form for
+  contributions was left out on purpose: a transfer entered there and on its month's page would be deducted twice, and
+  no page would show it.
 - **An invoice issued elsewhere is not detected.** The PIT-28 and the JPK_EWP must cover the whole year's revenue, but
   hold only what is in the register. Add such an invoice with Add entry. Both can also be produced before Earlier revenue
   in Joining mid-year is done.

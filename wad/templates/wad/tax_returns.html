@@ -129,13 +129,11 @@ figures to state, and the card says why, as the Overview does.
                         {% elif listed %}
                         <table class="w-full border-collapse text-sm">
                             <tr class="border-b border-line"><td class="py-2 text-muted">Przychód</td><td class="py-2 text-right money">{{ schedule.register.revenue|money }}</td></tr>
-                            {% if schedule.balance is not None %}
                             <tr class="border-b border-line"><td class="py-2 text-muted">Ryczałt</td><td class="py-2 text-right money">{{ schedule.annual_tax|money }}</td></tr>
                             {% if schedule.balance < 0 %}
                             <tr><td class="py-2 font-semibold">Overpaid</td><td class="py-2 text-right money font-semibold">{{ schedule.balance|money|cut:"-" }}</td></tr>
                             {% else %}
                             <tr><td class="py-2 font-semibold">To pay</td><td class="py-2 text-right money font-semibold">{{ schedule.balance|money }}</td></tr>
-                            {% endif %}
                             {% endif %}
                         </table>
                         <p class="mt-2 text-sm text-subtle">Figures from the <a href="{% url 'obligations' pk=seller.pk year=year %}" class="link">Overview</a>.</p>

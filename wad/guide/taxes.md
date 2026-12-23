@@ -55,15 +55,15 @@ For some services the rate is 8.5% up to 100 000 zł a year and 12.5% on what is
 - accommodation (PKWiU 55) or residential social care (PKWiU 87).
 
 They share one limit of 100 000 zł, counted before the składki come off. An invoice that crosses it has two rows in the
-register and the JPK_EWP, one at each rate, under the same number (Lp.). An invoice keeps the rate it was
-issued at, so a new choice on the contract applies to its drafts and later invoices. Invoices already issued at plain
-8.5% don't count towards the limit. If they are for these services too, the ryczałt worked out here can be too low: work
-it out yourself.
+register and the JPK_EWP, one at each rate, under the same number (Lp.). A correction comes off the part over the limit
+first. An invoice keeps the rate it was issued at, so a new choice on the contract applies to its drafts and later
+invoices. Invoices already issued at plain 8.5% don't count towards the limit. If they are for these services too, the
+ryczałt worked out here can be too low: work it out yourself.
 
 For the months before your first month, choose the same rate for the entries you add. An uploaded JPK_EWP doesn't say
 which 8.5% it means: Work Another Day takes this one if the file has rows at 12.5%, and otherwise follows your contract
-or, if no contract is at 8.5%, the entries you already have for those months. If that is wrong, change the
-rate of those entries, and do it again after each upload.
+or, if no contract is at 8.5%, the entries you already have for those months. If that is wrong, change the rate of those
+entries, and do it again after each upload.
 
 If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
 each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.
@@ -75,7 +75,7 @@ worked out here is higher, the month's page shows the rest to transfer.
 
 A month's przychód is the sum of the register's entries dated in it. An FX difference is dated the day the payment
 arrived, so a month can have an FX gain or loss before its own invoice is issued. An FX loss larger than the month's
-przychód does not carry over.
+przychód at its rate does not carry over.
 
 A [correction](/guide/invoices/#corrections) for a later event, such as a discount, can be larger than the month's
 przychód. The rest comes off the next months (art. 6 ust. 1e). What December cannot take comes off in the PIT-28.
