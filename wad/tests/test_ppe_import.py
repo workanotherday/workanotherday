@@ -243,6 +243,27 @@ class RefusalTests(SimpleTestCase):
 
         self._refused(buffer.getvalue(), ppe_import.NO_TABLE)
 
+    def test_a_part_neither_stored_nor_deflated_is_refused(self) -> None:
+        """An export stored or deflated is read, and the same export packed any other way is not."""
+        with zipfile.ZipFile(io.BytesIO(xlsx(payment(9, 2026, "1200")))) as exported:
+            parts = {name: exported.read(name) for name in exported.namelist()}
+
+        def packed(method: int) -> bytes:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", method) as zipped:
+                for name, content in parts.items():
+                    zipped.writestr(name, content)
+
+            return buffer.getvalue()
+
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            with self.subTest(method=method):
+                assert ppe_import.read(packed(method)).nip == NIP
+
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA, zipfile.ZIP_ZSTANDARD):
+            with self.subTest(method=method):
+                self._refused(packed(method), ppe_import.CHOOSE)
+
     def test_a_zip_of_too_many_members_is_refused(self) -> None:
         many = {f"xl/media/image{index}.xml": "<x/>" for index in range(ppe_import.MAX_MEMBERS)}
 

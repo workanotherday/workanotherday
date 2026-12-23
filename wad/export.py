@@ -12,7 +12,7 @@ deleting the account takes every copy held here with it. The zip holds
 - `purchases/<supplier> <number>.pdf`, the PDF of every purchase that has one;
 - `invoices/UPO/`, `filings/UPO/`, `tax_returns/UPO/`, `vat_ue/UPO/` and `jpk_v7m/UPO/`, the UPO of
   every invoice, JPK_EWP, PIT-28, VAT-UE and JPK_V7M that has one, named as its document is;
-- `records.json`, the account's addresses, its sellers
+- `records.json`, the account's addresses, its reminder email and calendar feed choices, its sellers
   with their payments, purchases, filings, contribution records, register entries kept elsewhere and
   what the add-ons keep of them (`addons.Addon.export_seller`), its buyers, its contracts with their
   time off and their invoices, each record naming its files, and what the add-ons keep
@@ -47,20 +47,22 @@ from wad.documents import invoice_pdf
 # this module so that the two cannot come to describe one record differently.
 from wad.mcp.tools import (
     _contract,
+    _day_logged,
+    _day_off,
     _delivery,
     _invoice_detail,
     _purchase,
     _seller,
     filings_of,
-    list_logged_hours,
-    list_time_off,
     payments_of,
     serialised,
 )
 from wad.models import (
     Buyer,
+    CalendarToken,
     Contract,
     ContributionDeclaration,
+    EmailReminders,
     Filing,
     Invoice,
     PurchaseFile,
@@ -211,6 +213,8 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
             {"email": address.email, "primary": address.primary, "verified": address.verified}
             for address in EmailAddress.objects.filter(user=user).order_by("email")
         ],
+        "email_reminders": _email_reminders(user),
+        "calendar_feed": _calendar_feed(user),
         "exported_at": now_in_poland().astimezone(datetime.UTC),
         "sellers": [_seller_records(seller, files) for seller in Seller.objects.filter(user=user).order_by("name")],
         "buyers": [_buyer(buyer) for buyer in Buyer.objects.filter(user=user)],
@@ -222,8 +226,12 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
                 "invoice_email_body": contract.invoice_email_body,
                 "reminder_email_subject": contract.reminder_email_subject,
                 "reminder_email_body": contract.reminder_email_body,
-                "time_off": list_time_off(user, {"contract_id": str(contract.pk)})["days"],
-                "logged_hours": list_logged_hours(user, {"contract_id": str(contract.pk)})["days"],
+                # All that is stored, where list_time_off and list_logged_hours leave out what is
+                # outside the term.
+                "time_off": [
+                    _day_off(entry, contract.working_hours_per_day or 8) for entry in contract.time_off.order_by("date")
+                ],
+                "logged_hours": [_day_logged(entry) for entry in contract.logged_hours.order_by("date")],
                 "invoices": by_contract[contract.pk],
             }
             for contract in contracts
@@ -231,6 +239,27 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
     }
 
     return addons.joined(records, (addon.export_user(user) for addon in addons.installed()))
+
+
+def _email_reminders(user: User) -> dict:
+    """Which reminder emails the account gets: every kind, until it chooses."""
+    choice = EmailReminders.objects.filter(user=user).first() or EmailReminders(user=user)
+
+    return {
+        "tax_dates": choice.tax_dates,
+        "overdue_invoices": choice.overdue_invoices,
+        "others_turned_off": choice.addon_kinds_off,
+    }
+
+
+def _calendar_feed(user: User) -> dict | None:
+    """What the account's calendar feed carries, without its address. None where it has no feed."""
+    feed = CalendarToken.objects.filter(user=user).first()
+
+    if feed is None:
+        return None
+
+    return {"time_off": feed.includes_time_off, "tax_dates": feed.includes_deadlines}
 
 
 def _invoice(invoice: Invoice, name: str, zipped: zipfile.ZipFile) -> dict:

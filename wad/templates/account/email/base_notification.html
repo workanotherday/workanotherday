@@ -2,4 +2,4 @@
 The HTML version of base_notification.txt, which says what it is sent with.
 {% endcomment %}{% block content %}<p style="margin:0 0 16px 0;">{% block notification_message %}{% endblock notification_message %}</p>
 <p style="margin:0 0 16px 0;">If this was not you, {% block not_you %}reset {% block reset_what %}your password{% endblock reset_what %} now{% endblock not_you %}:</p>
-{% include "account/email/_button.html" with url=password_reset_url label="Reset password" secondary=True %}{% endblock content %}
+{% include "account/email/_button.html" with url=password_reset_url label="Reset password" secondary=True %}{% block then %}{% endblock then %}{% endblock content %}

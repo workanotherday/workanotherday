@@ -18,10 +18,11 @@ status it answers (Specyfikacja We-Wy v2.4, 4.2.2 and 4.4.2):
 A send that gets no reference back, whether refused with 100 or 101 or lost on the way, puts the
 return back to unsent. Unlike the JPK gateway's, this conversation leaves no reference to ask
 about before the answer, so a send that went out and lost its answer may have delivered the
-return: it is marked as such (`EdeklaracjeDocument.may_have_arrived`) and not deleted. Sending it again is
-how its fate is learnt: the gateway answers an identical return it accepted with the original's
-UPO, and a second first return with 411. What it answers for a return sent again while the original
-is still being processed is not documented.
+return: it is marked as such (`EdeklaracjeDocument.may_have_arrived`), and deleted only once the
+reader confirms that e-Urząd Skarbowy doesn't show it. Sending it again is how its fate is learnt:
+the gateway answers an identical return it accepted with the original's UPO, and a second first
+return with 411. What it answers for a return sent again while the original is still being
+processed is not documented.
 """
 
 from __future__ import annotations

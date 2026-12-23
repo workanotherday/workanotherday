@@ -9,7 +9,10 @@ The rate and each invoice line use the same unit: per day or per hour. You can't
 is booked, an hour is logged or an invoice is created.
 
 **Hours in a working day** is the length of a day off. A half day off is half of it, rounded down, so use an even
-number. On a contract in hours, it is also what **Fill weekdays** logs on each day.
+number. On a contract in hours, it is also what **Fill weekdays** logs on each day. You can't change it once a day off is
+booked.
+
+If you change a contract's dates, days off and hours outside the new dates are kept but don't count.
 
 ## The limit {#limit}
 

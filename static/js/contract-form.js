@@ -118,6 +118,17 @@
         for (const { body } of messages) fitOne(body);
     }
 
+    // A change that deletes what is outside the contract's dates asks first, by the question ui.js
+    // puts to a form with data-confirm.
+    const deletes = byId('deletes');
+    if (deletes) {
+        form.addEventListener('submit', () => {
+            const changed = [...form.querySelectorAll('[data-kept]')].some(each => each.value !== each.dataset.kept);
+            if (changed) form.setAttribute('data-confirm', `${deletes.value} Save it?`);
+            else form.removeAttribute('data-confirm');
+        });
+    }
+
     seller.addEventListener('change', followSeller);
     buyer.addEventListener('change', () => {
         follow();
@@ -134,4 +145,5 @@
     }
 
     followSeller();
+    window.addEventListener('pageshow', followSeller);
 })();

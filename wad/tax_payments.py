@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import itertools
 from typing import TYPE_CHECKING
 
 from wad import drafting, feedback, joining, obligations
@@ -324,6 +325,31 @@ def _record_elsewhere(
         )
 
     return False
+
+
+def stranding(seller: Seller, *, started: datetime.date) -> str:
+    """Why a business start date the seller form was sent is refused, or nothing: a month before it,
+    or a year before its year, holds a payment or a DRA's figure. The składki would still be deducted
+    from the year they were paid in, with no page left to remove them on."""
+    first = started.replace(day=1)
+    months = {
+        *seller.contribution_payments.filter(covers__lt=first).values_list("covers", flat=True),
+        *seller.contribution_declarations.filter(month__lt=first).values_list("month", flat=True),
+        *seller.tax_payments.filter(covers__lt=first).values_list("covers", flat=True),
+        *seller.vat_payments.filter(covers__lt=first).values_list("covers", flat=True),
+    }
+    settled = seller.contribution_payments.filter(settles_year__lt=started.year)
+
+    recorded = [
+        joining.named(tuple(in_year)) for _, in_year in itertools.groupby(sorted(months), key=lambda month: month.year)
+    ]
+    recorded += [f"the {year} rozliczenie" for year in sorted(set(settled.values_list("settles_year", flat=True)))]
+    if not recorded:
+        return ""
+
+    return (
+        f"You recorded payments or a DRA for {feedback.listed(recorded)}. Remove them first or enter an earlier date."
+    )
 
 
 def _clear_ryczalt_paid(seller: Seller) -> bool:

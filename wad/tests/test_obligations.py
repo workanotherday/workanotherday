@@ -42,7 +42,7 @@ from wad.models import (
 from wad.schema import SchemaValidationError
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
-from wad.tests.factories import give_admin_access, store_correction, store_invoice
+from wad.tests.factories import enter_revenue, give_admin_access, store_correction, store_invoice
 from wad.tests.http import no_network
 from wad.tests.pages import marked_terms, refused
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
@@ -52,6 +52,8 @@ D = decimal.Decimal
 # The first year a JPK_EWP is listed for, which the tests of the file's date read, and the
 # file's row under After the year (the tab beside it is named the same).
 FILED_YEAR = obligations.JPK_EWP_FROM
+# While it runs, its date is listed whatever its register holds.
+IN_FILED_YEAR = datetime.date(FILED_YEAR, 12, 1)
 FILE_ROW = '<span class="text-sm font-semibold">JPK_EWP</span>'
 
 # The bases ZUS published for 2026, which are 60, 100 and 180 percent of 9 228.64 PLN. Entered
@@ -793,7 +795,7 @@ class DeadlineTests(ScheduleTestCase):
     def test_the_return_and_the_file_share_a_date_and_the_settlement_follows_it(self) -> None:
         year = FILED_YEAR
 
-        return_due, file_due, settlement = obligations.schedule(self.seller, year, set()).deadlines
+        return_due, file_due, settlement = obligations.schedule(self.seller, year, set(), today=IN_FILED_YEAR).deadlines
 
         assert return_due.what == f"PIT-28 for {year}"
         assert file_due.what == f"JPK_EWP for {year}"
@@ -820,11 +822,40 @@ class DeadlineTests(ScheduleTestCase):
                 self.seller.business_started_on = started
                 self.seller.vat_registered_from = registered
 
-                listed = [each.kind for each in obligations.schedule(self.seller, 2026, set()).deadlines]
+                during = datetime.date(2026, 12, 1)
+                schedule = obligations.schedule(self.seller, 2026, set(), today=during)
+                listed = [each.kind for each in schedule.deadlines]
 
                 assert (obligations.DeadlineKind.FILING in listed) is owed
                 assert not obligations.owes_jpk_ewp(self.seller, 2025)
                 assert obligations.owes_jpk_ewp(self.seller, 2027)
+
+    def test_no_file_is_listed_for_a_year_over_with_nothing_in_its_register(self) -> None:
+        """None could be produced for it, so its date would never be done. One whose only invoice still
+        waits for its PLN figure is not empty."""
+
+        def listed(today: datetime.date) -> bool:
+            deadlines = obligations.schedule(self.seller, FILED_YEAR, set(), today=today).deadlines
+
+            return obligations.DeadlineKind.FILING in [deadline.kind for deadline in deadlines]
+
+        self.seller.business_started_on = datetime.date(FILED_YEAR - 1, 1, 1)
+        self.seller.save()
+        after = datetime.date(FILED_YEAR + 1, 1, 1)
+
+        assert listed(datetime.date(FILED_YEAR, 12, 31))
+        assert not listed(after)
+
+        entry = enter_revenue(self.seller, datetime.date(FILED_YEAR, 3, 31))
+        assert listed(after)
+
+        entry.delete()
+        self.contract.end_date = datetime.date(FILED_YEAR, 12, 31)
+        self.contract.save()
+        with today_is(after):
+            invoice = store_invoice(self.contract, month=datetime.date(FILED_YEAR, 3, 1))
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED, ryczalt_rate=D(12), revenue_pln=None)
+        assert listed(after)
 
     def test_no_file_is_listed_before_the_2027_year(self) -> None:
         """For a seller not registered for VAT, the year before carries the return and the settlement
@@ -862,7 +893,7 @@ class DeadlineTests(ScheduleTestCase):
         assert self._schedule().deadlines[0].amount == D(4000)
 
     def test_a_file_is_not_a_payment_and_carries_no_amount(self) -> None:
-        deadlines = obligations.schedule(self.seller, FILED_YEAR, set()).deadlines
+        deadlines = obligations.schedule(self.seller, FILED_YEAR, set(), today=IN_FILED_YEAR).deadlines
 
         assert deadlines[1].kind is obligations.DeadlineKind.FILING
         assert deadlines[1].amount is None
@@ -899,12 +930,12 @@ class DeadlineStateTests(ScheduleTestCase):
 
     def _file_deadline(self) -> obligations.Deadline:
         """The JPK_EWP's date in the first year one is listed for."""
-        deadlines = obligations.schedule(self.seller, FILED_YEAR, set()).deadlines
+        deadlines = obligations.schedule(self.seller, FILED_YEAR, set(), today=IN_FILED_YEAR).deadlines
 
         return next(each for each in deadlines if each.kind is obligations.DeadlineKind.FILING)
 
     def test_all_three_stand_open_until_something_is_done_about_them(self) -> None:
-        deadlines = obligations.schedule(self.seller, FILED_YEAR, set()).deadlines
+        deadlines = obligations.schedule(self.seller, FILED_YEAR, set(), today=IN_FILED_YEAR).deadlines
 
         assert len(deadlines) == 3
         assert not any(deadline.is_settled for deadline in deadlines)
@@ -935,6 +966,16 @@ class DeadlineStateTests(ScheduleTestCase):
         )
 
         assert self._schedule().deadlines[0].settled_on == datetime.date(YEAR + 1, 3, 9)
+
+    def test_a_filed_file_keeps_its_date_though_the_register_is_empty_once_the_year_is_over(self) -> None:
+        self._filing(filed_on=datetime.date(FILED_YEAR + 1, 4, 20))
+
+        after = datetime.date(FILED_YEAR + 1, 6, 1)
+        schedule = obligations.schedule(self.seller, FILED_YEAR, set(), today=after)
+
+        assert not schedule.register.entries
+        (deadline,) = [each for each in schedule.deadlines if each.kind is obligations.DeadlineKind.FILING]
+        assert deadline.settled_on == datetime.date(FILED_YEAR + 1, 4, 20)
 
     def test_a_file_that_never_went_leaves_its_date_open(self) -> None:
         """Producing a file is not filing it, and only the filing discharges anything."""
@@ -1874,7 +1915,8 @@ class PageTests(PageTestCase):
         self.assertContains(response, f"by {due:%-d %b %Y}", count=1)
 
     def test_the_file_is_listed_from_the_2027_year_on_the_returns_date(self) -> None:
-        response = self._page(FILED_YEAR)
+        with today_is(IN_FILED_YEAR):
+            response = self._page(FILED_YEAR)
 
         due = obligations.working_day(datetime.date(FILED_YEAR + 1, 4, 30), set())
         self.assertContains(response, FILE_ROW)
@@ -1882,7 +1924,8 @@ class PageTests(PageTestCase):
 
     def test_a_year_with_no_file_leads_to_its_tab_to_produce_one(self) -> None:
         """Producing it is the tab's, which says when it can be done."""
-        response = self._page(FILED_YEAR)
+        with today_is(IN_FILED_YEAR):
+            response = self._page(FILED_YEAR)
 
         tab = reverse("filing_list", kwargs={"pk": self.seller.pk, "year": FILED_YEAR})
         self.assertContains(response, "Not produced yet.")
