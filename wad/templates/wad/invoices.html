@@ -2,7 +2,8 @@
 {% block title %}Invoices - {{ contract.name }} - Work Another Day{% endblock %}
 
 {% comment %}
-A contract's second tab: its invoices by the year of the month each bills (wad/_invoice_years.html).
+A contract's second tab, or its first where its time is not tracked: its invoices by the year of the
+month each bills (wad/_invoice_years.html).
 {% endcomment %}
 {% block body %}
 <div class="page py-6 md:py-8">
@@ -33,6 +34,6 @@ A contract's second tab: its invoices by the year of the month each bills (wad/_
 {% include "wad/_dialog.html" with dialog_id="monthly-dialog" dialog_title="New invoice" dialog_class="dialog-large" content_id="monthly-summary-content" %}
 {% endif %}
 {% if records_months %}
-{% include "wad/_dialog.html" with dialog_id="records-dialog" dialog_title="Download records" dialog_note="One PDF: each month's timesheet, followed by its issued invoices." dialog_class="dialog-wide" content_template="wad/_records_form.html" %}
+{% include "wad/_dialog.html" with dialog_id="records-dialog" dialog_title="Download records" dialog_note=records_note dialog_class="dialog-wide" content_template="wad/_records_form.html" %}
 {% endif %}
 {% endblock %}

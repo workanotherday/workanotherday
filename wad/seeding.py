@@ -406,12 +406,16 @@ def _weeks_off(contract: Contract, today: datetime.date) -> None:
             )
 
 
+# What the seeded contracts' invoices bill, beside the month.
+DESCRIPTION = "Software development services"
+
+
 def _sent(contract: Contract, billed: Billed) -> Invoice:
     """A month drawn up as Create invoice draws it up, dated the day it was issued, and accepted by KSeF.
 
     Sent as Send sends it, then asked about as its page asks once it is back from sending.
     """
-    fields, lines = drafted(contract, billed.month)
+    fields, (first, *rest) = drafted(contract, billed.month)
     record = draw_up(
         contract,
         billed.month,
@@ -424,7 +428,7 @@ def _sent(contract: Contract, billed: Billed) -> Invoice:
             "bic": BIC,
             "vat_note": VAT_NOTE,
         },
-        lines,
+        [first._replace(description=f"{DESCRIPTION} - {billed.month:%B %Y}"), *rest],
     )
 
     ksef.send(record, FAKE_KSEF_TOKEN)

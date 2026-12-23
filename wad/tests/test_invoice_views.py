@@ -554,11 +554,13 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
         self.contract.currency = currency
         self.contract.save()
 
-    def _month_line(self, price: str) -> tuple[str, decimal.Decimal, decimal.Decimal]:
-        """The month's own line: its name, the days the calendar counts, at a price."""
+    def _month_line(
+        self, price: str, description: str = BILLED["description"]
+    ) -> tuple[str, decimal.Decimal, decimal.Decimal]:
+        """The month's own line: last month's description, the days the calendar counts, at a price."""
         worked = decimal.Decimal(str(worked_in(self.contract, LAST_MONTH.year, LAST_MONTH.month)))
 
-        return (f"Software development services - {LAST_MONTH:%B %Y}", worked, decimal.Decimal(price))
+        return (description, worked, decimal.Decimal(price))
 
     def test_a_first_invoice_has_nothing_to_carry_over(self) -> None:
         """Its payment details are its form's to fill in, and it cannot be issued until they are."""
@@ -567,11 +569,11 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
         record = self._created()
 
         assert (record.currency, record.iban, record.account_holder, record.vat_note) == ("EUR", "", "", "")
-        assert self._lines(record) == [self._month_line("0")]
+        assert self._lines(record) == [self._month_line("0", "")]
         assert record.due_date == TODAY + datetime.timedelta(days=30)
         page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
         assert "The invoice has no account holder or IBAN." in page
-        assert f"The line &quot;{self._month_line('0')[0]}&quot; has a price of 0." in page
+        assert "Line 1 has no description or price." in page
         assert f'href="{reverse("invoice_edit", kwargs={"pk": record.pk})}" class="btn btn-primary' in page
 
     def test_the_reusable_details_carry_over(self) -> None:
@@ -585,7 +587,7 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
         assert record.account_holder == "Sarniecki Software"
 
     def test_the_lines_carry_over_with_their_rates(self) -> None:
-        """The first is the month's own, named for it and counting its days."""
+        """The first is the month's own, counting its days."""
         self._save()
 
         assert self._lines(self._created()) == [self._month_line("800.00")]
@@ -612,7 +614,7 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
         record = self._created()
 
         assert record.currency == "EUR"
-        assert self._lines(record) == [self._month_line("900.00")]
+        assert self._lines(record) == [self._month_line("900.00", "")]
 
     def test_the_contracts_rate_outranks_the_last_invoice(self) -> None:
         """A rate moved on the contract is what the next month is billed at."""
@@ -652,7 +654,7 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
         record = self._created()
 
         assert self._units(record) == ["day"]
-        assert self._lines(record) == [self._month_line("0")]
+        assert self._lines(record) == [self._month_line("0", "Travel")]
 
     def test_a_currency_change_leaves_last_months_figures_behind(self) -> None:
         """Prices agreed in one currency do not mean the same thing restated in another."""

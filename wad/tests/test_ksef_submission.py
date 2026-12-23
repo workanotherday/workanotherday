@@ -293,6 +293,16 @@ class FreezeTests(InvoiceTestCase):
         assert not stored.xml
         assert stored.xml_sha256 == ""
 
+    def test_a_line_without_a_description_is_refused(self) -> None:
+        """By the schema, before the lines are asked about: FA(3) cannot state one."""
+        record = self._draft()
+        record.lines.update(description="")
+
+        with pytest.raises(SchemaValidationError, match="P_7"):
+            freeze(record)
+
+        assert not Invoice.objects.get(pk=record.pk).xml
+
     def test_a_document_the_library_refuses_to_build_is_refused_as_the_schema_refuses_one(self) -> None:
         """Its own exception is one of KSeF's too, and KSeF has not been asked."""
         record = self._draft()

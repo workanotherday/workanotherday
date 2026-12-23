@@ -1,12 +1,15 @@
 # Contracts and days off
 
-## Days or hours {#tracking}
+## Tracking time {#tracking}
 
 - **Days**: every weekday of the contract is a working day unless you book it off.
 - **Hours**: you log the hours worked on any day, weekends and holidays included.
+- **Not tracked**: for a fixed fee, or work billed per project or per item. The contract has no calendar, rate or limit,
+  only its [invoices](/guide/invoices/#creating).
 
 The rate uses the same unit: per day or per hour. You can't switch between days and hours once a day off is booked, an
-hour is logged or an invoice is created.
+hour is logged or an invoice is created. You can switch to **Not tracked** until a day off is booked or an hour is
+logged; the rate and the limit are then removed.
 
 **Hours in a working day** is the length of a day off. A half day off is half of it, rounded down, so use an even
 number. On a contract in hours, it is also what **Fill weekdays** logs on each day. You can't change it once a day off is

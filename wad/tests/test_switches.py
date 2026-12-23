@@ -636,8 +636,18 @@ class IssueRefusalTests(TestCase):
         assert refused(response, to=page, field="issue") == f"Not sent: the {reason}"
         assert f"The {reason}".replace('"', "&quot;") in self._detail(record)
 
-    def test_a_draft_with_a_line_priced_0_is_neither_sent_nor_rehearsed(self) -> None:
-        record = self._ksef_draft([("Development", decimal.Decimal(18), decimal.Decimal(0))])
+    def test_a_draft_with_an_unfinished_line_is_neither_sent_nor_rehearsed(self) -> None:
+        for description, reason in (
+            ("Development", 'the line "Development" has a price of 0.'),
+            ("", "line 1 has no description or price."),
+        ):
+            with self.subTest(description=description):
+                self._assert_not_sent(
+                    self._ksef_draft([(description, decimal.Decimal(18), decimal.Decimal(0))]), reason
+                )
+
+    def _assert_not_sent(self, record: Invoice, reason: str) -> None:
+        """Neither Send nor Test in KSeF demo takes the draft, and its page offers neither."""
 
         sent = self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
         rehearsed = self.client.post(
@@ -646,7 +656,6 @@ class IssueRefusalTests(TestCase):
             content_type="application/json",
         )
 
-        reason = 'the line "Development" has a price of 0.'
         assert refused(sent, to=reverse("invoice_detail", kwargs={"pk": record.pk}), field="issue") == (
             f"Not sent: {reason}"
         )

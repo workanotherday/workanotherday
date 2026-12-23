@@ -10,8 +10,9 @@ said under it (static/js/contract-form.js). Nothing past the parties shows until
 nothing about invoices while invoicing is off, and no email wording while invoices are not
 emailed; what a switch hides is kept, so turning it back on finds it as it was.
 
-Its time is tracked in days or in hours, chosen when it is made and fixed once anything is
-recorded on it (`unit_locked` says what); the rate is a day's or an hour's to match.
+Its time is tracked in days or in hours, or not at all, chosen when it is made. What is recorded on
+it greys the units it can't change to (`unit_locked` says what); the rate is a day's or an hour's to
+match, and hidden with the limit and the hours in a working day where the time is not tracked.
 {% endcomment %}
 {% block body %}
 <div class="page py-6 md:py-8">
@@ -66,19 +67,19 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
                     <div>
                         <div class="field-head"><span id="unit-label">Tracked in</span></div>
                         {% comment %}
-                        The choice is sent as the hidden field; greyed, it sends nothing, and the
-                        contract keeps its unit.
+                        The choice is sent as the hidden field; with every other unit greyed, it
+                        sends nothing, and the contract keeps its unit.
                         {% endcomment %}
-                        <input type="hidden" id="unit-value" name="unit" value="{{ selected_unit }}"{% if deletes %} data-kept="{{ contract.unit }}"{% endif %}{% if unit_locked %} disabled{% endif %}>
+                        <input type="hidden" id="unit-value" name="unit" value="{{ selected_unit }}"{% if deletes %} data-kept="{{ contract.unit }}"{% endif %}{% if unit_fixed %} disabled{% endif %}>
                         <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
-                            {% for value, label in units %}
-                            <button type="button" data-value="{{ value }}" aria-current="{% if value == selected_unit %}true{% else %}false{% endif %}"{% if unit_locked and value != selected_unit %} disabled aria-disabled="true"{% endif %}>{{ label }}</button>
+                            {% for value, label, locked in units %}
+                            <button type="button" data-value="{{ value }}" aria-current="{% if value == selected_unit %}true{% else %}false{% endif %}"{% if locked %} disabled aria-disabled="true"{% endif %}>{{ label }}</button>
                             {% endfor %}
                         </div>
                         {% if unit_locked %}<span class="field-note">{{ unit_locked }}</span>{% endif %}
                         {% field_error "unit" %}
                     </div>
-                    <div class="flex flex-col gap-5 @md:flex-row @md:gap-6">
+                    <div class="flex flex-col gap-5 @md:flex-row @md:gap-6" data-unit="day hour">
                         {% include "wad/_contract_limit.html#days" %}
                         {% include "wad/_contract_limit.html#hours" %}
                         <div class="shrink-0 @md:w-44">
@@ -115,11 +116,12 @@ recorded on it (`unit_locked` says what); the rate is a day's or an hour's to ma
                     </div>
                     <div data-needs-invoicing class="flex flex-col gap-5">
                         <div>
-                            <label for="rate" class="form-label"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <label for="rate" class="form-label" data-unit="day hour"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <label for="currency" class="form-label" data-unit="none">Currency</label>
                             <div class="flex gap-2">
                                 <input type="text" id="rate" name="rate" inputmode="decimal"
                                        value="{% if form_data %}{{ form_data.rate }}{% else %}{{ contract.rate|default_if_none:'' }}{% endif %}"
-                                       class="field w-32 figures text-right" {% invalid "rate" %}>
+                                       class="field w-32 figures text-right" {% invalid "rate" %} data-unit="day hour">
                                 <div class="w-28">
                                     <select data-dropdown id="currency" name="currency" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
                                         <option value="">None</option>

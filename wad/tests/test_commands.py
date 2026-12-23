@@ -65,6 +65,7 @@ from wad.management.commands.seed_dev import (
     SELLER_NAME,
     TOTP_SECRET,
     TWO_FACTOR_EMAIL,
+    UNTRACKED_CONTRACT_NAME,
     USERNAME,
     Command,
 )
@@ -204,8 +205,8 @@ class SeededDevTests(TestCase):
 
     def test_seeds_the_shapes_a_contract_comes_in(self) -> None:
         """One with no seller at all, one routed through KSeF, one issued outside it, one with
-        nothing billed on it yet, and one in hours. Each behaves differently, and a seed with only
-        one of them leaves the rest untested."""
+        nothing billed on it yet, one in hours, and one whose time is not tracked. Each behaves
+        differently, and a seed with only one of them leaves the rest untested."""
         names = set(Contract.objects.filter(user__username=USERNAME).values_list("name", flat=True))
 
         assert names == {
@@ -214,6 +215,7 @@ class SeededDevTests(TestCase):
             CHF_CONTRACT_NAME,
             RELIEF_CONTRACT_NAME,
             HOURLY_CONTRACT_NAME,
+            UNTRACKED_CONTRACT_NAME,
         }
 
     def test_the_contract_in_hours_has_hours_logged_and_no_days_off(self) -> None:
@@ -238,15 +240,32 @@ class SeededDevTests(TestCase):
         assert invoice.state == Invoice.State.ISSUED
         assert invoice.issue_date == datetime.date(2026, 11, 2)
         assert invoice.paid_on is None
-        assert invoice.lines.get().quantity == sum(entry.hours for entry in logged)
+        line = invoice.lines.get()
+        assert (line.description, line.quantity) == (
+            "Software development services",
+            sum(entry.hours for entry in logged),
+        )
 
-    def test_seeding_again_adds_no_invoice_in_hours_once_the_taxes_are_recorded(self) -> None:
+    def test_the_contract_not_tracked_has_two_months_paid_and_the_last_to_invoice(self) -> None:
+        untracked = Contract.objects.get(user__username=USERNAME, name=UNTRACKED_CONTRACT_NAME)
+        august, september = untracked.invoices.order_by("period_start")
+
+        assert not untracked.tracks_time
+        assert (august.period_start, september.period_start) == (datetime.date(2026, 8, 1), datetime.date(2026, 9, 1))
+        assert all(invoice.state == Invoice.State.ISSUED and invoice.paid_on for invoice in (august, september))
+        assert [line.description for line in september.lines.all()] == [
+            "Hosting - September 2026",
+            "Backup, per server",
+        ]
+
+    def test_seeding_again_adds_no_invoice_once_the_taxes_are_recorded(self) -> None:
         """Its month's ryczałt may be recorded as paid already, which it would leave short."""
-        Invoice.objects.filter(contract__name=HOURLY_CONTRACT_NAME).delete()
+        added = Invoice.objects.filter(contract__name__in=(HOURLY_CONTRACT_NAME, UNTRACKED_CONTRACT_NAME))
+        added.delete()
 
         self._seed()
 
-        assert not Invoice.objects.filter(contract__name=HOURLY_CONTRACT_NAME).exists()
+        assert not added.exists()
 
     def test_every_seeded_seller_with_taxes_invoices_every_contract(self) -> None:
         """Taxes need invoicing, on the seller and on each of its contracts, as the forms store them,

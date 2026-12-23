@@ -508,15 +508,16 @@ def _unissued(user: User, today: datetime.date) -> list[Notification]:
     """Each contract whose month just over is worked and not issued, from the first day after the
     month, as its dashboard card says: not invoiced yet, or a draft. An ended contract's card is
     about its last month, so that month is listed until it is issued. It leads to the calendar
-    at the month, or to the draft."""
+    at the month, or to the draft. A contract whose time is not tracked is listed only for a draft, as
+    nothing says that its month is to be invoiced."""
     month_over = (today.replace(day=1) - DAY).replace(day=1)
 
     found = []
     for card in dashboard.cards(user, today, month_over):
-        if card.state not in {"not_started", "draft"}:
+        contract = card.contract
+        if card.state not in {"not_started", "draft"} or (card.state == "not_started" and not contract.tracks_time):
             continue
 
-        contract = card.contract
         page = (
             reverse("invoice_detail", kwargs={"pk": card.invoice.pk})
             if card.invoice is not None

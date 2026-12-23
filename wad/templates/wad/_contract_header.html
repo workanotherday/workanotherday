@@ -2,7 +2,8 @@
 {% comment %}
 The head of a contract's page, the same on each of its tabs: its name, its terms, and the tabs,
 `tab` naming the one shown. The rate is said only where the contract is invoiced here.
-Invoices is a tab while the contract is invoiced here, or was once (`invoices_tab`).
+Invoices is a tab while the contract is invoiced here, or was once (`invoices_tab`), and Calendar
+while its time is tracked.
 {% endcomment %}
 <h1 class="text-[28px] font-bold tracking-tight leading-tight" data-unmarked>{{ contract.name }}</h1>
 <p class="mt-1 text-sm text-subtle">
@@ -11,7 +12,7 @@ Invoices is a tab while the contract is invoiced here, or was once (`invoices_ta
     &middot; {{ contract.start_date|date:"j M Y" }} to {{ contract.end_date|date:"j M Y" }}
 </p>
 <nav class="tabs mt-5" aria-label="Contract">
-    <a href="{% url 'calendar' pk=contract.pk %}" class="tab"{% if tab == "calendar" %} aria-current="page"{% endif %}>Calendar</a>
+    {% if contract.tracks_time %}<a href="{% url 'calendar' pk=contract.pk %}" class="tab"{% if tab == "calendar" %} aria-current="page"{% endif %}>Calendar</a>{% endif %}
     {% if invoices_tab %}<a href="{% url 'invoice_list' pk=contract.pk %}" class="tab"{% if tab == "invoices" %} aria-current="page"{% endif %}>Invoices</a>{% endif %}
     <a href="{% url 'contract_settings' pk=contract.pk %}" class="tab"{% if tab == "settings" %} aria-current="page"{% endif %}>Settings</a>
 </nav>

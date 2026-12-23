@@ -38,9 +38,11 @@ class RefusedError(Exception):
 
 
 def ensure_tracked_in(contract: Contract, unit: TimeUnit) -> None:
-    """Refuse what a contract in the other unit records: days off on one in hours, hours on one in days."""
+    """Refuse what the contract does not record: days off on one in hours, hours on one in days, and
+    either on one whose time is not tracked."""
     if contract.unit != unit:
-        message = f"{contract.name} is tracked in {contract.get_unit_display().lower()}."
+        tracked = f"tracked in {contract.get_unit_display().lower()}" if contract.tracks_time else "not tracked"
+        message = f"{contract.name} is {tracked}."
         raise RefusedError(message)
 
 
@@ -90,7 +92,8 @@ def log_hours(contract: Contract, day: datetime.date, typed: str) -> decimal.Dec
 def outside_term(contract: Contract) -> QuerySet[TimeOff] | QuerySet[LoggedHours]:
     """What a term edited inward left outside it: the days off of a contract in days, the hours logged on one in hours.
 
-    A contract holds no records of the other kind, as what is recorded fixes its unit.
+    A contract holds no records of the other kind, as what is recorded fixes its unit, and one whose
+    time is not tracked holds none.
     """
     records = contract.logged_hours if contract.tracked_in_hours else contract.time_off
 

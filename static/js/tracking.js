@@ -1,8 +1,9 @@
 // How a contract's time is tracked, in the forms that make and edit one (wad/contract_form.html,
 // wad/setup.html). The unit chosen decides what else the form shows, each marked
-// data-unit: in days the working days a year at most, in hours the hours a month at most, and
-// the rate as a day's or an hour's. A cap typed in says beside it the days off it leaves of this
-// year's weekdays (the form's data-weekdays); a cap left empty is no limit.
+// data-unit with the units it is for: in days the working days a year at most, in hours the hours a
+// month at most, and the rate as a day's or an hour's. Not tracked, only the currency is left. A cap
+// typed in says beside it the days off it leaves of this year's weekdays (the form's data-weekdays);
+// a cap left empty is no limit.
 (() => {
     const unit = document.getElementById('unit');
     if (!unit) return;
@@ -11,7 +12,7 @@
     const value = document.getElementById('unit-value');
     const follow = () => {
         for (const each of unit.querySelectorAll('[data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value.value));
-        for (const each of form.querySelectorAll('[data-unit]')) each.hidden = each.dataset.unit !== value.value;
+        for (const each of form.querySelectorAll('[data-unit]')) each.hidden = !each.dataset.unit.split(' ').includes(value.value);
     };
     unit.addEventListener('click', event => {
         const button = event.target.closest('[data-value]');

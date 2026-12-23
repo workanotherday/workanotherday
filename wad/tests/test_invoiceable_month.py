@@ -15,7 +15,7 @@ from django.urls import reverse
 from wad.calendar_utils import is_weekend
 from wad.drafting import can_invoice_month, early_refusal
 from wad.invoicing import refresh_drafts
-from wad.models import Invoice, LoggedHours, TimeOff
+from wad.models import Invoice, InvoiceLine, LoggedHours, TimeOff
 from wad.tests.clock import today_is
 from wad.tests.factories import log_in, make_contract, seal_token
 from wad.tests.pages import refused
@@ -120,6 +120,15 @@ class InvoiceableMonthTests(TestCase):
 
         assert self._first_day(contract) == december(18)
 
+    def test_a_contract_not_tracked_has_the_last_weekday(self) -> None:
+        """Its term ends on Sunday the 20th, the last day its VAT-UE would need it to wait for."""
+        contract = self._contract(unit="none", buyer_country="DE", end_date=december(20))
+        assert self._first_day(contract) == december(18)
+
+        self._keep_taxes(contract)
+
+        assert self._first_day(contract) == december(20)
+
     def test_hours_logged_ahead_on_a_weekend_are_waited_for(self) -> None:
         """The term ends on Sunday the 20th, with hours logged on Saturday and, left from a longer
         term, on Monday."""
@@ -190,6 +199,7 @@ class InvoiceableMonthTests(TestCase):
         with today_is(december(23)):
             self.client.post(reverse("invoice_create", kwargs={"pk": contract.pk, "year": 2026, "month": 12}))
         Invoice.objects.update(account_holder="Seller", iban="PL61109010140000071219812874")
+        InvoiceLine.objects.update(description="Services")
 
         return Invoice.objects.get()
 

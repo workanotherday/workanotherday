@@ -1787,14 +1787,15 @@ class Buyer(models.Model):
 
 
 class TimeUnit(models.TextChoices):
-    """What a contract's time is tracked in, and so what it is billed in.
+    """What a contract's time is tracked in, and so what it is billed in, or that it is not tracked.
 
-    The values are units of an invoice's line too (`LineUnit`): a month's line bills so many of the
-    contract's unit at its rate.
+    `DAY` and `HOUR` are units of an invoice's line too (`LineUnit`): a month's first line bills so
+    many of the contract's unit at its rate. `NONE` is no line's unit (`Contract.line_unit`).
     """
 
     DAY = "day", "Days"
     HOUR = "hour", "Hours"
+    NONE = "none", "Not tracked"
 
 
 class Contract(models.Model):
@@ -1808,8 +1809,9 @@ class Contract(models.Model):
     name = models.CharField(max_length=200)
 
     # In days, every weekday of the term is worked unless it is booked off (`TimeOff`). In hours,
-    # each day's hours are logged (`LoggedHours`), weekends included. Fixed once anything is
-    # recorded (`has_records`).
+    # each day's hours are logged (`LoggedHours`), weekends included. Not tracked, it has no
+    # calendar, rate or cap, and is billed by its invoices' own lines. What is recorded fixes it
+    # (`unit_lock_reason`).
     unit = models.CharField(max_length=4, choices=TimeUnit, default=TimeUnit.DAY)  # ty: ignore[invalid-argument-type]
 
     # The cap for a full calendar year, in days. A year the contract only runs through part of
@@ -1888,6 +1890,17 @@ class Contract(models.Model):
         return self.unit == TimeUnit.HOUR
 
     @property
+    def tracks_time(self) -> bool:
+        """Whether its time is tracked, in days or in hours."""
+        return self.unit != TimeUnit.NONE
+
+    @property
+    def line_unit(self) -> str:
+        """The unit an invoice line starts in where nothing else says: the contract's, or an item
+        where its time is not tracked."""
+        return self.unit if self.tracks_time else LineUnit.ITEM
+
+    @property
     def time_off_in_term(self) -> QuerySet[TimeOff]:
         """The days off booked inside the term. A term edited inward leaves those outside it behind,
         which no page shows and nothing counts."""
@@ -1907,24 +1920,22 @@ class Contract(models.Model):
         """
         return "Days off are booked on this contract." if self.time_off_in_term.exists() else ""
 
-    @property
-    def has_records(self) -> bool:
-        """Whether anything is recorded in its unit, which fixes the unit.
+    def unit_lock_reason(self, unit: str) -> str:
+        """What is recorded that keeps the contract from changing to `unit`, as the form says it
+        under the greyed choice. Empty while nothing does, and for the unit it has.
 
-        A day off booked, an hour logged, or an invoice drawn up: days off do not convert into
-        hours or back, and an invoice's lines count the days or the hours it bills, which a month
-        read in the other unit would contradict.
+        A day off booked or an hour logged fixes the unit: days off do not convert into hours or
+        back, and time not tracked has neither. An invoice drawn up keeps days from changing to hours
+        and back: its lines count the days or the hours it bills, which a month read in the other unit
+        would contradict.
         """
-        return bool(self.unit_lock_reason)
-
-    @property
-    def unit_lock_reason(self) -> str:
-        """What is recorded that fixes the unit, as the form says it under the greyed choice. Empty while nothing is."""
+        if unit == self.unit:
+            return ""
         if self.day_length_lock_reason:
             return self.day_length_lock_reason
         if self.logged_hours_in_term.exists():
             return "Hours are logged on this contract."
-        if self.invoices.exists():
+        if TimeUnit.NONE not in (unit, self.unit) and self.invoices.exists():
             return "This contract has invoices."
 
         return ""

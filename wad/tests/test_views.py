@@ -1337,11 +1337,11 @@ class InvoiceViewTests(TestCase):
         )
 
     def test_its_first_line_is_the_month_worked(self) -> None:
-        """The month named, and its weekdays less what was booked off, at the contract's rate."""
+        """Its weekdays less what was booked off, at the contract's rate, for a description to be typed."""
         self.client.post(self._url(month=2))
 
         (line,) = Invoice.objects.get().lines.all()
-        assert line.description == f"Software development services - February {self.past_year}"
+        assert line.description == ""
         assert line.quantity == worked_in(self.contract, self.past_year, 2)
 
     def test_the_drafts_form_offers_the_currencies_the_server_takes(self) -> None:

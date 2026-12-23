@@ -349,7 +349,7 @@ class UnitTests(HoursTestCase):
     def test_an_unknown_unit_is_refused(self) -> None:
         response = self.client.post(reverse("contract_create"), self._form(unit="week"))
 
-        self.assertContains(response, "Choose days or hours.")
+        self.assertContains(response, "Choose days, hours or not tracked.")
         assert not Contract.objects.filter(name="New").exists()
 
     def test_the_rate_is_named_by_the_unit(self) -> None:

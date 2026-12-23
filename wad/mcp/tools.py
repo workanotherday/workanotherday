@@ -273,6 +273,9 @@ IN_HOURS = (
     "month, or list_logged_hours for each day's."
 )
 
+# What the tools counting days or hours answer for a contract with neither.
+NOT_TRACKED = "The contract's time is not tracked, so it has no days or hours. Call list_invoices for what it billed."
+
 YEAR = {
     "type": "integer",
     "minimum": FIRST_YEAR,
@@ -477,7 +480,7 @@ def _contract(contract: Contract) -> dict:
         "start_date": contract.start_date,
         "end_date": contract.end_date,
         # What its time is tracked and billed in, "day" or "hour", and so what the rate is per
-        # and which cap applies.
+        # and which cap applies. "none" where its time is not tracked, which has neither.
         "unit": contract.unit,
         "max_working_days": contract.max_working_days,
         "max_hours_per_month": contract.max_hours_per_month,
@@ -499,6 +502,8 @@ def get_contract_year(user: User, arguments: dict) -> dict:
     """The day cap and what has been spent against it, year by year."""
     contract = _owned_contract(user, arguments)
 
+    if not contract.tracks_time:
+        raise ToolError(NOT_TRACKED)
     if contract.tracked_in_hours:
         raise ToolError(IN_HOURS)
 
@@ -522,6 +527,8 @@ def get_contract_year(user: User, arguments: dict) -> dict:
 def get_monthly_summary(user: User, arguments: dict) -> dict:
     """Working days, or hours logged, month by month across the contract's whole term."""
     contract = _owned_contract(user, arguments)
+    if not contract.tracks_time:
+        raise ToolError(NOT_TRACKED)
     wanted = _year_of_term(arguments, contract)
 
     if contract.tracked_in_hours:
@@ -1312,9 +1319,9 @@ def _text(value: object, name: str) -> str:
 def _typed_lines(asked: object, contract: Contract) -> tuple[list[str], list[str], list[str], list[str]]:
     """The lines given, as the form's four columns: descriptions, quantities, units and prices.
 
-    A line without a unit is in the contract's. A figure may be given as a number or as text, which
-    the form's rules then read as typed. Too many lines are passed on as blank ones, which those
-    rules refuse with what else is wrong.
+    A line without a unit is in the contract's (`Contract.line_unit`). A figure may be given as a
+    number or as text, which the form's rules then read as typed. Too many lines are passed on as
+    blank ones, which those rules refuse with what else is wrong.
     """
     if isinstance(asked, list) and len(asked) > drafting.MAX_LINES:
         blank = [""] * (drafting.MAX_LINES + 1)
@@ -1335,7 +1342,7 @@ def _typed_lines(asked: object, contract: Contract) -> tuple[list[str], list[str
 
     descriptions = [_text(line.get("description", ""), "Each line's description") for line in asked]
     quantities = [_figure(line.get("quantity", ""), "Each line's quantity") for line in asked]
-    units = [_text(line.get("unit", contract.unit), "Each line's unit") for line in asked]
+    units = [_text(line.get("unit", contract.line_unit), "Each line's unit") for line in asked]
     prices = [_figure(line.get("price", ""), "Each line's price") for line in asked]
 
     return descriptions, quantities, units, prices
@@ -1803,7 +1810,8 @@ TOOLS: tuple[Tool, ...] = (
         summary="Your contracts, with their dates, rates and caps.",
         description=(
             "Every contract on the account, with its two countries, its term, the unit its time "
-            "is tracked and billed in (day or hour), its cap in that unit (max_working_days a "
+            "is tracked and billed in (day or hour, or none where its time is not tracked, which then "
+            "has no cap or rate), its cap in that unit (max_working_days a "
             "year, or max_hours_per_month; null for none), what a day or an hour of it is billed "
             "at, who it bills for and whether its invoices go through KSeF. Start here: the ids it "
             "returns are what the other contract tools take."
@@ -1823,7 +1831,7 @@ TOOLS: tuple[Tool, ...] = (
             "leaves it, and how much of the time-off budget remains. A year the contract "
             "covers only part of carries only that part of the cap. For a contract with no cap, "
             "max_working_days, budget, budget_remaining and days_over_or_under are null. A "
-            "contract tracked in hours has no day cap and is refused."
+            "contract tracked in hours, or not tracked, has no day cap and is refused."
         ),
         schema=input_schema({"contract_id": CONTRACT_ID, "year": YEAR}, required=["contract_id"]),
         answer=get_contract_year,
@@ -1837,7 +1845,8 @@ TOOLS: tuple[Tool, ...] = (
             "A contract's term broken into months. In days, each month has its weekdays, the "
             "days booked off in it and the net working days left; in hours, the hours logged in "
             "it, the monthly cap (null for none) and hours_over_or_under, the cap less the hours, "
-            "negative once past it. This is what a month's invoice is built from."
+            "negative once past it. This is what a month's invoice is built from. A contract whose "
+            "time is not tracked is refused."
         ),
         schema=input_schema({"contract_id": CONTRACT_ID, "year": YEAR}, required=["contract_id"]),
         answer=get_monthly_summary,
@@ -2027,7 +2036,10 @@ TOOLS: tuple[Tool, ...] = (
             "Draws up a month's invoice for a contract as a draft, as Create invoice in the app does: "
             "numbered next in the month's series, dated today, its first line the month's work as "
             "the calendar counts it at the contract's rate, and the rest carried over from the "
-            "contract's last invoice. A month that already has a draft returns that draft. Refused "
+            "contract's last invoice, that line's description and the month named in each included. "
+            "Where the contract's time is not tracked, every line is carried over whole. A contract's "
+            "first invoice has one line without a description, which update_invoice_draft has to give "
+            "before it can be issued. A month that already has a draft returns that draft. Refused "
             "for a contract with invoicing off, a Polish seller's contract with a buyer in Poland or a "
             "private person, a month invoiced elsewhere before the seller's first month here, a "
             "month the contract was not running in, and a month with working days still to come: one "
@@ -2090,7 +2102,10 @@ TOOLS: tuple[Tool, ...] = (
                             "unit": {
                                 "type": "string",
                                 "enum": list(LineUnit.values),
-                                "description": "What the quantity counts. Left out, the contract's unit.",
+                                "description": (
+                                    "What the quantity counts. Left out, the contract's unit, or item where its "
+                                    "time is not tracked."
+                                ),
                             },
                             "price": {
                                 "type": ["number", "string"],

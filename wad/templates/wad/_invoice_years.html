@@ -40,7 +40,7 @@ names each row's contract (`show_contract`).
                     </form>
                 </td>
                 {% if show_contract %}<td class="py-3 px-4" data-unmarked>{{ row.contract.name }}</td>{% endif %}
-                <td class="py-3 px-4 text-muted">{{ row.month|date:"F" }} <span class="text-subtle">&middot; {{ row.worked }}</span></td>
+                <td class="py-3 px-4 text-muted">{{ row.month|date:"F" }}{% if row.worked %} <span class="text-subtle">&middot; {{ row.worked }}</span>{% endif %}</td>
                 {% endif %}
                 <td class="py-3 px-4 text-right">{% if row.total is not None %}<span class="money amount{% if not row.invoice %} text-subtle{% endif %}"><span>{{ row.currency }}</span><span class="money">{{ row.total|money }}</span></span>{% endif %}</td>
                 <td class="py-3 px-4"><div class="flex flex-wrap gap-1"><span class="chip {{ row.chip_class }}">{% if row.chip_class == "chip-sending" %}{% icon "loader-circle" class="h-3 w-3 animate-spin motion-reduce:animate-none" stroke_width=3 %}{% endif %}{{ row.chip }}</span>{% if row.tag %} <span class="chip chip-quiet">{{ row.tag }}</span>{% endif %}</div></td>

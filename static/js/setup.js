@@ -177,6 +177,7 @@
         return field.value.trim();
     };
     const inHours = () => shown('unit') === 'hour';
+    const untracked = () => shown('unit') === 'none';
     // Whose tax number, typed before that was chosen, is hidden and not kept.
     const privateBuyer = () => shown('buyer-type') === 'private';
     const ticked = id => !byId(id).disabled && byId(id).checked;
@@ -216,14 +217,18 @@
         'buyer-type': () => (privateBuyer() ? 'Private person' : 'Business'),
         'buyer-tax_id': () => (privateBuyer() ? '' : shown('buyer-tax_id')),
         term: () => term(shown('start_date'), shown('end_date')),
+        untracked: () => (untracked() ? 'Not tracked' : ''),
         cap: () => {
+            if (untracked()) return '';
             const cap = shown(inHours() ? 'max_hours_per_month' : 'max_working_days');
             return cap && `${cap} ${inHours() ? 'hours a month' : 'days a year'}`;
         },
         rate: () => {
+            if (untracked()) return '';
             const rate = shown('rate');
             return rate && joined(' ', shown('currency'), money(rate), inHours() ? 'an hour' : 'a day');
         },
+        untracked_currency: () => (untracked() ? shown('currency') : ''),
     };
 
     // Check: each step's section as what its fields hold, a row left out where its field holds
@@ -431,7 +436,9 @@
         zus_account: ['nip'],
         insured_elsewhere_until: ['insured_elsewhere_from'],
     };
-    const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(id => byId(id)?.value).join('\n');
+    // A rate is nothing to follow from where Not tracked hides it.
+    const heldAs = id => (id === 'rate' && untracked() ? '' : byId(id)?.value);
+    const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(heldAs).join('\n');
     const errorSummary = document.querySelector('[data-error-summary]');
     const named = link => byId(link.getAttribute('href').slice(1));
     const refusedAs = new Map();
