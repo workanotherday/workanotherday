@@ -18,7 +18,7 @@ from django.db import transaction
 from django.http import QueryDict
 
 from wad import figures, lengths
-from wad.calendar_utils import today_in_poland, worked_in
+from wad.calendar_utils import today_in_poland, worked_days, worked_in
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import (
     InvoiceInputError,
@@ -33,6 +33,7 @@ from wad.invoicing import (
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
 from wad.models import Buyer, Invoice, InvoiceLine, Seller
+from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -561,7 +562,7 @@ def _invoiceable_period(contract: Contract, year: int, month: int) -> tuple[date
         message = f"{contract.name} was not running in {month_start:%B %Y}."
         raise InvoiceInputError(message)
 
-    if not can_invoice_month(year, month):
+    if not can_invoice_month(contract, year, month):
         message = f"{month_start:%B %Y} is not over yet."
         raise InvoiceInputError(message)
 
@@ -614,15 +615,41 @@ def month_end(year: int, month: int) -> datetime.date:
     return datetime.date(year, month, last_day)
 
 
-def can_invoice_month(year: int, month: int) -> bool:
-    """Whether an invoice can be generated for this month.
+def can_invoice_month(contract: Contract, year: int, month: int) -> bool:
+    """Whether an invoice of this contract can be generated for this month.
 
-    In production, a month is invoiceable once its last day has arrived, so the
-    current month can be invoiced on the last day of that month. In development
-    (DEBUG=True) all months are invoiceable so future months can be exercised
+    In production, a month is invoiceable once its work is done (`work_is_done`). In
+    development (DEBUG=True) all months are invoiceable so future months can be exercised
     locally.
     """
-    if settings.DEBUG:
+    return settings.DEBUG or work_is_done(contract, year, month, today_in_poland())
+
+
+def work_is_done(contract: Contract, year: int, month: int, today: datetime.date) -> bool:
+    """Whether the month's last working day on this contract has come, so its invoice bills no day
+    still to be worked.
+
+    In days, that is the last one not booked off in full; in hours, the last weekday. A month
+    without one, and a contract `_needs_whole_month` names, wait for the month's last day.
+    """
+    last = month_end(year, month)
+    if last <= today:
         return True
-    today = today_in_poland()
-    return month_end(year, month) <= today
+    if last.replace(day=1) > today or _needs_whole_month(contract):
+        return False
+
+    time_off = [] if contract.tracked_in_hours else contract.time_off.all()
+    worked = worked_days(contract, time_off, year, month)
+
+    return bool(worked) and worked[-1].date <= today
+
+
+def _needs_whole_month(contract: Contract) -> bool:
+    """Whether the contract's invoices go into a VAT-UE or a JPK_V7M produced here.
+
+    One issued before its period ends is converted for VAT at another day's rate (art. 31a ust. 2
+    of the VAT act), so its month would have to be filed elsewhere (`vatue.filed_elsewhere`).
+    """
+    seller = contract.seller
+
+    return seller.keeps_vat or (seller.keeps_taxes and contract.buyer.country in REPORTED)

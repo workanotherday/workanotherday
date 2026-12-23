@@ -633,7 +633,12 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
     # before the revenue date is not an early payment but a date entered wrongly - and it would
     # put the difference in the ewidencja before the invoice it arose on.
     if paid_on and paid_on < record.revenue_date:
-        message = f"Enter a date from {record.revenue_date:%-d %B %Y} to today."
+        earliest = f"{record.revenue_date:%-d %B %Y}"
+        # An invoice issued on its month's last working day can be paid before the month ends.
+        if record.revenue_date > today_in_poland():
+            message = f"You can record the payment from {earliest}."
+        else:
+            message = f"Enter a date from {earliest} to today."
         raise PaymentDateError(message)
 
     record_payment(record, paid_on)

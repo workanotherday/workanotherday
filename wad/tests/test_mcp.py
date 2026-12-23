@@ -2099,6 +2099,14 @@ class InvoicePaymentTests(InvoiceWriteTestCase):
             f"Enter a date from {last_day(3):%-d %B %Y} to today. Nothing was saved.",
         )
 
+        # Issued before its month was over: no day up to today will do yet.
+        Invoice.objects.filter(pk=self.issued.pk).update(period_end=tomorrow)
+        self._refused(
+            self._record(self.issued, TODAY.isoformat()),
+            f"You can record the payment from {tomorrow:%-d %B %Y}. Nothing was saved.",
+        )
+        Invoice.objects.filter(pk=self.issued.pk).update(period_end=last_day(3))
+
         for paid_on in (None, "15 April", 20260415):
             self._refused(self._record(self.issued, paid_on), "paid_on must be a date written as YYYY-MM-DD.")
 

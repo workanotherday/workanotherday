@@ -611,8 +611,9 @@ def _taxed_in(invoices: QuerySet[Invoice], start: datetime.date, end: datetime.d
     An invoice's revenue date is the end of its period. A correction's is its own issue date, or
     the one of the document it corrects, which ended its period before the correction was issued:
     either way no later than the day it was issued, so one issued before `start` is not one of
-    these. (Only under DEBUG can an invoice be issued before its period ends, and its month is
-    refused for it whatever its corrections are.)
+    these. (An invoice is issued before its period ends only in the period's last month, so its
+    correction is not issued before `start` either. Under DEBUG it can be, and its month is refused
+    for it whatever its corrections are.)
     """
     period = (
         Q(corrects__isnull=True, period_end__gte=start, period_end__lt=end)
