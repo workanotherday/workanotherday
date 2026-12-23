@@ -264,6 +264,16 @@ class SeveralRatesTests(TabTestCase):
                 page = self._page(on=on)
                 self.assertContains(page, self.SAID)
                 self.assertNotContains(page, "From 1 January")
+                self.assertNotContains(page, "Produce it first.")
+                self.assertContains(page, f"By 30 Apr {FORM_YEAR + 1}.")
+
+    def test_a_filed_year_is_not_told_to_file_its_return_again(self) -> None:
+        self._hand_record()
+
+        page = self._page()
+
+        self.assertContains(page, "File any correction in e-Urząd Skarbowy.")
+        self.assertNotContains(page, "File your PIT-28")
 
     def test_the_overview_says_where_to_file_it(self) -> None:
         for on, records in ((self.DURING_IT, False), (AFTER_IT, True)):

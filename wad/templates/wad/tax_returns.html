@@ -42,7 +42,7 @@ figures to state, and the card says why, as the Overview does.
                     <div class="flex flex-col gap-3 min-w-0">
                         <div>
                             <h2 class="font-semibold leading-7">File</h2>
-                            {% if not tax_return %}
+                            {% if not tax_return and not schedule.mixed_rates %}
                             <p class="text-sm text-subtle">Produce it first.</p>
                             {% elif tax_return.is_in_flight %}
                             {% include "wad/_awaiting_upo.html" with document=tax_return %}

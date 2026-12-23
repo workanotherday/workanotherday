@@ -327,7 +327,7 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
         message = f"PIT-28 for {year} can't be produced here. File it in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
-    _refuse_figures(schedule)
+    _refuse_figures(schedule, purpose)
 
     missing = schedule.seller.missing_for_pit28
     if missing:
@@ -341,13 +341,14 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
     return form
 
 
-def _refuse_figures(schedule: Schedule) -> None:
+def _refuse_figures(schedule: Schedule, purpose: str = Purpose.FIRST) -> None:
     """Say which of the year's figures the form cannot state, whoever the taxpayer is."""
     year = schedule.year
 
     # Each rate has columns of its own on the form, and only one rate's are written here.
     if schedule.mixed_rates:
-        message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
+        what = "any correction" if purpose == Purpose.CORRECTION else "your PIT-28"
+        message = f"Przychód at more than one ryczałt rate in {year}. File {what} in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
     if schedule.rate is not None and schedule.rate not in RATES:
