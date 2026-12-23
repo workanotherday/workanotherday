@@ -646,6 +646,47 @@ class McpTests(CallerMixin, EntriesTestCase):
         assert entry["document"] == "FV/3/2026"
         assert D(found["revenue"]) == D("70000.00")
 
+    def test_the_register_names_revenue_that_may_be_counted_twice(self) -> None:
+        """An invoice entered again, and a month's total beside its invoices: those the Register tab
+        warns of, by the numbers its rows carry."""
+        self._entry(document=f"March {YEAR}", amount=D("140000.00"))
+        self._entry(document="FV 3/2026")
+        self._entry(ksef_number=KSEF_NUMBER)
+
+        found = self.found("get_register", {"seller_id": str(self.seller.id), "year": YEAR})
+
+        positions = {entry["document"]: entry["position"] for entry in found["entries"]}
+        assert found["counted_twice"] == [
+            {
+                "month": 3,
+                "position": positions["FV 3/2026"],
+                "document": "FV 3/2026",
+                "amount": "70000.00",
+                "repeats": [{"documents": ["FV/3/2026"], "amount": "70000.00"}],
+            },
+            {
+                "month": 3,
+                "position": positions[f"March {YEAR}"],
+                "document": f"March {YEAR}",
+                "amount": "140000.00",
+                "repeats": [{"documents": ["FV 3/2026", "FV/3/2026"], "amount": "140000.00"}],
+            },
+        ]
+        self.client.force_login(self.user)
+        on_the_tab = self._register_page().context["counted_twice"]
+        assert [each["document"] for each in found["counted_twice"]] == [each.entry.document for each in on_the_tab]
+
+    def test_the_register_names_none_where_nothing_repeats(self) -> None:
+        """Two invoices of one amount under two numbers, which the Register tab says nothing of either."""
+        self._entry()
+        self._entry(document="FV/4/2026")
+
+        found = self.found("get_register", {"seller_id": str(self.seller.id), "year": YEAR})
+
+        assert found["counted_twice"] == []
+        self.client.force_login(self.user)
+        assert self._register_page().context["counted_twice"] == ()
+
     def test_the_month_states_it(self) -> None:
         self._entry()
 

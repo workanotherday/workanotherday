@@ -1076,6 +1076,17 @@ def get_register(user: User, arguments: dict) -> dict:
         "missing_rows": [
             {"id": invoice.id, "number": invoice.number, "reason": _why_short(invoice)} for invoice in short
         ],
+        # What the Register tab warns of. Every figure above counts these entries.
+        "counted_twice": [
+            {
+                "month": each.entry.revenue_date.month,
+                "position": each.entry.position,
+                "document": each.entry.document,
+                "amount": each.amount,
+                "repeats": [{"documents": list(documents), "amount": amount} for documents, amount in each.others],
+            }
+            for each in ewidencja.counted_twice(register.entries)
+        ],
     }
 
 
@@ -2211,7 +2222,7 @@ TOOLS: tuple[Tool, ...] = (
         name="get_register",
         title="The revenue register for a year",
         group=Group.TAXES,
-        summary="A year of the ewidencja przychodów.",
+        summary="A year of the ewidencja przychodów, and revenue in it that may be counted twice.",
         description=(
             "A year of the ewidencja przychodow: one entry per thing that gave rise to "
             "revenue, in the order it arose, which is what JPK_EWP is produced from. An invoice at "
@@ -2220,7 +2231,15 @@ TOOLS: tuple[Tool, ...] = (
             "first_month, typed in by the user (kind earlier, or difference with no invoice_id). "
             "Also names any issued invoice the register is short a row "
             "for (missing_rows), its revenue or the exchange difference on its payment, which the "
-            "year is without until it is dealt with."
+            "year is without until it is dealt with. counted_twice names each entry typed in or uploaded "
+            "that may count revenue of its month again, as the Register tab in the app does. Its repeats are "
+            "the same invoice under its number written another way (FV 3/2026 and FV/03/2026), one to an "
+            "item, or, for a month's total, the month's other documents in one item with what they come to. "
+            "These are only possible duplicates: tell the user which entry may repeat which, and to check them "
+            "against the documents. The user deletes any that does repeat the revenue of others on the Register "
+            "tab, as no tool does. If none does, nothing needs doing and it stays listed. An invoice in "
+            "missing_rows for its revenue is not compared. Opening the Register tab fills in what it can, which "
+            "may change counted_twice."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=get_register,
