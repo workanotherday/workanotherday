@@ -169,6 +169,7 @@ from wad.models import (
     Filing,
     HealthContributionYear,
     Holiday,
+    InsuredElsewhere,
     Invite,
     Invoice,
     InvoiceLine,
@@ -1016,6 +1017,7 @@ SETUP_SUMMARY = (
             ("zus_account", "ZUS account"),
             ("reliefs", "Reliefs"),
             ("chorobowe", "Chorobowe"),
+            ("insured_elsewhere", "Also insured through"),
         ),
         "Needed for your składki and DRA.",
     ),
@@ -1052,7 +1054,16 @@ SETUP_JDG_FIELDS = ("regon", "first_name", "last_name", "business_started_on", "
 SETUP_TAXES_FIELDS = ("taxes_enabled", "tax_form", "first_month_month", "first_month_year")
 SETUP_TAX_STEP_FIELDS = {
     "about-you": ("date_of_birth", "pesel", *parties.RESIDENCE_FIELDS, "kod_urzedu"),
-    "zus": ("short_name", "zus_account", "ulga_na_start", "preferential_contributions", "chorobowe"),
+    "zus": (
+        "short_name",
+        "zus_account",
+        "ulga_na_start",
+        "preferential_contributions",
+        "chorobowe",
+        "insured_elsewhere",
+        "insured_elsewhere_from",
+        "insured_elsewhere_until",
+    ),
 }
 
 
@@ -1112,6 +1123,7 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
         # The tax steps' fields, as the seller form offers them.
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "month_names": MONTH_NAMES,
         "first_month": _first_month_shown(None),
         "ryczalt_rates": ryczalt_rates(),
@@ -2581,6 +2593,7 @@ def _party_context(
         "selected_country": country,
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "list_url": reverse(f"{kind}_list"),
         "delete_url": reverse(f"{kind}_delete", kwargs={"pk": party.pk}) if party else "",
         # What the elections come to in months, which is the whole of the derivation being
@@ -5730,6 +5743,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     until = obligations.ryczalt_until(seller, due)
     regime = contributions.regime_on(seller, due.date)
     taken = seller.contribution_holidays.filter(month__year=year).exclude(month=due.date).first()
+    granted = seller.contribution_holidays.filter(month=due.date).exists()
 
     # The month's VAT-UE, which has a page of its own, where the month has one to file: not one
     # handled elsewhere, unless a return for it is kept here.
@@ -5762,9 +5776,10 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "transfer_amounts": {
                 obligation.kind.value: f"{obligation.amount:.2f}" for obligation in due.obligations if obligation.amount
             },
-            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all.
-            "holiday_offered": regime is not None and regime is not contributions.Regime.ULGA,
-            "holiday_granted": seller.contribution_holidays.filter(month=due.date).exists(),
+            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all, or one
+            # recorded as granted before the seller's page said it owes none, to take it off again.
+            "holiday_offered": granted or (regime is not None and regime.owes_social),
+            "holiday_granted": granted,
             "holiday_taken": taken.month if taken else None,
             "holiday_claimable": obligations.is_claimable(seller, due.date),
             "vat_ue": (
@@ -5995,7 +6010,7 @@ def _holiday_taken(seller: Seller, granted: datetime.date) -> str:
 # Why a month cannot be recorded as under wakacje składkowe (art. 17a ust. 1 pkt 4 ustawy o sus).
 HOLIDAY_NOT_CLAIMABLE = (
     "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-    "Months on ulga na start don't count."
+    "Months on ulga na start or insured elsewhere don't count."
 )
 
 
@@ -7118,15 +7133,15 @@ def settlement_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
 
 @require_POST
 def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Record that the ZUS ZWUA and ZUS ZUA a change of regime asks for were filed, and on which day.
+    """Record that the ZUS forms a change of regime asks for were filed, and on which day.
 
     Pressed on the year's Overview straight after filing them in eZUS, as a month's DRA is on its
     page. The change is the one the year carries (`obligations.registration_changes`) as the page
-    showed it: the day it takes effect, which both forms are dated, and the regimes it moves from
-    and to, which name their codes. A page shown before the start date or the reliefs were changed
-    can name a change there no longer is, and is refused. Never a filing day before the change,
-    and never one that has not arrived. A second press is the change already recorded and keeps
-    what it was first recorded with.
+    showed it: the day it takes effect, which both forms are dated, the regimes it moves from and
+    to, and their codes. A page shown before the start date, the reliefs, or a job or a pension
+    were changed can name a change there no longer is, and is refused. Never a filing day before
+    the change, and never one that has not arrived. A second press is the change already recorded
+    and keeps what it was first recorded with.
     """
     seller = taxpayer(request, pk)
 
@@ -7137,13 +7152,13 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             request, "Not recorded: the forms due have changed. Check them and record again.", "obligations", **page
         )
 
-    typed = {"registration_filed_on": str(request.POST.get("filed_on", "")).strip()}
+    # The date's field as the page names it for this change, one of several there may be.
+    field = f"registration_filed_on-{change.on:%Y-%m-%d}"
+    typed = {field: str(request.POST.get("filed_on", "")).strip()}
     try:
-        filed_on = datetime.date.fromisoformat(typed["registration_filed_on"])
+        filed_on = datetime.date.fromisoformat(typed[field])
     except ValueError:
-        return feedback.refuse(
-            request, "Enter a valid date.", "obligations", **page, field="registration_filed_on", typed=typed
-        )
+        return feedback.refuse(request, "Enter a valid date.", "obligations", **page, field=field, typed=typed)
 
     if not change.on <= filed_on <= today_in_poland():
         return feedback.refuse(
@@ -7151,7 +7166,7 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             f"Enter a date from {change.on:%-d %B %Y} to today.",
             "obligations",
             **page,
-            field="registration_filed_on",
+            field=field,
             typed=typed,
         )
 
@@ -7160,6 +7175,8 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
         effective_on=change.on,
         leaves=str(change.leaves),
         joins=str(change.joins),
+        leaves_code=change.leaves_code,
+        joins_code=change.joins_code,
         defaults={"filed_on": filed_on},
     )
 
@@ -7168,9 +7185,9 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
 
 @require_POST
 def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Take a change's ZUS ZWUA and ZUS ZUA off as filed again, where they were recorded by mistake.
+    """Take a change's ZUS forms off as filed again, where they were recorded by mistake.
 
-    The change as the page showed it, by its day and its regimes, so forms recorded for another
+    The change as the page showed it, by its day, its regimes and their codes, so forms recorded for another
     change that day stay.
     """
     seller = taxpayer(request, pk)
@@ -7178,7 +7195,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
     change = _posted_change(request, obligations.registration_changes(seller, year))
     if change is not None:
         seller.zus_registrations.filter(
-            effective_on=change.on, leaves=str(change.leaves), joins=str(change.joins)
+            effective_on=change.on,
+            leaves=str(change.leaves),
+            joins=str(change.joins),
+            leaves_code=change.leaves_code,
+            joins_code=change.joins_code,
         ).delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
@@ -7187,17 +7208,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
 def _posted_change(
     request: AuthenticatedHttpRequest, changes: tuple[contributions.Change, ...]
 ) -> contributions.Change | None:
-    """The one of `changes` a form names by its day and its regimes, or nothing where none is."""
-    posted = (
-        str(request.POST.get("effective_on", "")),
-        str(request.POST.get("leaves", "")),
-        str(request.POST.get("joins", "")),
-    )
+    """The one of `changes` a form names by its day, its regimes and their codes, or nothing where none is."""
+    names = ("effective_on", "leaves", "joins", "leaves_code", "joins_code")
+    posted = tuple(str(request.POST.get(name, "")) for name in names)
 
-    return next(
-        (change for change in changes if (change.on.isoformat(), str(change.leaves), str(change.joins)) == posted),
-        None,
-    )
+    return next((change for change in changes if change.named == posted), None)
 
 
 def _joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:

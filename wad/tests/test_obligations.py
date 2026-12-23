@@ -3770,7 +3770,7 @@ class HolidayRecordTests(PageTestCase):
 
         assert refused(response, to=self._month_url(8)) == (
             "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-            "Months on ulga na start don't count."
+            "Months on ulga na start or insured elsewhere don't count."
         )
         assert not ContributionHoliday.objects.exists()
         assert obligations.is_claimable(self.seller, datetime.date(YEAR, 9, 1))
@@ -4298,6 +4298,171 @@ class FiledHealthTests(PageTestCase):
         assert ContributionPayment.objects.get().health == LOWER_AMOUNT
 
 
+class InsuredElsewhereTests(PageTestCase):
+    """A job from 1 April to 10 September beside a business on pełne składki: only the składka
+    zdrowotna is owed from April to August, and September's składki społeczne for 20 days."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(YEAR, 4, 1)
+        self.seller.insured_elsewhere_until = datetime.date(YEAR, 9, 10)
+        self.seller.pesel = "85031401237"
+        self.seller.regon = "123456785"
+        self.seller.short_name = "Sarniecki Software"
+        self.seller.save()
+
+    def _social(self, month: int) -> contributions.Social:
+        social = self._month(month).social
+        assert social is not None
+
+        return social
+
+    def _file(self, month: int) -> str:
+        response = self.client.get(
+            reverse("declaration_file", kwargs={"pk": self.seller.pk, "year": YEAR, "month": month})
+        )
+        assert response.status_code == 200
+        dra.validate(response.content)
+
+        return response.content.decode()
+
+    def test_the_month_owes_the_skladka_zdrowotna_alone(self) -> None:
+        june = self._month(6)
+
+        assert june.dra_total == LOWER_AMOUNT
+        page = self._month_page(6)
+        self.assertContains(page, "None owed while insured elsewhere")
+        self.assertNotContains(page, "Podstawa <span")
+
+        self._record(6, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 7, 15))
+
+        payment = ContributionPayment.objects.get()
+        assert (payment.social, payment.funds, payment.health) == (0, 0, LOWER_AMOUNT)
+
+    def test_the_month_the_job_ends_in_owes_the_rest_of_it(self) -> None:
+        self.assertContains(self._month_page(9), "pełne składki, 20 days insured")
+        assert SOCIAL_TOTAL / 2 < self._social(9).total < SOCIAL_TOTAL
+        assert self._social(10).total == SOCIAL_TOTAL
+
+    def test_the_file_states_no_social_contributions_under_the_same_code(self) -> None:
+        body = self._file(6)
+
+        assert "<p1>0510</p1><p2>0</p2><p3>0</p3>" in body
+        assert str(self._social(3).base) in self._file(3)
+        assert str(self._social(3).base) not in body
+
+    def test_a_pension_is_the_codes_fifth_digit(self) -> None:
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        assert "<p1>0510</p1><p2>1</p2><p3>0</p3>" in self._file(6)
+
+    def test_a_month_a_pension_ends_in_has_no_file(self) -> None:
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        page = self._month_page(9)
+        self.assertContains(page, "changes during the month. Fill in the ")
+        self.assertNotContains(page, "Download KEDU file")
+
+    def test_both_changes_are_due_on_their_forms(self) -> None:
+        """ZUS ZZA registers for the składka zdrowotna alone."""
+        started, ended = obligations.schedule(self.seller, YEAR, set()).registrations
+
+        assert started.what == f"ZUS ZWUA (05 10 00) and ZUS ZZA (05 10 00), both dated 1 April {YEAR}"
+        assert f"Only the składka zdrowotna is due from 1 April {YEAR}." in started.note
+        assert "chorobowe" not in started.note
+        assert ended.what == f"ZUS ZWUA (05 10 00) and ZUS ZUA (05 10 00), both dated 11 September {YEAR}"
+        assert f"Pełne składki start on 11 September {YEAR}." in ended.note
+
+    def test_each_change_is_recorded_apart(self) -> None:
+        """Two in one year, so each has a field of its own for a refused date to come back to."""
+        url = reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR})
+        ended = {
+            "effective_on": f"{YEAR}-09-11",
+            "leaves": "health",
+            "joins": "full",
+            "leaves_code": "05 10 00",
+            "joins_code": "05 10 00",
+        }
+
+        response = self.client.post(url, {**ended, "filed_on": f"{YEAR}-09-01"})
+
+        field = f"registration_filed_on-{YEAR}-09-11"
+        assert refused(response, to=self._year_url(), field=field) == f"Enter a date from 11 September {YEAR} to today."
+        page = self._page()
+        self.assertContains(page, f'id="{field}"', count=1)
+        self.assertContains(page, f'id="registration_filed_on-{YEAR}-04-01"', count=1)
+        self.assertContains(page, f'id="{field}-error"', count=1)
+
+        self.client.post(url, {**ended, "filed_on": f"{YEAR}-09-12"})
+
+        first, second = obligations.schedule(self.seller, YEAR, set()).registrations
+        assert (first.is_settled, second.is_settled) == (False, True)
+
+    def test_forms_filed_under_another_code_do_not_settle_the_change(self) -> None:
+        """The job corrected to an emerytura from the same day: still to the składka zdrowotna
+        alone, but under a kod tytułu the ZUS ZZA recorded did not name."""
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        change = {"effective_on": f"{YEAR}-04-01", "leaves": "full", "joins": "health"}
+        codes = {"leaves_code": started.leaves_code, "joins_code": started.joins_code}
+        self.client.post(
+            reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR}),
+            {**change, **codes, "filed_on": f"{YEAR}-04-03"},
+        )
+        assert obligations.schedule(self.seller, YEAR, set()).registrations[0].is_settled
+
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        assert (started.joins_code, started.is_settled) == ("05 10 10", False)
+
+    def test_what_was_paid_and_filed_before_the_job_was_entered_stays(self) -> None:
+        """Składki społeczne paid for months a job entered later covers are deducted as they were,
+        the year's figures being those of its payments, and the months stay filed and paid."""
+        with_job = (self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until)
+        self.seller.insured_elsewhere = ""
+        self.seller.insured_elsewhere_from = self.seller.insured_elsewhere_until = None
+        self.seller.save()
+        self.client.post(
+            reverse("declaration_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 6}),
+            {"filed_on": f"{YEAR}-07-10", "health": str(LOWER_AMOUNT)},
+        )
+        self._record(6, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 7, 15))
+        before = obligations.schedule(self.seller, YEAR, set())
+
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until = with_job
+        self.seller.save()
+
+        after = obligations.schedule(self.seller, YEAR, set())
+        assert ContributionPayment.objects.get().social > 0
+        assert after.tax == before.tax
+        assert after.deadlines == before.deadlines
+        june = self._month(6)
+        assert june.is_declared
+        assert all(due.is_settled for due in june.obligations if due.kind is obligations.Kind.SKLADKI)
+
+    def test_wakacje_granted_before_the_job_was_entered_can_be_taken_off(self) -> None:
+        """Else the year stays used up, with nowhere to free it."""
+        ContributionHoliday.objects.create(seller=self.seller, month=datetime.date(YEAR, 6, 1))
+
+        self.assertContains(self._month_page(6), "Mark as not granted")
+
+    def test_wakacje_skladkowe_need_skladki_spoleczne(self) -> None:
+        """Art. 17a ust. 1 pkt 4: owed in the month before the application, so in September for
+        November."""
+        claimable = [
+            number for number in range(1, 13) if obligations.is_claimable(self.seller, datetime.date(YEAR, number, 1))
+        ]
+
+        assert claimable == [1, 2, 3, 11, 12]
+        self.assertNotContains(self._month_page(6), "<h2>Wakacje składkowe</h2>")
+
+
 class DeclarationFileTests(PageTestCase):
     """The month's DRA as a KEDU file for ePłatnik's Import KEDU, and where it is offered.
 
@@ -4686,7 +4851,13 @@ class DeclarationFileTests(PageTestCase):
 # The day the taxpayer in `RegistrationTests` moves from ulga na start to preferencyjne składki,
 # and that change as the year's page shows it to the forms recording it.
 CHANGE = datetime.date(YEAR, 3, 1)
-SHOWN = {"effective_on": CHANGE.isoformat(), "leaves": "ulga", "joins": "preferential"}
+SHOWN = {
+    "effective_on": CHANGE.isoformat(),
+    "leaves": "ulga",
+    "joins": "preferential",
+    "leaves_code": "05 40 00",
+    "joins_code": "05 70 00",
+}
 
 # What recording forms for a change the year no longer carries says.
 CHANGED = "Not recorded: the forms due have changed. Check them and record again."
@@ -4807,7 +4978,7 @@ class RegistrationTests(PageTestCase):
         """Both forms are dated the day the change takes effect, so they cannot have gone before it."""
         response = self._record_filing(datetime.date(YEAR, 2, 28))
 
-        message = refused(response, to=self._year_url(), field="registration_filed_on")
+        message = refused(response, to=self._year_url(), field=f"registration_filed_on-{YEAR}-03-01")
         assert message == f"Enter a date from 1 March {YEAR} to today."
         assert not ZusRegistration.objects.exists()
 
@@ -4815,7 +4986,7 @@ class RegistrationTests(PageTestCase):
         with today_is(datetime.date(YEAR, 3, 5)):
             response = self._record_filing(datetime.date(YEAR, 3, 6))
 
-        assert refused(response, to=self._year_url(), field="registration_filed_on") == (
+        assert refused(response, to=self._year_url(), field=f"registration_filed_on-{YEAR}-03-01") == (
             f"Enter a date from 1 March {YEAR} to today."
         )
 
@@ -4842,9 +5013,9 @@ class RegistrationTests(PageTestCase):
         self._record_filing(datetime.date(YEAR, 3, 5))
         self.seller.preferential_contributions = False
         self.seller.save()
-        self._record_filing(datetime.date(YEAR, 3, 6), joins="full")
+        self._record_filing(datetime.date(YEAR, 3, 6), joins="full", joins_code="05 10 00")
 
-        self._remove_filing(joins="full")
+        self._remove_filing(joins="full", joins_code="05 10 00")
 
         assert list(ZusRegistration.objects.values_list("leaves", "joins")) == [("ulga", "preferential")]
 
@@ -4875,6 +5046,8 @@ class RegistrationTests(PageTestCase):
             effective_on=datetime.date(YEAR, 1, 1),
             leaves="preferential",
             joins="full",
+            leaves_code="05 70 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(YEAR, 1, 5),
         )
         assert obligations.schedule(self.seller, YEAR - 1, set()).registrations[0].is_settled

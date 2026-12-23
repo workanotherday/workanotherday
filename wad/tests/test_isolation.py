@@ -620,6 +620,8 @@ class IsolationTestCase(TestCase):
             effective_on=month(7),
             leaves="ulga",
             joins="preferential",
+            leaves_code="05 40 00",
+            joins_code="05 70 00",
             filed_on=datetime.date(YEAR, 7, 3),
         )
         of_addons: dict[str, Model] = {}
