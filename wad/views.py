@@ -1560,15 +1560,22 @@ def _holiday_dates_for_mode(contract: Contract, mode: str, year: int, days: set[
 @require_POST
 def bulk_book(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
-    # Before the write lock (`toggle_day`), as the holidays may have to be fetched.
-    weekday_dates, year = _bookable_holidays(request, contract)
 
+    refused = _unless_tracked_in(contract, TimeUnit.DAY)
+    if refused is not None:
+        return refused
+
+    # The holidays may have to be fetched, so they are had before the write lock (`toggle_day`), and
+    # what the contract takes is asked again under it.
+    weekday_dates, year = _bookable_holidays(request, contract)
     with transaction.atomic():
         contract.refresh_from_db()
         refused = _unless_tracked_in(contract, TimeUnit.DAY)
         if refused is not None:
             return refused
 
+        bookable = contract_page.bookable_in(contract, year)
+        weekday_dates = [day for day in weekday_dates if day in bookable]
         TimeOff.objects.bulk_create(
             [TimeOff(contract=contract, date=d, hours=contract.working_hours_per_day) for d in weekday_dates],
             ignore_conflicts=True,
@@ -1663,6 +1670,10 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     """
     contract = _owned(request, Contract, pk)
 
+    refused = _unless_tracked_in(contract, TimeUnit.HOUR)
+    if refused is not None:
+        return refused
+
     days = _term_days(contract, year, month)
     needed = {year, (days[0] - datetime.timedelta(days=1)).year, (days[-1] + datetime.timedelta(days=1)).year}
 
@@ -1677,7 +1688,7 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
 
     today = today_in_poland()
 
-    # Under the write lock, as `toggle_day`, taken once the holidays are had.
+    # Under the write lock once the holidays are had, as `bulk_book`.
     with transaction.atomic():
         contract.refresh_from_db()
         refused = _unless_tracked_in(contract, TimeUnit.HOUR)
@@ -1689,7 +1700,10 @@ def fill_hours(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             [
                 LoggedHours(contract=contract, date=day, hours=decimal.Decimal(contract.working_hours_per_day))
                 for day in days
-                if day <= today and not is_weekend(day) and day not in off and day not in logged
+                if contract.start_date <= day <= min(contract.end_date, today)
+                and not is_weekend(day)
+                and day not in off
+                and day not in logged
             ],
             ignore_conflicts=True,
         )

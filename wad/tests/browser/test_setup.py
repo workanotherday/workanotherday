@@ -293,7 +293,7 @@ def test_a_contract_not_tracked_is_asked_only_its_currency(setup: Page) -> None:
 
 
 def test_a_currency_refused_does_not_hold_up_a_contract_not_tracked(setup: Page) -> None:
-    """The form comes back with a rate refused for having no currency, which Not tracked hides."""
+    """The form comes back with the currency missing beside a rate, which Hours needs too and Not tracked hides."""
     choose(setup, "country", "Germany")
     setup.locator("#name").fill("Modrzewiak IT")
     setup.locator("#address").fill("Hauptstrasse 1\n10115 Berlin")
@@ -311,6 +311,11 @@ def test_a_currency_refused_does_not_hold_up_a_contract_not_tracked(setup: Page)
     _press(setup, "Continue")
     _press(setup, "Create")
     expect(setup.locator("#currency")).to_have_attribute("aria-invalid", "true")
+
+    _press(setup, "Hours")
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Check and create")).to_be_hidden()
 
     _press(setup, "Not tracked")
     _press(setup, "Continue")

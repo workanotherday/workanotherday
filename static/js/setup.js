@@ -427,7 +427,7 @@
     const FOLLOWS = {
         end_date: ['start_date'],
         'buyer-tax_id': ['buyer-country', 'buyer-type-value'],
-        currency: ['rate', 'unit-value'],
+        currency: ['rate'],
         first_month_month: ['first_month_year', 'business_started_on'],
         date_of_birth: ['pesel'],
         kod_urzedu: ['residence_voivodeship'],
@@ -436,7 +436,9 @@
         zus_account: ['nip'],
         insured_elsewhere_until: ['insured_elsewhere_from'],
     };
-    const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(id => byId(id)?.value).join('\n');
+    // A rate is nothing to follow from where Not tracked hides it.
+    const heldAs = id => (id === 'rate' && untracked() ? '' : byId(id)?.value);
+    const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(heldAs).join('\n');
     const errorSummary = document.querySelector('[data-error-summary]');
     const named = link => byId(link.getAttribute('href').slice(1));
     const refusedAs = new Map();

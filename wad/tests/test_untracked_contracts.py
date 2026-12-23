@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import itertools
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -131,25 +132,29 @@ class RecordingTests(UntrackedTestCase):
             read = next(at for at, sql in enumerate(statements) if 'FROM "wad_contract"' in sql)
             assert any(sql.startswith("SAVEPOINT") for sql in statements[:read])
 
-    def test_a_contract_that_stops_tracking_while_the_holidays_are_read_records_nothing(self) -> None:
-        in_days, in_hours = self._contract(), self._contract(unit=TimeUnit.HOUR)
-        posts = (
-            reverse("bulk_book", kwargs={"pk": in_days.pk}),
-            reverse("fill_hours", kwargs={"pk": in_hours.pk, "year": 2026, "month": 10}),
-        )
+    def test_a_contract_changed_while_the_holidays_are_read_takes_only_what_it_still_does(self) -> None:
+        """Neither one that has stopped tracking nor one whose term now ends before the days gets any."""
         holiday = Holiday(date=datetime.date(2026, 10, 5))
+        changes = ({"unit": TimeUnit.NONE}, {"end_date": datetime.date(2026, 9, 30)})
 
-        def stop(contract: Contract, *_: object) -> services.YearHolidays:
-            Contract.objects.filter(pk=contract.pk).update(unit=TimeUnit.NONE)
-            return services.YearHolidays(holidays=[holiday], stale=False, missing=set())
+        for change, unit in itertools.product(changes, (TimeUnit.DAY, TimeUnit.HOUR)):
+            contract = self._contract(unit=unit)
+            page = (
+                reverse("bulk_book", kwargs={"pk": contract.pk})
+                if unit == TimeUnit.DAY
+                else reverse("fill_hours", kwargs={"pk": contract.pk, "year": 2026, "month": 10})
+            )
 
-        for page in posts:
-            with self.subTest(page), mock.patch("wad.views.holidays_in_year", side_effect=stop) as read:
-                self.client.post(page, {"mode": "union", "year": "2026"})
+            def answer(asked: Contract, *_: object, change: dict = change) -> services.YearHolidays:
+                Contract.objects.filter(pk=asked.pk).update(**change)
+                return services.YearHolidays(holidays=[holiday], stale=False, missing=set())
+
+            with self.subTest(change=change, unit=unit):
+                with mock.patch("wad.views.holidays_in_year", side_effect=answer) as read:
+                    self.client.post(page, {"mode": "union", "year": "2026"})
                 read.assert_called()
-
-        assert not TimeOff.objects.exists()
-        assert not LoggedHours.objects.exists()
+                assert not contract.time_off.exists()
+                assert not contract.logged_hours.exists()
 
 
 class CreateTests(UntrackedTestCase):
@@ -220,11 +225,13 @@ class DraftTests(UntrackedTestCase):
 
     def test_a_full_date_keeps_its_month(self) -> None:
         """Moved, it would name a day nobody worked, or one that does not exist."""
-        dated = ["Retainer, 1-31 October 2026", "Workshop on 15th October 2026"]
-        store_invoice(self.contract, month=OCTOBER, lines=[DraftLine(each, D(1), D(500), "item") for each in dated])
+        dated = ["Retainer, 1-31 October 2026", "Workshop on 15th October 2026", "Audit, the 31st of October 2026"]
+        numbered = "Office 365 October 2026"
+        lines = [DraftLine(each, D(1), D(500), "item") for each in (*dated, numbered)]
+        store_invoice(self.contract, month=OCTOBER, lines=lines)
 
         with today_is(datetime.date(2026, 12, 1)):
-            assert [line[0] for line in self._lines(self.contract, 11)] == dated
+            assert [line[0] for line in self._lines(self.contract, 11)] == [*dated, "Office 365 November 2026"]
 
     def test_of_two_invoices_of_a_day_the_later_is_copied(self) -> None:
         for description in ("Retainer", "Workshop", "Audit"):
