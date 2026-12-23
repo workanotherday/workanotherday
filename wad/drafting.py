@@ -80,10 +80,14 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     with nothing behind it to read, starts from them too. A contract that states neither leaves
     last month's standing.
 
-    The rate reaches the first line, which is the month's own work: its description names the
-    month and its quantity is what the calendar counts, in the contract's unit. A line added beside
+    The rate reaches the first line, which is the month's own work: its quantity is what the
+    calendar counts, in the contract's unit. A line added beside
     it bills something else in a unit and at a price of its own, and the contract's rate stamped
     onto an expense would read as an ordinary carry-over while overcharging it.
+
+    That line keeps the description it had last month. Where the contract's time is not tracked, there
+    is no such line: every one carries over whole, and the first invoice starts with an empty one. In
+    each description, the last invoice's month becomes this one where it is written as "November 2026".
 
     Figures carry over only while the currency does. A contract billing in something other than
     what the last invoice was raised in leaves last month's prices at nothing rather than
@@ -97,20 +101,28 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     currency = contract.currency or (last.currency if last is not None else DEFAULT_CURRENCY)
     restated = last is not None and currency != last.currency
 
-    lines = [
-        DraftLine(line.description, line.quantity, decimal.Decimal(0) if restated else line.unit_net_price, line.unit)
-        for line in (last.lines.all() if last is not None else [])
-    ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0), contract.unit)]
+    last_month = f"{last.period_start:%B %Y}" if last is not None else ""
 
-    # Without a rate on the contract, last month's price stands, but only one of the same unit.
-    last_price = lines[0].unit_net_price if lines[0].unit == contract.unit else decimal.Decimal(0)
-    worked = decimal.Decimal(str(worked_in(contract, month_start.year, month_start.month)))
-    lines[0] = DraftLine(
-        f"Software development services - {month_start:%B %Y}",
-        worked.quantize(QUANTITY_STEP, rounding=decimal.ROUND_HALF_UP),
-        contract.rate if contract.rate is not None else last_price,
-        contract.unit,
-    )
+    lines = [
+        DraftLine(
+            line.description.replace(last_month, f"{month_start:%B %Y}"),
+            line.quantity,
+            decimal.Decimal(0) if restated else line.unit_net_price,
+            line.unit,
+        )
+        for line in (last.lines.all() if last is not None else [])
+    ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0), contract.line_unit)]
+
+    if contract.tracks_time:
+        # Without a rate on the contract, last month's price stands, but only one of the same unit.
+        last_price = lines[0].unit_net_price if lines[0].unit == contract.unit else decimal.Decimal(0)
+        worked = decimal.Decimal(str(worked_in(contract, month_start.year, month_start.month)))
+        lines[0] = DraftLine(
+            lines[0].description,
+            worked.quantize(QUANTITY_STEP, rounding=decimal.ROUND_HALF_UP),
+            contract.rate if contract.rate is not None else last_price,
+            contract.unit,
+        )
 
     # The terms a due date was given, as the gap between it and the issue date.
     terms = (last.due_date - last.issue_date).days if last is not None and last.due_date else DEFAULT_PAYMENT_TERMS
@@ -632,8 +644,9 @@ def work_is_done(contract: Contract, year: int, month: int, today: datetime.date
     still to be worked.
 
     In days, that is the last one not booked off in full; in hours, the last weekday, or a later
-    day with hours logged ahead. A month without one, and one whose VAT `_needs_whole_month`, wait
-    for the last day the invoice bills: the month's, or the contract's where it ends first.
+    day with hours logged ahead; where time is not tracked, the last weekday. A month without one,
+    and one whose VAT `_needs_whole_month`, wait for the last day the invoice bills: the month's, or
+    the contract's where it ends first.
     """
     first = datetime.date(year, month, 1)
     starts, ends = max(first, contract.start_date), min(month_end(year, month), contract.end_date)

@@ -476,7 +476,7 @@ class Row:
     # What the row's Total says: an invoice's total, a correction's difference, a month's estimate.
     total: decimal.Decimal | None = None
     currency: str = ""
-    # A month to invoice: what it comes to in the contract's unit.
+    # A month to invoice: what it comes to in the contract's unit, empty where its time is not tracked.
     worked: str = ""
     chip: str = ""
     chip_class: str = ""
@@ -601,6 +601,7 @@ def _invoice_row(invoice: Invoice, corrected: set, today: datetime.date) -> Row:
 
 def months_to_invoice(contract: Contract, invoices: list[Invoice], today: datetime.date) -> list[Row]:
     """Each month of the term whose work is done, has work in it and no invoice yet: a row to create one from.
+    Where its time is not tracked, each month without an invoice.
 
     A month invoiced elsewhere (`Contract.invoiced_elsewhere`) has none: one before the seller's first
     month in Work Another Day, and every month of a contract whose invoices can't be issued here.
@@ -614,6 +615,10 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
             (datetime.date(each["year"], each["month"], 1), float(each["hours"]))
             for each in compute_monthly_hours(contract, list(contract.logged_hours.all()))
         ]
+    elif not contract.tracks_time:
+        months = [
+            (datetime.date(each["year"], each["month"], 1), None) for each in compute_monthly_summary(contract, [])
+        ]
     else:
         months = [
             (datetime.date(each["year"], each["month"], 1), each["net_working_days"])
@@ -623,17 +628,21 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
     unit = "h" if contract.tracked_in_hours else "days"
     rows = []
     for month, worked in months:
-        if month in billed or not worked or contract.invoiced_elsewhere(month):
+        if month in billed or (contract.tracks_time and not worked) or contract.invoiced_elsewhere(month):
             continue
         if not work_is_done(contract, month.year, month.month, today):
             continue
 
-        shown = f"{figure(worked)} h" if unit == "h" else f"{figure(worked)} {_plural(worked, 'day', 'days')}"
+        if worked is None:
+            shown = ""
+        else:
+            shown = f"{figure(worked)} h" if unit == "h" else f"{figure(worked)} {_plural(worked, 'day', 'days')}"
+
         rows.append(
             Row(
                 month=month,
                 contract=contract,
-                total=_estimate(contract, worked),
+                total=None if worked is None else _estimate(contract, worked),
                 currency=contract.currency,
                 worked=shown,
                 chip="Not invoiced",

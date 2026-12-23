@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from wad.contract_page import figure
-from wad.models import Contract, Holiday, Invoice, TimeOff
+from wad.models import Contract, Holiday, Invoice, TimeOff, TimeUnit
 from wad.templatetags.money import GAP
 from wad.tests.clock import today_is
 from wad.tests.factories import make_contract, make_seller, store_invoice
@@ -613,15 +613,15 @@ class SettingsFormTests(TestCase):
         return json.loads(found.group(1))
 
     def test_what_fixes_the_unit_is_said_under_it(self) -> None:
-        assert self.contract.unit_lock_reason == ""
-        assert not self.contract.has_records
+        assert self.contract.unit_lock_reason(TimeUnit.HOUR) == ""
 
         store_invoice(self.contract, month=datetime.date(2026, 3, 1))
-        assert self.contract.unit_lock_reason == "This contract has invoices."
+        assert self.contract.unit_lock_reason(TimeUnit.HOUR) == "This contract has invoices."
+        assert self.contract.unit_lock_reason(TimeUnit.NONE) == ""
 
         TimeOff.objects.create(contract=self.contract, date=datetime.date(2026, 3, 16), hours=8)
-        assert self.contract.unit_lock_reason == "Days off are booked on this contract."
-        assert self.contract.has_records
+        assert self.contract.unit_lock_reason(TimeUnit.HOUR) == "Days off are booked on this contract."
+        assert self.contract.unit_lock_reason(TimeUnit.NONE) == "Days off are booked on this contract."
         assert "Days off are booked on this contract." in self._page()
 
     def test_the_preview_is_of_the_latest_invoice(self) -> None:

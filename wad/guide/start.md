@@ -25,6 +25,7 @@ Set up each contract for how you work:
   working days a year, enter the cap to see how many days off you have left.
 - **By the hour**: choose **Hours**, and log the hours you work each day. If the contract caps your hours a month, enter
   the cap to see how many hours you have left.
+- **For a fixed fee**, or per project or item: choose **Not tracked**. The contract has only its invoices.
 - **Invoiced elsewhere**, such as by an agency or your client's own system: turn off **Enable invoicing**. The contract
   keeps only its calendar, in days or hours, and its seller and buyer need only a name and a country. **Enable taxes**
   turns invoicing on for all of a seller's contracts, so put such a contract under a second seller with **Enable

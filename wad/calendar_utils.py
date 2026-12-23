@@ -366,7 +366,10 @@ def compute_monthly_summary(contract: ContractInfo, time_off_entries: Iterable[T
 
 
 def worked_in(contract: Contract, year: int, month: int) -> float:
-    """What a month of the contract comes to in its unit: its net working days, or the hours logged in it."""
+    """What a month of the contract comes to in its unit: its net working days, or the hours logged in
+    it. 0 where its time is not tracked."""
+    if not contract.tracks_time:
+        return 0.0
     if contract.tracked_in_hours:
         entries = contract.logged_hours.filter(date__year=year, date__month=month)
         return float(month_hours(contract, entries, year, month)["hours"])

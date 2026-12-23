@@ -3,7 +3,7 @@
 ## Creating an invoice {#creating}
 
 A month can be invoiced from its last working day: the last weekday not booked off or, on a contract in hours, the last
-weekday or a later day with hours logged.
+weekday or a later day with hours logged. If the contract's time is not tracked, it is the last weekday.
 
 If your taxes are kept in Work Another Day, these invoices wait for the last day of the month, or of the contract if
 it ends first, as their VAT-UE or JPK_V7M can't include one issued earlier:
@@ -14,11 +14,14 @@ it ends first, as their VAT-UE or JPK_V7M can't include one issued earlier:
 The invoice bills the part of the month inside the contract, for the days worked or the hours logged, at the contract's
 rate. The note, the bank account and the payment terms are copied from the contract's last invoice.
 
-The first line is always described as "Software development services" and the month. If you supply something else, edit
-it on each draft: your przychód register repeats it.
+Each line's description is copied from the contract's last invoice too. A month written as "November 2026" becomes the
+month you invoice. On a contract's first invoice, enter the description: your przychód register repeats it.
 
-Each line has its own unit: day, hour, month or item. The first line starts in the contract's unit. A line you add
-starts as an item.
+If the contract's time is not tracked, the last invoice's lines are copied whole, with their quantities, units and
+prices.
+
+Each line has its own unit: day, hour, month or item. The first line starts in the contract's unit, or as an item
+if its time is not tracked. A line you add starts as an item.
 
 A draft is updated when you change its seller's or buyer's details.
 

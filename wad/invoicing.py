@@ -26,6 +26,7 @@ from wad.ksef.invoice import (
 from wad.models import POLAND, RegisterEntry
 from wad.models import Buyer as BuyerRecord
 from wad.models import Invoice as InvoiceRecord
+from wad.models import InvoiceLine as LineRecord
 from wad.models import Seller as SellerRecord
 
 if TYPE_CHECKING:
@@ -147,22 +148,26 @@ class Missing(NamedTuple):
 BUYER_TYPE = Missing("buyer", "type")
 
 
-def missing_sentence(missing: Sequence[Missing], at_zero: str = "") -> str:
+def missing_sentence(missing: Sequence[Missing], unfinished: str = "") -> str:
     """What is missing, a sentence for each that lacks something: "The seller has no NIP or KSeF token."
 
-    Then the buyer's type, where it was never chosen, and the lines at 0, as `lines_at_zero` names
-    them, where a draft has any.
+    Then the buyer's type, where it was never chosen, and what a draft's lines lack, as
+    `unfinished_lines` says it.
     """
     sentences = []
     for party in ("seller", "buyer", "invoice"):
         details = [each.detail for each in missing if each.party == party and each != BUYER_TYPE]
         if details:
-            listed = ", ".join(details[:-1]) + " or " + details[-1] if len(details) > 1 else details[0]
-            sentences.append(f"The {party} has no {listed}.")
+            sentences.append(f"The {party} has no {_either(details)}.")
     if BUYER_TYPE in missing:
         sentences.append("Choose whether the buyer is a business or a private person.")
 
-    return " ".join([*sentences, at_zero] if at_zero else sentences)
+    return " ".join([*sentences, unfinished] if unfinished else sentences)
+
+
+def _either(details: Sequence[str]) -> str:
+    """Details named in a sentence saying there is none of them: "NIP or KSeF token"."""
+    return f"{', '.join(details[:-1])} or {details[-1]}" if len(details) > 1 else details[0]
 
 
 def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: bool = False) -> list[Missing]:
@@ -254,13 +259,14 @@ def payment_missing(record: InvoiceRecord) -> list[Missing]:
     return [detail for detail, missing in needed if missing]
 
 
-def lines_at_zero(record: InvoiceRecord) -> str:
-    """Name this draft's lines with a price or a quantity of 0, which hold it back from being issued.
-    Empty when none has.
+def unfinished_lines(record: InvoiceRecord) -> str:
+    """Name this draft's lines without a description, or with a price or a quantity of 0, which hold
+    it back from being issued. Empty when none is.
 
-    A line carried over from the contract's last invoice starts at a price of 0 when the currency
-    changed since, and the month's own line does when the contract has no rate. The month's own line
-    starts at a quantity of 0 when nothing was worked in it. Issued, the 0 is charged, and a send to
+    A contract's first invoice starts with a line without a description. A line carried over from the
+    contract's last invoice starts at a price of 0 when the currency changed since, and the month's
+    own line does when the contract has no rate. The month's own line starts at a quantity of 0 when
+    nothing was worked in it. Issued, the 0 is charged, and a send to
     KSeF cannot be taken back, so the draft waits until each is filled in or removed. An FA(3)
     invoice cannot state a quantity of 0 at all.
 
@@ -271,12 +277,21 @@ def lines_at_zero(record: InvoiceRecord) -> str:
         return ""
 
     lines = record.lines.all()
+    described = [line for line in lines if line.description]
     sentences = (
-        _named_at_zero([line.description for line in lines if not line.unit_net_price], "price"),
-        _named_at_zero([line.description for line in lines if not line.quantity], "quantity"),
+        *(_undescribed(line) for line in lines if not line.description),
+        _named_at_zero([line.description for line in described if not line.unit_net_price], "price"),
+        _named_at_zero([line.description for line in described if not line.quantity], "quantity"),
     )
 
     return " ".join(sentence for sentence in sentences if sentence)
+
+
+def _undescribed(line: LineRecord) -> str:
+    """The sentence saying what a line without a description lacks, by its number, a figure of 0 with it."""
+    figures = (("quantity", line.quantity), ("price", line.unit_net_price))
+
+    return f"Line {line.position} has no {_either(['description', *(name for name, value in figures if not value)])}."
 
 
 def _named_at_zero(descriptions: list[str], figure: str) -> str:

@@ -224,7 +224,8 @@ def invoice_html(record: Invoice) -> str:
 
 @dataclasses.dataclass(frozen=True)
 class RecordedMonth:
-    """A month of a contract's records: the days worked in it, and the invoices that bill it."""
+    """A month of a contract's records: the days worked in it, none where its time is not tracked, and
+    the invoices that bill it."""
 
     start: datetime.date
     days: list[WorkedDay]
@@ -250,6 +251,9 @@ def recorded_months(contract: Contract, first: datetime.date, last: datetime.dat
     A month an invoice was issued for is on record whatever the contract's term says now. The
     term can be edited after the fact, and an invoice the buyer holds does not stop existing
     because of it; its work record lists no days, the calendar counting none outside the term.
+
+    A contract whose time is not tracked has only its invoices on record, so only the months that
+    have any are listed.
     """
     time_off = list(contract.time_off.all())
     logged = list(contract.logged_hours.all())
@@ -269,7 +273,9 @@ def recorded_months(contract: Contract, first: datetime.date, last: datetime.dat
         billing[record.period_start.replace(day=1)].append(record)
 
     term = {
-        datetime.date(summary["year"], summary["month"], 1) for summary in compute_monthly_summary(contract, time_off)
+        datetime.date(summary["year"], summary["month"], 1)
+        for summary in compute_monthly_summary(contract, time_off)
+        if contract.tracks_time
     }
 
     months: list[RecordedMonth] = []
@@ -277,6 +283,8 @@ def recorded_months(contract: Contract, first: datetime.date, last: datetime.dat
         if contract.tracked_in_hours:
             days = logged_days(contract, logged, start.year, start.month)
             days_worked = float(len(days))
+        elif not contract.tracks_time:
+            days, days_worked = [], 0.0
         else:
             days = worked_days(contract, time_off, start.year, start.month)
             days_worked = days_in(contract, days)

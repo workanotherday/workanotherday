@@ -8,7 +8,7 @@ from django.db import transaction
 from ksef2 import KSeFValidationError
 
 from wad.calendar_utils import now_in_poland
-from wad.invoicing import lines_at_zero, restate_payment, to_domain
+from wad.invoicing import restate_payment, to_domain, unfinished_lines
 from wad.ksef import fa3
 from wad.ksef.validation import validate
 from wad.models import Invoice
@@ -40,7 +40,7 @@ def freeze(record: Invoice) -> None:
     exists.
 
     Raises InvoiceStateError when the invoice changed while it was being frozen, or has a line
-    at 0, which it is not issued with, and SchemaValidationError when FA(3) cannot state it.
+    without a description or at 0, which it is not issued with, and SchemaValidationError when FA(3) cannot state it.
     """
     if _frozen(record):
         return
@@ -55,9 +55,9 @@ def freeze(record: Invoice) -> None:
         if not _frozen(current):
             # Asked of the lines the bytes are checked against, under the same lock: a line
             # saved at 0 since the page refused it would otherwise go out in both renders.
-            at_zero = lines_at_zero(current)
-            if at_zero:
-                raise InvoiceStateError(at_zero)
+            unfinished = unfinished_lines(current)
+            if unfinished:
+                raise InvoiceStateError(unfinished)
 
             if _rendered(current, frozen_at) != xml:
                 message = f"Invoice {record.number} changed while it was being prepared. Try again."

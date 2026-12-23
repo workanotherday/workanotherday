@@ -223,7 +223,7 @@ def store_invoice(
     if number is not None:
         fields["number"] = number
 
-    in_units = [line if isinstance(line, DraftLine) else DraftLine(*line, contract.unit) for line in lines]
+    in_units = [line if isinstance(line, DraftLine) else DraftLine(*line, contract.line_unit) for line in lines]
 
     return draw_up(contract, month, fields, in_units)
 

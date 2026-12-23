@@ -285,8 +285,9 @@ anything was (`data-entered` on a form sent back).
                         {% kept "unit" "day" as unit %}
                         <input type="hidden" id="unit-value" name="unit" value="{{ unit }}">
                         <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
-                            <button type="button" data-value="day" aria-current="{% if unit == 'hour' %}false{% else %}true{% endif %}">Days</button>
+                            <button type="button" data-value="day" aria-current="{% if unit == 'hour' or unit == 'none' %}false{% else %}true{% endif %}">Days</button>
                             <button type="button" data-value="hour" aria-current="{% if unit == 'hour' %}true{% else %}false{% endif %}">Hours</button>
+                            <button type="button" data-value="none" aria-current="{% if unit == 'none' %}true{% else %}false{% endif %}">Not tracked</button>
                         </div>
                         {% field_error "unit" %}
                     </div>
@@ -296,9 +297,10 @@ anything was (`data-entered` on a form sent back).
                             {% include "wad/_contract_limit.html#hours" %}
                         </div>
                         <div data-invoicing>
-                            <label for="rate" class="form-label"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <label for="rate" class="form-label" data-unit="day hour"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
+                            <label for="currency" class="form-label" data-unit="none">Currency</label>
                             <div class="flex gap-2">
-                                <input type="text" id="rate" name="rate" inputmode="decimal" value="{% kept "rate" %}" class="field min-w-0 flex-1 figures text-right" {% invalid "rate" %}>
+                                <input type="text" id="rate" name="rate" inputmode="decimal" value="{% kept "rate" %}" class="field min-w-0 flex-1 figures text-right" {% invalid "rate" %} data-unit="day hour">
                                 <div class="w-28 shrink-0">
                                     {% kept "currency" "" as currency %}
                                     <select data-dropdown id="currency" name="currency" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>

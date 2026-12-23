@@ -856,7 +856,7 @@ class Command(BaseCommand):
                 "bic": bic,
                 "vat_note": vat_note,
             },
-            [DraftLine(DESCRIPTION, D(BILLED_DAYS[month.month - 1]), contract.rate, contract.unit)],  # ty: ignore[invalid-argument-type]
+            [DraftLine(DESCRIPTION, D(BILLED_DAYS[month.month - 1]), contract.rate, contract.line_unit)],  # ty: ignore[invalid-argument-type]
         )
 
     def _issue(self, record: Invoice, *, on: datetime.date | None = None) -> Invoice:
@@ -1025,7 +1025,7 @@ class Command(BaseCommand):
                 "iban": IBAN,
                 "bic": BIC,
             },
-            [DraftLine(DESCRIPTION, D(days), KSEF_DAY_RATE, contract.unit)],
+            [DraftLine(DESCRIPTION, D(days), KSEF_DAY_RATE, contract.line_unit)],
         )
 
     def _sent_to_ksef(self, contract: Contract, data_key: bytes, *, first_run: bool) -> None:

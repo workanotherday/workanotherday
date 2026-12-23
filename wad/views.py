@@ -110,7 +110,6 @@ from wad.invoicing import (
     correction_refusal,
     draft_missing,
     fill_gaps,
-    lines_at_zero,
     missing_sentence,
     next_number,
     record_revenue,
@@ -121,6 +120,7 @@ from wad.invoicing import (
     restated_business,
     sale_refusal,
     settle,
+    unfinished_lines,
     unsettleable_reason,
 )
 from wad.jpk_gateway import sending as gateway
@@ -951,7 +951,7 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 
 
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
-    """Open a contract just made on its calendar, which says what to do there first."""
+    """Open a contract just made on its first tab, which says what to do there first."""
     feedback.notice(request, "Contract created.")
     _warn_if_unissuable(request, contract)
 
@@ -1043,7 +1043,14 @@ SETUP_SUMMARY = (
     (
         "contract",
         "Contract",
-        (("term", "Term"), ("cap", "Limit"), ("rate", "Rate"), ("ryczalt_rate", "Ryczałt rate")),
+        (
+            ("term", "Term"),
+            ("untracked", "Time"),
+            ("cap", "Limit"),
+            ("rate", "Rate"),
+            ("untracked_currency", "Currency"),
+            ("ryczalt_rate", "Ryczałt rate"),
+        ),
         "Needed for the calendar and invoices.",
     ),
 )
@@ -1374,7 +1381,7 @@ def _save_contract_form(
         _contract_dates(request.POST)
         | _contract_time_fields(request, contract)
         | _contract_party_fields(request, seller, buyer)
-        | _contract_rate_fields(request, seller)
+        | _contract_rate_fields(request, seller, contract)
         | _contract_tax_fields(request, seller)
         | _contract_message_fields(request, seller)
     )
@@ -1457,7 +1464,7 @@ def _toggled(contract: Contract, existing: TimeOff | None, portion: str | None) 
 
 
 def _unless_tracked_in(contract: Contract, unit: TimeUnit) -> HttpResponse | None:
-    """A refusal for what a contract in the other unit records: days off on one in hours, hours on one in days."""
+    """A refusal for what the contract does not record (`timekeeping.ensure_tracked_in`)."""
     try:
         timekeeping.ensure_tracked_in(contract, unit)
     except timekeeping.RefusedError as error:
@@ -1469,16 +1476,15 @@ def _unless_tracked_in(contract: Contract, unit: TimeUnit) -> HttpResponse | Non
 def _contract_time_fields(request: AuthenticatedHttpRequest, contract: Contract | None) -> dict[str, object]:
     """Read how a submitted contract form tracks the contract's time. Validated before this is reached.
 
-    Only the cap in the contract's unit is kept and the other emptied, so the cap stored is the
-    one that applies.
+    Only the cap in the contract's unit is kept and the other emptied, both where its time is not
+    tracked, so the cap stored is the one that applies.
     """
     unit = _submitted_unit(request.POST, contract)
-    in_days = unit == TimeUnit.DAY
 
     return {
         "unit": unit,
-        "max_working_days": _optional_count(request.POST, "max_working_days") if in_days else None,
-        "max_hours_per_month": None if in_days else _optional_count(request.POST, "max_hours_per_month"),
+        "max_working_days": _optional_count(request.POST, "max_working_days") if unit == TimeUnit.DAY else None,
+        "max_hours_per_month": _optional_count(request.POST, "max_hours_per_month") if unit == TimeUnit.HOUR else None,
         "working_hours_per_day": int(_submitted_working_hours(request.POST, contract)),
     }
 
@@ -1506,10 +1512,12 @@ def _optional_count(post_data: QueryDict, field: str) -> int | None:
 def _submitted_working_hours(post_data: QueryDict, contract: Contract | None) -> str:
     """The hours in a working day a contract form states.
 
-    A form that sends none, the field greyed once a day off is booked, keeps the contract's, and a
-    new contract starts at the default.
+    A form that sends none, the field greyed once a day off is booked, or hides it, the time not being
+    tracked, keeps the contract's, and a new contract starts at the default.
     """
     kept = contract.working_hours_per_day if contract is not None else DEFAULT_WORKING_HOURS
+    if _submitted_unit(post_data, contract) == TimeUnit.NONE:
+        return str(kept)
 
     return str(post_data.get("working_hours_per_day") or kept)
 
@@ -1794,18 +1802,23 @@ def _shown_year(request: AuthenticatedHttpRequest, contract: Contract) -> int:
 def _contract_tabs(contract: Contract, tab: str) -> dict[str, object]:
     """What the head of a contract's page needs: the tab shown, and whether it has Invoices to show.
 
-    A contract not invoiced here has no invoices to list, unless it was once.
+    A contract not invoiced here has no invoices to list, unless it was once. One whose time is not
+    tracked opens on Invoices whatever it has, there being no calendar.
     """
     return {
         "contract": contract,
         "tab": tab,
-        "invoices_tab": contract.invoicing_enabled or contract.invoices.exists(),
+        "invoices_tab": not contract.tracks_time or contract.invoicing_enabled or contract.invoices.exists(),
     }
 
 
 def calendar_view(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """A contract's first tab: one year of its calendar, in days or in hours as it is tracked."""
+    """A contract's first tab: one year of its calendar, in days or in hours as it is tracked, or its
+    invoices where its time is not tracked."""
     contract = _owned(request, Contract, pk)
+    if not contract.tracks_time:
+        return redirect("invoice_list", pk=contract.pk)
+
     today = today_in_poland()
     year = contract_page.shown_year(contract, request.GET.get("year", ""), today)
     holidays = contract_holidays(contract, year)
@@ -2017,7 +2030,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), lines_at_zero(record)) or drafting.early_refusal(record)
+    return missing_sentence(draft_missing(record), unfinished_lines(record)) or drafting.early_refusal(record)
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:
@@ -2064,7 +2077,7 @@ def _replace_corrected_lines(record: Invoice, lines: list[CorrectedLine]) -> Non
             position=line.position,
             description=line.description,
             quantity=line.quantity,
-            unit=units.get(line.position, record.contract.unit),
+            unit=units.get(line.position, record.contract.line_unit),
             unit_net_price=line.unit_net_price,
         )
         for line in lines
@@ -9300,7 +9313,8 @@ def _latest_month_over() -> datetime.date:
 
 
 def _records_months(contract: Contract) -> list[datetime.date]:
-    """The months a contract's records can be asked for: those that are over, of its term.
+    """The months a contract's records can be asked for: those that are over, of its term where its
+    time is tracked.
 
     And of any invoice issued for it, which stays on record however the term is edited
     afterwards.
@@ -9314,7 +9328,7 @@ def _records_months(contract: Contract) -> list[datetime.date]:
     }
 
     current = contract.start_date.replace(day=1)
-    while current <= contract.end_date.replace(day=1):
+    while contract.tracks_time and current <= contract.end_date.replace(day=1):
         months.add(current)
         current = (current + datetime.timedelta(days=31)).replace(day=1)
 
@@ -9344,6 +9358,9 @@ def _records_choices(contract: Contract) -> dict[str, object]:
         "records_year": year,
         "records_range": (in_year[0], in_year[-1]),
         "records_max_months": MAX_RECORDS_MONTHS,
+        "records_note": "One PDF: each month's timesheet, followed by its issued invoices."
+        if contract.tracks_time
+        else "One PDF of the issued invoices.",
     }
 
 
@@ -9546,19 +9563,19 @@ def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
 
     A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
     it would get it issued, and says where to issue it instead. Any other is held up by a detail it
-    lacks or a line at 0, each named with where to put it right; by whatever else stops it being
+    or one of its lines lacks, each named with where to put it right; by whatever else stops it being
     issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """
     if refusal := sale_refusal(record):
         return InvoiceStep("current", blocked=f"{refusal} Issue this one {_elsewhere(record)}.")
 
     missing = tuple(draft_missing(record))
-    at_zero = lines_at_zero(record)
-    if missing or at_zero:
+    unfinished = unfinished_lines(record)
+    if missing or unfinished:
         return InvoiceStep(
             "current",
-            blocked=missing_sentence(missing, at_zero),
-            fix=dashboard.fix_draft(record, missing, at_zero),
+            blocked=missing_sentence(missing, unfinished),
+            fix=dashboard.fix_draft(record, missing, unfinished),
             missing=missing,
         )
 
@@ -10084,7 +10101,8 @@ def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 
 def _month_summaries(contract: Contract) -> list[MonthlySummary] | list[MonthlyHours]:
-    """Each month of the term as its unit counts it: working days less days off, or hours logged."""
+    """Each month of the term as its unit counts it: working days less days off, or hours logged. Where
+    the time is not tracked, the page shows only the months (`_monthly_summary.html`)."""
     if contract.tracked_in_hours:
         return compute_monthly_hours(contract, list(contract.logged_hours.all()))
 
@@ -10171,13 +10189,16 @@ def _validate_contract_form(
     if seller is None or buyer is None:
         return errors
 
-    # Days off booked do not convert into hours logged, or back, and an invoice counts its
-    # lines in the unit, so the unit stays what it is once any of them is recorded.
+    # What is recorded can fix the unit (`Contract.unit_lock_reason`).
     unit = _submitted_unit(post_data, contract)
     if unit not in TimeUnit.values:
-        errors["unit"] = "Choose days or hours."
-    elif contract is not None and unit != contract.unit and contract.has_records:
-        errors["unit"] = "You can't switch between days and hours once time or invoices are recorded."
+        errors["unit"] = "Choose days, hours or not tracked."
+    elif contract is not None and contract.unit_lock_reason(unit):
+        errors["unit"] = (
+            "You can't stop tracking time once days off or hours are recorded."
+            if unit == TimeUnit.NONE
+            else "You can't switch between days and hours once time or invoices are recorded."
+        )
         # The form comes back in the unit kept, showing that unit's fields.
         unit = contract.unit
 
@@ -10263,8 +10284,10 @@ def _cap_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
     """What is wrong with the cap a contract form states in its unit, if it states one.
 
     Optional: left empty, the contract has no cap. The cap in the other unit is not read, since
-    it is not kept.
+    it is not kept, nor either where the time is not tracked.
     """
+    if unit == TimeUnit.NONE:
+        return {}
     if unit == TimeUnit.HOUR:
         field, label, most = "max_hours_per_month", "Hours a month", HOURS_IN_A_MONTH
     else:
@@ -10298,11 +10321,13 @@ def _rate_errors(post_data: QueryDict, unit: str) -> dict[str, str]:
     rate of 750.999 comes back as 751.00 and 0.004 as 0.00 - a rate nobody agreed, and in the
     second case the very rate the positivity check exists to keep out, seeding every invoice
     after it.
+
+    Where the time is not tracked there is no rate, and only the currency is read.
     """
     errors: dict[str, str] = {}
     label = "Hourly rate" if unit == TimeUnit.HOUR else "Day rate"
 
-    rate = str(post_data.get("rate", "")).strip()
+    rate = "" if unit == TimeUnit.NONE else str(post_data.get("rate", "")).strip()
     if rate:
         amount = figures.read(rate)
         if amount is None or amount <= 0:
@@ -10365,7 +10390,8 @@ def _contract_form_options(
     else:
         rate = (initial.first_contract_rate if initial else "") or str(RYCZALT_RATE)  # ty: ignore[missing-union-attribute]
     this_year = today_in_poland().year
-    unit_locked = contract.unit_lock_reason if contract is not None else ""
+    unit_locks = {unit: contract.unit_lock_reason(unit) if contract is not None else "" for unit in TimeUnit.values}
+    chosen_unit = _submitted_unit(request.POST, contract) if submitted else ""
     day_length_locked = contract.day_length_lock_reason if contract is not None else ""
 
     return {
@@ -10398,14 +10424,16 @@ def _contract_form_options(
         # the list the form was checked against.
         "message_placeholders": PLACEHOLDERS,
         "reminder_placeholders": REMINDER_PLACEHOLDERS,
-        "units": TimeUnit.choices,
-        # The stored unit wherever it is greyed, which a form refused for choosing another would
-        # otherwise show chosen, and send nothing for when saved again.
-        "selected_unit": _submitted_unit(request.POST, contract)
-        if submitted and not unit_locked
+        # Each unit, and whether it is greyed, what is recorded keeping the contract from it.
+        "units": [(value, label, bool(unit_locks[value])) for value, label in TimeUnit.choices],
+        # The stored unit where the one chosen is greyed, which a form refused for choosing it would
+        # otherwise show chosen.
+        "selected_unit": chosen_unit
+        if chosen_unit and not unit_locks.get(chosen_unit)
         else (contract.unit if contract else TimeUnit.DAY),
-        # Greyed, with why, once anything is recorded in the unit: days off, hours or an invoice.
-        "unit_locked": unit_locked,
+        "unit_locked": next(filter(None, unit_locks.values()), ""),
+        # With every other unit greyed the choice sends nothing.
+        "unit_fixed": contract is not None and all(unit_locks[unit] for unit in unit_locks if unit != contract.unit),
         # The stored hours wherever they are greyed, as for the unit.
         "working_hours": request.POST.get("working_hours_per_day", "")
         if submitted and not day_length_locked
@@ -10537,7 +10565,11 @@ def _contract_message_fields(request: AuthenticatedHttpRequest, seller: Seller |
 
 
 def _contract_rate_fields(
-    request: AuthenticatedHttpRequest, seller: Seller | None, made_for: Buyer | None = None
+    request: AuthenticatedHttpRequest,
+    seller: Seller | None,
+    contract: Contract | None = None,
+    *,
+    made_for: Buyer | None = None,
 ) -> dict[str, object]:
     """Read what a submitted contract form bills a day at, and in what currency, where the form
     shows them: while the contract is invoiced. Hidden, the stored ones are kept, and a contract
@@ -10545,13 +10577,15 @@ def _contract_rate_fields(
 
     Both are optional, because a contract can be kept for its calendar alone. Either left
     empty is a contract that states nothing about what it is worth, and the invoice form asks
-    for it.
+    for it. One whose time is not tracked has no rate, whether or not it is invoiced.
     """
+    tracked = _submitted_unit(request.POST, contract) != TimeUnit.NONE
     if not _contract_invoiced(request.POST, seller):
-        return {} if made_for is None else {"currency": COUNTRY_CURRENCIES.get(made_for.country, "")}
+        kept: dict[str, object] = {} if made_for is None else {"currency": COUNTRY_CURRENCIES.get(made_for.country, "")}
+        return kept if tracked else {**kept, "rate": None}
 
     return {
-        "rate": figures.read(request.POST.get("rate", "")),
+        "rate": figures.read(request.POST.get("rate", "")) if tracked else None,
         "currency": request.POST.get("currency", "").strip().upper(),
     }
 

@@ -408,10 +408,12 @@ def _contract(**fields: object) -> Contract:
 
 def _dashboard_cards() -> list[Card]:
     """Two contracts as the dashboard shows them: last month worked and not invoiced, with days off
-    left; and one with invoicing off, in hours, over its limit this month."""
+    left; one with invoicing off, in hours, over its limit this month; and one whose time is not
+    tracked."""
     year, month = MONTH
     october = datetime.date(year, month - 1, 1)
     hourly = _contract(name="Muster AG", currency="CHF", unit="hour", invoicing_enabled=False)
+    untracked = _contract(name="Exemple SARL", unit="none", rate=None)
 
     return [
         Card(
@@ -432,6 +434,12 @@ def _dashboard_cards() -> list[Card]:
             worked=168,
             action=Action("Open calendar", "#calendar"),
             foot=Foot(f"Over the limit in {datetime.date(year, month, 1):%B}", "12 hours", over=True, bar=0),
+        ),
+        Card(
+            contract=untracked,
+            month=october,
+            state="not_started",
+            action=Action("Create invoice", reverse("design") + "?outcome=invoice", posts=True),
         ),
     ]
 

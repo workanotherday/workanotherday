@@ -233,7 +233,7 @@ def _stage(env: dict[str, str], today: datetime.date) -> dict[str, str]:
             "iban": seed_dev.IBAN,
             "bic": seed_dev.BIC,
         },
-        [DraftLine(seed_dev.DESCRIPTION, seed_dev.D("21.5"), relief_contract.rate, relief_contract.unit)],  # ty: ignore[invalid-argument-type]
+        [DraftLine(seed_dev.DESCRIPTION, seed_dev.D("21.5"), relief_contract.rate, relief_contract.line_unit)],  # ty: ignore[invalid-argument-type]
     )
     issued = accepted.period_end + datetime.timedelta(days=2)
     Invoice.objects.filter(pk=accepted.pk).update(

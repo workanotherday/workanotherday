@@ -3,7 +3,7 @@ Deleting a contract, in its dialog: Delete can be pressed only once the contract
 in, which the server checks again. Offered only for a contract with no invoices, any invoice
 holding it.
 {% endcomment %}
-<p class="text-sm text-muted leading-relaxed">The contract and its {% if contract.tracked_in_hours %}hours{% else %}days off{% endif %} are deleted permanently.</p>
+<p class="text-sm text-muted leading-relaxed">{% if contract.tracks_time %}The contract and its {% if contract.tracked_in_hours %}hours{% else %}days off{% endif %} are{% else %}The contract is{% endif %} deleted permanently.</p>
 <form method="post" action="{% url 'contract_delete' pk=contract.pk %}" novalidate>
     {% csrf_token %}
     <label for="delete-name" class="form-label mt-4">Type <span class="text-ink" data-unmarked>{{ contract.name }}</span> to confirm</label>

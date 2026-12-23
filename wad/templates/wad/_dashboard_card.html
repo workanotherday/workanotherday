@@ -3,7 +3,8 @@
 One contract on the dashboard (wad/dashboard.py, Card): its name and terms, the chip saying where
 its month stands (none with invoicing off, which its terms say, nor where it is invoiced
 elsewhere for good), the figure and the two lines
-under it, the one thing to do next, and beneath them how much of its limit is left. A month blocked for a missing detail or a line at 0, rejected by
+under it, the one thing to do next, and beneath them how much of its limit is left. Where its time is
+not tracked, the month stands in place of what was worked in it. A month blocked for a missing detail or an unfinished line, rejected by
 KSeF or whose email failed says so in a notice, and its button goes to put it right. /design/
 draws it for contracts never saved, its name leading to `card_calendar_url`.
 {% endcomment %}
@@ -30,7 +31,7 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
         {% else %}<span class="chip chip-issued">Issued</span>{% endif %}
     </div>
 
-    {% if card.missing or card.at_zero %}
+    {% if card.missing or card.unfinished %}
     <p class="notice">{{ card.missing_sentence }}</p>
     {% elif card.state == "rejected" %}
     <p class="notice notice-error">KSeF rejected {{ invoice.number }}{% if invoice.error %}: {{ invoice.error|sentence }}{% else %}.{% endif %}</p>
@@ -60,10 +61,14 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
             {% endif %}
             {% elif card.state == "not_started" %}
             {% if card.estimate is not None %}<div class="money text-[20px] font-bold tracking-tight text-subtle">{{ contract.currency }} {{ card.estimate|money }}</div>{% endif %}
-            <div class="text-xs text-subtle mt-0.5">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }} worked in {{ card.month|date:"F" }}</div>
+            <div class="text-xs text-subtle mt-0.5">{% if contract.tracks_time %}{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }} worked in {{ card.month|date:"F" }}{% else %}{{ card.month|date:"F Y" }}{% endif %}</div>
             {% elif card.state == "calendar" or card.state == "unissuable" or card.state == "elsewhere" or card.state == "registered" %}
+            {% if contract.tracks_time %}
             <div class="text-[20px] font-bold tracking-tight">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }}</div>
             <div class="text-xs text-subtle mt-0.5">worked in {{ card.month|date:"F" }}{% if card.off %}, {{ card.off|floatformat:"-1" }} off{% endif %}</div>
+            {% else %}
+            <div class="text-xs text-subtle">{{ card.month|date:"F Y" }}</div>
+            {% endif %}
             {% elif card.state == "no_work" %}
             <div class="text-xs text-subtle">{% if contract.tracked_in_hours %}No hours in {{ card.month|date:"F" }}.{% else %}All of {{ card.month|date:"F" }} booked off.{% endif %}</div>
             {% elif card.state == "starts" and card.first_year_days_off is not None %}

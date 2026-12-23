@@ -24,7 +24,7 @@ from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
 from wad.countries import bare_vat_number
-from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
+from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, missing_sentence, unfinished_lines
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
     POLAND,
@@ -104,7 +104,7 @@ class Card:
     Day, or its invoices can't be issued here, `Contract.invoiced_elsewhere`), `unissuable` (invoiced
     elsewhere for good: its invoices can't be issued here, and its seller's taxes are kept elsewhere),
     `registered` (its invoices can't be issued here, and the month's is in the register,
-    `_registered`), `not_started` (worked and not
+    `_registered`), `not_started` (worked, or its time not tracked, and not
     invoiced), `no_work`, `draft`, `sending`, `rejected`, `issued`, `late` and `paid`. `blocked` is
     said apart, because a month blocked for a missing detail is still not started or a draft
     underneath.
@@ -126,8 +126,8 @@ class Card:
     estimate: decimal.Decimal | None = None
     # What a party lacks before the month can be issued, or an issued invoice emailed.
     missing: tuple[Missing, ...] = ()
-    # The draft's lines with a price or quantity of 0, named, which hold it back as a missing detail does.
-    at_zero: str = ""
+    # What the draft's lines lack (`invoicing.unfinished_lines`), which holds it back as a missing detail does.
+    unfinished: str = ""
     late_days: int = 0
     # The last attempt at emailing the issued invoice, where every one failed.
     failed_delivery: Delivery | None = None
@@ -137,14 +137,14 @@ class Card:
 
     @property
     def blocked(self) -> bool:
-        """Whether the month cannot be issued until a party's detail is added or a line at 0 filled in."""
-        return bool(self.missing or self.at_zero) and self.state in {"not_started", "draft"}
+        """Whether the month cannot be issued until a party's detail is added or a line filled in."""
+        return bool(self.missing or self.unfinished) and self.state in {"not_started", "draft"}
 
     @property
     def missing_sentence(self) -> str:
         """What the parties lack, a sentence a party: "The seller has no NIP or KSeF token." Then
-        the draft's lines at 0."""
-        return missing_sentence(self.missing, self.at_zero)
+        what the draft's lines do."""
+        return missing_sentence(self.missing, self.unfinished)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -270,7 +270,8 @@ def _rank(contract: Contract, today: datetime.date) -> int:
 
 def _card(contract: Contract, today: datetime.date, month_over: datetime.date, sellers: int) -> Card | None:
     ended = contract.end_date < today
-    if ended and not contract.invoicing_enabled:
+    # With invoicing off, only a contract that tracks its time has anything to show.
+    if not contract.invoicing_enabled and (ended or not contract.tracks_time):
         return None
 
     # An ended contract is about its last month, once that is over.
@@ -298,13 +299,17 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     closing = ended and month == last
     if invoice:
         card = _invoiced(base, invoice, today)
+    elif closing and not contract.tracks_time and month < month_over:
+        # Nothing says whether an untracked month is to be invoiced, so an ended contract's last one is
+        # offered only until the month after it is over.
+        card = None
     elif not contract.invoiced_elsewhere(month):
         card = _not_invoiced(base)
     elif closing:
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
         card = None
     elif contract.unissuable and not contract.seller.keeps_taxes:
-        card = _worked(base, "unissuable")
+        card = _worked(base, "unissuable") if contract.tracks_time else None
     else:
         card = _worked(base, "elsewhere")
         # A month whose invoice can't be issued here, from a seller whose taxes are kept here, is
@@ -372,7 +377,8 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
 
     A buyer without a tax number can't be told from another in its country, so its invoice counts as
     entered once the month has as many entries naming that country and no number as such buyers are to
-    be invoiced elsewhere for it: this one, and each other with work in it and no invoice here."""
+    be invoiced elsewhere for it: this one, and each other with work in it, or whose time is not tracked,
+    and no invoice here."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
@@ -393,7 +399,9 @@ def _registered(contract: Contract, month: datetime.date) -> bool:
         others = {
             each.buyer_id
             for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
-            if each.unissuable and _month_invoice(each, month) is None and worked_in(each, month.year, month.month)
+            if each.unissuable
+            and _month_invoice(each, month) is None
+            and (not each.tracks_time or worked_in(each, month.year, month.month))
         }
 
         return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
@@ -458,7 +466,7 @@ def _not_invoiced(base: Card) -> Card:
     month = base.month
 
     worked = worked_in(contract, month.year, month.month)
-    if not worked:
+    if contract.tracks_time and not worked:
         return replace(base, state="no_work")
 
     missing = tuple(contract_missing(contract))
@@ -494,14 +502,14 @@ def _invoiced(base: Card, invoice: Invoice, today: datetime.date) -> Card:
 
     if invoice.state == Invoice.State.DRAFT:
         missing = tuple(draft_missing(invoice))
-        at_zero = lines_at_zero(invoice)
-        action = fix_draft(invoice, missing, at_zero) if missing or at_zero else None
+        unfinished = unfinished_lines(invoice)
+        action = fix_draft(invoice, missing, unfinished) if missing or unfinished else None
 
         return replace(
             base,
             state="draft",
             missing=missing,
-            at_zero=at_zero,
+            unfinished=unfinished,
             action=action
             or Action("Review and send" if invoice.goes_to_ksef else "Review and issue", page, primary=True),
         )
@@ -562,9 +570,9 @@ def fix(missing: tuple[Missing, ...], seller: Seller, buyer: Buyer) -> Action:
     return Action(f"Open {party}", url, primary=True)
 
 
-def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "") -> Action | None:
+def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], unfinished: str = "") -> Action | None:
     """Where to put right what holds a draft back: a party's page, the seller's first, or its own
-    form, for a detail of its own or a line at 0."""
+    form, for a detail of its own or a line's."""
     parties = tuple(each for each in missing if each.party != "invoice")
     if parties:
         if invoice.seller is None or invoice.buyer is None:
@@ -572,7 +580,7 @@ def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "")
         return fix(parties, invoice.seller, invoice.buyer)
 
     edit = reverse("invoice_edit", kwargs={"pk": invoice.pk})
-    if len(missing) == 1 and not at_zero:
+    if len(missing) == 1 and not unfinished:
         return Action(f"Add {missing[0].detail}", edit, primary=True)
 
     return Action("Edit", edit, primary=True)
@@ -580,13 +588,17 @@ def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "")
 
 def _first_line(invoice: Invoice, contract: Contract) -> float:
     """What the invoice bills of the contract's unit: its first line, the month's own work. 0
-    without one, or where it is in another unit."""
+    without one, where it is in another unit, or where the contract's time is not tracked."""
     lines = sorted(invoice.lines.all(), key=lambda line: line.position)
 
     return float(lines[0].quantity) if lines and lines[0].unit == contract.unit else 0
 
 
-def _open_calendar(contract: Contract) -> Action:
+def _open_calendar(contract: Contract) -> Action | None:
+    """The way to the contract's calendar, or nothing where it has none, its time not being tracked."""
+    if not contract.tracks_time:
+        return None
+
     return Action("Open calendar", reverse("calendar", kwargs={"pk": contract.pk}))
 
 
@@ -610,7 +622,11 @@ def _first_year_days_off(contract: Contract) -> int | None:
 
 
 def _foot(contract: Contract, today: datetime.date) -> Foot | None:
-    """What is left of the contract's limit now: this month's hours, or this year's days off."""
+    """What is left of the contract's limit now: this month's hours, or this year's days off. Nothing
+    where its time is not tracked."""
+    if not contract.tracks_time:
+        return None
+
     return _hours_foot(contract, today) if contract.tracked_in_hours else _days_foot(contract, today)
 
 

@@ -12,7 +12,7 @@
             {% if contract.tracked_in_hours %}
             <span class="font-semibold">Hours: {{ month.summary.hours|floatformat:"-1" }}</span>
             {% if month.summary.max_hours_per_month is not None %}<span>Limit: {{ month.summary.max_hours_per_month }}</span>{% endif %}
-            {% else %}
+            {% elif contract.tracks_time %}
             <span>Weekdays: {{ month.summary.weekdays }}</span>
             <span>Days off: {{ month.summary.time_off_days|floatformat:"1" }}</span>
             <span class="font-semibold">Working days: {{ month.summary.net_working_days|floatformat:"1" }}</span>
@@ -30,7 +30,7 @@
             {% if contract.tracked_in_hours %}
             <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Limit</th>
             <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Hours</th>
-            {% else %}
+            {% elif contract.tracks_time %}
             <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Weekdays</th>
             <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Days off</th>
             <th class="text-right px-3 py-2 border-b-2 border-line text-[11px] uppercase tracking-wider text-subtle">Working days</th>
@@ -45,7 +45,7 @@
             {% if contract.tracked_in_hours %}
             <td class="px-3 py-2 text-right">{{ month.summary.max_hours_per_month|default_if_none:"" }}</td>
             <td class="px-3 py-2 text-right font-semibold">{{ month.summary.hours|floatformat:"-1" }}</td>
-            {% else %}
+            {% elif contract.tracks_time %}
             <td class="px-3 py-2 text-right">{{ month.summary.weekdays }}</td>
             <td class="px-3 py-2 text-right">{{ month.summary.time_off_days|floatformat:"1" }}</td>
             <td class="px-3 py-2 text-right font-semibold">{{ month.summary.net_working_days|floatformat:"1" }}</td>
