@@ -23,7 +23,8 @@ Under any way in, every entry brought over, the earliest first, each opening its
 tab, where the day one in another currency was paid is recorded, from which the register works
 out its FX difference. While any of those has no payment date, a notice above the list says so,
 and another while an invoice among them has no buyer's tax ID, one uploaded with no buyer's country
-aside, as a fiscal report or a sale to a private person.
+aside, as a fiscal report or a sale to a private person. Entries that may count a month's revenue
+twice are noticed above both (_counted_twice.html).
 {% endcomment %}
 {% block info %}<p>Bring over your register entries for {{ period }}.</p><p>{% if way == "app" %}In your app, create a JPK_EWP for {{ earliest|date:"j F" }} to {{ until|date:"j F Y" }} and upload it below.{% elif way == "ksef" %}Check the ryczałt rate below, then import the invoices you issued in KSeF.{% else %}Add each row of your register as an entry.{% endif %}</p>{% endblock %}
 
@@ -92,6 +93,7 @@ aside, as a fiscal report or a sale to a private person.
 {% endif %}
 {% if brought_over %}
 <div class="notices">
+    {% include "wad/_counted_twice.html" %}
     {% if unpaid %}<p class="notice">Open each foreign-currency invoice to enter its payment date.</p>{% endif %}
     {% if no_buyer_tax_id %}<p class="notice">Open each invoice without a buyer's tax ID to add it.</p>{% endif %}
 </div>

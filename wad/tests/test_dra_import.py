@@ -18,7 +18,7 @@ from unittest import mock
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
-from wad import contributions, dra_import, obligations, schema, turns
+from wad import contributions, dra_import, obligations, schema, tax_payments, turns
 from wad.calendar_utils import today_in_poland
 from wad.fakes import eplatnik
 from wad.fakes.eplatnik import NAMESPACES, kedu, settlement
@@ -310,6 +310,81 @@ class ImportTests(EarlierTestCase):
 
         with self.assertRaisesMessage(dra_import.ImportRefusedError, message):
             dra_import.import_dras(self.seller, kedu(dra(7), dra(8)))
+
+
+class RevenueTests(EarlierTestCase):
+    """The przychód a DRA states since 1 January (blok XI, p13), kept with its figure."""
+
+    def _kept(self, number: int = 3) -> D | None:
+        return ContributionDeclaration.objects.get(month=datetime.date(YEAR, number, 1)).revenue
+
+    def test_it_is_kept_from_every_version(self) -> None:
+        for version in NAMESPACES:
+            with self.subTest(version=version):
+                dra_import.import_dras(self.seller, kedu(dra(3, revenue="66423.42"), version=version))
+
+                assert self._kept() == D("66423.42")
+                ContributionDeclaration.objects.all().delete()
+
+    def test_the_latest_correction_stands(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        dra_import.import_dras(
+            self.seller, kedu(dra(3, revenue="60000.00", number="02"), dra(3, revenue="90000.00", number="01"))
+        )
+
+        assert self._kept() == D("60000.00")
+
+    def test_a_band_set_by_the_year_before_states_none(self) -> None:
+        """p14 ticked: p15 is the year before's przychód, and p13 is left empty, or states a sum the
+        band does not follow."""
+        dra_import.import_dras(self.seller, kedu(dra(3, year_before="250000.00")))
+        assert self._kept() is None
+
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="0.00", year_before="250000.00")))
+        assert self._kept() is None
+
+    def test_another_form_of_taxation_states_none(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        dra_import.import_dras(self.seller, kedu(dra(3, ryczalt=False, number="02")))
+
+        assert self._kept() is None
+
+    def test_it_is_kept_from_a_dra_leaving_out_its_health_contribution(self) -> None:
+        """Blok XI's p17 is optional. The month's figure stays unknown, and paying the month and
+        marking it unpaid again keeps the przychód."""
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+
+        declaration = ContributionDeclaration.objects.get()
+        assert (declaration.health, declaration.filed_on, declaration.revenue) == (None, None, D("90000.00"))
+
+        ContributionDeclaration.objects.update(health=DECLARED, worked_out=True)
+        obligations.take_off_worked_out(self.seller, declaration.month)
+        declaration.refresh_from_db()
+        assert (declaration.health, declaration.revenue) == (None, D("90000.00"))
+
+    def test_kept_alone_it_does_not_hold_the_start_date(self) -> None:
+        """The month's page has nothing to clear then. A składka zdrowotna declared does hold it."""
+        april = datetime.date(YEAR, 4, 1)
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+        assert tax_payments.stranding(self.seller, started=april) == ""
+
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        assert tax_payments.stranding(self.seller, started=april) != ""
+
+    def test_a_correction_stating_none_leaves_no_empty_dra(self) -> None:
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00", health="")))
+        dra_import.import_dras(self.seller, kedu(dra(3, health="", number="02")))
+
+        assert not ContributionDeclaration.objects.exists()
+
+    def test_another_figure_entered_by_hand_drops_it(self) -> None:
+        """It is another DRA's. The same figure again keeps it."""
+        dra_import.import_dras(self.seller, kedu(dra(3, revenue="90000.00")))
+        self._declare(3)
+        assert self._kept() == D("90000.00")
+
+        self._declare(3, "498.35")
+        assert self._kept() is None
 
 
 class TotalAndSettlementTests(EarlierTestCase):

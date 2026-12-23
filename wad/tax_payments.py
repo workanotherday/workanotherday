@@ -320,11 +320,14 @@ def _record_elsewhere(
 def stranding(seller: Seller, *, started: datetime.date) -> str:
     """Why a business start date the seller form was sent is refused, or nothing: a month before it,
     or a year before its year, holds a payment or a DRA's figure. The składki would still be deducted
-    from the year they were paid in, with no page left to remove them on."""
+    from the year they were paid in, with no page left to remove them on. A DRA of which only the
+    przychód is kept holds nothing: it is read for Earlier revenue's months alone."""
     first = started.replace(day=1)
     months = {
         *seller.contribution_payments.filter(covers__lt=first).values_list("covers", flat=True),
-        *seller.contribution_declarations.filter(month__lt=first).values_list("month", flat=True),
+        *seller.contribution_declarations.filter(month__lt=first)
+        .exclude(health=None, filed_on=None)
+        .values_list("month", flat=True),
         *seller.tax_payments.filter(covers__lt=first).values_list("covers", flat=True),
         *seller.vat_payments.filter(covers__lt=first).values_list("covers", flat=True),
     }

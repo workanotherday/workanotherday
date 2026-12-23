@@ -1625,3 +1625,34 @@ class PaymentTests(ImportTestCase):
             (RegisterEntry.Source.TYPED, RegisterEntry.Kind.DIFFERENCE, D("90.00")),
             (RegisterEntry.Source.UPLOADED, RegisterEntry.Kind.DOCUMENT, D("4180.00")),
         ]
+
+
+class CountedTwiceTests(ImportTestCase):
+    """An import adding invoices to a month whose total was typed in under another name."""
+
+    def _twice(self) -> list[tuple[str, tuple[str, ...]]]:
+        return [
+            (each.entry.document, tuple(document for documents, _ in each.others for document in documents))
+            for each in ewidencja.counted_twice(ewidencja.register(self.seller, YEAR).entries)
+        ]
+
+    def test_a_months_total_typed_in_is_noticed_beside_the_invoices_imported(self) -> None:
+        """Both stay: which of them is wrong only the seller can say. The register keeps saying so."""
+        self._entry(document=f"March {YEAR}", amount=D("9200.00"))
+        self._elsewhere("FV/1", 3)
+        self._elsewhere("FV/2", 3, domestic=True)
+
+        response = self._import()
+
+        self.assertContains(response, "Added 2 entries.")
+        assert self.seller.register_entries.count() == 3
+        assert self._twice() == [(f"March {YEAR}", ("FV/1", "FV/2"))]
+        self.assertContains(self._register_page(), "Revenue that may be counted twice")
+
+    def test_an_invoice_typed_in_under_a_slightly_different_number_is_noticed(self) -> None:
+        self._entry(document="FV 3/2026", amount=D("4200.00"))
+        self._elsewhere("FV/03/2026", 3)
+
+        self._import()
+
+        assert self._twice() == [("FV 3/2026", ("FV/03/2026",))]
