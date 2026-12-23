@@ -194,7 +194,7 @@ def draw_up(
             # Copied in like the parties are, and for the same reason: a JPK_EWP row states the
             # rate its revenue was taxed at, so an invoice has to keep the rate that was in force
             # for it rather than whatever the contract says years later.
-            ryczalt_rate=contract.taxed_at,
+            **contract.rate_fields,
             **fields,
             **_parties_now(contract.seller, contract.buyer),
         )
@@ -444,7 +444,7 @@ def save(record: Invoice, fields: dict[str, object], lines: list[DraftLine]) -> 
             **fields,
             "seller": contract.seller,
             "buyer": contract.buyer,
-            "ryczalt_rate": contract.taxed_at,
+            **contract.rate_fields,
             **_parties_now(contract.seller, contract.buyer),
         }
         # An IBAN stored with its spaces is the same account.

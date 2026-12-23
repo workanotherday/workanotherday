@@ -1093,30 +1093,13 @@ class MonthNoteTests(ScheduleTestCase):
 
         assert self._note(3, filed_on) == "DRA to file in eZUS. Paid: składki 2286.64 PLN. Ryczałt settled in PIT-28."
 
-    def test_a_year_at_two_ryczalt_rates_says_the_ryczalt_is_not_calculated(self) -> None:
+    def test_a_year_at_two_ryczalt_rates_states_the_month_s_ryczalt(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)
 
-        assert self._note(3) == (
-            f"DRA to file in eZUS. To pay: składki 2286.64 PLN. "
-            f"Ryczałt: not calculated, because {YEAR} has more than one rate."
-        )
-
-    def test_a_ryczalt_typed_in_at_two_rates_is_listed_as_paid(self) -> None:
-        self._issued(3)
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-        TaxPayment.objects.create(
-            seller=self.seller,
-            covers=datetime.date(YEAR, 3, 1),
-            paid_on=datetime.date(YEAR, 4, 20),
-            amount=D("3400.50"),
-        )
-
-        assert self._note(3) == "DRA to file in eZUS. Paid: ryczałt 3400.50 PLN. Still to pay: składki 2286.64 PLN."
+        assert self._note(4).startswith("DRA to file in eZUS. To pay: ryczałt 3400.00 PLN")
 
     def test_a_ryczalt_of_nothing_recorded_as_paid_is_nothing_to_pay(self) -> None:
         """No revenue in March, and the month settled with a ryczałt of 0.00 PLN recorded: said

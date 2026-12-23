@@ -27,7 +27,7 @@ from wad.models import ContributionPayment, RegisterEntry, Seller, TaxPayment
 from wad.templatetags.money import money
 from wad.tests.pages import refused
 from wad.tests.taxpayer import YEAR
-from wad.tests.test_joining_ryczalt import MONTHLY, NOT_NEEDED, RyczaltTestCase
+from wad.tests.test_joining_ryczalt import MONTHLY, RyczaltTestCase
 from wad.tests.test_ppe_import import xlsx
 
 D = decimal.Decimal
@@ -108,35 +108,17 @@ class StepTests(TaxOfficeTestCase):
 
 
 class TwoRatesTests(TaxOfficeTestCase):
-    """Not needed while the year holds two rates, as Ryczałt paid isn't: it checks the ryczałt and
-    the total paid, which only the PIT-28 reads."""
-
-    def setUp(self) -> None:
-        super().setUp()
-
+    def test_a_year_at_two_rates_is_compared_month_by_month(self) -> None:
         self._second_rate()
 
-    def test_the_hub_greys_it_with_why_and_its_page_is_not_found(self) -> None:
-        response = self._hub()
+        response = self._import(xlsx(payment(2, YEAR, "85"), payment(3, YEAR, "4800"), payment(5, YEAR, "4700")))
 
-        self.assertContains(
-            response,
-            '<div class="text-sm font-semibold text-subtle">'
-            '<span role="link" aria-disabled="true">Check e-Urząd Skarbowy</span>'
-            f'<span class="reason font-normal">{NOT_NEEDED}</span></div>',
-        )
-        # Earlier revenue is in progress, the entry at the other rate dated in the months handled
-        # elsewhere not checked yet.
-        self.assertContains(response, "0 of 4 steps done")
-        assert joining.progress(self.seller).steps[-1].skipped
-        assert self.client.get(self._url("joining_tax_office")).status_code == 404
-
-    def test_an_import_sent_from_a_page_drawn_before_goes_to_the_hub(self) -> None:
-        response = self._import(xlsx(payment(3, YEAR, "4800")))
-
-        refused(response, to=self._url("joining"))
-        self.assertContains(self._hub(), f"Not saved: {YEAR} now has two ryczałt rates.")
-        assert self._stored() is None
+        assert [(each.month.month, each.theirs, each.ours) for each in response.context["differences"]] == [
+            (2, D(85), D(85)),
+            (3, D(4800), D(4800)),
+            (5, D(4700), D(4800)),
+        ]
+        assert self._stored() == D(9585)
 
 
 class ImportTests(TaxOfficeTestCase):

@@ -75,10 +75,6 @@ in the guide, behind each card's mark.
     {% endif %}
     {% else %}
 
-    {% if schedule.mixed_rates %}
-    <p class="notice mt-6">More than one ryczałt rate in {{ year }}, so no ryczałt is worked out.</p>
-    {% endif %}
-
     {% comment %}
     Reliefs the setup wizard left for later, without which no month states its składki społeczne.
     {% endcomment %}
@@ -112,7 +108,7 @@ in the guide, behind each card's mark.
                         <th class="label text-right py-3 px-5">Przychód</th>
                         <th class="label text-right py-3 px-5">Odliczenia</th>
                         <th class="label text-right py-3 px-5">Podstawa</th>
-                        {% if not schedule.mixed_rates %}<th class="label text-right py-3 px-5">Ryczałt</th>{% endif %}
+                        <th class="label text-right py-3 px-5">Ryczałt</th>
                         <th class="label text-right py-3 px-5">Społ. + FP + FS</th>
                         <th class="label text-right py-3 px-5">Zdrowotne</th>
                         <th class="label text-left py-3 px-5">Status</th>
@@ -130,7 +126,7 @@ in the guide, behind each card's mark.
                         <td class="py-3 px-5 money text-right">{{ month.revenue|money }}{% if month.cut %}<div class="text-xs text-subtle mt-0.5">less {{ month.cut|money }} from {{ month.previous_name }}</div>{% endif %}</td>
                         <td class="py-3 px-5 money text-right text-subtle">{{ month.deducted|money }}</td>
                         <td class="py-3 px-5 money text-right">{{ month.base|money }}</td>
-                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 money text-right">{{ month.tax|money }}</td>
                         <td class="py-3 px-5 money text-right">{% if month.social %}{{ month.social.total|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5 money text-right">{% if month.health %}{{ month.health|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5">{% include "wad/_month_status.html" %}</td>
@@ -142,7 +138,7 @@ in the guide, behind each card's mark.
                         <td class="py-3 px-5">{{ year }}</td>
                         <td class="py-3 px-5 text-right money">{{ schedule.revenue|money }}</td>
                         <td></td><td></td>
-                        {% if not schedule.mixed_rates %}<td class="py-3 px-5 text-right money">{{ schedule.tax|money }}</td>{% endif %}
+                        <td class="py-3 px-5 text-right money">{{ schedule.tax|money }}</td>
                         <td class="py-3 px-5 text-right money">{% if schedule.social_monthly is not None %}{{ schedule.social_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td class="py-3 px-5 text-right money">{% if schedule.health_monthly is not None %}{{ schedule.health_monthly|money }}{% else %}<span class="text-subtle">&mdash;</span>{% endif %}</td>
                         <td></td>
@@ -323,18 +319,21 @@ in the guide, behind each card's mark.
                             <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
                             <td class="py-2 text-right money align-top whitespace-nowrap">{{ schedule.register.health_deduction|money }}</td>
                         </tr>
+                        {% if schedule.mixed_rates %}
+                        {% include "wad/_ryczalt_by_rate.html" with shares=schedule.register.by_rate %}
+                        {% else %}
                         <tr class="border-t border-edge">
                             <td class="py-2 font-semibold">Podstawa<div class="text-xs font-normal text-subtle mt-0.5"><span class="money">{{ schedule.register.taxable|money }}</span>, rounded to whole złote</div></td>
                             <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">=</td>
                             <td class="py-2 text-right money font-semibold align-top whitespace-nowrap">{{ schedule.register.base|money }}</td>
                         </tr>
-                        {% if schedule.annual_tax is not None %}
                         {% if schedule.rate is not None %}
                         <tr>
                             <td class="py-2 text-muted">Ryczałt rate</td>
                             <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">&times;</td>
                             <td class="py-2 text-right whitespace-nowrap">{{ schedule.rate|floatformat:"-2" }}%</td>
                         </tr>
+                        {% endif %}
                         {% endif %}
                         <tr class="border-t border-edge">
                             <td class="py-2 font-semibold">Ryczałt</td>
@@ -351,7 +350,6 @@ in the guide, behind each card's mark.
                             <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
                             <td class="py-2 text-right money font-semibold whitespace-nowrap">{% if schedule.balance < 0 %}{{ schedule.balance|money|cut:"-" }}{% else %}{{ schedule.balance|money }}{% endif %}</td>
                         </tr>
-                        {% endif %}
                     </table>
                 </div>
             </div>
@@ -414,7 +412,7 @@ in the guide, behind each card's mark.
                             <span class="text-sm font-semibold">PIT-28</span>
                             <span class="text-sm text-subtle whitespace-nowrap">{% if return_deadline.correction %}due now{% else %}by {{ return_deadline.on|date:"j M Y" }}{% endif %}</span>
                         </div>
-                        <div class="mt-1 text-sm text-muted">{% if tax_return.is_filed %}Filed {{ tax_return.filed_on|date:"j M Y" }}.{% elif tax_return %}{% if return_filed %}Filed {{ return_filed.filed_on|date:"j M Y" }}. Correction produced{% else %}Produced{% endif %} {{ tax_return.produced_at|timezone:"Europe/Warsaw"|date:"j M Y" }}, {% if tax_return.is_in_flight %}awaiting UPO{% elif tax_return.state == "rejected" %}rejected{% else %}not filed{% endif %}.{% else %}{% if today < return_opens %}From {{ return_opens|date:"j M" }}. {% endif %}{% if return_deadline.amount is not None %}{% if return_deadline.amount < 0 %}<span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> overpaid.{% else %}<span class="money">{{ return_deadline.amount|money }}</span> to pay.{% endif %}{% endif %}{% endif %}{% if return_payment.is_settled %} Paid {% paid_when return_payment.settled_on return_payment.month_only "j M Y" %}.{% elif return_payment and return_payment.amount is not None %} <span class="money">{{ return_payment.amount|money }}</span> {% if return_paid %}left to pay{% else %}to pay{% endif %}.{% endif %}{% if return_overpaid %} <span class="money">{{ return_overpaid|money }}</span> overpaid.{% endif %}</div>
+                        <div class="mt-1 text-sm text-muted">{% if tax_return.is_filed %}Filed {{ tax_return.filed_on|date:"j M Y" }}.{% elif tax_return %}{% if return_filed %}Filed {{ return_filed.filed_on|date:"j M Y" }}. Correction produced{% else %}Produced{% endif %} {{ tax_return.produced_at|timezone:"Europe/Warsaw"|date:"j M Y" }}, {% if tax_return.is_in_flight %}awaiting UPO{% elif tax_return.state == "rejected" %}rejected{% else %}not filed{% endif %}.{% else %}{% if today < return_opens %}From {{ return_opens|date:"j M" }}. {% endif %}{% if return_deadline.amount < 0 %}<span class="money">{{ return_deadline.amount|money|cut:"-" }}</span> overpaid.{% else %}<span class="money">{{ return_deadline.amount|money }}</span> to pay.{% endif %}{% endif %}{% if files_elsewhere %} {% if tax_return %}Delete it and file {% if return_filed %}a correction{% else %}your PIT-28{% endif %}{% else %}File it{% endif %} in e-Urząd Skarbowy.{% endif %}{% if return_payment.is_settled %} Paid {% paid_when return_payment.settled_on return_payment.month_only "j M Y" %}.{% elif return_payment %} <span class="money">{{ return_payment.amount|money }}</span> {% if return_paid %}left to pay{% else %}to pay{% endif %}.{% endif %}{% if return_overpaid %} <span class="money">{{ return_overpaid|money }}</span> overpaid.{% endif %}</div>
                         {% if return_deadline.correction and tax_return.is_filed %}
                         {% include "wad/_return_correction.html" with class="mt-3" %}
                         <a href="{% url 'tax_return_list' pk=seller.pk year=year %}" class="mt-3 btn btn-secondary">Correct the PIT-28</a>
@@ -449,7 +447,9 @@ in the guide, behind each card's mark.
                             <button type="submit" class="btn btn-secondary">Mark as unpaid</button>
                         </form>
                         {% endif %}
-                        {% if not tax_return.is_filed %}
+                        {% if files_elsewhere %}
+                        {% if tax_return or today >= return_opens %}<a href="{% url 'tax_return_list' pk=seller.pk year=year %}" class="mt-3 btn btn-secondary">{% if tax_return %}View the file{% else %}Record filing{% endif %}</a>{% endif %}
+                        {% elif not tax_return.is_filed %}
                         <a href="{% url 'tax_return_list' pk=seller.pk year=year %}" class="mt-3 btn btn-secondary">{% if tax_return.is_in_flight %}View status{% elif tax_return %}File it{% else %}Produce the file{% endif %}</a>
                         {% endif %}
                     </div>

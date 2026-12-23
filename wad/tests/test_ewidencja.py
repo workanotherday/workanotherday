@@ -708,15 +708,14 @@ class AnnualFiguresTests(TaxpayerTestCase):
         assert register.taxable == D("4170.83")
         assert register.tax == D(501)
 
-    def test_a_year_at_more_than_one_rate_states_no_tax(self) -> None:
-        """Art. 11 ust. 3 apportions the deductions between the rates, and nothing here does,
-        so no figure is stated rather than a wrong one."""
+    def test_a_year_at_two_rates_taxes_each_at_its_own(self) -> None:
+        """12% and 8.5% of 40 000 each."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)
 
-        assert ewidencja.register(self.seller, YEAR).tax is None
+        assert ewidencja.register(self.seller, YEAR).tax == D(8200)
 
     def test_deductions_larger_than_revenue_do_not_make_a_loss(self) -> None:
         """Ryczalt is a tax on revenue, and there is no loss to carry anywhere."""

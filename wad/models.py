@@ -7,7 +7,7 @@ import secrets
 import string
 import uuid
 import zlib
-from typing import TYPE_CHECKING, ClassVar, Final, Self
+from typing import TYPE_CHECKING, ClassVar, Final, NamedTuple, Self
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
@@ -42,11 +42,30 @@ POLAND = "PL"
 # is on another of them; carried as a number so an invoice keeps the rate it was issued under.
 RYCZALT_RATE: Final = decimal.Decimal("12.00")
 
+
+class RyczaltRate(NamedTuple):
+    """The rate a contract's or an entry's revenue is taxed at, as a form offers it: a number, or the
+    8.5% that `rises` to 12.5% on what the services of art. 12 ust. 1 pkt 4 of the ryczałt act earn over
+    100,000 zł a year (`ewidencja.over_limit`).
+
+    Asked for, since nothing else tells those services from the others at 8.5% (pkt 5)."""
+
+    rate: decimal.Decimal
+    rises: bool = False
+
+    @property
+    def percent(self) -> str:
+        """The rate as a page names it, short enough for the narrow menu of an entry's rate."""
+        percent = f"{self.rate.normalize():f}%"
+
+        return f"{percent} / 12.5%" if self.rises else percent
+
+
+RISING_RATE: Final = RyczaltRate(decimal.Decimal("8.50"), rises=True)
+
 # The statutory rates a contract can be taxed at, highest first, as the form offers them: those
-# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py), and the 12.5% of pkt 4. That
-# one taxes the part over 100,000 zł a year of rental income and of a few services, research and
-# development (PKWiU 72) the one of them likeliest billed by the day. A contract for one of them
-# takes 8.5%, which is right up to that amount only: the form and the guide say so.
+# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py). The 12.5% of pkt 4 is not a
+# rate of its own, being that of the part over 100,000 zł a year of what takes 8.5% up to it.
 #
 # Each with the kind of service it is for, as the form names it, from art. 12 ust. 1 of the
 # consolidated text (Dz.U. 2025 poz. 843, https://eli.gov.pl/eli/DU/2025/843), which no amendment
@@ -61,24 +80,32 @@ RYCZALT_RATE: Final = decimal.Decimal("12.00")
 # - 12%, pkt 2b: software, IT consulting and the management of IT systems (parts of PKWiU 58.2
 #   and 62).
 # - 10%, pkt 3: buying and selling property on one's own account (PKWiU 68.10.1).
-# - 8.5%, pkt 5 lit. a: any service no other rate covers. Also pkt 4, up to 100,000 zł a year.
+# - 8.5% rising to 12.5%, pkt 4: scientific research and development (PKWiU 72), the one of them
+#   likeliest billed by the day, named in full so that nobody takes software for it, and the rental
+#   of business assets, property (68.20.1), vehicles and containers (parts of 77), beside
+#   accommodation (55), residential care (87) and the letting of intellectual property other than
+#   copyright works (77.40).
+# - 8.5%, pkt 5 lit. a: any service no other rate covers.
 # - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and road haulage.
 # - 3%, pkt 7 lit. b: trade, beside catering.
 RYCZALT_RATES: Final = {
-    decimal.Decimal("17.00"): "Lawyers",
-    decimal.Decimal("15.00"): "Business consulting",
-    decimal.Decimal("14.00"): "Engineering",
-    decimal.Decimal("12.00"): "IT services",
-    decimal.Decimal("10.00"): "Property trading",
-    decimal.Decimal("8.50"): "Other services",
-    decimal.Decimal("5.50"): "Construction",
-    decimal.Decimal("3.00"): "Trade",
+    RyczaltRate(decimal.Decimal("17.00")): "Lawyers",
+    RyczaltRate(decimal.Decimal("15.00")): "Business consulting",
+    RyczaltRate(decimal.Decimal("14.00")): "Engineering",
+    RyczaltRate(decimal.Decimal("12.00")): "IT services",
+    RyczaltRate(decimal.Decimal("10.00")): "Property trading",
+    RISING_RATE: "Scientific R&D, rental",
+    RyczaltRate(decimal.Decimal("8.50")): "Other services",
+    RyczaltRate(decimal.Decimal("5.50")): "Construction",
+    RyczaltRate(decimal.Decimal("3.00")): "Trade",
 }
 
-# The rates an entry of the register can carry, named as above: those and 12.5%, which art. 12
-# ust. 1 pkt 4 sets for the part over 100,000 zł a year of rental income and the few other
-# services that point covers.
-ENTRY_RYCZALT_RATES: Final = {**RYCZALT_RATES, decimal.Decimal("12.50"): "Rental over 100 000 zł"}
+# The rates an entry of the register can carry, named as above: those and 12.5%, at which another
+# register has entered the part over 100,000 zł already.
+ENTRY_RYCZALT_RATES: Final = {
+    **RYCZALT_RATES,
+    RyczaltRate(decimal.Decimal("12.50")): "Part over 100 000 zł",
+}
 
 # What every PLN figure here is stated to, and what a rate applied to an amount is rounded to.
 GROSZ: Final = decimal.Decimal("0.01")
@@ -999,8 +1026,8 @@ class RegisterEntry(models.Model):
     entries as much as the later ones. They come over as the records the other tool kept rather
     than as totals, since totals can produce neither the file nor a month's ryczałt.
 
-    Each column is the JPK_EWP column it becomes, and none is worked out here: the amount is
-    already in PLN and the rate is the one it was taxed at. A document is dated before the first
+    Each column but `rate_rises` is the JPK_EWP column it becomes, and none is worked out here: the
+    amount is already in PLN and the rate is the one it was taxed at. A document is dated before the first
     month, its months having been kept elsewhere, or is an invoice issued elsewhere since
     (`issued_elsewhere`). An FX difference on an earlier invoice paid later is an entry of its
     own, as JPK_EWP records one, and may fall in a later month.
@@ -1050,6 +1077,8 @@ class RegisterEntry(models.Model):
     # K_8 and K_9. Negative for a correction lowering an invoice, or a loss on exchange.
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     rate = models.DecimalField(max_digits=5, decimal_places=2)
+    # Whether that rate rises over 100,000 zł a year (`RISING_RATE`), which the file doesn't state.
+    rate_rises = models.BooleanField(default=False)
 
     # K_10.
     note = models.CharField(max_length=256, blank=True, default="")
@@ -1077,6 +1106,11 @@ class RegisterEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.document} {self.revenue_date}: {self.amount}"
+
+    @property
+    def taxed_at(self) -> RyczaltRate:
+        """The rate as its form offers it."""
+        return RyczaltRate(self.rate, self.rate_rises)
 
     @property
     def takes_payment(self) -> bool:
@@ -1819,6 +1853,9 @@ class Contract(models.Model):
     # Named on the contract because the rate follows the classification of the services, which
     # the engagement settles once; each invoice keeps its own copy of it.
     ryczalt_rate = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    # Whether that rate is the 8.5% that rises over 100,000 zł a year (`RISING_RATE`), kept and
+    # copied beside it.
+    rate_rises = models.BooleanField(default=False)
 
     # Whether the services billed are ones an active VAT payer's JPK_V7M marks GTU_12 on each sale:
     # consulting, management, legal, marketing and others, by their PKWiU (par. 10 ust. 3 pkt 2 lit. b
@@ -1906,6 +1943,11 @@ class Contract(models.Model):
     def taxed_at(self) -> decimal.Decimal | None:
         """The ryczałt rate this contract's revenue is taxed at here. Nothing where it is not."""
         return self.ryczalt_rate if self.seller.on_ryczalt else None
+
+    @property
+    def rate_fields(self) -> dict[str, object]:
+        """What an invoice of this contract keeps of how its revenue is taxed."""
+        return {"ryczalt_rate": self.taxed_at, "rate_rises": self.taxed_at is not None and self.rate_rises}
 
     @property
     def issues_through_ksef(self) -> bool:
@@ -2133,6 +2175,8 @@ class Invoice(models.Model):
     # PIT-28 - is a sum over revenue_pln, which is why it is a column rather than a
     # calculation.
     ryczalt_rate = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    # Whether that rate rises over 100,000 zł a year, as its contract had it (`Contract.rate_rises`).
+    rate_rises = models.BooleanField(default=False)
     revenue_pln = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     revenue_rate = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     revenue_rate_table = models.CharField(max_length=30, blank=True, default="")

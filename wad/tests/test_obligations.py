@@ -34,6 +34,7 @@ from wad.models import (
     Filing,
     HealthContributionYear,
     Invoice,
+    RegisterEntry,
     SocialContributionYear,
     TaxPayment,
     TaxReturn,
@@ -249,8 +250,8 @@ class MonthlyTaxTests(ScheduleTestCase):
         assert december.revenue == D(0)
         assert december.tax == D(0)
 
-    def test_a_year_at_more_than_one_rate_states_no_tax(self) -> None:
-        """Art. 11 ust. 3 apportions the deductions between rates, and nothing here does."""
+    def test_a_year_at_two_rates_taxes_each_month_at_its_own(self) -> None:
+        """12% of 40 000 in March, and 8.5% of 40 000 in April."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -259,8 +260,47 @@ class MonthlyTaxTests(ScheduleTestCase):
         schedule = self._schedule()
 
         assert schedule.rate is None
-        assert schedule.tax is None
-        assert all(each.tax is None for each in schedule.months)
+        assert [self._month(number).tax for number in (3, 4, 5)] == [D(4800), D(3400), D(0)]
+        assert schedule.tax == schedule.annual_tax == D(8200)
+
+    def test_a_month_at_two_rates_splits_its_deductions_by_its_revenue(self) -> None:
+        """40 000 at 12% and 40 000 at 8.5% take half of 2 000 each: 39 000 of both is taxed, at
+        4 680 and 3 315."""
+        self._issued(3)
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=datetime.date(YEAR, 3, 31),
+            revenue_date=datetime.date(YEAR, 3, 31),
+            document="FV/3",
+            amount=D("40000.00"),
+            rate=D("8.50"),
+        )
+        ContributionPayment.objects.create(
+            seller=self.seller, paid_on=datetime.date(YEAR, 3, 20), social=D("2000.00"), health=D(0)
+        )
+
+        march = self._month(3)
+
+        assert [share.deducted for share in march.by_rate] == [D("1000.00"), D("1000.00")]
+        assert (march.base, march.tax) == (D(78000), D(7995))
+
+    def test_a_price_cut_is_carried_to_the_next_revenue_at_its_own_rate(self) -> None:
+        """50 000 off March's invoice at 12%, agreed in April, which has 40 000 at 8.5%: April pays
+        its 3 400 in full, and May's 40 000 at 12% is used up."""
+        march = self._issued(3, days="20")
+        store_correction(
+            march, "-50000.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(YEAR, 4, 10)
+        )
+        self._issued(5)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+
+        april, may, june = (self._month(number) for number in (4, 5, 6))
+
+        assert (april.tax, april.cut_left) == (D(3400), D("50000.00"))
+        assert (may.cut, may.cut_left, may.tax) == (D("40000.00"), D("10000.00"), D(0))
+        assert june.cut_left == D("10000.00")
 
 
 class DeductionTests(ScheduleTestCase):
@@ -1242,7 +1282,7 @@ class ObligationTests(ScheduleTestCase):
         assert self._month(3, filed_on).is_settled
 
     def test_a_filed_pit_28_settles_a_ryczalt_at_two_rates(self) -> None:
-        """One with no figure here, which asks for the amount until the return is filed."""
+        """It is owed until the return is filed."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -1302,20 +1342,16 @@ class ObligationTests(ScheduleTestCase):
         assert march.tax == D(0)
         assert not march.is_settled
 
-    def test_a_ryczalt_with_no_figure_says_why_and_is_owed_at_an_amount_typed(self) -> None:
-        """Every rate is above nothing, so a month whose przychód leaves a podstawa owes some
-        ryczałt, which its payer works out."""
+    def test_a_ryczalt_at_two_rates_is_owed_at_its_figure(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)
 
-        ryczalt = self._obligations(3)[obligations.Kind.RYCZALT]
+        ryczalt = self._obligations(4)[obligations.Kind.RYCZALT]
 
-        assert ryczalt.amount is None
-        assert ryczalt.typed
+        assert (ryczalt.amount, ryczalt.reason) == (D(3400), "")
         assert ryczalt.is_payable
-        assert ryczalt.reason == f"More than one ryczałt rate in {YEAR}, so no ryczałt is worked out."
 
     def test_a_month_at_two_rates_leaving_no_podstawa_owes_no_ryczalt(self) -> None:
         self._issued(3)
@@ -1325,7 +1361,6 @@ class ObligationTests(ScheduleTestCase):
 
         ryczalt = self._obligations(5)[obligations.Kind.RYCZALT]
 
-        assert not ryczalt.typed
         assert not ryczalt.is_payable
 
     def test_contributions_with_no_figure_say_which_year_is_missing_its_wages(self) -> None:
@@ -1442,20 +1477,6 @@ class NoRevenueTests(ScheduleTestCase):
         assert schedule.annual_tax == D(0)
         assert schedule.balance == D(0)
 
-    def test_a_year_at_more_than_one_rate_still_states_nothing(self) -> None:
-        """Which is the case the two are told apart for: art. 11 ust. 3 wants the deductions
-        apportioned between the rates, and nothing here does that."""
-        self._issued(3)
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-
-        schedule = self._schedule()
-
-        assert schedule.mixed_rates
-        assert schedule.tax is None
-        assert self._month(3).tax is None
-
     def test_the_page_offers_the_ryczalt_column_and_no_apportionment_notice(self) -> None:
         response = self.client.get(reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR}))
 
@@ -1556,8 +1577,8 @@ class BalanceTests(ScheduleTestCase):
         assert schedule.annual_tax == D(9480)
         assert schedule.balance == D(9480)
 
-    def test_a_year_at_more_than_one_rate_states_no_balance(self) -> None:
-        """Art. 11 ust. 3 apportions the base between the rates, and nothing here does."""
+    def test_a_year_at_two_rates_states_its_balance(self) -> None:
+        """4 800 and 3 400, less the 4 800 paid."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -1566,8 +1587,8 @@ class BalanceTests(ScheduleTestCase):
 
         schedule = self._schedule()
 
-        assert schedule.annual_tax is None
-        assert schedule.balance is None
+        assert schedule.annual_tax == D(8200)
+        assert schedule.balance == D(3400)
 
 
 class HolidayApplicationTests(ScheduleTestCase):
@@ -1690,6 +1711,18 @@ class PageTestCase(ScheduleTestCase):
         # because the December payment, the return and the settlement all fall in the next one.
         for year in (YEAR, YEAR + 1):
             self.publisher.add_country_year("PL", year)
+
+    def _entry_at_8_5(self, month: int, amount: str) -> None:
+        """An entry at 8.5%, beside the contract's 12%."""
+        day = datetime.date(YEAR, month, 28)
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=day,
+            revenue_date=day,
+            document=f"FV/{month}",
+            amount=D(amount),
+            rate=D("8.50"),
+        )
 
     def _page(self, year: int = YEAR):  # noqa: ANN202
         return self.client.get(self._year_url(year))
@@ -2106,82 +2139,6 @@ class TransferTests(PageTestCase):
         self.assertNotContains(self._page(), "Rachunek odbiorcy")
 
 
-class TwoRatesPaymentTests(PageTestCase):
-    """A month in a year at more than one rate states no ryczałt, and its payer works it out: the
-    month stays due until the amount paid is recorded on its page."""
-
-    def setUp(self) -> None:
-        super().setUp()
-
-        self._issued(3)
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-
-    def _pay(self, amount: str, paid_on: datetime.date = datetime.date(YEAR, 5, 20)):  # noqa: ANN202
-        return self.client.post(
-            reverse("payments_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 4, "kind": "ryczalt"}),
-            {"paid_on": paid_on.isoformat(), "amount": amount},
-        )
-
-    def test_the_month_stays_due_after_its_skladki_until_its_ryczalt_is_recorded(self) -> None:
-        self._declares(datetime.date(YEAR, 4, 1))
-        self._record(4, obligations.Kind.SKLADKI)
-
-        assert self._month(4).is_open
-        assert not self._month(4).is_settled
-
-        self._pay("3400.00")
-
-        assert not self._month(4).is_open
-        assert self._month(4).is_settled
-
-    def test_the_page_asks_for_the_amount_worked_out(self) -> None:
-        response = self._month_page(4)
-
-        self.assertContains(response, f"Work out the amount: your {YEAR} register has more than one rate.")
-        self.assertContains(response, 'id="ryczalt_amount"')
-
-    def test_the_amount_typed_is_recorded_and_said(self) -> None:
-        response = self._pay("3 400,50")
-
-        self.assertRedirects(response, self._month_url(4))
-        tax = TaxPayment.objects.get()
-        assert (tax.covers, tax.paid_on, tax.amount) == (
-            datetime.date(YEAR, 4, 1),
-            datetime.date(YEAR, 5, 20),
-            D("3400.50"),
-        )
-        assert self._schedule().paid == D("3400.50")
-        self.assertContains(self._month_page(4), f'Paid <span class="money">{money(D("3400.50"))}</span> on 20 May.')
-
-    def test_an_amount_that_is_not_one_is_refused(self) -> None:
-        for typed in ("", "-1", "x"):
-            with self.subTest(typed=typed):
-                response = self._pay(typed)
-
-                assert refused(response, to=self._month_url(4), field="ryczalt_amount") == (
-                    "Enter the amount paid, such as 1234.56."
-                )
-        assert not TaxPayment.objects.exists()
-
-    def test_nothing_is_recorded_where_the_ryczalt_rounds_to_nothing(self) -> None:
-        """A small podstawa at a low rate comes to under 50 groszy, which rounds to no ryczałt."""
-        self._pay("0")
-
-        assert TaxPayment.objects.get().amount == D(0)
-        assert not self._month(4).obligations[0].is_payable
-
-    def test_a_month_leaving_no_podstawa_records_no_ryczalt(self) -> None:
-        response = self.client.post(
-            reverse("payments_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 5, "kind": "ryczalt"}),
-            {"paid_on": datetime.date(YEAR, 6, 20).isoformat(), "amount": "100.00"},
-        )
-
-        assert refused(response, to=self._month_url(5)) == "Not recorded: no ryczałt due for May."
-        assert not TaxPayment.objects.exists()
-
-
 class HolidayApplicationPageTests(PageTestCase):
     """Where the date is stated: with the contribution it is about, not with the year's own.
 
@@ -2525,18 +2482,65 @@ class MonthPageTests(PageTestCase):
             f'<td class="py-2 text-right money whitespace-nowrap">{money(D("0.00"))}</td>'
         ) in page
 
-    def test_a_year_at_more_than_one_rate_states_neither_rate_nor_ryczalt(self) -> None:
-        """Art. 11 ust. 3 wants the deductions apportioned between the rates first, which
-        nothing here does. The notice says so, and a rate against a dash would not."""
+    def test_a_year_at_two_rates_states_the_month_s_ryczalt(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)
 
+        self.assertContains(self._month_page(4), f'<span class="money text-sm">{money(D(3400))}</span>')
+
+    def test_a_month_at_two_rates_has_a_line_for_each(self) -> None:
+        """40 000 at 12% and 20 000 at 8.5% take 1 000 and 500 of the 1 500 paid: 4 680 and
+        1 657.50, together 6 337.50, so 6 338."""
+        self._issued(3)
+        self._entry_at_8_5(3, "20000.00")
+        ContributionPayment.objects.create(
+            seller=self.seller, paid_on=datetime.date(YEAR, 3, 20), social=D("1500.00"), health=D(0)
+        )
+
         response = self._month_page(3)
 
+        for rate, base, revenue, deducted, ryczalt in (
+            ("12", D(39000), D(40000), D(1000), D(4680)),
+            ("8.50", D(19500), D(20000), D(500), D("1657.50")),
+        ):
+            self.assertContains(
+                response,
+                f'{rate}% of <span class="money">{money(base)}</span><div class="text-xs text-subtle mt-0.5">'
+                f'<span class="money">{money(revenue)}</span> &minus; '
+                f'<span class="money">{money(deducted)}</span></div>',
+            )
+            self.assertContains(response, f'align-top whitespace-nowrap">{money(ryczalt)}</td>')
+        self.assertContains(response, f'<span class="money text-sm">{money(D(6338))}</span>')
         self.assertNotContains(response, "Ryczałt rate")
-        self.assertContains(response, f"your {YEAR} register has more than one rate.")
+        self.assertNotContains(response, "rounded to whole złote")
+
+    def test_a_month_leaves_out_a_rate_it_earned_nothing_at(self) -> None:
+        self._issued(3)
+        self._entry_at_8_5(4, "20000.00")
+
+        response = self._month_page(4)
+
+        self.assertContains(response, '8.50% of <span class="money">')
+        self.assertNotContains(response, '12% of <span class="money">')
+
+    def test_an_amount_the_payer_worked_out_stays_beside_the_one_worked_out_here(self) -> None:
+        """Recorded when a year at two rates had no figure: what was paid stands, against the
+        register's figure, which is not a new total."""
+        self._issued(3)
+        self._entry_at_8_5(4, "20000.00")
+        self._paid_ryczalt(datetime.date(YEAR, 4, 1), "1690.50")
+
+        response = self._month_page(4)
+
+        self.assertContains(
+            response,
+            f'<p class="notice">Paid <span class="money">{money(D("1690.50"))}</span>. Worked out from your register: '
+            f'<span class="money">{money(D(1700))}</span>. Transfer the remaining '
+            f'<span class="money">{money(D("9.50"))}</span>.</p>',
+        )
+        assert self._schedule().paid == D("1690.50")
 
     def test_a_year_that_billed_nothing_states_no_rate(self) -> None:
         """It holds no rate for a month to be struck at, and the month owes nothing whatever
@@ -3138,9 +3142,9 @@ class PaymentRecordTests(PageTestCase):
         )
 
     @today_is(datetime.date(YEAR + 1, 7, 1))
-    def test_a_ryczalt_at_two_rates_paid_before_the_filing_is_recorded_at_the_amount_typed(self) -> None:
-        """The fold asks for the amount too, there being no figure to record it at, and one refused
-        comes back in the fold, open."""
+    def test_a_ryczalt_at_two_rates_paid_before_the_filing_is_recorded_at_its_figure(self) -> None:
+        """The fold asks for the day alone, the month having a figure, and one refused comes back in the
+        fold, open."""
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -3154,18 +3158,16 @@ class PaymentRecordTests(PageTestCase):
 
         page = self._month_page(3)
         self.assertContains(page, '<details class="fold-line">')
-        self.assertContains(page, 'id="ryczalt_amount"')
+        self.assertNotContains(page, 'id="ryczalt_amount"')
 
-        self.client.post(record, {"paid_on": filed_on.isoformat(), "amount": "a"})
-        refused_page = self._month_page(3)
-        self.assertContains(refused_page, '<details class="fold-line" open>')
-        self.assertContains(refused_page, tax_payments.AMOUNT_REFUSED)
-        self.assertContains(refused_page, f'value="{filed_on.isoformat()}"')
+        self.client.post(record, {"paid_on": ""})
+        self.assertContains(self._month_page(3), '<details class="fold-line" open>')
 
-        self.client.post(record, {"paid_on": filed_on.isoformat(), "amount": "4321.50"})
+        self.client.post(record, {"paid_on": filed_on.isoformat()})
 
         payment = TaxPayment.objects.get()
-        assert (payment.covers, payment.paid_on, payment.amount) == (datetime.date(YEAR, 3, 1), filed_on, D("4321.50"))
+        assert (payment.covers, payment.paid_on) == (datetime.date(YEAR, 3, 1), filed_on)
+        assert payment.amount == D(4800)
         self.assertContains(self._month_page(3), "Mark as unpaid")
 
     def test_december_lands_on_the_year_it_covers(self) -> None:
@@ -3209,24 +3211,15 @@ class PaymentRecordTests(PageTestCase):
         assert not ContributionPayment.objects.exists()
         assert self._month(3).is_settled
 
-    def test_a_year_at_more_than_one_rate_has_no_ryczalt_figure_to_record(self) -> None:
-        """Art. 11 ust. 3 wants the deductions apportioned, so no month has a ryczałt figure to
-        keep: the amount is typed (`TwoRatesPaymentTests`), and the składki alone don't settle
-        the month."""
+    def test_a_ryczalt_at_two_rates_is_recorded_at_its_figure(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
         self._issued(4)
 
-        assert refused(self._record(3, obligations.Kind.RYCZALT), to=self._month_url(3), field="ryczalt_amount") == (
-            "Enter the amount paid, such as 1234.56."
-        )
+        self._record(4, obligations.Kind.RYCZALT)
 
-        self._record(3, obligations.Kind.SKLADKI)
-
-        assert not TaxPayment.objects.exists()
-        assert ContributionPayment.objects.count() == 1
-        assert not self._month(3).is_settled
+        assert TaxPayment.objects.get().amount == D(3400)
 
     def test_a_month_the_year_does_not_have_cannot_be_recorded(self) -> None:
         """It has no page to go back to, as it has none of its own."""
@@ -3581,10 +3574,10 @@ class PaymentRecordTests(PageTestCase):
 
         owed = self._month(4).tax
         paid = TaxPayment.objects.get().amount
-        assert owed < paid  # ty: ignore[unsupported-operator]
+        assert owed < paid
         response = self._month_page(4)
         self.assertContains(response, f'New total: <span class="money">{money(owed)}</span>.')
-        self.assertContains(response, f'Overpaid by <span class="money">{money(paid - owed)}</span>.')  # ty: ignore[unsupported-operator]
+        self.assertContains(response, f'Overpaid by <span class="money">{money(paid - owed)}</span>.')
         self.assertNotContains(response, "Transfer the remaining")
 
     def test_the_year_states_its_own_figure_and_the_balance(self) -> None:
@@ -3602,8 +3595,7 @@ class PaymentRecordTests(PageTestCase):
         self.assertContains(response, "Left to pay")
         self.assertNotContains(response, "Overpaid")
 
-    def test_a_year_at_more_than_one_rate_states_no_balance(self) -> None:
-        """Nothing to state one from: no month has a figure, so neither has the year."""
+    def test_a_year_at_two_rates_states_its_balance(self) -> None:
         self._issued(3)
         self.contract.ryczalt_rate = D("8.50")
         self.contract.save()
@@ -3611,9 +3603,11 @@ class PaymentRecordTests(PageTestCase):
 
         response = self._page()
 
-        self.assertContains(response, f"More than one ryczałt rate in {YEAR}, so no ryczałt is worked out.")
-        self.assertNotContains(response, "Left to pay")
-        self.assertNotContains(response, "Overpaid")
+        self.assertContains(response, money(D(8200)))
+        self.assertContains(response, "Left to pay")
+        self.assertContains(response, f'12% of <span class="money">{money(D(40000))}</span>')
+        self.assertContains(response, f'8.50% of <span class="money">{money(D(40000))}</span>')
+        self.assertNotContains(response, "Ryczałt rate")
 
     def test_another_users_taxpayer_cannot_be_recorded_against(self) -> None:
         self._issued(3)
@@ -4340,6 +4334,33 @@ class InsuredElsewhereTests(PageTestCase):
 
         payment = ContributionPayment.objects.get()
         assert (payment.social, payment.funds, payment.health) == (0, 0, LOWER_AMOUNT)
+
+    def test_a_year_at_two_rates_splits_the_skladka_zdrowotna_alone(self) -> None:
+        """June takes half of May's 498.35, 249.18: 166.12 off 40 000 at 12% and 83.06 off 20 000 at
+        8.5%, so 4 780.08 and 1 692.945. July takes the same off 40 000 at 12%. The year takes 498.35:
+        398.68 off 80 000 and 99.67 off 20 000, so 9 552.12 and 1 691.50."""
+        self._issued(6)
+        self._entry_at_8_5(6, "20000.00")
+        self._issued(7)
+        for month in (5, 6):
+            self._record(month, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, month + 1, 15))
+        assert {(each.social, each.funds) for each in ContributionPayment.objects.all()} == {(0, 0)}
+
+        june, july = self._month(6), self._month(7)
+
+        assert [(each.rate, each.deducted, each.base) for each in june.by_rate] == [
+            (D(12), D("166.12"), D(39834)),
+            (D("8.50"), D("83.06"), D(19917)),
+        ]
+        assert june.deducted == D("249.18")
+        assert (june.tax, july.tax) == (D(6473), D(4770))
+        schedule = self._schedule()
+        assert [(each.rate, each.deducted) for each in schedule.register.by_rate] == [
+            (D(12), D("398.68")),
+            (D("8.50"), D("99.67")),
+        ]
+        assert schedule.annual_tax == D(11244)
+        assert self._month_page(6).status_code == self._page().status_code == 200
 
     def test_the_month_the_job_ends_in_owes_the_rest_of_it(self) -> None:
         self.assertContains(self._month_page(9), "pełne składki, 20 days insured")
@@ -5633,6 +5654,28 @@ class ReturnPaymentTests(PageTestCase):
         assert payment.amount == D(1500)
         self.assertNotContains(self._page(), ">Record payment</button>")
 
+    def test_a_late_ryczalt_counts_towards_a_return_at_two_rates_recorded_by_hand(self) -> None:
+        """Paid after the filing and recorded on its month before the filing was: the balance worked
+        out here takes it off, so only the rest is due, and nothing once the months cover the year."""
+        self._issued(3)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+        late = datetime.date(YEAR + 1, 3, 20)
+        self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4800", on=late)
+        self._filed(balance=None)
+
+        payment = self._payment()
+
+        assert payment is not None
+        assert (payment.is_settled, payment.amount) == (False, D(3400))
+        self.assertContains(self._page(), 'value="3400.00"')
+
+        self._paid_ryczalt(datetime.date(YEAR, 4, 1), "3400", on=late)
+
+        assert self._payment() is None
+        self.assertNotContains(self._page(), 'id="return_paid_on"')
+
     def test_a_return_recorded_by_hand_claiming_a_refund_says_so(self) -> None:
         """More ryczałt paid for the months than the year works out to: the refund is the one
         worked out, and nothing is offered to record."""
@@ -5660,24 +5703,6 @@ class ReturnPaymentTests(PageTestCase):
 
         assert refused(response, to=self._year_url(), field="return_amount") == tax_payments.AMOUNT_UNASKED
         assert not TaxPayment.objects.exists()
-
-    def test_a_return_recorded_by_hand_in_a_year_at_two_rates_is_due_with_no_figure(self) -> None:
-        """No balance can be worked out, so it stays due until the amount paid is recorded."""
-        self._issued(3)
-        self.contract.ryczalt_rate = D("8.50")
-        self.contract.save()
-        self._issued(4)
-        self._filed(balance=None)
-
-        payment = self._payment()
-
-        assert payment is not None
-        assert payment.amount is None
-        assert payment.asks_amount
-
-        self._record_payment(amount="3400.50")
-
-        assert TaxPayment.objects.get(settles_year=YEAR).amount == D("3400.50")
 
     def test_a_refund_stays_said_while_a_correction_waits(self) -> None:
         self._filed(balance=D("-120.00"))

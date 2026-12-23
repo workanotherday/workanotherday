@@ -384,7 +384,7 @@ def refresh_draft_rates(contract: Contract) -> None:
     """
     InvoiceRecord.objects.filter(
         contract=contract, seller=contract.seller, state=InvoiceRecord.State.DRAFT, corrects__isnull=True
-    ).update(ryczalt_rate=contract.taxed_at)
+    ).update(**contract.rate_fields)
 
 
 REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_rate_date")
@@ -503,12 +503,17 @@ def record_ryczalt_rate(record: InvoiceRecord) -> None:
     if record.ryczalt_rate is not None:
         return
 
-    rate = record.corrects.ryczalt_rate if record.corrects is not None else record.contract.taxed_at
+    corrected = record.corrects
+    if corrected is None:
+        rate, rises = record.contract.taxed_at, record.contract.rate_rises
+    else:
+        rate, rises = corrected.ryczalt_rate, corrected.rate_rises
     if rate is None:
         return
 
     record.ryczalt_rate = rate
-    record.save(update_fields=["ryczalt_rate"])
+    record.rate_rises = rises
+    record.save(update_fields=["ryczalt_rate", "rate_rises"])
 
 
 def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = True) -> None:

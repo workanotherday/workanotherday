@@ -287,10 +287,9 @@ def figures_of(schedule: Schedule) -> Figures:
     whole złote), which is the Overview's balance whenever the payments are.
     """
     register = schedule.register
-    ryczalt = whole_zlote(_ryczalt(register.base, schedule.rate))
     paid = whole_zlote(schedule.paid)
 
-    return Figures(revenue=register.revenue, ryczalt=ryczalt, balance=ryczalt - paid)
+    return Figures(revenue=register.revenue, ryczalt=register.tax, balance=register.tax - paid)
 
 
 def opp_amount(ryczalt: decimal.Decimal) -> decimal.Decimal:
@@ -328,12 +327,12 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
         message = f"PIT-28 for {year} can't be produced here. File it in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
+    _refuse_figures(schedule, purpose)
+
     missing = schedule.seller.missing_for_pit28
     if missing:
         message = f"Enter the seller's {listed(missing)}."
         raise UnfilableError(message)
-
-    _refuse_figures(schedule)
 
     if purpose == Purpose.CORRECTION and _overpaid(schedule) > REASONS_ABOVE:
         message = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
@@ -342,13 +341,14 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
     return form
 
 
-def _refuse_figures(schedule: Schedule) -> None:
+def _refuse_figures(schedule: Schedule, purpose: str = Purpose.FIRST) -> None:
     """Say which of the year's figures the form cannot state, whoever the taxpayer is."""
     year = schedule.year
 
-    # Art. 11 ust. 3 would apportion the deductions between the rates, which nothing here does.
+    # Each rate has columns of its own on the form, and only one rate's are written here.
     if schedule.mixed_rates:
-        message = f"Przychód at more than one ryczałt rate in {year}. File your PIT-28 in e-Urząd Skarbowy."
+        what = "any correction" if purpose == Purpose.CORRECTION else "your PIT-28"
+        message = f"Przychód at more than one ryczałt rate in {year}. File {what} in e-Urząd Skarbowy."
         raise UnfilableError(message)
 
     if schedule.rate is not None and schedule.rate not in RATES:
@@ -577,7 +577,7 @@ def _settlement(positions: _Positions, schedule: Schedule) -> None:
     # Q. Each month's ryczałt in whole złote, for every month the business ran, one that owed
     # nothing included.
     for month in schedule.months:
-        positions.whole(f"P_{FIRST_MONTH_POSITION + month.month - 1}", month.tax or ZERO, required=True)
+        positions.whole(f"P_{FIRST_MONTH_POSITION + month.month - 1}", month.tax, required=True)
 
 
 def _opp_request(positions: _Positions, due: decimal.Decimal, opp: Opp | None) -> None:

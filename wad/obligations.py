@@ -102,7 +102,6 @@ FIRST_SETTLED_YEAR = 2022
 
 # Why a month states no figure, in the words the page and the dialog print. Each names what
 # is missing, because each is something its owner can go and put right.
-MIXED_RATES = "More than one ryczałt rate in {year}, so no ryczałt is worked out."
 NO_START_DATE = "Enter the business start date on the seller's page."
 # Reliefs the setup wizard left for later (`Seller.reliefs_chosen`), which every month's składki
 # społeczne follow from.
@@ -190,9 +189,8 @@ class Deadline:
     """One dated obligation, on the day it actually falls due.
 
     `amount` is stated where this application can work out what the payment is: the balance a
-    return settles, and the annual health settlement. Nothing where the figure it is taken
-    from is missing - a year holding more than one ryczałt rate for the first, a year whose
-    published bases nobody entered for the second.
+    return settles, and the annual health settlement. Nothing where the figure the second is taken
+    from is missing, in a year whose published bases nobody entered.
 
     Positive is money going out and negative is money that stays: an overpaid year the return
     claims back, a settlement that comes out a refund, and the wakacje application, which is
@@ -287,9 +285,8 @@ class Obligation:
     """
 
     kind: Kind
-    # Nothing where the figure cannot be worked out - a year at two ryczałt rates for the
-    # first, a missing wage, start date or choice of reliefs for the second - and `reason` says
-    # which.
+    # Nothing where the składki cannot be worked out - a missing wage, start date or choice of
+    # reliefs - and `reason` says which.
     amount: decimal.Decimal | None
     reason: str
 
@@ -304,11 +301,6 @@ class Obligation:
     # Whether `paid_on` stands for the month it was paid in alone, its day not known: the first of
     # that month (`ContributionPayment.month_only`).
     month_only: bool = False
-
-    # Whether it is recorded at the amount the taxpayer works out and types in, there being no
-    # figure here: the ryczałt of a month in a year at more than one rate whose przychód leaves a
-    # podstawa (`Month.obligations`). The amount may round to nothing, which is recorded too.
-    typed: bool = False
 
     # Whether the year's PIT-28 is filed, which settles what is left to pay of this ryczałt: the
     # return's balance is the year's tax less what was paid. Not before the ryczałt's own date has
@@ -333,8 +325,7 @@ class Obligation:
         A month owing nothing is not payable: there is no transfer to make, so there is
         nothing for a press to record. The składki waiting only on the reliefs being chosen are
         payable all the same, with no figure: the month owes them whatever the reliefs are, the
-        składka zdrowotna at least, so the month stays due until the reliefs give them one. So is
-        a ryczałt whose amount is typed (`typed`), until it is recorded.
+        składka zdrowotna at least, so the month stays due until the reliefs give them one.
         """
         if not self.owed or self.returned:
             return False
@@ -342,12 +333,12 @@ class Obligation:
         if self.is_settled:
             return bool(self.shortfall)
 
-        return bool(self.amount) or self.reason == NO_RELIEFS or self.typed
+        return bool(self.amount) or self.reason == NO_RELIEFS
 
     @property
     def settled_in_return(self) -> bool:
         """Whether it was never recorded as paid and the year's filed PIT-28 settles it instead."""
-        return self.returned and self.owed and not self.is_settled and (bool(self.amount) or self.typed)
+        return self.returned and self.owed and not self.is_settled and bool(self.amount)
 
     @property
     def awaits_correction(self) -> bool:
@@ -384,8 +375,9 @@ class Month:
     revenue: decimal.Decimal
     # The register's entries `revenue` adds up.
     revenue_entries: tuple[ewidencja.Entry, ...]
-    # Price cuts from earlier months taken off this month's revenue, and what this month leaves
-    # for the ones after it, its own included (`_price_cuts`).
+    # Price cuts the month before left, what of them is taken off this month's revenue, and what this
+    # month leaves for the ones after it, its own included (`_price_cuts`): each over all the rates.
+    cut_in: decimal.Decimal
     cut: decimal.Decimal
     cut_left: decimal.Decimal
     # Contributions taken off this month's revenue, and what is left to be taxed. Never more
@@ -399,9 +391,9 @@ class Month:
     # month it lists rather than what the month before it left.
     opens_schedule: bool
     taxable: decimal.Decimal
-    # Nothing where the year holds revenue at more than one ryczałt rate, which needs the
-    # deductions apportioned between them.
-    tax: decimal.Decimal | None
+    # What each of the year's rates taxes of it, highest rate first, and the ryczałt they come to.
+    by_rate: tuple[ewidencja.RateShare, ...]
+    tax: decimal.Decimal
     # What has been recorded as paid for this month, and the day it was. No base depends on
     # either, a tax payment being no deduction; they are here so a month can be seen to have
     # been settled, and taken off again where it was marked settled by mistake.
@@ -475,7 +467,7 @@ class Month:
         is computed for, the month included, so this rather than `taxable` is what the month
         declares and what the ryczałt beside it was taken from.
         """
-        return ewidencja.whole_zlote(self.taxable)
+        return sum((share.base for share in self.by_rate), ZERO)
 
     @property
     def declared_revenue(self) -> decimal.Decimal:
@@ -549,20 +541,15 @@ class Month:
     @property
     def obligations(self) -> tuple[Obligation, ...]:
         """Every transfer this month owes, in the order the dialog states them. Neither is owed
-        here for a month handled elsewhere.
-
-        In a year at more than one rate the ryczałt has no figure, and is typed in where the month
-        leaves a podstawa: the month owes whatever ryczałt its rates come to, rounded to whole
-        złote, which a small podstawa leaves at nothing."""
+        here for a month handled elsewhere."""
         return (
             Obligation(
                 kind=Kind.RYCZALT,
                 amount=self.tax,
-                reason="" if self.tax is not None else MIXED_RATES.format(year=self.year),
+                reason="",
                 paid=self.paid,
                 paid_on=self.paid_on,
                 owed=not self.handled_elsewhere,
-                typed=self.tax is None and self.base > 0,
                 returned=self.returned,
                 restated=self.restated,
             ),
@@ -593,12 +580,7 @@ class Month:
         if any(obligation.is_payable for obligation in self.obligations):
             return False
 
-        # A ryczałt with no figure counts once its payment is typed in, or the return settles it.
-        owed = [
-            obligation
-            for obligation in self.obligations
-            if obligation.amount or obligation.settled_in_return or (obligation.typed and obligation.is_settled)
-        ]
+        owed = [obligation for obligation in self.obligations if obligation.amount]
 
         return bool(owed) and all(obligation.is_settled or obligation.settled_in_return for obligation in owed)
 
@@ -693,10 +675,11 @@ class Month:
 
     @property
     def cut_sources(self) -> tuple[tuple[decimal.Decimal | None, str], ...]:
-        """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it."""
+        """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it.
+        At several rates, one can take a cut of the month before while another leaves one of its own."""
         sources: list[tuple[decimal.Decimal | None, str]] = []
         if self.cut:
-            sources.append((self.cut + self.cut_left if self.cut_left else None, f"from {self.previous_name}"))
+            sources.append((self.cut_in if self.cut_in != self.cut else None, f"from {self.previous_name}"))
         if self.cut_left:
             sources.append((self.cut_left, self._moves_to))
 
@@ -730,9 +713,8 @@ class Schedule:
     # Empty where nobody has entered the year's published bases, in which case no health
     # figure is stated anywhere rather than one being invented.
     brackets: tuple[Bracket, ...]
-    # The single ryczałt rate the year's revenue is taxed at, or nothing where it holds
-    # several and the base would have to be apportioned between them - and nothing, too, for a
-    # year that billed at no rate at all, which `mixed_rates` tells apart.
+    # The single ryczałt rate the year's revenue is taxed at, or nothing where it holds several -
+    # and nothing, too, for a year that billed at no rate at all, which `mixed_rates` tells apart.
     rate: decimal.Decimal | None
     mixed_rates: bool
     # The year's register, which is where the return's figures come from: the revenue, the
@@ -783,7 +765,7 @@ class Schedule:
         return any(month.awaits_correction for month in self.months)
 
     @property
-    def tax(self) -> decimal.Decimal | None:
+    def tax(self) -> decimal.Decimal:
         """The ryczałt the twelve monthly payments come to.
 
         Not the same figure as the annual return's, and legitimately so: a month whose
@@ -791,31 +773,24 @@ class Schedule:
         month, nor December its price cuts and deductions, and the return takes them over the whole
         year instead.
         """
-        if self.mixed_rates:
-            return None
-
-        return sum((month.tax or ZERO for month in self.months), ZERO)
+        return sum((month.tax for month in self.months), ZERO)
 
     @property
-    def annual_tax(self) -> decimal.Decimal | None:
+    def annual_tax(self) -> decimal.Decimal:
         """The return's own tax for the year, taken over the whole of it rather than month by
         month, which is the figure the balance below is settled against."""
         return self.register.tax
 
     @property
-    def balance(self) -> decimal.Decimal | None:
+    def balance(self) -> decimal.Decimal:
         """What the return settles: the year's tax less the ryczałt already paid for it.
 
         Negative where more was paid than the year came to, which the return claims back.
-        Nothing where no single figure can state the year's tax.
 
         The payments counted are the ones covering a month of this year rather than the ones
         made during it: December's falls in the following January and belongs to the year it
         settles, which is how PIT-28 takes them.
         """
-        if self.annual_tax is None:
-            return None
-
         return self.annual_tax - self.paid
 
     @property
@@ -1020,9 +995,6 @@ def schedule(
     first = _first_month(seller, year)
     kept_from = seller.taxes_from
 
-    # A year holding several rates states no monthly figure, art. 11 ust. 3 wanting the
-    # deductions apportioned between them. A year holding none billed nothing, and any rate on
-    # nothing comes to nothing, so those months owe zero rather than an unknown.
     rate = rates[0] if len(rates) == 1 else None
 
     # What was paid before the first month listed is deducted from the months that follow it,
@@ -1043,13 +1015,12 @@ def schedule(
     band = brackets[0] if brackets else None
 
     span = () if first is None else range(first, DECEMBER + 1)
-    cuts = _price_cuts(register, span)
+    left_at, cuts_at = _after_price_cuts(register, span)
 
     for month in span:
         earned = revenue.get(month, ZERO)
 
-        cut, cut_left = cuts[month]
-        left = max(earned - cut, ZERO)
+        left = sum(left_at[month].values(), ZERO)
 
         # Contributions paid but not yet used stay available: what art. 11 deducts is what was
         # paid during the tax year, so a payment made in a thin month is not spent by it.
@@ -1059,9 +1030,8 @@ def schedule(
         carried -= deducted
 
         taxable = left - deducted
-        tax = (
-            None if len(rates) > 1 else ewidencja.whole_zlote(ewidencja.whole_zlote(taxable) * (rate or ZERO) / PERCENT)
-        )
+        by_rate = ewidencja.month_by_rate(left_at[month], deducted)
+        tax = ewidencja.month_tax(by_rate)
 
         cumulative += earned - social.get(month, ZERO)
         band = bracket_at(brackets, cumulative, reached=band)
@@ -1096,13 +1066,15 @@ def schedule(
                 month=month,
                 revenue=earned,
                 revenue_entries=tuple(entry for entry in register.entries if entry.revenue_date.month == month),
-                cut=cut,
-                cut_left=cut_left,
+                cut_in=sum((cuts[month][0] for cuts in cuts_at.values()), ZERO),
+                cut=sum((cuts[month][1] for cuts in cuts_at.values()), ZERO),
+                cut_left=sum((cuts[month][2] for cuts in cuts_at.values()), ZERO),
                 deducted=deducted,
                 deductible=deductible.get(month, ZERO),
                 carried_in=carried_in,
                 opens_schedule=month == first,
                 taxable=taxable,
+                by_rate=by_rate,
                 tax=tax,
                 paid=settled.get(month, ZERO),
                 paid_on=settled_on.get(month),
@@ -1121,8 +1093,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None and (day > due_on or _return_paid_up(seller, year, tax_return)),
-                # With no podstawa it is nothing, in a year at more than one rate too.
-                restated=stated is not None and (tax if taxable else ZERO) != stated.get(month, ZERO),
+                restated=stated is not None and tax != stated.get(month, ZERO),
                 correct_by=correct_by if day <= correct_by else None,
             )
         )
@@ -1329,9 +1300,8 @@ def _deadlines(
             on=due,
             what=f"PIT-28 for {year}",
             note=(
-                f"Filed from {opens:%-d %B %Y}. Produce it on the year's PIT-28 tab and send it from there, "
-                "or file it in Twój e-PIT, where the przychód from the business is entered by hand. The amount "
-                "due is the year's ryczałt less the ryczałt recorded as paid for its months."
+                f"Filed from {opens:%-d %B %Y}. {_how_to_file(built)}"
+                " The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
             ),
             amount=_return_balance(built, tax_return),
         ),
@@ -1364,6 +1334,32 @@ def _settlement(built: Schedule, holidays: Container[datetime.date]) -> Deadline
         note="Filed in the DRA for April. Any amount owed is due the same day. "
         + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
         amount=paid if last else left,
+    )
+
+
+def _how_to_file(built: Schedule) -> str:
+    """Where the year's PIT-28 is filed, as its deadline's note says it."""
+    if return_unsettled(built.seller, built.year):
+        return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
+
+    if built.mixed_rates:
+        return "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
+
+    return (
+        "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, where the przychód "
+        "from the business is entered by hand."
+    )
+
+
+def return_unsettled(seller: Seller, year: int) -> bool:
+    """Whether a PIT-28 sent from here may be the one filed for the year, though not recorded as filed:
+    one the Ministry still has, one whose answer was lost, and one refused because a return for the
+    year is filed. No other is to be filed before that is known."""
+    from wad.edeklaracje.sending import refused_as_filed  # which produces from the year read here
+
+    return any(
+        each.is_in_flight or each.may_have_arrived or refused_as_filed(each)
+        for each in seller.tax_returns.filter(year=year).exclude(state=TaxReturn.State.FILED)
     )
 
 
@@ -1414,21 +1410,29 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
     if not pit28.changed_since(now, bytes(tax_return.xml)):
         return None
 
-    balance = None if now.balance is None else pit28.figures_of(now).balance
+    balance = pit28.figures_of(now).balance
+    how = (
+        "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
+        "record it there."
+    )
+    if built.mixed_rates:
+        how = (
+            "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab: Work Another Day doesn't "
+            "produce it for a year at several rates."
+        )
 
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
         what=f"PIT-28 correction for {built.year}",
         note=(
-            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
-            "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. {how} "
             "The amount is how much higher the correction's balance is, or, negative, how much lower. A refund is a "
             "negative balance."
         ),
-        amount=None if balance is None else balance - tax_return.balance,
+        amount=balance - tax_return.balance,
         corrects=str(tax_return.pk),
-        refunds=balance is not None and balance <= 0 and tax_return.balance <= 0,
+        refunds=balance <= 0 and tax_return.balance <= 0,
     )
 
 
@@ -1460,7 +1464,7 @@ def ryczalt_until(seller: Seller, due: Month) -> datetime.date | None:
     return None if filed_on is None else max(filed_on, due.due_on)
 
 
-def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal | None:
+def _return_balance(built: Schedule, tax_return: TaxReturn | None) -> decimal.Decimal:
     """What the year's PIT-28 leaves to pay, negative for a refund: the balance the filed return
     stated, which is what the tax office collects, or before then, or for a return recorded by hand,
     which states none, the one worked out here."""
@@ -1563,21 +1567,19 @@ def _return_payment(built: Schedule, due: datetime.date, tax_return: TaxReturn |
     What is left is the return's balance (`_return_balance`) less what was paid: a correction
     stating more than was paid leaves the rest to pay, as a month's ryczałt that rose after it was
     paid does. A return recorded by hand states none, so the amount paid is typed when it is
-    recorded (`asks_amount`), starting at the balance worked out here, and at nothing where that is
-    unknown; once any is recorded it is paid (`ReturnPaid`). So is the amount of one corrected since
-    it was first filed: a payment made before the correction paid what the return stated then, and
-    only the taxpayer knows which one it was. None at all before the return is
-    filed, whose own date stands for the payment until then, nor where nothing is left to pay, a
-    refund included, and nothing was paid.
+    recorded (`asks_amount`), starting at the balance worked out here; once any is recorded it is
+    paid (`ReturnPaid`). So is the amount of one corrected since it was first filed: a payment made
+    before the correction paid what the return stated then, and only the taxpayer knows which one it
+    was. None at all before the return is filed, whose own date stands for the payment until then,
+    nor where nothing is left to pay, a refund included, and nothing was paid.
     """
     if tax_return is None:
         return ()
 
     paid = return_paid(built.seller, built.year, tax_return)
-    balance = _return_balance(built, tax_return)
-    left = None if balance is None else balance - paid.amount
+    left = _return_balance(built, tax_return) - paid.amount
 
-    if not paid.settled and (left is None or left > 0):
+    if not paid.settled and left > 0:
         amount, settled_on = left, None
     elif paid.paid_on is None:
         return ()
@@ -1820,9 +1822,31 @@ def _grouped(pairs: Iterable[tuple[int, decimal.Decimal]]) -> dict[int, decimal.
     return totals
 
 
-def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tuple[decimal.Decimal, decimal.Decimal]]:
-    """What each month takes off its revenue of the price cuts of the months before it, and what
-    it leaves for the ones after.
+# The price cuts at one rate, by month: what the months before it left, what of them it takes off its
+# revenue, and what it leaves for the ones after.
+type PriceCuts = dict[int, tuple[decimal.Decimal, decimal.Decimal, decimal.Decimal]]
+
+
+def _after_price_cuts(
+    register: ewidencja.Year, months: Iterable[int]
+) -> tuple[dict[int, dict[decimal.Decimal, decimal.Decimal]], dict[decimal.Decimal, PriceCuts]]:
+    """Each month's revenue at each of the year's rates less the price cuts taken off it, and each
+    rate's price cuts. One follows the rate of the invoice it corrects, and so comes off that rate's
+    revenue."""
+    left_at: dict[int, dict[decimal.Decimal, decimal.Decimal]] = {month: {} for month in months}
+    cuts_at = {}
+    for rate in register.rates:
+        entries = [entry for entry in register.entries if entry.rate == rate]
+        revenue = _grouped((entry.revenue_date.month, entry.amount) for entry in entries)
+        cuts_at[rate] = _price_cuts(entries, months)
+        for month, (_, taken, _) in cuts_at[rate].items():
+            left_at[month][rate] = max(revenue.get(month, ZERO) - taken, ZERO)
+
+    return left_at, cuts_at
+
+
+def _price_cuts(entries: Iterable[ewidencja.Entry], months: Iterable[int]) -> PriceCuts:
+    """Each month's price cuts among the entries of one rate.
 
     A price cut, a correction for a later event (art. 14 ust. 1m PIT), larger than the revenue of
     its month is taken off the months after it (art. 6 ust. 1e of the ryczałt act). It is compared
@@ -1831,7 +1855,7 @@ def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tu
     """
     revenue = _grouped(
         (entry.revenue_date.month, entry.amount)
-        for entry in register.entries
+        for entry in entries
         if entry.kind is not ewidencja.EntryKind.DIFFERENCE or entry.amount > 0
     )
 
@@ -1839,9 +1863,10 @@ def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tu
     left = ZERO
     for month in months:
         earned = revenue.get(month, ZERO)
-        taken = min(left, max(earned, ZERO))
+        brought = left
+        taken = min(brought, max(earned, ZERO))
         left += max(-earned, ZERO) - taken
-        found[month] = (taken, left)
+        found[month] = (brought, taken, left)
 
     return found
 

@@ -64,6 +64,13 @@ def money(value: object) -> str:
 
 
 @register.filter
+def exact_money(value: decimal.Decimal) -> str:
+    """An amount as `money` prints it, with every decimal it has: a line of a sum rounded only at its
+    end, which lines rounded each on its own would not come to."""
+    return money(value) if value == value.quantize(CENT) else f"{value.normalize():,f}".replace(",", GAP)
+
+
+@register.filter
 def magnitude(value: decimal.Decimal) -> str:
     """An amount without its sign, for a line of a sum whose operator carries it."""
     return money(abs(value))

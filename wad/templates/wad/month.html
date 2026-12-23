@@ -145,7 +145,7 @@ month kept here does.
 
                 {% comment %} The ryczałt goes to the tax office and waits for no DRA. {% endcomment %}
                 <div class="mt-5 border-t border-edge pt-5">
-                    <div class="step{% if steps.ryczalt == 'done' or steps.ryczalt == 'returned' %} step-done{% elif steps.ryczalt == 'open' or steps.ryczalt == 'typed' %} step-current{% endif %}">
+                    <div class="step{% if steps.ryczalt == 'done' or steps.ryczalt == 'returned' %} step-done{% elif steps.ryczalt == 'open' %} step-current{% endif %}">
                         <span class="step-mark" aria-hidden="true"></span>
                         {% include "wad/_transfer_step.html" with obligation=ryczalt state=steps.ryczalt name="Ryczałt" kind="ryczalt" payee="To the tax office" dialog="tax-dialog" %}
                     </div>
@@ -219,12 +219,14 @@ month kept here does.
                                     <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">&minus;</td>
                                     <td class="py-2 text-right money align-top whitespace-nowrap">{{ month.deducted|money }}</td>
                                 </tr>
+                                {% if schedule.mixed_rates %}
+                                {% include "wad/_ryczalt_by_rate.html" with shares=month.by_rate exact=True %}
+                                {% else %}
                                 <tr class="border-t border-edge">
                                     <td class="py-2 font-semibold">Podstawa<div class="text-xs font-normal text-subtle mt-0.5"><span class="money">{{ month.taxable|money }}</span>, rounded to whole złote</div></td>
                                     <td class="py-2 pr-5 text-right text-subtle align-top" aria-hidden="true">=</td>
                                     <td class="py-2 text-right money font-semibold align-top whitespace-nowrap">{{ month.base|money }}</td>
                                 </tr>
-                                {% if month.tax is not None %}
                                 {% if schedule.rate is not None %}
                                 <tr>
                                     <td class="py-2 text-muted">Ryczałt rate</td>
@@ -232,12 +234,12 @@ month kept here does.
                                     <td class="py-2 text-right whitespace-nowrap">{{ schedule.rate|floatformat:"-2" }}%</td>
                                 </tr>
                                 {% endif %}
+                                {% endif %}
                                 <tr class="border-t border-edge">
                                     <td class="py-2 font-semibold">Ryczałt</td>
                                     <td class="py-2 pr-5 text-right text-subtle" aria-hidden="true">=</td>
                                     <td class="py-2 text-right money font-semibold whitespace-nowrap">{{ month.tax|money }}</td>
                                 </tr>
-                                {% endif %}
                             </table>
                         </div>
                     </div>

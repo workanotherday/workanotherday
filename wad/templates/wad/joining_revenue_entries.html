@@ -29,27 +29,28 @@ twice are noticed above both (_counted_twice.html).
 {% block info %}<p>Bring over your register entries for {{ period }}.</p><p>{% if way == "app" %}In your app, create a JPK_EWP for {{ earliest|date:"j F" }} to {{ until|date:"j F Y" }} and upload it below.{% elif way == "ksef" %}Check the ryczałt rate below, then import the invoices you issued in KSeF.{% else %}Add each row of your register as an entry.{% endif %}</p>{% endblock %}
 
 {% block fields %}
-{% if contracts.rates|length > 1 %}<p class="notice">Your contracts for {{ seller.taxes_from.year }} have different ryczałt rates. With two rates in a year, Work Another Day can't work out your ryczałt or PIT-28. If a contract's rate is wrong, change it.</p>{% endif %}
+{% if contracts.several_rates %}<p class="notice">Your contracts for {{ seller.taxes_from.year }} have different ryczałt rates. If a contract's rate is wrong, change it. Otherwise, file your PIT-28 in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with two rates.</p>{% endif %}
 
 {% partialdef rate %}
 {% if offered_percent %}
 <div>
     <div class="field-head"><label for="rate">Ryczałt rate</label></div>
-    <p class="static-value">{{ offered_percent }}, as on your contract{% if contracts.contracts|length == 1 %} with <span data-unmarked>{{ contracts.contracts.0.buyer.name }}</span>{% else %}s{% endif %}.</p>
+    <p class="static-value"><span>{{ offered_percent }}, as on your contract{% if contracts.contracts|length == 1 %} with <span data-unmarked>{{ contracts.contracts.0.buyer.name }}</span>{% else %}s{% endif %}.</span></p>
     <details class="fold-line mt-2" data-rate-fold="{{ offered_rate }}"{% if other_rate or errors.rate %} open{% endif %}>
         <summary>{% icon "chevron-right" class="fold-chevron" %}Different rate?</summary>
-        <div class="mt-3{% if not in_grid %} md:w-1/2 md:pr-3{% endif %}">
+        <div class="group mt-3{% if not in_grid %} md:w-1/2 md:pr-3{% endif %}">
             <select data-dropdown id="rate" name="rate" required class="field w-full" {% invalid "rate" %}>
                 {% for value, label in ryczalt_rates %}
                 <option value="{{ value }}"{% if value == selected_ryczalt_rate %} selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
+            {% include "wad/_rising_rate_note.html" %}
             {% field_error "rate" %}
         </div>
     </details>
 </div>
 {% else %}
-<div{% if not in_grid %} class="md:w-1/2 md:pr-3"{% endif %}>
+<div class="group min-w-0{% if not in_grid %} md:w-1/2 md:pr-3{% endif %}">
     {% if in_grid %}<div class="field-head"><label for="rate">Ryczałt rate</label></div>{% else %}<label for="rate" class="form-label">Ryczałt rate</label>{% endif %}
     <select data-dropdown id="rate" name="rate" required class="field w-full"{% if not contracts.rates %} aria-describedby="rate-note"{% endif %} {% invalid "rate" %}>
         {% if not selected_ryczalt_rate %}<option value="" selected>Choose a rate</option>{% endif %}
@@ -57,6 +58,7 @@ twice are noticed above both (_counted_twice.html).
         <option value="{{ value }}"{% if value == selected_ryczalt_rate %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
     </select>
+    {% include "wad/_rising_rate_note.html" %}
     {% if not contracts.rates %}<p class="field-note" id="rate-note">Choose the rate your contract will have.</p>{% endif %}
     {% field_error "rate" %}
 </div>

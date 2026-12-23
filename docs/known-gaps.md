@@ -3,11 +3,11 @@
 What the application does not do, where that is not obvious. The README lists the main ones, and the end of the
 [guide's chapter on taxes](../wad/guide/taxes.md) the months and returns to file elsewhere.
 
-- **A year at several ryczałt rates is not worked out.** Deductions would have to be split between the rates by revenue
-  (art. 11 ust. 3), so such a year has no ryczałt figure and no PIT-28. Record what you paid for each month, and file
-  the return elsewhere.
-- **The 12.5% rate over 100,000 zł a year is not worked out** (art. 12 ust. 1 pkt 4), as for research and development
-  services. All of a contract's revenue is taxed at its one rate, 8.5%.
+- **A year at several ryczałt rates has no PIT-28.** Its ryczałt is worked out for each month and the year, with the
+  deductions split between the rates by revenue (art. 11 ust. 3), but the return is not produced. File it elsewhere.
+- **The ryczałt rates for related parties are not worked out.** From 1 January 2027, revenue from a related party is
+  taxed at 15% instead of 12.5% over 100,000 zł a year (art. 12 ust. 1 pkt 4), and at 17% from the first złoty for
+  letting intellectual property other than copyright works (pkt 1 lit. b). Dz.U. 2026 poz. 1585 art. 3 and 4.
 - **Suspension is not recorded.** A business suspended in CEIDG owes no social or health contributions for a full
   calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
   not count towards the health contribution. Here every month is counted as active, so the dues and the health
@@ -41,9 +41,9 @@ What the application does not do, where that is not obvious. The README lists th
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,
-  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere or a year at
-  several ryczałt rates. A free form for contributions was left out on purpose: a transfer entered there and on its
-  month's page would be deducted twice, and no page would show it.
+  cannot be entered. The amount is the one worked out here, typed only for a month handled elsewhere. A free form for
+  contributions was left out on purpose: a transfer entered there and on its month's page would be deducted twice, and
+  no page would show it.
 - **A filed JPK_EWP is not compared with its year.** Only the PIT-28 asks for a correction when the year changes.
 - **A PIT-28 refund paid out to you is not recorded.** A correction filed after it states too little left to pay on the
   Overview: add the refund to it.

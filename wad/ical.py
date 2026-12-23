@@ -292,9 +292,9 @@ def stated(deadline: obligations.Deadline) -> str:
     to read past in a calendar client, and the amount is the one thing the event still states in
     its own right.
 
-    Empty where the figure it is taken from is missing, which is a year at more than one ryczałt
-    rate or one whose published bases nobody has entered. A zero is said in words. A PIT-28's
-    correction says what it is for, and what it changes.
+    Empty where the figure it is taken from is missing, which is a year whose published bases nobody
+    has entered. A zero is said in words. A PIT-28's correction says what it is for, and what it
+    changes.
     """
     amount = deadline.amount
     if deadline.correction:
@@ -433,11 +433,6 @@ def month_note(month: obligations.Month) -> str:
             nothing.append(f"{capfirst(label)} {'to correct' if obligation.awaits_correction else 'settled'} in PIT-28")
             continue
 
-        # A ryczałt typed in for a year at more than one rate has no figure, but what was paid.
-        if obligation.amount is None and obligation.is_settled:
-            paid.append(f"{label} {money(obligation.paid)}")
-            continue
-
         if obligation.amount is None:
             continue
 
@@ -469,16 +464,12 @@ def month_note(month: obligations.Month) -> str:
 
 def _unknown(obligation: obligations.Obligation, year: int) -> str:
     """Why a transfer states no figure, after its name: a year whose contribution bases staff
-    have not entered, a year at more than one ryczałt rate, or what the month's page says to put
-    right."""
+    have not entered, or what the month's page says to put right."""
     named = capfirst(obligation.kind.label)
     reason = obligation.reason
 
     if reason == obligations.NO_BASES.format(year=year):
         return f"{named} for {year} not added yet"
-
-    if reason == obligations.MIXED_RATES.format(year=year):
-        return f"{named}: not calculated, because {year} has more than one rate"
 
     return f"{named}: {reason[:1].lower()}{reason[1:].rstrip('.')}"
 

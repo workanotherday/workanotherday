@@ -547,14 +547,14 @@ class FormTests(EntriesTestCase):
         response = self.client.get(reverse("register_entry_create", kwargs={"pk": self.seller.pk}))
 
         self.assertContains(response, "<h1", count=1)
-        self.assertContains(response, '<option value="12" selected>')
+        self.assertContains(response, '<option value="12.00" selected>')
 
     def test_its_form_shows_its_rate(self) -> None:
         entry = self._entry(rate=D(10))
 
         response = self.client.get(reverse("register_entry_edit", kwargs={"pk": entry.pk}))
 
-        self.assertContains(response, '<option value="10" selected>')
+        self.assertContains(response, '<option value="10.00" selected>')
 
     def test_its_form_shows_it(self) -> None:
         entry = self._entry(kind=RegisterEntry.Kind.DIFFERENCE)
