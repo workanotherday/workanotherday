@@ -529,9 +529,8 @@ def _revenue(positions: _Positions, schedule: Schedule, columns: Columns) -> Non
     positions.amount("P_105", register.health_deduction)
     positions.amount("P_107", register.health_deduction)
 
-    # F. The deductions apportioned to the rates under art. 11 ust. 3, neither more than the rate's
-    # revenue leaves: the social one by the shares of part D (F.1), the health one by the revenue
-    # itself (F.2).
+    # F. The deductions apportioned to the rates under art. 11 ust. 3 by the shares of part D, the
+    # social one (F.1) and then the health one (F.2), neither more than the rate's revenue leaves.
     for at, share in columns:
         positions.amount(at.social, share.social)
     for at, share in columns:
