@@ -34,6 +34,7 @@ You can't switch between days and hours once a day off is booked, an hour is log
 ## Working from Poland {#poland}
 
 For a JDG on ryczałt, invoicing businesses abroad.
+If you don't have a JDG yet, see [Starting a JDG](/guide/starting-a-jdg/).
 
 1. In setup, enter your NIP and select **Find my business**. It fills any empty fields among the business name and
    address, REGON, your name and the start date. Check them, and fill in anything missing, before you continue. A
