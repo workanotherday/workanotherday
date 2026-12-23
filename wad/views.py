@@ -3794,6 +3794,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             and return_deadline.corrects == str(tax_return.pk),
             "refused_as_filed": tax_return is not None and edeklaracje.refused_as_filed(tax_return),
             "purpose": _return_purpose(tax_return) if tax_return else "",
+            "files_elsewhere": obligations.files_elsewhere(schedule),
             # The gateway's acceptance is the one a return cannot be taken back from here; one
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": tax_return is not None and tax_return.is_filed and not tax_return.is_accepted,
@@ -3854,17 +3855,16 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     if tax_return.may_have_arrived or edeklaracje.refused_as_filed(tax_return):
         return ""
 
-    # A year at several rates is filed elsewhere whatever it comes to, as said below.
-    if unconverted and not schedule.mixed_rates:
+    if unconverted:
         return OUTDATED_RETURN
 
     stored = bytes(tax_return.xml)
     try:
         current = pit28.render(schedule, purpose=pit28.purpose_of(stored), opp=pit28.opp_of(stored))
-    except pit28.ReasonsNeededError as error:
+    except pit28.ElsewhereError as error:
         return f"Delete this return. {error}"
     except pit28.UnfilableError as error:
-        return f"Delete this return. {error}" if schedule.mixed_rates else str(error)
+        return str(error)
 
     return OUTDATED_RETURN if pit28.positions_of(current) != pit28.positions_of(stored) else ""
 
@@ -3930,9 +3930,8 @@ def _return_reason(seller: Seller, schedule: obligations.Schedule, unconverted: 
     if unlisted:
         return unlisted
 
-    # A year at several rates can't be produced once it is over either.
     if not _year_is_over(year):
-        return pit28.refusal(schedule) if schedule.mixed_rates else f"From 1 January {year + 1}."
+        return f"From 1 January {year + 1}."
 
     # What the gateway makes of a return in flight decides whether the next one is a correction.
     if seller.tax_returns.filter(year=year, state=TaxReturn.State.SENDING).exists():
@@ -5692,11 +5691,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_overpaid": _return_overpaid(schedule, filed),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
-            # Whether the year's return is still to file elsewhere. One produced while the year held a
-            # single rate no longer states it, and is to be deleted first (`_outdated`).
-            "files_elsewhere": schedule.mixed_rates
-            and (tax_return is None or not tax_return.is_filed)
-            and not obligations.return_unsettled(seller, year),
+            # One produced before the year came to what it now does no longer states it, and is to be
+            # deleted first (`_outdated`).
+            "files_elsewhere": obligations.files_elsewhere(schedule),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": filed is not None and obligations.return_paid(seller, year, filed).corrected,
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),

@@ -1300,8 +1300,8 @@ def _deadlines(
             on=due,
             what=f"PIT-28 for {year}",
             note=(
-                f"Filed from {opens:%-d %B %Y}. {_how_to_file(built)}"
-                " The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
+                f"Filed from {opens:%-d %B %Y}. {'' if tax_return else _how_to_file(built) + ' '}"
+                "The amount due is the year's ryczałt less the ryczałt recorded as paid for its months."
             ),
             amount=_return_balance(built, tax_return),
         ),
@@ -1337,18 +1337,57 @@ def _settlement(built: Schedule, holidays: Container[datetime.date]) -> Deadline
     )
 
 
-def _how_to_file(built: Schedule) -> str:
-    """Where the year's PIT-28 is filed, as its deadline's note says it."""
+def _how_to_file(built: Schedule, *, correction: bool = False) -> str:
+    """Where the year's PIT-28, or a correction of it, is filed, as its deadline's note says it."""
     if return_unsettled(built.seller, built.year):
         return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
 
-    if built.mixed_rates:
-        return "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year at several rates."
+    # The tab produces none until then (`views._return_reason`), and the amount can change what is filed.
+    if built.today.year > built.year and _unconverted(built):
+        return "Don't file it yet: an invoice has no PLN amount. The year's PIT-28 tab names it."
+
+    if files_elsewhere(built):
+        what = "a correction" if correction else "your PIT-28"
+        how = f"File {what} in e-Urząd Skarbowy and record it on the year's PIT-28 tab"
+        # Another recorded against one produced before would be taken to state its figures (`views._outdated`).
+        newest = built.seller.tax_returns.filter(year=built.year).first()
+        if newest is not None and not newest.is_filed:
+            how = (
+                "If you filed the return produced on the year's PIT-28 tab, record that there. If not, delete it, file "
+                f"{what} in e-Urząd Skarbowy and record it there"
+            )
+        return f"{how}: Work Another Day doesn't produce it for a year with przychód below zero at one rate."
+
+    if correction:
+        return (
+            "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
+            "record it there."
+        )
 
     return (
         "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, where the przychód "
         "from the business is entered by hand."
     )
+
+
+def files_elsewhere(built: Schedule) -> bool:
+    """Whether the year's next PIT-28, a correction included, is one to file in e-Urząd Skarbowy, as the
+    form can't state a rate below nothing (`pit28.ElsewhereError`).
+
+    Not while that can still change: before the year is over, or with an invoice short of its PLN
+    figure, either of which can make up for the loss. Nor while a return sent from here may be filed.
+    """
+    return (
+        built.today.year > built.year
+        and built.register.rate_below_nothing is not None
+        and not _unconverted(built)
+        and not return_unsettled(built.seller, built.year)
+    )
+
+
+def _unconverted(built: Schedule) -> bool:
+    """Whether an invoice of the year is short of its PLN figure."""
+    return bool(ewidencja.unconverted(ewidencja.incomplete(built.seller), built.year))
 
 
 def return_unsettled(seller: Seller, year: int) -> bool:
@@ -1411,22 +1450,13 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
         return None
 
     balance = pit28.figures_of(now).balance
-    how = (
-        "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
-        "record it there."
-    )
-    if built.mixed_rates:
-        how = (
-            "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab: Work Another Day doesn't "
-            "produce it for a year at several rates."
-        )
-
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
         what=f"PIT-28 correction for {built.year}",
         note=(
-            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. {how} "
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. "
+            f"{_how_to_file(built, correction=True)} "
             "The amount is how much higher the correction's balance is, or, negative, how much lower. A refund is a "
             "negative balance."
         ),

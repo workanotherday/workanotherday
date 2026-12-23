@@ -708,12 +708,6 @@ class YearContracts:
     rates: tuple[RyczaltRate, ...]
 
     @property
-    def several_rates(self) -> bool:
-        """Whether their revenue is taxed at more than one rate whatever it comes to. Not where some
-        are at 8.5% and others at the 8.5% that rises, which are one rate up to 100,000 zł."""
-        return len({each.rate for each in self.rates}) > 1
-
-    @property
     def rate(self) -> RyczaltRate | None:
         """The rate an entry imported or typed in is offered at: the contracts' one rate, or 12% where
         there is no contract. Nothing where they have several, which leaves the choice to the seller."""

@@ -58,7 +58,7 @@ They share one limit of 100 000 zł, counted before the składki come off. An in
 register and the JPK_EWP, one at each rate, under the same number (Lp.). A correction comes off the part over the limit
 first. An invoice keeps the rate it was issued at, so a new choice on the contract applies to its drafts and later
 invoices. Invoices already issued at plain 8.5% don't count towards the limit. If they are for these services too, the
-ryczałt worked out here can be too low: work it out yourself.
+ryczałt worked out here can be too low: work it out yourself, and file the year's PIT-28 in e-Urząd Skarbowy.
 
 For the months before your first month, choose the same rate for the entries you add. An uploaded JPK_EWP doesn't say
 which 8.5% it means: Work Another Day takes this one if the file has rows at 12.5%, and otherwise follows your contract
@@ -67,8 +67,7 @@ entries, and do it again after each upload.
 
 If the year's register holds several rates, each is charged on its own przychód. The składki come off the przychód at
 each rate in proportion to it (art. 11 ust. 3): in a month, by that month's przychód, and in the PIT-28, by the year's.
-A correction comes off the przychód at its invoice's rate. Work Another Day doesn't produce the PIT-28 for such a year:
-[file it in e-Urząd Skarbowy](#pit-28).
+A correction comes off the przychód at its invoice's rate.
 
 If you recorded a month's ryczałt at an amount you worked out yourself, it stays as you recorded it. If the ryczałt
 worked out here is higher, the month's page shows the rest to transfer.
@@ -871,8 +870,8 @@ page.
   intellectual property other than copyright works
   ([Dz.U. 2026 poz. 1585](https://eli.gov.pl/eli/DU/2026/1585)).
 - A PIT-28 with any of these. File it in e-Urząd Skarbowy instead:
-  - przychód at more than one ryczałt [rate](#month-by-month), which includes 8.5% and 12.5% once you pass
-    100 000 zł;
+  - a year's przychód below zero at one of its ryczałt [rates](#month-by-month), for example an FX loss on last year's
+    invoice at a rate you no longer bill at;
   - reliefs (PIT/O) or any other attachment;
   - przychód from anything other than your business;
   - a home address abroad;

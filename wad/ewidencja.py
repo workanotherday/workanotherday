@@ -69,6 +69,11 @@ def whole_zlote(amount: decimal.Decimal) -> decimal.Decimal:
     return amount.quantize(ZLOTY, rounding=decimal.ROUND_HALF_UP)
 
 
+def whole_grosze(value: decimal.Decimal) -> decimal.Decimal:
+    """To two decimal places, halves upward."""
+    return value.quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+
+
 def apportioned(total: decimal.Decimal, weights: Sequence[decimal.Decimal]) -> list[decimal.Decimal]:
     """A total of whole grosze split in proportion to the weights, to the grosz.
 
@@ -110,6 +115,20 @@ class RateShare:
     def ryczalt(self) -> decimal.Decimal:
         """The rate applied to the base, before any rounding."""
         return self.base * self.rate / PERCENT
+
+
+@dataclasses.dataclass(frozen=True)
+class YearShare(RateShare):
+    """A year's `RateShare`, with what the PIT-28 states of it besides: the rate's share of the year's
+    revenue in percent, and how much of the deduction is the social contributions'."""
+
+    percent: decimal.Decimal
+    social: decimal.Decimal
+
+    @property
+    def health(self) -> decimal.Decimal:
+        """The rest of the deduction, half the health contribution's part."""
+        return self.deducted - self.social
 
 
 def month_by_rate(
@@ -225,26 +244,42 @@ class Year:
         return sum((entry.amount for entry in self.entries if entry.rate == rate), decimal.Decimal(0))
 
     @property
-    def by_rate(self) -> tuple[RateShare, ...]:
+    def rate_below_nothing(self) -> decimal.Decimal | None:
+        """A rate the year's revenue is below nothing at, which the PIT-28 can't state, or nothing
+        where there is none. A year below nothing in all has one."""
+        return next((rate for rate in self.rates if self.revenue_at(rate) < 0), None)
+
+    @property
+    def by_rate(self) -> tuple[YearShare, ...]:
         """The year's revenue at each rate, and its part of the deductions (art. 11 ust. 3), worked out
-        as PIT-28 does: the social contributions by the share of the revenue in percent to two places
-        (part F.1), half the health contribution by the revenue itself (F.2), and neither more than
-        the rate's revenue leaves.
+        as PIT-28 does: each rate's share of the revenue in percent to two places (part D), and the
+        social contributions (F.1), then half the health contribution (F.2), times that share,
+        neither more than the rate's revenue leaves.
+
+        The shares are rounded one by one, so they can come to 99.99% or 100.01%, and the parts to
+        slightly less or more than was paid. The form asks for no adjustment, and the Ministry's own
+        interactive PIT-28(27) makes none: it puts 33.33% over a 33.34% it is given
+        (e-formularze.mf.gov.pl, 23 December 2026).
+
+        For F.1 the form names part D's rounded share. For F.2 it names the rate's revenue over the
+        year's, which could be read as unrounded, but the interactive form takes the rounded share
+        there too. So does this, to come to the figures the Ministry's form does.
 
         A rate whose corrections outweigh its invoices has no revenue to tax or to deduct from, and
         takes nothing off the others.
         """
         earning = {rate: amount for rate in self.rates if (amount := self.revenue_at(rate)) > 0}
-        revenue = list(earning.values())
-        percents = apportioned(PERCENT, revenue)
-        social = apportioned(min(self.social_paid, sum(revenue, ZERO)), percents)
-        health = apportioned(self.health_deduction, revenue)
+        revenue = sum(earning.values(), ZERO)
+        social_paid = min(self.social_paid, revenue)
 
         shares = []
-        for rate, earned, social_part, health_part in zip(earning, revenue, social, health, strict=True):
-            social_at = min(social_part, earned)
-            health_at = min(health_part, earned - social_at)
-            shares.append(RateShare(rate=rate, revenue=earned, deducted=social_at + health_at))
+        for rate, earned in earning.items():
+            percent = whole_grosze(earned * PERCENT / revenue)
+            social = min(whole_grosze(social_paid * percent / PERCENT), earned)
+            health = min(whole_grosze(self.health_deduction * percent / PERCENT), earned - social)
+            shares.append(
+                YearShare(rate=rate, revenue=earned, deducted=social + health, percent=percent, social=social)
+            )
 
         return tuple(shares)
 
@@ -255,7 +290,7 @@ class Year:
         Halved and rounded here rather than where the year is totalled, so what the page
         subtracts is the figure the subtraction actually used.
         """
-        return (self.health_paid / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+        return whole_grosze(self.health_paid / 2)
 
     @property
     def deductions(self) -> decimal.Decimal:
@@ -294,7 +329,7 @@ class Year:
         sum rounded to the tax: at 5.5% or 8.5% a base can come to half a grosz, and rounded
         straight to złote it would land a złoty away from the return's.
         """
-        ryczalt = (share.ryczalt.quantize(GROSZ, rounding=decimal.ROUND_HALF_UP) for share in self.by_rate)
+        ryczalt = (whole_grosze(share.ryczalt) for share in self.by_rate)
 
         return whole_zlote(sum(ryczalt, ZERO))
 

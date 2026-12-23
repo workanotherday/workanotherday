@@ -69,6 +69,13 @@ class TabTestCase(ReturnTestCase):
             seller=self.seller, year=FORM_YEAR, state=TaxReturn.State.FILED, filed_on=filed_on, upo="<Potwierdzenie/>"
         )
 
+    def _below_nothing(self) -> None:
+        """An invoice at 17% of the year before, paid in this one at a loss: the form takes no minus."""
+        before = self._issued_in(12, year=FORM_YEAR - 1)
+        Invoice.objects.filter(pk=before.pk).update(ryczalt_rate=D("17.00"))
+        before.refresh_from_db()
+        self._paid(before, datetime.date(FORM_YEAR, 1, 15), "3.9000")
+
 
 class ProduceTests(TabTestCase):
     def test_producing_keeps_the_bytes_and_what_the_return_states(self) -> None:
@@ -243,53 +250,125 @@ class ProduceTests(TabTestCase):
 
 
 class SeveralRatesTests(TabTestCase):
-    """A year at several rates, whose PIT-28 is filed in e-Urząd Skarbowy."""
+    """A year at two rates: 40 000 zł at 12% and 40 000 zł at 8.5%, 4 800 zł and 3 400 zł of ryczałt."""
 
-    SAID = f"Przychód at more than one ryczałt rate in {FORM_YEAR}. File your PIT-28 in e-Urząd Skarbowy."
     DURING_IT = datetime.date(FORM_YEAR, 12, 10)
 
     def setUp(self) -> None:
         super().setUp()
         self._issued_in(3)
-        later = self._issued_in(4)
-        Invoice.objects.filter(pk=later.pk).update(ryczalt_rate=D("8.50"))
+        self.april = self._issued_in(4)
+        Invoice.objects.filter(pk=self.april.pk).update(ryczalt_rate=D("8.50"))
 
-    def test_the_tab_never_says_it_can_be_produced_later(self) -> None:
-        """Nor asks for what the return states of the seller."""
-        self.seller.kod_urzedu = ""
-        self.seller.save()
+    def test_it_is_produced_as_any_other(self) -> None:
+        self._paid_ryczalt(3, "4800.00")
 
-        for on in (self.DURING_IT, AFTER_IT):
-            with self.subTest(on):
-                page = self._page(on=on)
-                self.assertContains(page, self.SAID)
-                self.assertNotContains(page, "From 1 January")
-                self.assertNotContains(page, "Produce it first.")
-                self.assertContains(page, f"By 30 Apr {FORM_YEAR + 1}.")
+        self._produce()
+
+        tax_return = TaxReturn.objects.get()
+        pit28.validate(bytes(tax_return.xml))
+        assert (tax_return.revenue, tax_return.ryczalt, tax_return.balance) == (D(80000), D(8200), D(3400))
+        self.assertContains(self._page(), 'id="send-form"')
+
+    def test_the_tab_and_the_overview_offer_it_once_the_year_is_over(self) -> None:
+        self.assertContains(self._page(on=self.DURING_IT), f"From 1 January {FORM_YEAR + 1}.")
+        assert not button_disabled(self._page().content.decode(), "produce-button")
+
+        with today_is(AFTER_IT):
+            overview = self.client.get(self._url("obligations"))
+
+        assert '<span class="money">8 200.00</span> to pay.' in " ".join(overview.content.decode().split())
+        self.assertContains(overview, "Produce the file</a>")
+        self.assertNotContains(overview, "e-Urząd Skarbowy")
+        assert "Produce it on the year's PIT-28 tab" in self._return_note()
+
+    def test_one_produced_before_an_invoice_moved_to_another_rate_is_outdated(self) -> None:
+        self._produce()
+        assert views.OUTDATED_RETURN.replace("'", "&#x27;") not in self._page().content.decode()
+
+        Invoice.objects.filter(pk=self.april.pk).update(ryczalt_rate=D("12.00"))
+
+        self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
+
+    def test_one_to_file_elsewhere_instead_is_deleted_first(self) -> None:
+        """The one filed, recorded against it, would be taken to state its figures."""
+        self._produce()
+        self._below_nothing()
+
+        page = self._page()
+
+        self.assertContains(page, "Delete this return. Przychód at 17% for 2026 is negative.")
+        self.assertContains(page, "file your PIT-28 in e-Urząd Skarbowy.")
+        with today_is(AFTER_IT):
+            overview = self.client.get(self._url("obligations"))
+        self.assertContains(overview, "not filed. Delete it and file your PIT-28 in e-Urząd Skarbowy.")
+        self.assertContains(overview, "View the file</a>")
+        self.assertNotContains(overview, "File it</a>")
+        note = self._return_note()
+        assert "If you filed the return produced on the year's PIT-28 tab, record that there." in note
+        assert "If not, delete it, file your PIT-28 in e-Urząd Skarbowy and record it there" in note
+
+    def test_so_is_one_of_a_year_below_nothing_in_all(self) -> None:
+        Invoice.objects.exclude(pk=self.april.pk).delete()
+        self._produce()
+        self._below_nothing()
+        Invoice.objects.filter(pk=self.april.pk).delete()
+        assert self._schedule().register.revenue < 0
+
+        page = self._page()
+
+        self.assertContains(page, "Delete this return. Przychód at 17% for 2026 is negative.")
+        self.assertContains(page, "file your PIT-28 in e-Urząd Skarbowy.")
+
+    def test_a_year_below_nothing_at_one_rate_is_said_to_be_filed_elsewhere(self) -> None:
+        """Once it is over: until then, what it still bills at the rate can make up for the loss."""
+        self._below_nothing()
+        assert "e-Urząd Skarbowy" not in self._return_note(on=self.DURING_IT)
+        with today_is(self.DURING_IT):
+            self.assertNotContains(self.client.get(self._url("obligations")), "e-Urząd Skarbowy")
+
+        with today_is(AFTER_IT):
+            overview = self.client.get(self._url("obligations"))
+        tab = self._page()
+
+        self.assertContains(overview, "File it in e-Urząd Skarbowy.")
+        self.assertContains(overview, "Record filing</a>")
+        self.assertNotContains(overview, "Produce the file")
+        self.assertNotContains(tab, "Produce it first.")
+        self.assertContains(tab, f"By 30 Apr {FORM_YEAR + 1}.")
+        produce, file = re.findall(r'<li class="(step[^"]*)"', tab.content.decode())
+        assert (produce, file) == ("step", "step step-current")
+        assert "delete" not in self._return_note()
+        assert "File your PIT-28 in e-Urząd Skarbowy and record it on the year's PIT-28 tab" in self._return_note()
+        assert "Produce it" not in self._return_note()
+
+        self._hand_record()
+
+        assert "e-Urząd Skarbowy" not in self._return_note()
+
+    def test_an_invoice_short_of_its_pln_figure_is_dealt_with_first(self) -> None:
+        """It may be at the rate below nothing, and make up for the loss."""
+        self._below_nothing()
+        Invoice.objects.filter(pk=self.april.pk).update(revenue_pln=None, currency="XYZ")
+        schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=AFTER_IT)
+        assert schedule.register.rate_below_nothing == D(17)
+
+        assert not obligations.files_elsewhere(schedule)
+        assert "Don't file it yet: an invoice has no PLN amount." in self._return_note()
+        assert "e-Urząd Skarbowy" not in self._return_note()
+        assert "Produce it" not in self._return_note()
 
     def test_a_filed_year_is_not_told_to_file_its_return_again(self) -> None:
+        self._below_nothing()
         self._hand_record()
 
         page = self._page()
 
-        self.assertContains(page, "File any correction in e-Urząd Skarbowy.")
-        self.assertNotContains(page, "File your PIT-28")
-
-    def test_the_overview_says_where_to_file_it(self) -> None:
-        for on, records in ((self.DURING_IT, False), (AFTER_IT, True)):
-            with self.subTest(on), today_is(on):
-                page = self.client.get(self._url("obligations"))
-                self.assertContains(page, "File it in e-Urząd Skarbowy.")
-                assert (
-                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Record filing</a>' in page.content.decode()
-                ) is records
-                assert (
-                    f'href="{self._url()}" class="mt-3 btn btn-secondary">Produce the file</a>'
-                    not in page.content.decode()
-                )
+        self.assertContains(page, "file any correction in e-Urząd Skarbowy.")
+        self.assertNotContains(page, "file your PIT-28")
 
     def _produced_before(self, **fields: object) -> None:
-        """A return produced while the year had one rate."""
+        """A return produced before the year held what it now does."""
         TaxReturn.objects.create(
             seller=self.seller,
             year=FORM_YEAR,
@@ -298,38 +377,25 @@ class SeveralRatesTests(TabTestCase):
             **fields,
         )
 
-    def _return_note(self) -> str:
+    def _return_note(self, *, on: datetime.date = AFTER_IT) -> str:
         """What the calendar and an assistant are told of the return."""
-        schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=AFTER_IT)
+        schedule = obligations.schedule(self.seller, FORM_YEAR, set(), today=on)
         return next(each.note for each in schedule.deadlines if each.kind == obligations.DeadlineKind.RETURN)
 
     def _assert_note_warns(self) -> None:
         note = self._return_note()
         assert "may be filed already: check the year's PIT-28 tab before filing another" in note
         assert "Twój e-PIT" not in note
-        assert "File it in" not in note
-
-    def test_a_return_produced_while_the_year_had_one_rate_is_deleted_first(self) -> None:
-        """The one filed elsewhere would otherwise be recorded against its file and its balance."""
-        self._produced_before()
-
-        with today_is(AFTER_IT):
-            page = self.client.get(self._url("obligations"))
-
-        self.assertContains(page, "not filed. Delete it and file your PIT-28 in e-Urząd Skarbowy.")
-        self.assertContains(page, "View the file</a>")
-        self.assertNotContains(page, "File it</a>")
-        self.assertContains(self._page(), f"Delete this return. {self.SAID}")
-        assert "File it in e-Urząd Skarbowy" in self._return_note()
+        assert "e-Urząd Skarbowy" not in note
 
     def test_a_return_that_may_have_arrived_is_not_filed_a_second_time_elsewhere(self) -> None:
-        """Sent again as it is, it gets its UPO."""
+        """Sent again as it is, it gets its UPO, though the year is one to file elsewhere now."""
+        self._below_nothing()
         self._produced_before(may_have_arrived=True)
 
         with today_is(AFTER_IT):
             page = self.client.get(self._url("obligations"))
 
-        self.assertNotContains(page, "file your PIT-28 in e-Urząd Skarbowy")
         self.assertContains(page, "File it</a>")
         self.assertContains(self._page(), 'id="send-form"')
         self._assert_note_warns()
@@ -341,7 +407,6 @@ class SeveralRatesTests(TabTestCase):
         with today_is(AFTER_IT):
             page = self.client.get(self._url("obligations"))
 
-        self.assertNotContains(page, "Delete it")
         self.assertContains(page, "File it</a>")
         tab = self._page()
         self.assertContains(tab, "Already filed (code 411). Find it.")
@@ -356,7 +421,6 @@ class SeveralRatesTests(TabTestCase):
             page = self.client.get(self._url("obligations"))
 
         self.assertContains(page, "View status</a>")
-        self.assertNotContains(page, "file your PIT-28 in")
         self._assert_note_warns()
 
 
@@ -1164,21 +1228,50 @@ class CorrectionDueTests(TabTestCase):
 
         assert '<span class="money">120.00</span> overpaid.' in self._overview()
 
-    def test_a_year_that_cannot_be_stated_any_longer_is_corrected_elsewhere(self) -> None:
-        """A correction of a year at several rates isn't produced here, so it can only be recorded."""
-        invoice = self._issued_in(6, days="1")
+    def _issued_at_8_5(self, number: int) -> None:
+        invoice = self._issued_in(number, days="1")
         invoice.ryczalt_rate = D("8.5")
         invoice.save()
 
+    def test_a_second_rate_added_since_is_corrected_here(self) -> None:
+        """4 000 zł at 8.5% are 340 zł more, left to pay once the correction is filed. The 800 zł the first
+        return left are paid."""
+        self._pay_return("800.00")
+        self._issued_at_8_5(6)
+
         deadline = self._deadline()
-        assert deadline.corrects
-        # The ryczałt at both rates, less the 4 000 paid and the 800 the filed return left.
-        assert deadline.amount == self._schedule().annual_tax - 4800 == D(340)
-        assert "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab" in deadline.note
-        assert "Produce" not in deadline.note
+        assert (deadline.corrects, deadline.amount) == (str(self.filed.pk), D(340))
+        assert "Produce a correction on the year's PIT-28 tab" in deadline.note
         assert [month.month for month in self._schedule().months if month.awaits_correction] == [6]
         assert "Correct the PIT-28</a>" in self._month(6)
+        assert obligations.needs_correction(self.seller, FORM_YEAR)
+
+        correction = self._file(on=self.SINCE)
+
+        xml = bytes(correction.xml)
+        pit28.validate(xml)
+        assert pit28.purpose_of(xml) == pit28.Purpose.CORRECTION
+        stated = dict(pit28.positions_of(xml))
+        assert (stated["P_215"], stated["P_217"], stated["P_232"]) == ("340.00", "4800.00", "5140")
+        assert self._deadline().is_settled
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).amount == D(340)
+
+        self._pay_return("340.00")
+
+        assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).is_settled
+
+    def test_a_year_that_cannot_be_stated_any_longer_is_corrected_elsewhere(self) -> None:
+        self._below_nothing()
+
+        deadline = self._deadline()
+        assert (deadline.corrects, deadline.amount) == (str(self.filed.pk), 0)
+        assert "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab" in deadline.note
+        assert "Produce" not in deadline.note
+        assert "The year changed after it was filed. File a correction in e-Urząd Skarbowy." in self._overview()
         tab = self._page().content.decode()
+        assert "Przychód at 17% for 2026 is negative." in tab
+        assert "file any correction in e-Urząd Skarbowy." in tab
         assert 'data-opens="correction-dialog" disabled>' in tab
         assert "Filed elsewhere</summary>" in tab
 
@@ -1187,22 +1280,41 @@ class CorrectionDueTests(TabTestCase):
         assert TaxReturn.objects.count() == 2
         assert self._deadline().is_settled
 
-    def test_a_correction_produced_before_a_second_rate_is_deleted_and_filed_elsewhere(self) -> None:
+    def test_a_correction_produced_before_that_is_deleted_and_filed_elsewhere(self) -> None:
         self._issued_in(6, days="1")
         self._produce(on=self.SINCE)
-        invoice = self._issued_in(7, days="1")
-        invoice.ryczalt_rate = D("8.5")
-        invoice.save()
+        self._below_nothing()
 
         assert "not filed. Delete it and file a correction in e-Urząd Skarbowy." in self._overview()
+        assert "If not, delete it, file a correction in e-Urząd Skarbowy and record it there" in self._deadline().note
+
+    def test_a_correction_that_may_have_arrived_is_not_filed_a_second_time_elsewhere(self) -> None:
+        self._issued_in(6, days="1")
+        self._produce(on=self.SINCE)
+        TaxReturn.objects.filter(state=TaxReturn.State.PRODUCED).update(may_have_arrived=True)
+        self._below_nothing()
+
+        note = self._deadline().note
+
+        assert "may be filed already: check the year's PIT-28 tab before filing another" in note
+        assert "File a correction in" not in note
+        assert "Delete it" not in self._overview()
+
+    def test_a_correction_waits_for_an_invoice_short_of_its_pln_figure(self) -> None:
+        self._issued_in(6, days="1")
+        july = self._issued_in(7, days="1")
+        Invoice.objects.filter(pk=july.pk).update(revenue_pln=None, currency="XYZ")
+
+        note = self._deadline().note
+
+        assert "Don't file it yet: an invoice has no PLN amount." in note
+        assert "Produce a correction" not in note
 
     def test_a_year_at_several_rates_filed_elsewhere_needs_none(self) -> None:
         """A return recorded by hand states no figure to compare. What it leaves to pay is worked out
         here and typed when it is paid."""
         TaxReturn.objects.all().delete()
-        invoice = self._issued_in(6, days="1")
-        invoice.ryczalt_rate = D("8.5")
-        invoice.save()
+        self._issued_at_8_5(6)
         self._record({"filed_on": self.SINCE.isoformat()}, on=self.SINCE)
         self._issued_in(7, days="1")
 
