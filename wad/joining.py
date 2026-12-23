@@ -209,10 +209,10 @@ def revenue_revision(seller: Seller, register: list[ewidencja.Entry] | None = No
     """A digest of what Earlier revenue's check is of: the start date, the first month, the answer
     to where the register was kept, and the columns of every entry dated in the months handled
     elsewhere (`CHECKED_COLUMNS`), and of every row the register has there of an invoice issued
-    here (`register`, `earlier_rows` unless the caller has read them already). Posted with the
-    check and stored once it is passed, so an entry added, changed or deleted since, other months,
-    or another answer, leave the step not done until it is passed again. An import of a DRA that
-    declared another przychód takes the check back itself (`dra_import.import_dras`)."""
+    here (`register`, `earlier_rows` unless the caller has read them already). Stored once the
+    check is passed, so an entry added, changed or deleted since, other months, or another answer,
+    leave the step not done until it is passed again. An import of a DRA that declared another
+    przychód takes the check back itself (`reopen_revenue`)."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
     issued = [
         (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
@@ -225,10 +225,28 @@ def revenue_revision(seller: Seller, register: list[ewidencja.Entry] | None = No
     return hashlib.sha256(shown.encode()).hexdigest()
 
 
+def shown_revision(seller: Seller, revision: str) -> str:
+    """A digest of what Earlier revenue's check shows: the entries (`revision`, their
+    `revenue_revision`) and what the DRAs declared. Posted with the check, so one drawn before a DRA
+    was imported is not passed. Not stored, as a DRA that agrees leaves a check passed as it is."""
+    declared = sorted(_declared(seller, earlier_months(seller)).items())
+
+    return hashlib.sha256(repr((revision, declared)).encode()).hexdigest()
+
+
 def check_revenue(seller: Seller, revision: str) -> None:
     """Save Earlier revenue's check as passed for the entries whose digest is `revision`."""
     seller.joining_revenue_checked = revision
     seller.save(update_fields=["joining_revenue_checked"])
+
+
+def reopen_revenue(seller: Seller) -> None:
+    """Take Earlier revenue's check back, and any set aside for other dates (`set_aside`), which
+    going back to them would bring back."""
+    seller.joining_revenue_checked = ""
+    for each in seller.joining_set_aside:
+        each["answers"]["joining_revenue_checked"] = ""
+    seller.save(update_fields=["joining_revenue_checked", "joining_set_aside"])
 
 
 def _status(*, saved: bool) -> Status:
@@ -987,9 +1005,7 @@ def earlier_revenue(seller: Seller, register: list[ewidencja.Entry] | None = Non
         revenues[month] += row.amount
 
     months = earlier_months(seller)
-    declared = dict(
-        seller.contribution_declarations.filter(month__in=months, revenue__isnull=False).values_list("month", "revenue")
-    )
+    declared = _declared(seller, months)
     deductible = _deductible(seller, months) if declared else {}
 
     so_far = obligations.ZERO
@@ -1000,6 +1016,13 @@ def earlier_revenue(seller: Seller, register: list[ewidencja.Entry] | None = Non
         built.append(EarlierMonth(month, counts[month], revenues[month], so_far, declared.get(month), gap))
 
     return tuple(built)
+
+
+def _declared(seller: Seller, months: tuple[datetime.date, ...]) -> dict[datetime.date, decimal.Decimal]:
+    """The przychód from 1 January the DRA of each month declared, where one is known."""
+    declarations = seller.contribution_declarations.filter(month__in=months, revenue__isnull=False)
+
+    return dict(declarations.values_list("month", "revenue"))
 
 
 def revenue_gaps(seller: Seller) -> set[tuple[datetime.date, decimal.Decimal | None]]:
@@ -1293,7 +1316,9 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
             entered = revenues[each.month]
             if entered.gap and entered.declared is not None:
                 reason = REVENUE_DIFFERS.format(gap=entered.gap)
-                rows.append(_difference(each.month, "Przychód so far", entered.declared, entered.so_far, reason))
+                rows.append(
+                    _difference(each.month, "Przychód from 1 January", entered.declared, entered.so_far, reason)
+                )
         elif each.month == december:
             step, where = f"Paid for {december.year}", f"the {december.year} Overview"
             ours_social, social_missing = _december_social(seller, december)

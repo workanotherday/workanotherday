@@ -166,8 +166,7 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
         _check_payer(seller, read)
         year = seller.taxes_from.year if seller.taxes_from else 0
 
-        checked = bool(seller.joining_revenue_checked)
-        gaps = joining.revenue_gaps(seller) if checked else set()
+        gaps = joining.revenue_gaps(seller)
         months = _elsewhere(seller)
         december = _december_before(seller)
         for each in _latest(read):
@@ -190,8 +189,8 @@ def import_dras(seller: Seller, xml: bytes) -> Imported:
                     _record(seller, month, each, each.health)
                     recorded += 1
 
-        if checked and joining.revenue_gaps(seller) - gaps:
-            joining.check_revenue(seller, "")
+        if joining.revenue_gaps(seller) - gaps:
+            joining.reopen_revenue(seller)
 
     if not taken:
         message = "No DRA in the file is for a month before your first month in Work Another Day."

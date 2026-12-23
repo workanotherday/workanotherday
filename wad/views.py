@@ -7266,20 +7266,21 @@ def joining_first_month(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
 def joining_revenue_check(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """The joining mid-year wizard's check of Earlier revenue: the entries of each month handled
     elsewhere, their count and przychód. Continue saves the check as passed (`joining.check_revenue`)
-    and opens the next step. It is about the entries and the months the page showed (`revision`,
-    posted with it): sent from a page drawn before an entry, the start date or the first month
-    changed, it is refused, and the check is drawn again as it stands. Not found for a first month
-    in January, which leaves no month of its year handled elsewhere.
+    and opens the next step. It is about the entries, what the DRAs declared and the months the page
+    showed (`revision`, posted with it): sent from a page drawn before any of them, or the start
+    date, changed, it is refused, and the check is drawn again as it stands. Not found for a first
+    month in January, which leaves no month of its year handled elsewhere.
     """
     # Read, compared and saved under the write lock, the seller read there: an entry or an answer
     # saved meanwhile is in both what the page shows and its digest, or in neither.
     with transaction.atomic():
         seller = _revenue_joiner(request, pk)
         register = joining.earlier_rows(seller)
-        revision = joining.revenue_revision(seller, register)
+        entered = joining.revenue_revision(seller, register)
+        revision = joining.shown_revision(seller, entered)
         passed = request.method == "POST" and request.POST.get("revision") == revision
         if passed:
-            joining.check_revenue(seller, revision)
+            joining.check_revenue(seller, entered)
         else:
             shown = _revenue_check_figures(seller, register, revision)
 
@@ -7296,7 +7297,7 @@ def joining_revenue_check(request: AuthenticatedHttpRequest, pk: str) -> HttpRes
     )
 
 
-ENTRIES_CHANGED = "Not saved: your entries changed since you opened this page. Check them again."
+ENTRIES_CHANGED = "Not saved: your entries or DRAs changed since you opened this page. Check them again."
 
 
 # Where Earlier revenue asks the register was kept, each answer's way in (`?from=`): a JPK_EWP the
@@ -7631,13 +7632,13 @@ def _revenue_joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:
 
 
 def _revenue_check_figures(seller: Seller, register: list[ewidencja.Entry], revision: str) -> dict[str, object]:
-    """What the check of Earlier revenue shows of the entries (`register`), read with their digest (`revision`)
-    under the caller's write lock: each month handled elsewhere with its entries, any entries at a
-    rate the year can't be worked out with or that may count revenue twice, whether any month's DRA
-    is known and the first whose DRA declared another przychód, the foreign-currency invoices with
-    no payment date, and those months as one period. The list of steps beside it, with Back opening
-    the way in of the answer saved, or the question where it brings no entries in, is drawn after
-    the lock."""
+    """What the check of Earlier revenue shows of the entries (`register`), read with its digest
+    (`revision`) under the caller's write lock: each month handled elsewhere with its entries, any
+    entries at a rate the year can't be worked out with or that may count revenue twice, whether any
+    month's DRA is known and the first whose DRA declared another przychód, the foreign-currency
+    invoices with no payment date, and those months as one period. The list of steps beside it, with
+    Back opening the way in of the answer saved, or the question where it brings no entries in, is
+    drawn after the lock."""
     months = joining.earlier_revenue(seller, register)
 
     return {

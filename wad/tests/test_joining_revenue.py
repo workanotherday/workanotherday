@@ -1746,9 +1746,9 @@ class CountedTwiceTests(RevenueTestCase):
         edit = reverse("register_entry_edit", kwargs={"pk": total.pk})
         self.assertContains(
             response,
-            f'<li>March: <a href="{edit}" class="link figures">March {YEAR}</a> (<span class="money">70\u2009000.00'
+            f'<li>March: <a href="{edit}" class="link figures">March {YEAR}</a> (<span class="money">PLN 70\u2009000.00'
             '</span>) and <span class="figures">FV/1/2026, FV/2/2026</span> '
-            '(<span class="money">70\u2009000.00</span>)</li>',
+            '(<span class="money">PLN 70\u2009000.00</span>)</li>',
             html=True,
         )
 
@@ -1851,8 +1851,8 @@ class CountedTwiceTests(RevenueTestCase):
         assert self._twice() == [("3/2026", ("A/3/2026", "FV/3/2026"))]
         self.assertContains(
             self._check(),
-            '<span class="figures">A/3/2026</span> (<span class="money">70\u2009000.00</span>), '
-            '<span class="figures">FV/3/2026</span> (<span class="money">70\u2009000.00</span>)</li>',
+            '<span class="figures">A/3/2026</span> (<span class="money">PLN 70\u2009000.00</span>), '
+            '<span class="figures">FV/3/2026</span> (<span class="money">PLN 70\u2009000.00</span>)</li>',
         )
 
     def test_one_that_may_be_either_of_two_buyers_is_noticed_with_both(self) -> None:
@@ -2130,6 +2130,37 @@ class DeclaredTests(RevenueTestCase):
         self._import("66423.42", number="02")
         assert self._gaps() == []
         assert self._done()
+
+    def test_continue_from_a_check_drawn_before_a_dra_was_imported_is_refused(self) -> None:
+        """The page showed nothing of what the DRA declared: the check is drawn again with it."""
+        self._entry()
+        drawn = self._check().context["revision"]
+        self._import("20000.00")
+
+        response = self.client.post(self._url(), {"revision": drawn})
+
+        self.assertContains(response, views.ENTRIES_CHANGED)
+        self.assertContains(response, ">Gap<")
+        assert not self._done()
+
+    def test_a_dra_imported_under_another_first_month_opens_the_step_again(self) -> None:
+        """The check passed for July is set aside while the first month is May, and comes back with
+        July: the DRA imported meanwhile declared a przychód it did not show."""
+        self._entry()
+        self.client.post(self._url(), {"revision": self._check().context["revision"]})
+        self._move_first_month(5)
+        self._import("20000.00")
+
+        self._move_first_month(7)
+
+        assert not self._done()
+
+    def _move_first_month(self, number: int) -> None:
+        seller = Seller.objects.get(pk=self.seller.pk)
+        given_for = (seller.business_started_on, seller.taxes_from)
+        seller.first_month = month(number)
+        joining.set_aside(seller, given_for)
+        seller.save()
 
     def _done(self) -> bool:
         seller = Seller.objects.get(pk=self.seller.pk)

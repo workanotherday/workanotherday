@@ -257,7 +257,7 @@ class DifferencesTests(DrasTestCase):
         składki społeczne taken off it leave the two apart."""
         _, revenue = self._differences(dra(3, health=str(LOWER_AMOUNT), revenue="50000.00"))
 
-        assert (revenue.what, revenue.theirs, revenue.ours) == ("Przychód so far", D("50000.00"), D(0))
+        assert (revenue.what, revenue.theirs, revenue.ours) == ("Przychód from 1 January", D("50000.00"), D(0))
         assert revenue.details == "Your entries come to less than the DRA's przychód. Check Earlier revenue."
         assert [each.what for each in self._differences(dra(3, health=str(LOWER_AMOUNT), revenue="0.00"))] == [
             "Składka zdrowotna"
