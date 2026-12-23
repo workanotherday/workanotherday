@@ -1551,13 +1551,18 @@ class CurrencyEntryTests(EntriesTestCase):
         assert entry.difference_date == datetime.date(YEAR, 3, 31)
 
     def test_a_paid_entry_is_entered_by_the_day_it_was_paid_at_the_latest(self) -> None:
-        """Paid before its revenue arose, it can't have both dates moved after the payment."""
+        """Paid before its revenue arose, it is refused in the entry date's field, whether that is
+        moved after the payment or cleared, and the date of the przychód stands."""
         self.publisher.add_rate("EUR", datetime.date(YEAR, 3, 19), "4.2500")
         self._in_eur(entered_on=f"{YEAR}-03-10", paid_on=f"{YEAR}-03-20")
         entry = RegisterEntry.objects.get()
 
-        response = self._edit(entry, entered_on=f"{YEAR}-03-25")
-        self.assertContains(response, f"Enter the payment date, 20 March {YEAR}, or earlier.")
+        for entered_on in (f"{YEAR}-03-25", ""):
+            with self.subTest(entered_on=entered_on):
+                response = self._edit(entry, entered_on=entered_on)
+                assert response.context["errors"] == {
+                    "entered_on": f"Enter the payment date, 20 March {YEAR}, or earlier."
+                }
 
         self._edit(entry, entered_on=f"{YEAR}-03-15")
         entry.refresh_from_db()
@@ -1571,6 +1576,15 @@ class CurrencyEntryTests(EntriesTestCase):
         response = self._in_eur(entered_on="0001-01-01", paid_on="0001-01-02")
 
         self.assertContains(response, f"Enter 1 January {YEAR} or later.")
+        assert not RegisterEntry.objects.exists()
+
+    def test_a_payment_before_nbps_first_table_is_refused(self) -> None:
+        self.seller.business_started_on = datetime.date.min
+        self.seller.save()
+
+        response = self._in_eur(entered_on="0001-01-01", paid_on="0001-01-01")
+
+        self.assertContains(response, "exchange rate could not be fetched. Try again later.")
         assert not RegisterEntry.objects.exists()
 
     def test_a_payment_date_is_refused_for_an_amount_in_pln_or_a_negative_one(self) -> None:

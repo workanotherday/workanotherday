@@ -592,7 +592,9 @@ def _carried_difference_entries(seller: Seller, year: int) -> list[Entry]:
             note=EXCHANGE_DIFFERENCE_NOTE,
             entry_id=entry.pk,
         )
-        for entry in seller.register_entries.filter(paid_on__isnull=False)
+        for entry in seller.register_entries.filter(
+            Q(paid_on__year=year) | Q(revenue_date__year=year), paid_on__isnull=False
+        )
         if entry.difference_date is not None
         and entry.difference_date.year == year
         and entry.exchange_difference not in (None, decimal.Decimal(0))

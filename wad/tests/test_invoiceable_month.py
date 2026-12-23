@@ -298,6 +298,19 @@ class InvoiceableMonthTests(TestCase):
         assert difference.entered_on == december(31)
         assert difference.amount == invoice.net_total * decimal.Decimal("0.1")
 
+    def test_an_early_payment_in_pln_has_no_fx_difference_until_the_periods_last_day(self) -> None:
+        """Its revenue needs no rate, so its amount in PLN is known before the revenue arises."""
+        invoice = self._early_invoice()
+        Invoice.objects.update(currency="PLN", revenue_pln=invoice.net_total)
+
+        with today_is(december(28)):
+            self._pay(invoice, 28)
+            invoice = Invoice.objects.get()
+            assert (invoice.payment_pln, invoice.exchange_difference) == (invoice.net_total, None)
+
+        with today_is(december(31)):
+            assert invoice.exchange_difference == 0
+
     def test_an_early_payment_is_refused_before_the_issue_date_and_after_today(self) -> None:
         invoice = self._early_invoice()
         page = reverse("invoice_detail", kwargs={"pk": invoice.pk})

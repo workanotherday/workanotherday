@@ -627,12 +627,12 @@ same way.
 The ewidencja przychodów (art. 15 of the ryczałt act, [rozporządzenie](https://eli.gov.pl/eli/DU/2025/1294)), kept from
 your invoices and the [entries you add](#earlier) from before your first month in Work Another Day:
 
-| Entry                          | Dated                                                          | In PLN at                                                              |
-| ------------------------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| An issued invoice              | The last day of the period it bills                            | NBP's rate the working day before                                      |
-| An FX difference, gain or loss | The day the money arrived, or the invoice's date if it is later | NBP's rate the working day before the money arrived, less the invoice's |
-| A correction of a mistake      | As the invoice it corrects                                     | The corrected invoice's rate                                           |
-| A correction for a later event | The day it is issued                                           | The corrected invoice's rate                                           |
+| Entry                          | Dated                                                                          | In PLN at                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| An issued invoice              | The last day of the period it bills                                            | NBP's rate the working day before                                       |
+| An FX difference, gain or loss | The day the money arrived, or the last day of the period billed if it is later | NBP's rate the working day before the money arrived, less the invoice's |
+| A correction of a mistake      | As the invoice it corrects                                                     | The corrected invoice's rate                                            |
+| A correction for a later event | The day it is issued                                                           | The corrected invoice's rate                                            |
 
 If you issue an invoice elsewhere, such as to a buyer in Poland, select **Add entry** on the Register tab and fill in
 each column from the invoice.

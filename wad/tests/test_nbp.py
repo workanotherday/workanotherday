@@ -78,6 +78,13 @@ class RateBeforeTests(TestCase):
 
         assert self.publisher.requests == []
 
+    def test_a_day_with_no_table_before_it_is_refused_without_asking(self) -> None:
+        for day in (nbp.FIRST_TABLE, datetime.date.min):
+            with self.subTest(day=day), pytest.raises(nbp.NoTablePublishedError, match="its first is of 2002-01-02"):
+                nbp.rate_before("EUR", day)
+
+        assert not self.publisher.requests
+
     def test_today_is_answered_from_yesterday(self) -> None:
         """The near edge of what can be asked, and table A for yesterday is always published."""
         self.publisher.add_rate("EUR", _day_before(TODAY), RATE, TABLE)

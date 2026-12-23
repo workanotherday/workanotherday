@@ -340,7 +340,9 @@ def submitted(
         and revenue_date is not None
         and min(entered_on, revenue_date) > entry.paid_on
     ):
-        errors["revenue_date"] = f"Enter the payment date, {entry.paid_on.day} {entry.paid_on:%B %Y}, or earlier."
+        # Paid before its revenue arose, it was the day it was entered that allowed the payment.
+        field = "entered_on" if entry.revenue_date > entry.paid_on else "revenue_date"
+        errors[field] = f"Enter the payment date, {entry.paid_on.day} {entry.paid_on:%B %Y}, or earlier."
 
     if not document:
         errors["document"] = (

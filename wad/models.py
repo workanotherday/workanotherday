@@ -14,7 +14,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 
 from wad import nrb
-from wad.calendar_utils import now_in_poland
+from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.regions import region_name
 
@@ -2467,7 +2467,8 @@ class Invoice(models.Model):
     def exchange_difference(self) -> decimal.Decimal | None:
         """What art. 24c PIT adds to or takes off revenue once the money has landed.
 
-        Nothing until both values are known. Positive where the revenue as booked was worth
+        Nothing until both values are known and the day it arises has come (`difference_date`),
+        which an invoice in PLN paid early knows both values before. Positive where the revenue as booked was worth
         less than what arrived, which increases revenue; negative the other way, which
         reduces it in the year it arises, ryczalt having no cost category for it to become
         instead.
@@ -2475,6 +2476,9 @@ class Invoice(models.Model):
         Measured against the revenue as corrected, because what was booked for this invoice is
         what its corrections left standing, and what arrived is a payment of that.
         """
+        if self.difference_date is None or self.difference_date > today_in_poland():
+            return None
+
         booked = self.revenue_after_corrections
         if booked is None or self.payment_pln is None:
             return None
