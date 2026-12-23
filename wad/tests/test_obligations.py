@@ -5555,13 +5555,16 @@ class ReturnPaymentTests(PageTestCase):
 
     def test_a_months_ryczalt_paid_after_the_filing_counts_towards_what_the_return_stated(self) -> None:
         """One recorded on its month before the filing was recorded, or before such a day was
-        refused. One the return had already taken off, or one made before the filing, does not."""
+        refused, and one made the day the return was filed. One the return had already taken off, or
+        one made before the filing, does not."""
         self._filed(balance=D(4800), filed_on=datetime.date(YEAR + 1, 2, 15))
         march = datetime.date(YEAR, 3, 1)
         for paid_on, before, due in (
             (datetime.date(YEAR + 1, 2, 16), False, False),
             (datetime.date(YEAR + 1, 2, 16), True, True),
-            (datetime.date(YEAR + 1, 2, 15), False, True),
+            (datetime.date(YEAR + 1, 2, 15), False, False),
+            (datetime.date(YEAR + 1, 2, 15), True, True),
+            (datetime.date(YEAR + 1, 2, 14), False, True),
         ):
             with self.subTest(paid_on=paid_on, before=before):
                 TaxPayment.objects.all().delete()

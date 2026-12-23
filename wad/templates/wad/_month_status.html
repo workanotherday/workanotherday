@@ -6,7 +6,8 @@ the month's own page all say it, and copies would come to disagree about what "s
 A month still running is Upcoming. Once it is over a transfer left to record is Due, or late by
 so many days once its date has gone by; the DRA left to file is a chip of its own beside it,
 owed whatever the transfers stand at. A month with nothing left is Settled, or Nothing to pay
-where no transfer was owed a figure this application could state. A month before the seller's
+where no transfer was owed a figure this application could state, and PIT-28 correction where its
+ryczałt changed after the PIT-28 was filed. A month before the seller's
 first month in Work Another Day was handled elsewhere, and says so. Where a label beside it says
 Due already (`due_said`), as Next due does, a plain Due is left out.
 {% endcomment %}
@@ -26,9 +27,14 @@ Due already (`due_said`), as Next due does, a plain Due is left out.
             {% if month.owes_declaration and not month.is_declared %}
                 <span class="chip {% if late %}chip-overdue{% else %}chip-due{% endif %}">DRA to file</span>
             {% endif %}
+            {% if month.awaits_correction %}
+                <span class="chip chip-due">PIT-28 correction</span>
+            {% endif %}
         {% endif %}
     {% elif month.handled_elsewhere %}
         <span class="chip chip-quiet">Handled elsewhere</span>
+    {% elif month.awaits_correction %}
+        <span class="chip chip-due">PIT-28 correction</span>
     {% elif month.settled_on or month.is_settled %}
         <span class="chip chip-paid">Settled</span>
     {% else %}
