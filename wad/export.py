@@ -441,7 +441,12 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
             for kind in ("filings", "tax_returns", "vat_ue_returns", "vat_returns")
         },
         "contribution_declarations": [
-            {"month": declaration.month, "filed_on": declaration.filed_on, "health": declaration.health}
+            {
+                "month": declaration.month,
+                "filed_on": declaration.filed_on,
+                "health": declaration.health,
+                "revenue": declaration.revenue,
+            }
             for declaration in ContributionDeclaration.objects.filter(seller=seller)
         ],
         "zus_registrations": [

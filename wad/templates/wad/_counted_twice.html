@@ -1,0 +1,19 @@
+{% load money %}
+{% comment %}
+The notice of entries that may count a month's revenue a second time (`counted_twice`, each an
+ewidencja.CountedTwice), such as a month's total beside its invoices: each with its amount, linking
+to its form, and what it may count again: a month's documents with what they come to, or each invoice
+with its own amount. It is worked out from the register each time, so it stays until one of them is
+deleted or the entry takes its KSeF number.
+{% endcomment %}
+{% if counted_twice %}
+<div class="notice{% if class %} {{ class }}{% endif %}">
+    <p>Revenue that may be counted twice:</p>
+    <ul class="mt-1">
+        {% for each in counted_twice %}
+        <li>{{ each.entry.revenue_date|date:"F" }}: <a href="{% url 'register_entry_edit' pk=each.entry.entry_id %}" class="link figures">{{ each.entry.document }}</a> (<span class="money">PLN {{ each.amount|money }}</span>) and {% for documents, amount in each.others %}<span class="figures">{{ documents|join:", " }}</span> (<span class="money">PLN {{ amount|money }}</span>){% if not forloop.last %}, {% endif %}{% endfor %}</li>
+        {% endfor %}
+    </ul>
+    <p class="mt-1">Delete any entry that repeats the revenue of others. If none does, leave them all.</p>
+</div>
+{% endif %}

@@ -917,7 +917,7 @@ class ExportTests(EarlierTestCase):
             records = json.loads(archive.read("records.json"))
 
         (declaration,) = records["sellers"][0]["contribution_declarations"]
-        assert declaration == {"month": f"{YEAR}-03-01", "filed_on": None, "health": str(DECLARED)}
+        assert declaration == {"month": f"{YEAR}-03-01", "filed_on": None, "health": str(DECLARED), "revenue": None}
 
 
 class McpTests(CallerMixin, EarlierTestCase):

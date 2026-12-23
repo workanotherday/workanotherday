@@ -252,6 +252,27 @@ class DifferencesTests(DrasTestCase):
         assert (health.what, health.theirs, health.ours) == ("Składka zdrowotna", D("830.58"), LOWER_AMOUNT)
         assert health.details == "The DRA uses a different przychód band. Check Earlier revenue."
 
+    def test_a_przychod_the_entries_do_not_come_to(self) -> None:
+        """Nothing is entered here. A DRA whose figure the entries agree with lists none, as the
+        składki społeczne taken off it leave the two apart."""
+        _, revenue = self._differences(dra(3, health=str(LOWER_AMOUNT), revenue="50000.00"))
+
+        assert (revenue.what, revenue.theirs, revenue.ours) == ("Przychód from 1 January", D("50000.00"), D(0))
+        assert revenue.details == "Your entries come to less than the DRA's przychód. Check Earlier revenue."
+        assert [each.what for each in self._differences(dra(3, health=str(LOWER_AMOUNT), revenue="0.00"))] == [
+            "Składka zdrowotna"
+        ]
+
+    def test_the_steps_beside_them_show_earlier_revenue_to_check_again(self) -> None:
+        self.seller.joining_revenue_checked = joining.revenue_revision(self.seller)
+        self.seller.save()
+
+        response = self._import(kedu(dra(3, revenue="50000.00")))
+
+        steps = {step.url_name: step.done for step in response.context["progress"].steps}
+        assert not steps["joining_revenue"]
+        assert steps["joining_dras"]
+
     def test_a_dra_without_fp_and_fs_names_the_pesel(self) -> None:
         """Past 55 or 60 none are owed, which only the PESEL says."""
         total = str(SOCIAL_TOTAL - FUNDS + LOWER_AMOUNT)

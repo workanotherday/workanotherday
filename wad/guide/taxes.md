@@ -686,6 +686,20 @@ then. Type in or upload the others:
 To change or delete an entry, select its number in the register. An imported entry you change stays when you import
 again.
 
+The register and Earlier revenue say revenue may be counted twice where an entry with no KSeF number repeats others of
+its month:
+
+- it is the month's total, named with no figure but the year, such as March 2026, and the month's invoices come to the
+  same; or
+- it is an invoice entered again with its number written another way, such as FV 3/2026 and FV/03/2026.
+
+Delete the entry that repeats the revenue. If they are different invoices, leave both.
+
+Once you [import your DRAs](#earlier-dras), the last page of Earlier revenue shows the przychód you declared to ZUS
+beside your entries. Both are counted from 1 January. The DRA's figure is less the składki społeczne you paid, so it can
+be lower. **Gap** marks a month where that doesn't explain the difference: look for an entry that is there twice, or one
+that is missing. A DRA whose składka zdrowotna is based on last year's przychód shows no figure.
+
 ### Earlier payments and DRAs {#earlier-payments}
 
 For the months before your first month, record what you paid and what each DRA declared. Then the składki deducted from
