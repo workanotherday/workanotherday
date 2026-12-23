@@ -10,11 +10,13 @@ from django.test import TestCase
 from django.urls import reverse
 
 from wad import dashboard, drafting, notifications
+from wad.documents import records_html
 from wad.drafting import DraftLine
-from wad.models import Contract, Invoice, LoggedHours, TimeOff, TimeUnit
+from wad.models import Contract, Invoice, LoggedHours, RegisterEntry, TimeOff, TimeUnit
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, store_invoice
+from wad.tests.factories import make_buyer, make_contract, make_seller, store_invoice
 from wad.tests.pages import refused
+from wad.tests.test_setup import SETUP
 
 D = decimal.Decimal
 TODAY = datetime.date(2026, 11, 10)
@@ -109,6 +111,46 @@ class SwitchTests(UntrackedTestCase):
             ("none", "Not tracked", False),
         ]
         assert page.context["unit_fixed"] is False
+
+
+class CreateTests(UntrackedTestCase):
+    """A contract made not tracked, whatever the fields its form hides sent."""
+
+    def _assert_made(self, contract: Contract) -> None:
+        assert (contract.unit, contract.currency) == ("none", "CHF")
+        assert contract.rate is contract.max_working_days is contract.max_hours_per_month is None
+        assert contract.working_hours_per_day == 8
+
+    def test_by_the_contract_form(self) -> None:
+        response = self.client.post(
+            reverse("contract_create"),
+            {
+                "name": "Retainer",
+                "seller": str(self.contract.seller.pk),
+                "buyer": str(self.contract.buyer.pk),
+                "start_date": "2026-01-01",
+                "end_date": "2026-12-31",
+                "invoicing_enabled": "1",
+                "unit": "none",
+                "max_working_days": "200",
+                "max_hours_per_month": "0",
+                "working_hours_per_day": "",
+                "rate": "-1",
+                "currency": "CHF",
+            },
+            follow=True,
+        )
+
+        contract = Contract.objects.get(name="Retainer")
+        self.assertRedirects(response, reverse("invoice_list", kwargs={"pk": contract.pk}))
+        self._assert_made(contract)
+
+    def test_by_setup(self) -> None:
+        self.client.force_login(User.objects.create_user("new"))
+
+        self.client.post(reverse("setup"), {**SETUP, "unit": "none"})
+
+        self._assert_made(Contract.objects.get(user__username="new"))
 
 
 class DraftTests(UntrackedTestCase):
@@ -222,3 +264,93 @@ class PageTests(UntrackedTestCase):
 
         assert self._card() is None
         assert self.client.get(reverse("invoice_list", kwargs={"pk": self.contract.pk})).status_code == 200
+
+    def test_deleting_it_names_no_days_off(self) -> None:
+        page = self.client.get(reverse("contract_settings", kwargs={"pk": self.contract.pk}))
+
+        self.assertContains(page, "The contract is deleted permanently.")
+
+
+class ElsewhereTests(UntrackedTestCase):
+    """One billing a private person, whose invoices can't be issued here."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seller = make_seller(self.user, "PL")
+        self.contract = self._private_contract("Client")
+
+    def _private_contract(self, name: str) -> Contract:
+        buyer = make_buyer(self.user, "CH")
+        buyer.is_business = False
+        buyer.save()
+
+        return self._contract(name=name, unit=TimeUnit.NONE, seller=self.seller, buyer=buyer)
+
+    def _states(self) -> dict[str, str]:
+        return {card.contract.name: card.state for card in dashboard.cards(self.user, TODAY, OCTOBER)}
+
+    def _keep_taxes(self) -> None:
+        self.seller.taxes_enabled = True
+        self.seller.business_started_on = datetime.date(2026, 9, 1)
+        self.seller.save()
+
+    def test_it_has_no_card_where_the_taxes_are_kept_elsewhere(self) -> None:
+        Contract.objects.exclude(pk=self.contract.pk).delete()
+
+        assert self._states() == {}
+
+    def test_its_month_may_need_an_entry_in_the_register_as_another_buyers_does(self) -> None:
+        """Two private persons in one country, whose entries can't be told apart: with one entry, neither
+        month is known to be in the register."""
+        self._keep_taxes()
+        self._private_contract("Other")
+        Contract.objects.exclude(seller=self.seller).delete()
+
+        asked = self._states()
+        self.assertContains(self.client.get(reverse("index")), "Add invoice to register", count=2)
+        self._register()
+        one_entered = self._states()
+        self._register()
+
+        assert asked == one_entered == {"Client": "elsewhere", "Other": "elsewhere"}
+        assert self._states() == {"Client": "registered", "Other": "registered"}
+        self.assertNotContains(self.client.get(reverse("index")), "0 days")
+
+    def _register(self) -> None:
+        """Enter an invoice issued elsewhere to a buyer in Switzerland without a tax number."""
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            issued_elsewhere=True,
+            entered_on=TODAY,
+            revenue_date=OCTOBER,
+            document="1/10/2026",
+            buyer_country="CH",
+            amount=D(5000),
+            rate=D(12),
+        )
+
+
+class RecordsTests(UntrackedTestCase):
+    """Download records: its issued invoices alone."""
+
+    def _offered(self) -> bool:
+        page = self.client.get(reverse("invoice_list", kwargs={"pk": self.contract.pk}))
+
+        return reverse("contract_records", kwargs={"pk": self.contract.pk}) in page.content.decode()
+
+    def test_they_are_offered_once_an_invoice_is_issued(self) -> None:
+        invoice = store_invoice(self.contract, month=SEPTEMBER)
+        assert not self._offered()
+
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+
+        assert self._offered()
+
+    def test_they_hold_the_invoices_with_no_timesheet(self) -> None:
+        invoice = store_invoice(self.contract, month=SEPTEMBER)
+        Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
+
+        page = records_html(self.contract, SEPTEMBER, OCTOBER)
+
+        assert page.count('<section class="sheet">') == 1
+        assert invoice.number in page

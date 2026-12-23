@@ -53,6 +53,33 @@ def test_the_unit_decides_the_cap_and_the_rate_asked_for(form: Page) -> None:
     expect(form.locator("#unit-value")).to_have_value("hour")
 
 
+def test_not_tracked_asks_for_no_limit_hours_or_rate(form: Page) -> None:
+    """Only the currency is left of the rate, under a label of its own."""
+    hidden = (
+        form.get_by_label("Max working days a year"),
+        form.get_by_label("Max hours a month"),
+        form.get_by_label("Hours in a working day"),
+        form.locator("#rate"),
+        form.get_by_text("Day rate"),
+        form.get_by_text("Hourly rate"),
+    )
+    label = form.locator("label[for=currency]")
+    expect(label).to_be_hidden()
+
+    form.get_by_role("button", name="Not tracked", exact=True).click()
+
+    for each in hidden:
+        expect(each).to_be_hidden()
+    expect(label).to_be_visible()
+    expect(dropdown(form, "currency")).to_be_visible()
+    expect(form.locator("#unit-value")).to_have_value("none")
+
+    form.get_by_role("button", name="Days", exact=True).click()
+
+    expect(form.locator("#rate")).to_be_visible()
+    expect(label).to_be_hidden()
+
+
 def test_each_85_rate_says_which_services_rise_to_125(form: Page) -> None:
     """Only beside those rates: it is no concern of a contract at another."""
     Seller.objects.update(country="PL", taxes_enabled=True)

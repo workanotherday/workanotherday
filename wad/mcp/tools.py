@@ -1320,9 +1320,8 @@ def _typed_lines(asked: object, contract: Contract) -> tuple[list[str], list[str
     """The lines given, as the form's four columns: descriptions, quantities, units and prices.
 
     A line without a unit is in the contract's (`Contract.line_unit`). A figure may be given as a
-    number or as text, which
-    the form's rules then read as typed. Too many lines are passed on as blank ones, which those
-    rules refuse with what else is wrong.
+    number or as text, which the form's rules then read as typed. Too many lines are passed on as
+    blank ones, which those rules refuse with what else is wrong.
     """
     if isinstance(asked, list) and len(asked) > drafting.MAX_LINES:
         blank = [""] * (drafting.MAX_LINES + 1)

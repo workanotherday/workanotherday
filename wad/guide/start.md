@@ -1,8 +1,8 @@
 # Getting started
 
-Work Another Day is for independent contractors billed by the day or by the hour. Book your days off or log your hours
-on each contract's calendar, with your holidays and your client's, and invoice each month from its last working
-day.
+Work Another Day is for independent contractors billed by the day, by the hour or for a fixed fee. Book your days off or
+log your hours on each contract's calendar, with your holidays and your client's, and invoice each month from its last
+working day.
 
 ## Setting up {#setup}
 
@@ -90,7 +90,8 @@ For what Taxes leaves out, see [Not covered](/guide/taxes/#not-covered).
 
 From the month's last day, each contract's card on the dashboard shows the next step.
 
-1. **Create invoice**. It bills the days worked or the hours logged at the contract's rate.
+1. **Create invoice**. It bills the days worked or the hours logged at the contract's rate. If the contract's time is
+   not tracked, it copies the last invoice's lines.
 2. Check the draft, then issue it. From Poland to a business, **Send to KSeF** by the 15th of the next month. Otherwise,
    **Mark as issued**.
 3. Under **Email to buyer**, **Send** emails the PDF to the buyer. If there is no such step, download
@@ -116,7 +117,7 @@ The buyer's country sets:
 
 - **Enable invoicing** on a seller: when it is off, the seller is only a name and a country, and none of its contracts
   is invoiced.
-- **Enable invoicing** on a contract: when it is off, the contract has only its calendar.
+- **Enable invoicing** on a contract: when it is off, the contract is not invoiced.
 - **Email invoices** on a contract: when it is off, its invoices have no **Email to buyer** step.
 - **Enable taxes** on a seller: when it is on, the seller gets Taxes, and invoicing is turned on for all its contracts.
   Only invoices issued in Work Another Day and entries you add to the register count towards your taxes.

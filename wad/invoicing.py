@@ -266,9 +266,9 @@ def unfinished_lines(record: InvoiceRecord) -> str:
     A contract's first invoice starts with a line without a description. A line carried over from the
     contract's last invoice starts at a price of 0 when the currency changed since, and the month's
     own line does when the contract has no rate. The month's own line starts at a quantity of 0 when
-    nothing was worked in it. Issued, the 0 is charged, and a send to
-    KSeF cannot be taken back, so the draft waits until each is filled in or removed. An FA(3)
-    invoice cannot state a quantity of 0 at all.
+    nothing was worked in it. Issued, the 0 is charged, and a send to KSeF cannot be taken back, so
+    the draft waits until each is filled in or removed. An FA(3) invoice cannot state a quantity of 0
+    at all.
 
     A correction is held to nothing here: bringing a line down to 0 is one of the things a
     correction is for, and its lines start from the corrected invoice's figures, never from 0.

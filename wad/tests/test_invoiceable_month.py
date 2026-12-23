@@ -120,6 +120,15 @@ class InvoiceableMonthTests(TestCase):
 
         assert self._first_day(contract) == december(18)
 
+    def test_a_contract_not_tracked_has_the_last_weekday(self) -> None:
+        """Its term ends on Sunday the 20th, the last day its VAT-UE would need it to wait for."""
+        contract = self._contract(unit="none", buyer_country="DE", end_date=december(20))
+        assert self._first_day(contract) == december(18)
+
+        self._keep_taxes(contract)
+
+        assert self._first_day(contract) == december(20)
+
     def test_hours_logged_ahead_on_a_weekend_are_waited_for(self) -> None:
         """The term ends on Sunday the 20th, with hours logged on Saturday and, left from a longer
         term, on Monday."""

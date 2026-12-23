@@ -81,9 +81,9 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     last month's standing.
 
     The rate reaches the first line, which is the month's own work: its quantity is what the
-    calendar counts, in the contract's unit. A line added beside
-    it bills something else in a unit and at a price of its own, and the contract's rate stamped
-    onto an expense would read as an ordinary carry-over while overcharging it.
+    calendar counts, in the contract's unit. A line added beside it bills something else in a unit
+    and at a price of its own, and the contract's rate stamped onto an expense would read as an
+    ordinary carry-over while overcharging it.
 
     That line keeps the description it had last month. Where the contract's time is not tracked, there
     is no such line: every one carries over whole, and the first invoice starts with an empty one. In

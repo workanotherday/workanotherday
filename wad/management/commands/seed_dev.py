@@ -91,6 +91,7 @@ from wad.models import (
     Filing,
     Invite,
     Invoice,
+    LineUnit,
     LoggedHours,
     Purchase,
     Seller,
@@ -170,6 +171,11 @@ HOURLY_CAP = 120
 HOURS_BY_WEEKDAY = (D(8), D(8), D("7.5"), D(8), D(6), D(0), D(0))
 SATURDAY = 5
 FIRST_SATURDAY_HOURS = D(3)
+
+# The contract whose time is not tracked, billed the same fees each month.
+UNTRACKED_CONTRACT_NAME = "Fennwerk hosting"
+UNTRACKED_FEE = D("1200.00")
+UNTRACKED_BACKUP_FEE = D("45.00")
 
 # What the KSeF contract bills at, which is the one whose invoice is left a draft.
 KSEF_CURRENCY = "EUR"
@@ -380,8 +386,9 @@ class Command(BaseCommand):
         self._vat_seller(user)
 
         self._time_off(contracts)
-        # After the days off, which a contract in hours has none of.
+        # After the days off, which neither a contract in hours nor one not tracked has.
         contracts["hourly"] = self._hourly_contract(user, seller)
+        contracts["untracked"] = self._untracked_contract(user, seller)
         invoices = self._history(contracts["chf"])
         self._drafts(contracts["ksef"])
         eu_invoice = self._eu_invoice(contracts["ksef"])
@@ -392,6 +399,7 @@ class Command(BaseCommand):
         taxes_recorded = seller.contribution_payments.exists() or seller.tax_payments.exists()
         if not taxes_recorded:
             self._hourly_invoice(contracts["hourly"])
+            self._untracked_invoices(contracts["untracked"])
         self._deliveries(invoices)
         unfilled = 0
         if not taxes_recorded:
@@ -806,6 +814,25 @@ class Command(BaseCommand):
 
         return contract
 
+    def _untracked_contract(self, user: User, seller: Seller) -> Contract:
+        """A contract whose time is not tracked, hosting for a monthly fee, billed to the Swiss client
+        of the history. It started three months ago, so last month is the only one left to invoice."""
+        contract, _ = Contract.objects.get_or_create(
+            user=user,
+            name=UNTRACKED_CONTRACT_NAME,
+            defaults={
+                "unit": TimeUnit.NONE,
+                "start_date": _months_after(self.today.replace(day=1), -3),
+                "end_date": datetime.date(self.today.year, 12, 31),
+                "seller": seller,
+                "buyer": Buyer.objects.get(user=user, name=CHF_BUYER_NAME),
+                "currency": CURRENCY,
+                "ryczalt_rate": RYCZALT_RATE,
+            },
+        )
+
+        return contract
+
     def _history(self, contract: Contract) -> list[Invoice]:
         """A year that is over and one still running, invoiced month by month.
 
@@ -960,6 +987,28 @@ class Command(BaseCommand):
         fields, lines = drafted(contract, month)
         details = {"account_holder": contract.seller.name, "iban": IBAN, "bic": BIC, "vat_note": VAT_NOTE}
         self._issue(draw_up(contract, month, fields | details, lines))
+
+    def _untracked_invoices(self, contract: Contract) -> None:
+        """The first two months of the contract not tracked, issued by hand and paid: the first with its
+        lines typed in, the second as Create invoice drafts it from them.
+
+        Only into a contract with no invoice, and only before the taxes are recorded, as
+        `_hourly_invoice`'s.
+        """
+        if contract.invoices.exists():
+            return
+
+        first = contract.start_date
+        details = {"account_holder": contract.seller.name, "iban": IBAN, "bic": BIC, "vat_note": VAT_NOTE}
+        typed = [
+            DraftLine(f"Hosting - {first:%B %Y}", D(1), UNTRACKED_FEE, LineUnit.MONTH),
+            DraftLine("Backup, per server", D(3), UNTRACKED_BACKUP_FEE, LineUnit.ITEM),
+        ]
+
+        for month in (first, _months_after(first, 1)):
+            fields, lines = drafted(contract, month)
+            record = self._issue(draw_up(contract, month, fields | details, typed if month == first else lines))
+            record_payment(record, self._paid_on(record))
 
     def _vat_ue(self, seller: Seller, month: datetime.date, *, first_run: bool) -> None:
         """The VAT-UE of the month `_eu_invoice` issued, filed: with the fakes on, produced and sent

@@ -827,6 +827,54 @@ class HoursToolTests(CallerMixin, TaxpayerTestCase):
         assert found["total_hours"] == "13.0"
 
 
+class UntrackedToolTests(CallerMixin, TaxpayerTestCase):
+    """A contract whose time is not tracked, as the tools state it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.authorise(can_write=True)
+
+        self.untracked = make_contract(
+            self.user,
+            name="Retainer",
+            unit=TimeUnit.NONE,
+            start_date=datetime.date(YEAR, 1, 1),
+            end_date=datetime.date(YEAR, 12, 31),
+            seller=self.seller,
+            buyer=self.buyer,
+            currency="CHF",
+        )
+
+    def test_it_states_no_unit_cap_or_rate(self) -> None:
+        contracts = self.found("list_contracts")["contracts"]
+        contract = next(each for each in contracts if each["id"] == str(self.untracked.id))
+
+        assert (contract["unit"], contract["currency"]) == ("none", "CHF")
+        assert contract["max_working_days"] is contract["max_hours_per_month"] is contract["rate"] is None
+
+    def test_the_tools_counting_time_are_refused(self) -> None:
+        """Those that read it say what to call instead."""
+        contract = {"contract_id": str(self.untracked.id)}
+        monday = datetime.date(YEAR, 6, 1).isoformat()
+
+        for name in ("get_contract_year", "get_monthly_summary"):
+            result = self.call(name, contract)
+
+            assert result["isError"] is True
+            assert result["content"][0]["text"] == (
+                "The contract's time is not tracked, so it has no days or hours. Call list_invoices for what it billed."
+            )
+
+        for name, arguments in (
+            ("book_time_off", {"dates": [monday]}),
+            ("log_hours", {"entries": [{"date": monday, "hours": 8}]}),
+        ):
+            result = self.call(name, contract | arguments)
+
+            assert result["isError"] is True
+            assert result["content"][0]["text"] == "Retainer is not tracked. Nothing was saved."
+
+
 class InvoiceToolTests(CallerMixin, TaxpayerTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -1884,6 +1932,17 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
         self._update(lines=[development, travel])
 
         assert [line.unit for line in self._lines()] == ["day", "day"]
+
+    def test_a_line_of_a_contract_not_tracked_is_an_item_where_no_unit_is_given(self) -> None:
+        """The contract's own unit, none, is no line's."""
+        Contract.objects.filter(pk=self.contract.pk).update(unit=TimeUnit.NONE)
+        fee = {"description": "Fee", "quantity": 1, "price": 5000}
+
+        assert self._update(lines=[fee])["isError"] is False
+        assert [line.unit for line in self._lines()] == ["item"]
+
+        self._refused(self._update(lines=[{**fee, "unit": "none"}]), "line-1-unit: ")
+        assert [line.unit for line in self._lines()] == ["item"]
 
     def test_the_units_are_kept_where_the_lines_are_not_given(self) -> None:
         InvoiceLine.objects.filter(invoice=self.draft).update(unit="item")

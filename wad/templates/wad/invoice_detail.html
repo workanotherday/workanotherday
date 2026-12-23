@@ -256,7 +256,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
 {% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete draft "|add:invoice.number|add:"?" content_template="wad/_confirm.html" text=recreate action=discard_url confirm="Delete" %}
 {% endwith %}
 {% else %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete draft "|add:invoice.number|add:"?" content_template="wad/_confirm.html" text="You can create it again from the calendar." action=discard_url confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete draft "|add:invoice.number|add:"?" content_template="wad/_confirm.html" text="You can create it again." action=discard_url confirm="Delete" %}
 {% endif %}
 {% endif %}
 {% endblock %}

@@ -40,7 +40,8 @@ def freeze(record: Invoice) -> None:
     exists.
 
     Raises InvoiceStateError when the invoice changed while it was being frozen, or has a line
-    without a description or at 0, which it is not issued with, and SchemaValidationError when FA(3) cannot state it.
+    without a description or at 0, which it is not issued with, and SchemaValidationError when FA(3)
+    cannot state it.
     """
     if _frozen(record):
         return
