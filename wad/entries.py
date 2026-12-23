@@ -83,6 +83,12 @@ LARGEST_AMOUNT = decimal.Decimal("999999999999.99")
 # any number of them would take any time and memory to show.
 MOST_ENTRIES = 5000
 
+# How long before the first day an earlier entry may be dated the import from KSeF reads, for an
+# invoice issued in advance: January's, issued in December. An invoice may be issued from the 60th
+# day before the service is done (art. 106i ust. 7 of the VAT act), or earlier still where it states
+# the period it bills (ust. 8), which is rare enough to be entered by hand.
+IN_ADVANCE = datetime.timedelta(days=60)
+
 # The rates the form offers, highest first, as the register's file takes them.
 ENTRY_RATES = tuple(sorted(RATES, reverse=True))
 
@@ -324,8 +330,8 @@ def submitted(
         errors["document"] = (
             "Enter the invoice number." if kind == RegisterEntry.Kind.DIFFERENCE else "Enter the document number."
         )
-    elif len(document) > DOCUMENT_LENGTH:
-        errors["document"] = f"Enter at most {DOCUMENT_LENGTH} characters."
+    elif refusal := _text_refusal(document, DOCUMENT_LENGTH):
+        errors["document"] = refusal
     elif seller.invoices.filter(number=document, state__in=Invoice.ISSUED_STATES).exists():
         # Its entries are in the register already: the invoice's own, and its FX difference once
         # its payment is recorded on it.
@@ -352,13 +358,17 @@ def submitted(
     if ksef_number and not KSEF_NUMBER.fullmatch(ksef_number):
         errors["ksef_number"] = "Enter a valid KSeF number."
 
-    buyer_country = str(post_data.get("buyer_country", "")).strip().upper()
-    if buyer_country and buyer_country not in COUNTRY_NAMES and (entry is None or buyer_country != entry.buyer_country):
-        errors["buyer_country"] = "Choose a country."
-
-    buyer_tax_id = " ".join(str(post_data.get("buyer_tax_id", "")).split())
-    if len(buyer_tax_id) > TAX_ID_LENGTH:
-        errors["buyer_tax_id"] = f"Enter at most {TAX_ID_LENGTH} characters."
+    # Kept once set, as the first month may since have moved past it (`stranding`).
+    issued_elsewhere = kind == RegisterEntry.Kind.DOCUMENT and (
+        (entry is not None and entry.issued_elsewhere)
+        or (
+            kept_here
+            and revenue_date is not None
+            and seller.taxes_from is not None
+            and revenue_date >= seller.taxes_from
+        )
+    )
+    buyer_country, buyer_tax_id = _buyer(post_data, entry, errors, issued_elsewhere=issued_elsewhere)
 
     amount, currency_amount, converted_at = _amounts(post_data, kind, entry, converted, errors)
 
@@ -367,22 +377,12 @@ def submitted(
         errors["rate"] = "Choose a rate."
 
     note = " ".join(str(post_data.get("note", "")).split())
-    if len(note) > NOTE_LENGTH:
-        errors["note"] = f"Enter at most {NOTE_LENGTH} characters."
+    if refusal := _text_refusal(note, NOTE_LENGTH):
+        errors["note"] = refusal
 
     fields = {
         "kind": kind,
-        # Kept once set, as the first month may since have moved past it (`stranding`).
-        "issued_elsewhere": kind == RegisterEntry.Kind.DOCUMENT
-        and (
-            (entry is not None and entry.issued_elsewhere)
-            or (
-                kept_here
-                and revenue_date is not None
-                and seller.taxes_from is not None
-                and revenue_date >= seller.taxes_from
-            )
-        ),
+        "issued_elsewhere": issued_elsewhere,
         "entered_on": entered_on,
         "revenue_date": revenue_date,
         "document": document,
@@ -401,6 +401,34 @@ def submitted(
         fields |= _payment(seller, post_data, fields, converted, errors)
 
     return fields, errors or _entered_refusal(RegisterEntry(seller=seller, **fields), entry)
+
+
+def _buyer(
+    post_data: QueryDict, entry: RegisterEntry | None, errors: dict[str, str], *, issued_elsewhere: bool
+) -> tuple[str, str]:
+    """The buyer's country and tax number the form sent. A country an entry holds already is kept,
+    whatever it is. What to enter in a field refused goes into `errors`."""
+    buyer_country = str(post_data.get("buyer_country", "")).strip().upper()
+    if buyer_country and buyer_country not in COUNTRY_NAMES and (entry is None or buyer_country != entry.buyer_country):
+        errors["buyer_country"] = "Choose a country."
+
+    buyer_tax_id = " ".join(str(post_data.get("buyer_tax_id", "")).split())
+    if refusal := _text_refusal(buyer_tax_id, TAX_ID_LENGTH):
+        errors["buyer_tax_id"] = refusal
+
+    if issued_elsewhere and buyer_tax_id and not buyer_country:
+        # It says whether the invoice belongs in the month's VAT-UE (`vatue.month`).
+        errors["buyer_country"] = "Choose the buyer's country."
+
+    return buyer_country, buyer_tax_id
+
+
+def _text_refusal(text: str, longest: int) -> str:
+    """What to enter instead of a text JPK_EWP cannot state, or nothing where it can."""
+    if len(text) > longest:
+        return f"Enter at most {longest} characters."
+
+    return "Remove the hidden character, or type the text again." if schema.UNWRITABLE.search(text) else ""
 
 
 def _entered_refusal(sent: RegisterEntry, entry: RegisterEntry | None) -> dict[str, str]:
@@ -1185,9 +1213,10 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
     then by its number. The other tool's entry stands, its amount and rate being what was filed.
     A correction or an advance invoice is left to the seller to enter (`reading.ENTERED_KINDS`).
 
-    Read for the issue dates from the first day an entry may be dated to the end of the first
-    month: an invoice for a month kept elsewhere is issued by the 15th of the next (art. 106i ust. 1
-    of the VAT act).
+    Read for the issue dates from `IN_ADVANCE` before the first day an entry may be dated, but not
+    before the business started, to the end of the first month: an invoice for a month kept elsewhere
+    is issued by the 15th of the next (art. 106i ust. 1 of the VAT act). One issued before that first
+    day counts only where its revenue is dated in the months kept elsewhere (`_concerns`).
 
     Raises reading.ReadError where KSeF could not be read, and ImportRefusedError where nothing
     would be added or an invoice could not be entered, leaving the register as it was.
@@ -1200,7 +1229,9 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
 
     month_end = kept_from.replace(day=calendar.monthrange(kept_from.year, kept_from.month)[1])
     issued_to = min(month_end, today_in_poland())
-    sales = reading.sales(seller, ksef_token, issued_from=opens, issued_to=issued_to)
+    issued_from = max(opens - IN_ADVANCE, seller.business_started_on)  # ty: ignore[invalid-argument-type]
+    read = reading.sales(seller, ksef_token, issued_from=issued_from, issued_to=issued_to)
+    sales = [sale for sale in read if _concerns(sale, opens, kept_from)]
     if not sales:
         # Said only of the range KSeF was read for, which a start date or first month saved
         # meanwhile moves.
@@ -1249,6 +1280,16 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: decimal.Decimal) -> 
             raise ImportRefusedError(refusal)
 
     return Imported(added=len(added), left_out=len(sales) - len(added) - len(to_enter), to_enter=to_enter)
+
+
+def _concerns(sale: reading.Sale, opens: datetime.date, kept_from: datetime.date) -> bool:
+    """Whether an import of the months from `opens` to `kept_from` says anything of an invoice read
+    for it: one issued from `opens` on, or before it with its revenue in those months. One that could
+    not be read has only its KSeF number, which holds the day KSeF took it (`KSEF_NUMBER`)."""
+    if sale.issued_on is None:
+        return sale.ksef_number[11:19] >= f"{opens:%Y%m%d}"
+
+    return sale.issued_on >= opens or (sale.revenue_date is not None and opens <= sale.revenue_date < kept_from)
 
 
 def _carry_payments(replaced: QuerySet[RegisterEntry], added: list[RegisterEntry]) -> None:

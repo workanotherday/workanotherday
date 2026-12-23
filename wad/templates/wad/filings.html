@@ -47,7 +47,7 @@ year that lists nothing says why in place of its figures, as the Overview does.
                             {% if not filing %}
                             <p class="text-sm text-subtle">Produce it first.</p>
                             {% elif filing.is_in_flight %}
-                            {% include "wad/_awaiting_upo.html" %}
+                            {% include "wad/_awaiting_upo.html" with document=filing check="Ask your tax office whether it has the file." %}
                             {% elif filing.is_filed %}
                             <p class="text-sm text-muted">Filed {{ filing.filed_on|date:"j M" }}.</p>
                             {% else %}
@@ -56,6 +56,10 @@ year that lists nothing says why in place of its figures, as the Overview does.
                         </div>
                         {% url 'filing_send' pk=filing.pk as send_url %}
                         {% include "wad/_send_form.html" with document=filing action=send_url %}
+                        {% if waited_long %}
+                        {% url 'filing_record' pk=filing.pk as settle_url %}
+                        {% include "wad/_long_wait.html" with document=filing action=settle_url earliest_filed_on=produced_on summary="Record what the tax office says" %}
+                        {% endif %}
                         {% if filing.is_sendable %}
                         <details class="fold-line">
                             <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>

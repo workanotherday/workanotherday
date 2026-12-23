@@ -43,10 +43,12 @@ staff's alone.
 
 from __future__ import annotations
 
+import contextvars
 import datetime
 import functools
 import logging
 import secrets
+import threading
 import time
 from email.utils import formataddr, parseaddr
 from http import HTTPStatus
@@ -63,7 +65,7 @@ from allauth.account.internal.stagekit import clear_login, unstash_login
 from allauth.account.models import EmailAddress
 from allauth.account.signals import user_signed_up
 from allauth.account.utils import has_verified_email
-from allauth.account.views import PasswordResetDoneView, PasswordResetView, SignupView
+from allauth.account.views import PasswordChangeView, PasswordResetDoneView, PasswordResetView, SignupView
 from allauth.core import context
 from allauth.core.exceptions import ReauthenticationRequired
 from allauth.mfa.adapter import DefaultMFAAdapter
@@ -90,7 +92,7 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxLengthValidator
-from django.db import transaction
+from django.db import connections, transaction
 from django.dispatch import receiver
 from django.forms import Form as DjangoForm
 from django.http import HttpResponseRedirect
@@ -152,6 +154,12 @@ RESET_SENT_TO_KEY = "wad_reset_sent_to"
 
 # Set once a new set of recovery codes is made, so the page they are shown on next says to save them.
 CODES_MADE_KEY = "wad_recovery_codes_made"
+
+# How many seconds after a request its answer is taken to have been sent (`after_answering`).
+ANSWERED_AFTER = 1
+
+# What a change of the password is refused with when another was saved first.
+JUST_CHANGED = "Not saved: your password was changed a moment ago."
 
 # What a password set from a reset link is said with, on the login page it ends on.
 RESET_NOTICE = "Password set. Log in with your new password."
@@ -314,10 +322,17 @@ def mail_invite(email: str, link: str) -> None:
 def current_invite(request: HttpRequest) -> Invite | None:
     """The invite this visitor arrived with, while it can still be taken up."""
     token_hash = request.session.get(SESSION_KEY)
-    if not token_hash:
-        return None
 
+    return _open_invite(token_hash) if token_hash else None
+
+
+def _open_invite(token_hash: str) -> Invite | None:
+    """The invite with this token, unless it was taken up or expired."""
     return Invite.objects.filter(token_hash=token_hash, used_at__isnull=True, expires_at__gt=now_in_poland()).first()
+
+
+class MailNotSentError(Exception):
+    """Raised for an email about an account that could not be sent, naming the kind of error."""
 
 
 class AccountAdapter(DefaultAccountAdapter):
@@ -363,6 +378,17 @@ class AccountAdapter(DefaultAccountAdapter):
         """What failed logins are counted by: the email address, in lower case."""
         return credentials.get("email", "").lower()
 
+    def send_mail(self, template_prefix: str, email: str, context: dict[str, Any]) -> None:
+        """allauth's, but where the mail server refuses the email or does not answer, or Django refuses
+        the address, only the kind of error is raised: the text can name the address, and an error is
+        reported outside the application with its text (wad/error_reports.py)."""
+        try:
+            super().send_mail(template_prefix, email, context)
+        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails. Django refuses an
+        # address with a ValueError.
+        except (OSError, ValueError) as error:
+            raise MailNotSentError(type(error).__name__) from None
+
     def send_notification_mail(
         self,
         template_prefix: str,
@@ -390,9 +416,8 @@ class AccountAdapter(DefaultAccountAdapter):
 
         try:
             super().send_notification_mail(template_prefix, user, {**said, **(context or {})}, email)
-        # SMTP's refusals are OSErrors, as are a timeout and a connection that fails.
-        except OSError:
-            logger.exception("The %s notification to user %s was not sent", template_prefix, user.pk)
+        except MailNotSentError as error:
+            logger.error("The %s notification to user %s was not sent: %s", template_prefix, user.pk, error)  # noqa: TRY400
 
     def add_message(  # noqa: PLR0913, PLR0917
         self,
@@ -512,7 +537,12 @@ class InviteSignupView(SignupView):
     def dispatch(self, request: HttpRequest, *args: object, **kwargs: object) -> HttpResponseBase:
         token = request.GET.get("invite")
         if token:
-            request.session[SESSION_KEY] = hash_token(token)
+            found = _open_invite(hash_token(token))
+            # Only an open one is kept: anything else would store a session for every address made up.
+            if found is not None:
+                request.session[SESSION_KEY] = found.token_hash
+            else:
+                request.session.pop(SESSION_KEY, None)
 
         response = super().dispatch(request, *args, **kwargs)
         if response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
@@ -746,17 +776,37 @@ class LoginForm(forms.LoginForm):
         _word(self.fields["password"], "Password", "Enter your password.")
         self.fields["remember"].label = "Stay logged in"
 
+    def clean(self) -> dict[str, Any]:
+        """Open the key once the password is checked, as the password can be changed between the two:
+        it is then a wrong one."""
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+
+        try:
+            self.data_key = keys.unlock(self._checked_user, self.cleaned_data["password"])
+        except keys.PasswordChangedError:
+            raise get_account_adapter().validation_error("email_password_mismatch") from None
+
+        return cleaned
+
+    @property
+    def _checked_user(self) -> AbstractBaseUser:
+        """The account, set by allauth's clean() on every login made with a password, which is the only
+        kind there is."""
+        return self.user  # ty: ignore[invalid-explicit-return]
+
     def login(self, request: HttpRequest, redirect_url: str | None = None) -> HttpResponse:
-        # Set by clean() on every login made with a password, which is the only kind there is.
-        user: AbstractBaseUser = self.user  # ty: ignore[invalid-assignment]
-        keys.hold(request, user, keys.unlock(user, self.cleaned_data["password"]))
+        user = self._checked_user
+        keys.hold(request, user, self.data_key)
         request.session[LOGIN_DIGEST_KEY] = user.get_session_auth_hash()
 
         return super().login(request, redirect_url)
 
 
 class ChangePasswordForm(forms.ChangePasswordForm):
-    """allauth's password change, which also rewraps the data key: the same tokens still open.
+    """allauth's password change, which also rewraps the data key: the same tokens still open. Refused
+    with `keys.PasswordChangedError` where another change got there first (`ChangePasswordView`).
 
     The new password is typed once, in a field that can show it.
     """
@@ -820,12 +870,44 @@ class ResetPasswordKeyForm(forms.ResetPasswordKeyForm):
             addresses[0].set_as_primary(conditional=True)
 
 
+def after_answering(work: Callable[[], object]) -> None:
+    """Do this in a thread of its own once the request is answered, so the time the answer takes does
+    not depend on it.
+
+    Started a moment later rather than at once, as Python runs one thread at a time and this would
+    take its share of the time the answer is still being made in. The process waits for it before it
+    exits.
+    """
+    context = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            context.run(work)
+        finally:
+            connections.close_all()
+
+    threading.Timer(ANSWERED_AFTER, run).start()
+
+
 class ResetPasswordForm(forms.ResetPasswordForm):
-    """allauth's form asking for a reset link."""
+    """allauth's form asking for a reset link, which is made and mailed once the request is answered:
+    the page says the same, after the same time, whether or not the address has an account."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
         super().__init__(*args, **kwargs)
         _word(self.fields["email"], "Email", "Enter your email.")
+
+    def save(self, request: HttpRequest, **kwargs: Any) -> str:  # noqa: ANN401
+        after_answering(lambda: self._mail_link(request, **kwargs))
+
+        return self.cleaned_data["email"]
+
+    def _mail_link(self, request: HttpRequest, **kwargs: Any) -> None:  # noqa: ANN401
+        """Mail the address its link, where it has an account."""
+        try:
+            super().save(request, **kwargs)
+        except MailNotSentError as error:
+            logger.error("A password reset email was not sent: %s", error)  # noqa: TRY400
 
 
 class ReauthenticateForm(forms.ReauthenticateForm):
@@ -1037,6 +1119,18 @@ class TwoFactorAdapter(DefaultMFAAdapter):
             name = f"Security key {number}"
 
         return name
+
+
+class ChangePasswordView(PasswordChangeView):
+    """allauth's page changing the password, which says so where another change of it, from another
+    session or by the same form sent twice, was saved since the old password was checked."""
+
+    def form_valid(self, form: Any) -> HttpResponse:  # noqa: ANN401
+        try:
+            return super().form_valid(form)
+        except keys.PasswordChangedError:
+            form.add_error(None, JUST_CHANGED)
+            return self.form_invalid(form)
 
 
 class ResetLinkView(PasswordResetView):

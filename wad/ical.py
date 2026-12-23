@@ -5,6 +5,7 @@ import re
 import urllib.parse
 from typing import TYPE_CHECKING
 
+from django.db.models import F
 from django.urls import reverse
 from django.utils.text import capfirst
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 from django.conf import settings
 
 from wad import addons, obligations
-from wad.calendar_utils import today_in_poland
+from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.models import POLAND, Contract, Holiday, Seller, TimeOff
 
 MAX_LINE_OCTETS = 75
@@ -74,13 +75,25 @@ def _fold(line: str) -> str:
 
 
 def _calendar(name: str, events: list[str]) -> str:
-    """Wrap events in a calendar object, folded and terminated as the format requires."""
+    """Wrap events in a calendar object, folded and terminated as the format requires.
+
+    Each event, an add-on's included, is given its DTSTAMP here, which RFC 5545 3.6.1 requires: the
+    time its information was last revised (3.8.7.2). That is now, as the events are worked out
+    anew each time, most of them from many records.
+    """
+    stamp = f"DTSTAMP:{now_in_poland().astimezone(datetime.UTC):%Y%m%dT%H%M%SZ}"
+    stamped = []
+    for line in events:
+        stamped.append(line)
+        if line == "BEGIN:VEVENT":
+            stamped.append(stamp)
+
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Work Another Day//WAD//EN",
         f"X-WR-CALNAME:{escape(name)}",
-        *events,
+        *stamped,
         "END:VCALENDAR",
     ]
 
@@ -152,9 +165,16 @@ def page_url(base_url: str, name: str, **kwargs: object) -> str:
 
 
 def _time_off_events(user: User) -> list[str]:
-    """Every day off booked against the user's contracts, named for the contract it was booked
-    against."""
-    entries = TimeOff.objects.filter(contract__user=user).select_related("contract").order_by("date")
+    """Every day off booked inside the terms of the user's contracts, named for the contract it was
+    booked against."""
+    entries = (
+        TimeOff.objects.filter(
+            contract__user=user,
+            date__range=(F("contract__start_date"), F("contract__end_date")),
+        )
+        .select_related("contract")
+        .order_by("date")
+    )
 
     return [
         line
@@ -263,8 +283,9 @@ def _deadline_to_vevent(seller: Seller, deadline: obligations.Deadline, page: st
 def stated(deadline: obligations.Deadline) -> str:
     """What a dated obligation comes to, said so the sign cannot be missed.
 
-    Two of them can come out the other way: a PIT-28 or a health settlement for a year that was
-    overpaid, which the tax office or ZUS pays back, and the wakacje application, whose figure is
+    Some can come out the other way: a PIT-28 for a year that was overpaid, which the tax office
+    pays back; a health settlement of one, which ZUS pays back or puts towards later contributions
+    (`obligations.LAST_CLAIMED_YEAR`); and the wakacje application, whose figure is
     a month of contributions the state pays rather than a transfer to make. A leading minus is easy
     to read past in a calendar client, and the amount is the one thing the event still states in
     its own right.
@@ -282,8 +303,11 @@ def stated(deadline: obligations.Deadline) -> str:
     if amount > 0:
         return f"{money(amount)}."
 
-    if deadline.kind in {obligations.DeadlineKind.RETURN, obligations.DeadlineKind.SETTLEMENT}:
+    if deadline.kind is obligations.DeadlineKind.RETURN:
         return f"Refund of {money(-amount)}."
+
+    if deadline.kind is obligations.DeadlineKind.SETTLEMENT:
+        return f"Overpaid by {money(-amount)}."
 
     return f"Saves {money(-amount)} in składki."
 
@@ -384,17 +408,13 @@ def month_note(month: obligations.Month) -> str:
     The DRA first, being filed before the składki are paid. The transfers are named separately
     rather than totalled, the two going to different offices, so a figure covering both is one
     nobody sends. A transfer whose figure could not be worked out says why instead (`_unknown`).
-    A month whose składki the business starting mid-month leaves unknown has its DRA filled in by
-    hand, which its DRA's sentence says. Each part is a sentence, joined with a full stop.
+    Each part is a sentence, joined with a full stop.
     """
     filed_on = month.dra_filed_on
-    by_hand = any(obligation.reason == obligations.PART_MONTH for obligation in month.obligations)
     if not month.owes_declaration:
         sentences = []
     elif filed_on:
         sentences = [f"DRA filed {filed_on.day} {filed_on:%B %Y}"]
-    elif by_hand:
-        sentences = ["DRA to fill in by hand in eZUS"]
     else:
         sentences = ["DRA to file in eZUS"]
 
@@ -439,8 +459,8 @@ def month_note(month: obligations.Month) -> str:
 
 def _unknown(obligation: obligations.Obligation, year: int) -> str:
     """Why a transfer states no figure, after its name: a year whose contribution bases staff
-    have not entered, a year at more than one ryczałt rate, a business started mid-month, or what
-    the month's page says to put right."""
+    have not entered, a year at more than one ryczałt rate, or what the month's page says to put
+    right."""
     named = capfirst(obligation.kind.label)
     reason = obligation.reason
 
@@ -449,9 +469,6 @@ def _unknown(obligation: obligations.Obligation, year: int) -> str:
 
     if reason == obligations.MIXED_RATES.format(year=year):
         return f"{named}: not calculated, because {year} has more than one rate"
-
-    if reason == obligations.PART_MONTH:
-        reason = obligations.STARTED_MID_MONTH
 
     return f"{named}: {reason[:1].lower()}{reason[1:].rstrip('.')}"
 

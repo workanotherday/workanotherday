@@ -24,7 +24,7 @@ from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.db import models, transaction
 from django.db.models import Q
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -141,9 +141,11 @@ def _assert_states(exported: object, answered: object) -> None:
 
 
 # How many of each kind of record records.json states, read off it. Every kind an account owns
-# but its calendar token, which is a credential rather than a record.
+# but those in LEFT_OUT_MODELS.
 STATED: dict[type[Model], Callable[[dict], int]] = {
     Buyer: lambda records: len(records["buyers"]),
+    CalendarToken: lambda records: int(records["calendar_feed"] is not None),
+    EmailReminders: lambda records: int(records["email_reminders"] is not None),
     Contract: lambda records: len(records["contracts"]),
     ContributionDeclaration: lambda records: len(_sellers_lists(records, "contribution_declarations")),
     ContributionHoliday: lambda records: len(_sellers_lists(records, "contribution_holidays")),
@@ -264,6 +266,19 @@ class ExportTests(IsolationTestCase):
             "corrected_vat": _vat_return_name(self.corrected_vat, correction=1),
             "recorded_vat": _vat_return_name(self.recorded_vat),
         }
+
+    def test_time_recorded_outside_a_contracts_dates_is_included(self) -> None:
+        """The export holds every record, where the tools leave out what a shortened contract left behind."""
+        for contract in Contract.objects.filter(user=self.stranger.user):
+            days = [contract.end_date + datetime.timedelta(days=after) for after in (1, 2)]
+            TimeOff.objects.create(contract=contract, date=days[0], hours=contract.working_hours_per_day)
+            LoggedHours.objects.create(contract=contract, date=days[1], hours=2)
+
+        for contract in self._records()["contracts"]:
+            stored = Contract.objects.get(pk=contract["id"])
+            for key, records in (("time_off", stored.time_off), ("logged_hours", stored.logged_hours)):
+                dates = [day.isoformat() for day in records.order_by("date").values_list("date", flat=True)]
+                assert [entry["date"] for entry in contract[key]] == dates
 
     def test_it_holds_every_document_exactly_where_the_account_has_one(self) -> None:
         """A PDF for every invoice, and each XML and UPO stored for one: no more, no fewer.
@@ -565,9 +580,7 @@ LEFT_OUT_MODELS: dict[type[Model], str] = {
         "The authenticator app's secret, the security keys and the recovery codes: credentials, ending with the "
         "account."
     ),
-    CalendarToken: "The calendar feed's token and what it carries: a credential, and the feed ends with the account.",
     EmailConfirmation: "The key a confirmation mail carries: a credential, and it lapses.",
-    EmailReminders: "Which reminder emails the account gets: a setting, as the calendar's choices are.",
     MailLimit: "How many emails the account can send its buyers in a day: set by staff, the site's own limit.",
     Invite: "The invitation the account signed up by: the site's record of letting it in.",
     NotificationState: "Which of the bell's notifications were seen and emailed: the site's bookkeeping.",
@@ -580,6 +593,7 @@ ACCESS = "What the site lets the account do, which ends with the account."
 DIGEST = "The SHA-256 of the stored XML, which is in the zip."
 MONTH_DIGEST = "A hash of what the file states, which says whether the month has changed since: the site's bookkeeping."
 INTERNAL_KEY = "A key nothing refers to: the record is stated under what it belongs to."
+SENDS = "How many times the return was sent, which tells a page opened before the last send: the site's bookkeeping."
 WRITTEN = "When the row was written, which is the site's bookkeeping: the record's own dates are stated."
 
 # Every field the export leaves out of the models it holds, and why.
@@ -599,6 +613,8 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
         "user_permissions": ACCESS,
     },
     EmailAddress: {"id": INTERNAL_KEY},
+    CalendarToken: {"id": INTERNAL_KEY, "token_hash": "The hash of the feed's address: a credential."},
+    EmailReminders: {"id": INTERNAL_KEY},
     Seller: {"ksef_token_sealed": "The KSeF token, sealed: a credential.", "created_at": WRITTEN},
     Buyer: {"created_at": WRITTEN},
     LoggedHours: {"id": INTERNAL_KEY},
@@ -633,8 +649,9 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     VatPayment: {"created_at": WRITTEN},
     RegisterEntry: {"created_at": WRITTEN},
     Filing: {"xml_sha256": DIGEST},
-    TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN},
+    TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN, "sends": SENDS},
     VatUeReturn: {
+        "sends": SENDS,
         "xml_sha256": DIGEST,
         "created_at": WRITTEN,
         "based_on": (
@@ -935,3 +952,14 @@ class FileNameTests(SimpleTestCase):
         names = export._file_names({invoice.pk: invoice.number for invoice in invoices})
 
         assert list(names.values()) == ["A_B_C_D_E_F_G_H_I", "FV 1", str(invoices[2].pk)]
+
+
+class ExportedChoicesTests(TestCase):
+    def test_an_account_that_chose_nothing_gets_every_reminder_and_has_no_feed(self) -> None:
+        user = User.objects.create_user(username="owner", email="owner@example.com")
+
+        with zipfile.ZipFile(export.archive(user)) as zipped:
+            records = json.loads(zipped.read("records.json"))
+
+        assert records["email_reminders"] == {"tax_dates": True, "overdue_invoices": True, "others_turned_off": []}
+        assert records["calendar_feed"] is None

@@ -24,7 +24,7 @@ from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.db.models import Q
-from django.test import Client
+from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -297,7 +297,7 @@ class DeletionTests(IsolationTestCase):
         assert User.objects.filter(pk=self.stranger.user.pk).exists()
 
     def test_the_page_asks_first_and_points_at_the_export(self) -> None:
-        """Delete account opens a dialog stating the five years Polish invoices are kept for, whose
+        """Delete account opens a dialog stating the five years tax records are kept for, whose
         button can be pressed once the address is typed in; the export link is on the page."""
         body = self.client.get(reverse("settings")).content.decode()
 
@@ -305,8 +305,22 @@ class DeletionTests(IsolationTestCase):
         assert 'data-opens="delete-dialog"' in body
         assert dialog is not None
         assert 'action="/settings/delete/"' in dialog.group()
-        assert "five years" in dialog.group()
+        assert "You must keep your tax records for five years, so download the export first." in dialog.group()
         assert "export" in dialog.group()
         assert f'data-expected="{self.stranger.user.email}" data-enables="delete-dialog-confirm"' in dialog.group()
         assert re.search(r'<button type="submit" id="delete-dialog-confirm"[^>]*disabled>', dialog.group())
         assert f'href="{reverse("account_export")}"' in body
+
+
+class SellerDialogTests(TestCase):
+    def test_a_polish_sellers_dialog_says_to_download_the_export_first(self) -> None:
+        user = User.objects.create_user(username="owner", email="owner@example.com")
+        self.client.force_login(user)
+
+        for country, says in (("PL", True), ("DE", False)):
+            with self.subTest(country=country):
+                seller = Seller.objects.create(user=user, name=f"Seller {country}", address="1 Street", country=country)
+                page = self.client.get(reverse("seller_edit", kwargs={"pk": seller.pk})).content.decode()
+
+                told = "You must keep your tax records for five years, so download the export in Settings first."
+                assert (told in page) == says

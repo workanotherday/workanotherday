@@ -19,7 +19,7 @@ from wad.models import Seller as SellerRecord
 
 if TYPE_CHECKING:
     import datetime
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from django.contrib.auth.models import User
 
@@ -296,11 +296,22 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     return list(InvoiceRecord.objects.filter(pk__in=moved))
 
 
+def refresh_draft_rates(contract: Contract) -> None:
+    """Set a contract's ryczałt rate, as just saved, on its drafts, so none is issued at the old one.
+
+    Not on a correction, which takes the rate of the document it corrects, nor on a draft that
+    still names another seller than the contract does now, whose revenue the rate is not about.
+    """
+    InvoiceRecord.objects.filter(
+        contract=contract, seller=contract.seller, state=InvoiceRecord.State.DRAFT, corrects__isnull=True
+    ).update(ryczalt_rate=contract.taxed_at)
+
+
 REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_rate_date")
 PAYMENT_FIELDS = ("paid_on", "payment_pln", "payment_rate", "payment_rate_table", "payment_rate_date")
 
 
-def record_revenue(record: InvoiceRecord) -> None:
+def record_revenue(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None] | None = None) -> None:
     """Freeze what this invoice's revenue is worth in PLN.
 
     Art. 11a ust. 1 PIT converts it at the rate for the last working day before the revenue
@@ -321,10 +332,12 @@ def record_revenue(record: InvoiceRecord) -> None:
     The figure is written only where the invoice still converts from what it was worked out
     from. Where it does not, the edit that moved it converts the new figures itself, and a
     figure written now would put this one's amount beside that one's lines.
+
+    `convert` stands in for `converted` where many are converted at once (`fill_gaps`).
     """
     prefetch_related_objects([record], "lines")
     basis = _revenue_basis(record)
-    conversion = _revenue_conversion(record) if record.converts_to_pln else None
+    conversion = _revenue_conversion(record, convert or converted) if record.converts_to_pln else None
 
     with transaction.atomic():
         if _revenue_basis(InvoiceRecord.objects.get(pk=record.pk)) != basis:
@@ -342,16 +355,20 @@ def _revenue_basis(record: InvoiceRecord) -> tuple[object, ...]:
     return (record.converts_to_pln, record.net_total, record.currency, record.revenue_date)
 
 
-def _revenue_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
+def _revenue_conversion(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None]) -> nbp.Conversion | None:
     """What this document's revenue comes to in PLN, or nothing where it cannot be established."""
     if record.is_correction:
         return _correction_conversion(record)
 
-    return converted(record.net_total, record.currency, before=record.revenue_date)
+    return convert(record.net_total, record.currency, before=record.revenue_date)
 
 
 def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
-    """A correction's difference in PLN, at the rate the document it corrects was converted at.
+    """A correction's difference in PLN, at the rate the document it corrects was converted at: what
+    the invoice comes to after it, less what is already booked for the invoice.
+
+    Not the difference converted on its own. Each rounded alone, an invoice cancelled in two
+    corrections could leave 0.01 PLN of revenue behind.
 
     Not at a rate of its own, and not at the rate of the day the korekta was issued. What a
     correction states is a difference between two states of one invoice, so the two have to be
@@ -361,24 +378,29 @@ def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
     survives both of them. That holds whichever month art. 14 ust. 1m puts the figure in: the
     month it lands in is a question about the date, not about what the difference comes to.
 
-    Nothing where the corrected document has no figure of its own, there being nothing for a
+    Nothing where a document it follows has no figure of its own, there being nothing for a
     difference to be a difference from.
     """
     corrected = record.corrects
-    if corrected is None or corrected.revenue_pln is None or record.difference is None:
-        return None
+    booked = decimal.Decimal(0)
+    document = corrected
+    while document is not None:
+        if document.revenue_pln is None:
+            return None
+        booked += document.revenue_pln
+        document = document.corrects
 
-    if corrected.revenue_rate is None:
+    if corrected is None or corrected.revenue_rate is None:
         # The corrected invoice was issued in PLN, so it was converted at no rate and neither
         # is the difference.
-        return nbp.Conversion(amount=record.difference, rate=None, table="", effective_date=None)
+        return nbp.Conversion(amount=record.net_total - booked, rate=None, table="", effective_date=None)
 
-    return nbp.Conversion(
-        amount=(record.difference * corrected.revenue_rate).quantize(nbp.GROSZ, rounding=decimal.ROUND_HALF_UP),
-        rate=corrected.revenue_rate,
-        table=corrected.revenue_rate_table,
-        effective_date=corrected.revenue_rate_date,
-    )
+    rate = nbp.Rate(corrected.revenue_rate, corrected.revenue_rate_table, corrected.revenue_rate_date)
+    after = nbp.at_rate(record.net_total, rate)
+
+    # One that moves no amount books none, though corrections converted each on its own may have
+    # left what is booked a grosz off.
+    return after._replace(amount=after.amount - booked if record.difference else decimal.Decimal(0))
 
 
 def record_ryczalt_rate(record: InvoiceRecord) -> None:
@@ -409,34 +431,84 @@ def record_ryczalt_rate(record: InvoiceRecord) -> None:
     record.save(update_fields=["ryczalt_rate"])
 
 
-def fill_gaps(records: Iterable[InvoiceRecord], year: int) -> None:
+def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = True) -> None:
     """Give these invoices whatever the register needs of them and they can still be given.
 
     Called where the register is read rather than leaving it to somebody to open each invoice in
-    turn. Nothing here needs a decision: the rate comes off the contract, and the figure comes
-    off a rate NBP published on a day that has already been.
+    turn. Nothing here needs a decision: the rate comes off the contract, and the figures, the
+    revenue's and the payment's, come off a rate NBP published on a day that has already been.
 
     The rate costs nothing to fill and every year's is filled, because which years a taxpayer has
     is read off the rates: a year whose invoices carry none is a year no page can be opened at.
 
-    The figure costs a request, so it is asked for where the answer can exist and the page asking
-    needs it - the year being read, whose revenue dates have arrived. A request that cannot be
-    answered stops the rest: NBP unreachable for one invoice is NBP unreachable for the next, and
-    walking a whole history into the same timeout is how one page load holds the process for
-    minutes. What is left keeps its gap until the page is opened again.
+    A figure costs a request, so it is asked for where the answer can exist and the page asking
+    needs it - the year being read, whose revenue dates have arrived. A year needs the revenue that
+    arose in it, the payments made in it, and the revenue those are measured against. A VAT return
+    states no payment, and leaves them out with `payments` off. NBP being out of reach stops the
+    rest: unreachable for one invoice is unreachable for the next, and walking a whole history into
+    the same timeout is how one page load holds the process for minutes. A currency and day it has
+    no rate for is asked about once, and holds up only what needs that rate. What is left keeps its
+    gap until the page is opened again.
     """
     today = today_in_poland()
     reachable = True
+    unpublished: set[tuple[str, datetime.date]] = set()
 
-    for record in records:
+    def convert(amount: decimal.Decimal, currency: str, *, before: datetime.date) -> nbp.Conversion | None:
+        if (currency, before) in unpublished:
+            return None
+
+        try:
+            return nbp.convert(amount, currency, before=before)
+        except nbp.NoTablePublishedError:
+            logger.warning("No NBP rate for %s before %s", currency, before, exc_info=True)
+            unpublished.add((currency, before))
+            return None
+
+    # As they were stored: a correction takes its rate and its figure from the document it corrects,
+    # which its number need not come after.
+    for record in sorted(records, key=lambda record: record.created_at):
+        if record.is_correction:
+            # It takes no payment of its own (`unsettleable_reason`).
+            if record.ryczalt_rate is not None and record.revenue_pln is not None:
+                continue
+
+            # Read again, that document having been filled since it was read (`ewidencja.gaps`).
+            record.refresh_from_db(fields=["corrects"])
+
         record_ryczalt_rate(record)
 
-        if not reachable or record.revenue_date.year != year:
+        if not reachable or not record.converts_to_pln:
             continue
 
-        if record.converts_to_pln and record.revenue_pln is None and record.revenue_date <= today:
-            record_revenue(record)
-            reachable = record.revenue_pln is not None
+        paid_on = record.original.paid_on if payments else None
+        paid_in_year = paid_on is not None and paid_on.year == year
+
+        needed = paid_in_year or record.revenue_date.year == year
+        try:
+            if needed and record.revenue_pln is None:
+                _fill_revenue(record, today, convert)
+
+            if paid_in_year and not record.is_correction and record.payment_pln is None:
+                convert_payment(record, convert)
+        except nbp.RateUnavailableError:
+            logger.warning("NBP could not be asked for the rates of invoice %s", record.pk, exc_info=True)
+            reachable = False
+
+
+def _fill_revenue(record: InvoiceRecord, today: datetime.date, convert: Callable[..., nbp.Conversion | None]) -> None:
+    """Convert this document's revenue, after that of the documents it corrects, whichever year
+    theirs arose in.
+
+    Nothing is asked for revenue still to arise, which has no rate yet.
+    """
+    if record.original.revenue_date > today or record.revenue_date > today:
+        return
+
+    if record.corrects is not None and record.corrects.revenue_pln is None:
+        _fill_revenue(record.corrects, today, convert)
+
+    record_revenue(record, convert)
 
 
 def unsettleable_reason(record: InvoiceRecord) -> str:
@@ -464,9 +536,6 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
     A date entered wrongly has to be correctable, as it decides a figure that adjusts revenue, so
     one recorded can be moved or cleared. Raises PaymentDateError for a day the money cannot have
     landed on.
-
-    The day already recorded is converted again, which picks up a total a correction has moved
-    since, but where NBP cannot be asked now the conversion it gave for that day stands.
     """
     # A day still to come has no rate published for the working day before it, and no money
     # has landed on it either.
@@ -482,11 +551,7 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
         message = f"Enter a date from {record.revenue_date:%-d %B %Y} to today."
         raise PaymentDateError(message)
 
-    conversion = _payment_conversion(record, paid_on)
-    if conversion is None and paid_on is not None and paid_on == record.paid_on:
-        return
-
-    _store_payment(record, paid_on, conversion)
+    record_payment(record, paid_on)
 
 
 def record_payment(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
@@ -503,14 +568,53 @@ def record_payment(record: InvoiceRecord, paid_on: datetime.date | None) -> None
     The amount converted is what the invoice comes to after every correction issued against
     it, because that is what the buyer owes and, net of anything refunded, what they will have
     transferred. A correction issued after a payment was recorded therefore moves this figure,
-    which is why issuing one records the payment again.
+    which is why issuing one converts the payment again (`restate_payment`).
+
+    Where NBP cannot be reached the date is recorded without the conversion, and the register
+    names the invoice until it is filled in (`fill_gaps`).
     """
-    _store_payment(record, paid_on, _payment_conversion(record, paid_on))
+    _store_payment(record, paid_on, _payment_conversion(record, paid_on, converted))
 
 
-def _payment_conversion(record: InvoiceRecord, paid_on: datetime.date | None) -> nbp.Conversion | None:
-    """What the invoice, as corrected, was worth in PLN on the day it was paid; nothing for no day."""
-    return converted(record.total_after_corrections, record.currency, before=paid_on) if paid_on else None
+def _payment_conversion(
+    record: InvoiceRecord, paid_on: datetime.date | None, convert: Callable[..., nbp.Conversion | None]
+) -> nbp.Conversion | None:
+    """What the invoice, as corrected, was worth in PLN on the day it was paid; nothing for no day.
+
+    The rate NBP gave for the day already recorded is the day's rate still, so NBP is not asked for
+    it again, and being out of reach cannot lose it.
+    """
+    if paid_on is None:
+        return None
+
+    total = record.total_after_corrections
+    if paid_on == record.paid_on and record.payment_rate is not None and record.payment_rate_date is not None:
+        return nbp.at_rate(total, nbp.Rate(record.payment_rate, record.payment_rate_table, record.payment_rate_date))
+
+    return convert(total, record.currency, before=paid_on)
+
+
+def convert_payment(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None] | None = None) -> None:
+    """Convert the payment recorded on this invoice again: one NBP could not be reached for when it
+    was recorded, or one whose invoice a correction has moved since.
+
+    Written only where the invoice still has the payment and the total it was worked out from, as
+    `record_revenue` writes its figure, NBP being asked outside any transaction here too. Where no
+    rate can be had, what is stored stays. `convert` is as `record_revenue` takes it.
+    """
+    basis = _payment_basis(record)
+    conversion = _payment_conversion(record, record.paid_on, convert or converted)
+    if conversion is None:
+        return
+
+    with transaction.atomic():
+        if _payment_basis(InvoiceRecord.objects.get(pk=record.pk)) == basis:
+            _store_payment(record, record.paid_on, conversion)
+
+
+def _payment_basis(record: InvoiceRecord) -> tuple[object, ...]:
+    """What a payment's PLN figure is worked out from: the day, and how much was owed."""
+    return (record.paid_on, record.total_after_corrections)
 
 
 def _store_payment(record: InvoiceRecord, paid_on: datetime.date | None, conversion: nbp.Conversion | None) -> None:
@@ -545,7 +649,7 @@ def restate_payment(record: InvoiceRecord) -> None:
 
     original = record.original
     if original.paid_on is not None:
-        record_payment(original, original.paid_on)
+        convert_payment(original)
 
 
 def converted(

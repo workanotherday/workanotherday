@@ -72,6 +72,7 @@ STORAGE = re.compile(r"taxdocumentstorage\d{2}tst\.blob\.core\.windows\.net")
 # The codes the gateway reports a document's processing with, and what it says with each, in the
 # specification's words.
 OPEN = 100
+RECEIVED = 101
 PROCESSING = 120
 ACCEPTED = 200
 UNKNOWN = 300
@@ -84,6 +85,7 @@ AUTHORISATION_REFUSED = 419
 
 DESCRIPTIONS = {
     OPEN: "Rozpoczęto sesję przesyłania plików",
+    RECEIVED: "Odebrano 1 z 1 zadeklarowanych plików",
     PROCESSING: "Sesja została poprawnie zakończona. Dane zostały poprawnie zapisane. Trwa weryfikacja dokumentu",
     ACCEPTED: "Przetwarzanie dokumentu zakończone poprawnie, pobierz UPO",
     UNKNOWN: "Nieprawidłowy numer referencyjny",
@@ -406,8 +408,8 @@ class Gateway:
 
         with self._transaction() as connection:
             stored = connection.execute(
-                "UPDATE gateway_sessions SET part = ? WHERE upload_url = ? AND finished_at IS NULL",
-                (request.content, str(request.url)),
+                "UPDATE gateway_sessions SET part = ?, code = ? WHERE upload_url = ? AND finished_at IS NULL",
+                (request.content, RECEIVED, str(request.url)),
             ).rowcount
 
         if not stored:

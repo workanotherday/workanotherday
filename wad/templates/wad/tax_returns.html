@@ -45,8 +45,7 @@ figures to state, and the card says why, as the Overview does.
                             {% if not tax_return %}
                             <p class="text-sm text-subtle">Produce it first.</p>
                             {% elif tax_return.is_in_flight %}
-                            {% include "wad/_awaiting_upo.html" %}
-                            {% if waited_long %}<p class="mt-1 text-sm text-muted">Sent {{ tax_return.sent_at|timezone:"Europe/Warsaw"|date:"j M" }} with reference <span class="figures">{{ tax_return.reference_number }}</span>. Check e-Urząd Skarbowy.</p>{% endif %}
+                            {% include "wad/_awaiting_upo.html" with document=tax_return %}
                             {% elif tax_return.is_filed %}
                             <p class="text-sm text-muted">Filed {{ tax_return.filed_on|date:"j M" }}.</p>
                             {% else %}
@@ -72,47 +71,17 @@ figures to state, and the card says why, as the Overview does.
                         </div>
                         {% endif %}
                         {% if waited_long %}
-                        {% comment %}
-                        A return the gateway has held for a day or more: recorded as filed, as
-                        e-Urząd Skarbowy shows it, or as not sent, to send it again.
-                        {% endcomment %}
-                        <details class="fold-line">
-                            <summary>{% icon "chevron-right" class="fold-chevron" %}Record what e-Urząd Skarbowy shows</summary>
-                            <form method="post" action="{% url 'tax_return_record' pk=seller.pk year=year %}" class="mt-3 flex flex-col gap-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="tax_return" value="{{ tax_return.pk }}">
-                                <input type="hidden" name="after" value="{{ tax_return.pk }}">
-                                <input type="hidden" name="reference" value="{{ tax_return.reference_number }}">
-                                <div>
-                                    <label for="filed_on" class="form-label">Filed on</label>
-                                    <input type="date" id="filed_on" name="filed_on" class="field"
-                                           min="{{ earliest_filed_on|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}"
-                                           value="{% typed "filed_on" today|date:'Y-m-d' %}" {% invalid "filed_on" %}>
-                                    {% field_error "filed_on" %}
-                                </div>
-                                <div>
-                                    <label for="upo" class="form-label">UPO</label>
-                                    <textarea id="upo" name="upo" rows="3" spellcheck="false" class="field w-full figures text-[13px]" placeholder="Paste the UPO here"></textarea>
-                                </div>
-                                <button type="submit" class="btn btn-secondary self-start">Record filing</button>
-                            </form>
-                            <form method="post" action="{% url 'tax_return_record' pk=seller.pk year=year %}" class="mt-3" novalidate>
-                                {% csrf_token %}
-                                <input type="hidden" name="tax_return" value="{{ tax_return.pk }}">
-                                <input type="hidden" name="after" value="{{ tax_return.pk }}">
-                                <input type="hidden" name="reference" value="{{ tax_return.reference_number }}">
-                                <input type="hidden" name="unrecord" value="1">
-                                <button type="submit" class="btn btn-secondary">Mark as not sent</button>
-                            </form>
-                        </details>
+                        {% url 'tax_return_record' pk=seller.pk year=year as settle_url %}
+                        {% include "wad/_long_wait.html" with document=tax_return action=settle_url names="tax_return" %}
                         {% endif %}
-                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand %}
+                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand or tax_return.is_filed and produce_reason %}
                         {% comment %}
                         Recorded against the return the tab shows where it is one produced and not
                         filed: that is the file that was sent. Otherwise a return filed elsewhere,
                         the year's first or, after one recorded by hand, a correction, of which only
                         the date and the UPO are kept. A return filed from here is corrected by
-                        producing a correction. `after` names the return the form was drawn beside.
+                        producing a correction, or elsewhere where none can be produced here. `after` names the
+                        return the form was drawn beside.
                         {% endcomment %}
                         <details class="fold-line">
                             <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
@@ -178,7 +147,7 @@ figures to state, and the card says why, as the Overview does.
                             {% if not tax_return.is_recorded_by_hand %}
                             <a href="{% url 'tax_return_download' pk=tax_return.pk %}" class="btn btn-secondary">Download</a>
                             {% endif %}
-                            {% if tax_return.is_sendable and not tax_return.may_have_arrived %}
+                            {% if tax_return.is_sendable %}
                             <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
                             {% elif tax_return.is_filed %}
                             <span class="flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% include "wad/_produce_reason.html" %}</span>
@@ -233,11 +202,11 @@ figures to state, and the card says why, as the Overview does.
 {% endwith %}
 {% endif %}
 {% endfor %}
-{% if tax_return.is_sendable and not tax_return.may_have_arrived %}
+{% if tax_return.is_sendable %}
 {% url 'tax_return_delete' pk=tax_return.pk as delete_return_url %}
 {% with year_text=year|stringformat:"s" %}
 {% with delete_title="Delete PIT-28 for "|add:year_text|add:"?" %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." action=delete_return_url confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text=produce_reason|yesno:"You can't produce it again now.,You can produce it again." tick=tax_return.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," ticked_after=tax_return.sends action=delete_return_url confirm="Delete" %}
 {% endwith %}
 {% endwith %}
 {% endif %}

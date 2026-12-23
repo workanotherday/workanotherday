@@ -87,7 +87,7 @@ if TYPE_CHECKING:
 
     from django.contrib.auth.models import User
 
-    from wad.models import Filing, InvoiceEmail, TaxReturn, VatReturn, VatUeReturn
+    from wad.models import Filing, InvoiceEmail, LoggedHours, TaxReturn, TimeOff, VatReturn, VatUeReturn
 
 
 class ToolError(Exception):
@@ -168,11 +168,18 @@ class Tool:
         }
 
     def run(self, user: User, arguments: dict) -> dict:
-        """Answer this tool for one account.
+        """Answer this tool for one account. Arguments the schema does not name are refused.
 
         A tool that writes runs in a transaction (`atomic`), so one refused or failing part way
         through a list of changes leaves none of them made. A refusal names the day it is about.
         """
+        names = self.schema["properties"]
+        unknown = sorted(arguments.keys() - names.keys())
+        if unknown:
+            takes = feedback.listed(list(names)) if names else "no arguments"
+            named = f"{self.name} does not take {feedback.listed(unknown)}. It takes {takes}."
+            raise ToolError(named)
+
         if not self.writes:
             return self.answer(user, arguments)
 
@@ -523,7 +530,7 @@ def list_time_off(user: User, arguments: dict) -> dict:
     """The days booked off against a contract, and what they come to in days."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.time_off.all()
+    entries = contract.time_off_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -537,17 +544,18 @@ def list_time_off(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "working_hours_per_day": full_day,
-        "days": [
-            {
-                "date": entry.date,
-                "hours": entry.hours,
-                "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
-                "is_full_day": entry.hours >= full_day,
-            }
-            for entry in booked
-        ],
+        "days": [_day_off(entry, full_day) for entry in booked],
         "total_hours": sum(entry.hours for entry in booked),
         "total_days": decimal.Decimal(sum(entry.hours for entry in booked)) / decimal.Decimal(full_day),
+    }
+
+
+def _day_off(entry: TimeOff, full_day: int) -> dict:
+    return {
+        "date": entry.date,
+        "hours": entry.hours,
+        "portion": decimal.Decimal(entry.hours) / decimal.Decimal(full_day),
+        "is_full_day": entry.hours >= full_day,
     }
 
 
@@ -555,7 +563,7 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     """The hours logged on a contract tracked in hours, day by day."""
     contract = _owned_contract(user, arguments)
 
-    entries = contract.logged_hours.all()
+    entries = contract.logged_hours_in_term
     since = _date(arguments, "from_date")
     until = _date(arguments, "to_date")
     if since is not None:
@@ -568,9 +576,13 @@ def list_logged_hours(user: User, arguments: dict) -> dict:
     return {
         "contract_id": contract.id,
         "unit": contract.unit,
-        "days": [{"date": entry.date, "hours": entry.hours} for entry in logged],
+        "days": [_day_logged(entry) for entry in logged],
         "total_hours": sum((entry.hours for entry in logged), start=decimal.Decimal(0)),
     }
+
+
+def _day_logged(entry: LoggedHours) -> dict:
+    return {"date": entry.date, "hours": entry.hours}
 
 
 def book_time_off(user: User, arguments: dict) -> dict:
@@ -611,6 +623,11 @@ def log_hours(user: User, arguments: dict) -> dict:
     for entry in _list(arguments, "entries"):
         if not isinstance(entry, dict):
             raise ToolError("Each entry of entries must be an object with a date and hours.")
+
+        unknown = sorted(entry.keys() - {"date", "hours"})
+        if unknown:
+            named = f"An entry does not take {feedback.listed(unknown)}. It takes date and hours."
+            raise ToolError(named)
 
         day = _day(entry.get("date"), "Each entry's date")
         if day in logged:
@@ -717,7 +734,8 @@ def _schedule(seller: Seller, year: int) -> tuple[obligations.Schedule, bool]:
 
 
 def _missing_revenue(seller: Seller, year: int, month: int | None = None) -> list[dict]:
-    """Issued invoices of a year whose revenue the register - and so the schedule - is without.
+    """Issued invoices of a year whose revenue, or the exchange difference on whose payment, the
+    register - and so the schedule - is without.
 
     An invoice with no PLN figure is left out of the register, and everything downstream is a
     sum over what the register holds, so a month whose only invoice is unconverted states no
@@ -727,7 +745,8 @@ def _missing_revenue(seller: Seller, year: int, month: int | None = None) -> lis
     """
     short = ewidencja.unconverted(ewidencja.incomplete(seller), year)
     if month is not None:
-        short = [invoice for invoice in short if invoice.revenue_date.month == month]
+        first = datetime.date(year, month, 1)
+        short = [invoice for invoice in short if any(day.replace(day=1) == first for day in ewidencja.gaps(invoice))]
 
     return [{"id": invoice.id, "number": invoice.number, "reason": _why_short(invoice)} for invoice in short]
 
@@ -1043,8 +1062,8 @@ def get_register(user: User, arguments: dict) -> dict:
             }
             for entry in register.entries
         ],
-        # Issued invoices the register has no row for, each of which is revenue the year is
-        # understating until it is dealt with.
+        # Issued invoices the register is short a row for, their revenue or the exchange difference
+        # on their payment, which the year is without until it is dealt with.
         "missing_rows": [
             {"id": invoice.id, "number": invoice.number, "reason": _why_short(invoice)} for invoice in short
         ],
@@ -1052,11 +1071,14 @@ def get_register(user: User, arguments: dict) -> dict:
 
 
 def _why_short(invoice: Invoice) -> str:
-    """Why the register has no row for an issued invoice."""
+    """Why the register is short a row for an issued invoice."""
     if invoice.ryczalt_rate is None:
         return "The invoice carries no ryczalt rate, so nothing places it in the register."
 
-    return "The invoice has no PLN figure, NBP not having been reached for its rate."
+    if invoice.revenue_pln is None:
+        return "The invoice has no PLN figure, NBP not having been reached for its rate."
+
+    return "Its exchange difference is missing, NBP not having been reached for the payment's rate."
 
 
 def list_invoices(user: User, arguments: dict) -> dict:
@@ -1230,12 +1252,6 @@ def update_invoice_draft(user: User, arguments: dict) -> dict:
     """Save a draft's form with the fields given changed, as Save on the page does."""
     record = _owned_invoice(user, arguments)
     address = accounts.instance_address()
-
-    unknown = sorted(arguments.keys() - {"invoice_id", "lines", *DRAFT_TEXT_FIELDS})
-    if unknown:
-        fields = ", ".join(DRAFT_TEXT_FIELDS)
-        named = f"{feedback.listed(unknown)} cannot be changed here. The fields are {fields} and lines."
-        raise ToolError(named)
 
     drafting.ensure_editable(record)
     if record.is_correction:
@@ -1692,7 +1708,7 @@ def create_purchase(user: User, arguments: dict) -> dict:
     """Add a purchase, as Add purchase on the page does."""
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(_owned_taxpayer(user, arguments)))
-        _save_purchase(purchase, {}, arguments, "seller_id")
+        _save_purchase(purchase, {}, arguments)
 
     return _saved_purchase(purchase)
 
@@ -1701,7 +1717,7 @@ def update_purchase(user: User, arguments: dict) -> dict:
     """Save a purchase's form with the fields given changed, as Save on the page does."""
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
-        _save_purchase(purchase, purchases.stored_form(purchase), arguments, "purchase_id")
+        _save_purchase(purchase, purchases.stored_form(purchase), arguments)
 
     return _saved_purchase(purchase)
 
@@ -1726,14 +1742,9 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
     return purchase
 
 
-def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict, record: str) -> None:
+def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) -> None:
     """Save a purchase as its form would send it, `form` with the fields given put over it, or
-    refuse with what to enter in each field. `record` is the argument naming what is saved."""
-    unknown = sorted(arguments.keys() - {record, *PURCHASE_FIELDS})
-    if unknown:
-        named = f"{feedback.listed(unknown)} cannot be set here. The fields are {', '.join(PURCHASE_FIELDS)}."
-        raise ToolError(named)
-
+    refuse with what to enter in each field."""
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
         if name == "deduct":
@@ -1938,7 +1949,8 @@ TOOLS: tuple[Tool, ...] = (
             "marks, saying which country marks it, whether both do, whether it falls on a "
             "weekend and whether it is already booked off. A date where is_overlap is true "
             "and is_weekend is false is one neither side expects to be worked. It still counts "
-            "as a working day until it is booked off."
+            "as a working day until it is booked off. Holidays of some regions only, and days "
+            "that are not public holidays, are listed too and not told apart."
         ),
         schema=input_schema({"contract_id": CONTRACT_ID, "year": YEAR}, required=["contract_id"]),
         answer=list_holidays,
@@ -1976,8 +1988,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "One invoice in full: both parties as they stood when it was drawn up, its lines, "
             "its PLN conversion with the NBP rate and table used, the exchange difference once "
-            "it has been paid, any corrections issued against it, sales of the currency it "
-            "brought in, delivery attempts, payment reminders sent and its KSeF number."
+            "it has been paid, any corrections issued against it, delivery attempts, payment "
+            "reminders sent and its KSeF number."
         ),
         schema=input_schema({"invoice_id": INVOICE_ID}, required=["invoice_id"]),
         answer=get_invoice,
@@ -2141,16 +2153,21 @@ TOOLS: tuple[Tool, ...] = (
             "has been recorded as paid and the day the month's ZUS DRA was recorded as filed. "
             "Then the year itself - its revenue, the balance the return settles, and the "
             "annual health settlement due the following May. Check revenue_complete: where it "
-            "is false, missing_revenue names issued invoices the register has no row for, and "
-            "every figure here understates the year by them. A month before the seller's "
+            "is false, missing_revenue names issued invoices the register is short a row for, their "
+            "revenue or the exchange difference on their payment, and every figure here is without it. "
+            "A price cut agreed after the invoice (a correction for a later event) that is larger than "
+            "its month's revenue is taken off the months after it, so a month's taxable can be less than "
+            "revenue minus deducted. What December leaves of it, the return takes off. "
+            "A month before the seller's "
             "first_month was handled elsewhere (handled_elsewhere) and owes nothing here, and a "
             "year before it has no months and no dates. Such a month's health is the one its DRA "
             "declared, or the one its band gives where it was left unpaid with no DRA figure entered, "
             "and its payments are what was paid. A month whose DRA is recorded as filed "
             "takes its health from that DRA (health_declared) too; where health_worked_out differs, "
-            "the band moved after filing and a corrected DRA may be due. health_settled is the year at "
-            "settled_bracket, the band of its final revenue, which is below bracket where the year fell back "
-            "under a threshold it crossed. health_monthly and health_provision are "
+            "the band moved after filing and a corrected DRA may be due, by 30 June of the next year "
+            "or the next working day after it. health_settled is the year at settled_bracket, the band of "
+            "its final revenue, which is below bracket where the year fell back under a threshold it "
+            "crossed. health_monthly and health_provision are "
             "null while such a DRA's figure is not entered, or while the year's health bases are "
             "not, and health_unknown_because says which."
         ),
@@ -2165,7 +2182,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "A single month of a taxpayer's year, with the ZUS contributions broken into the "
             "components that make them up, each against the rate that charged it, and the "
-            "accounts both transfers go to, and where the month's VAT-UE stands: its due date, "
+            "accounts both transfers go to. taxable is revenue less deducted, less what an earlier "
+            "month left of a price cut larger than its revenue. Also where the month's VAT-UE stands: its due date, "
             "when it was filed, and whether the month changed since and needs a VAT-UEK. " + VAT_FIELDS
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR, "month": MONTH}, required=["seller_id", "month"]),
@@ -2182,7 +2200,8 @@ TOOLS: tuple[Tool, ...] = (
             "and corrections, exchange differences on payment, and the entries kept elsewhere before the seller's "
             "first_month, typed in by the user (kind earlier, or difference with no invoice_id). "
             "Also names any issued invoice the register is short a row "
-            "for, which is revenue the year understates until it is dealt with."
+            "for (missing_rows), its revenue or the exchange difference on its payment, which the "
+            "year is without until it is dealt with."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=get_register,
@@ -2218,7 +2237,7 @@ TOOLS: tuple[Tool, ...] = (
             "produced here states revenue, ryczalt due and the balance (to pay, or negative where "
             "overpaid). A PIT-28 recorded as filed elsewhere states none of them and no purpose. "
             "may_have_arrived is true for a PIT-28 or a VAT-UE a send may have delivered without an "
-            "answer coming back: it is not deleted, and sending it again gets its UPO. A VAT-UE is "
+            "answer coming back: sending it again gets its UPO. A VAT-UE is "
             "for a month, its purpose first for a VAT-UE and correction for a VAT-UEK; its rows "
             "are the month's buyers by country and VAT number with their totals in whole zloty, "
             "as they stood after it, and are null for a return filed elsewhere after which the "

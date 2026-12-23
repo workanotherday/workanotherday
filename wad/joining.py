@@ -208,11 +208,18 @@ CHECKED_COLUMNS = (
 def revenue_revision(seller: Seller) -> str:
     """A digest of what Earlier revenue's check is of: the start date, the first month, the answer
     to where the register was kept, and the columns of every entry dated in the months handled
-    elsewhere (`CHECKED_COLUMNS`). Posted with the check and stored once it is passed, so an entry
+    elsewhere (`CHECKED_COLUMNS`), and of every row the register has there of an invoice issued
+    here. Posted with the check and stored once it is passed, so an entry
     added, changed or deleted since, other months, or another answer, leave the step not done until
     it is passed again."""
     rows = list(earlier_entries(seller).order_by("pk").values_list(*CHECKED_COLUMNS))
-    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows))
+    issued = [
+        (str(row.invoice_id), row.kind.value, row.revenue_date, row.amount, row.rate)
+        for row in _earlier_rows(seller)
+        if row.invoice_id is not None
+    ]
+    # Added only where there are any, so a check passed before they were part of it stays passed.
+    shown = repr((seller.business_started_on, seller.taxes_from, seller.joining_register_kept, rows, *issued))
 
     return hashlib.sha256(shown.encode()).hexdigest()
 
@@ -444,10 +451,9 @@ class ZusMonth:
 
     @property
     def editable(self) -> bool:
-        """Whether Paid to ZUS's No offers to change the month's payment: not where its składki
-        społeczne aren't worked out, which a transfer is divided by, nor where several payments
+        """Whether Paid to ZUS's No offers to change the month's payment: not where several payments
         are recorded, which one month and one amount can't stand for."""
-        return self.social is not None and len(self.payments) <= 1
+        return len(self.payments) <= 1
 
 
 @dataclass(frozen=True)
@@ -543,10 +549,9 @@ def _zus_reason(built: obligations.Schedule, months: tuple[ZusMonth, ...]) -> st
     """Why Paid to ZUS can't be answered, or nothing where it can: a month's składki społeczne
     not worked out for a reason the seller can put right (the reliefs not chosen, the year's wages
     not entered), or a month without its DRA's składka zdrowotna where the year's health bases are
-    not entered. A month the business started part way through has a reason of its own, shown on
-    its row: its DRA is filled in with ePłatnik's wizard."""
+    not entered."""
     for each in months:
-        if each.social is None and each.reason and each.reason != obligations.PART_MONTH:
+        if each.social is None and each.reason:
             return each.reason
 
         if each.health is None:
@@ -698,8 +703,9 @@ def _settle(
         return _Settled((_recorded(seller, each.month, transfer, social, figure),), figure)
 
     payments = _held(each, transfer)
+    declared_social = obligations.declared_social(payments, social, figure)
     for payment in payments:
-        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, social, figure)
+        payment.social, payment.funds, payment.health = obligations.split_paid(payment.total, declared_social, figure)
 
     return _Settled(payments, figure)
 
@@ -876,6 +882,10 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     month, which other dates make other months, so going back to the dates they were given for
     brings them back. The records the steps wrote stay.
 
+    Ryczałt paid's total is brought back only while the months are as it was saved for: a payment
+    recorded for one of them meanwhile, on the page it had here, would count twice. Dropped, the
+    step asks for it again.
+
     Each set of answers is set aside with its dates, as they are stored (`Seller.joining_set_aside`):
     `business_started_on` and `first_month`, as ISO dates, and `answers`, by field. Answers none of
     which was given are not kept."""
@@ -893,6 +903,12 @@ def set_aside(seller: Seller, given_for: tuple[datetime.date | None, datetime.da
     for answer, cleared in ANSWERS.items():
         field = seller._meta.get_field(answer)  # noqa: SLF001
         setattr(seller, answer, field.to_python(taken_up.get(answer, cleared)))  # ty: ignore[missing-union-attribute]
+
+    year = earlier_year(seller)
+    if seller.earlier_ryczalt_paid is not None and (
+        year is None or ryczalt_paid(seller, year).figures != seller.joining_ryczalt_checked
+    ):
+        seller.earlier_ryczalt_paid = None
 
 
 def _dates(started: datetime.date | None, first: datetime.date | None) -> dict[str, str | None]:
@@ -933,8 +949,8 @@ def earlier_period(seller: Seller) -> str:
 
 @dataclass(frozen=True)
 class EarlierMonth:
-    """A month handled elsewhere as Earlier revenue lists it: how many entries it holds, and the
-    przychód they come to."""
+    """A month handled elsewhere as Earlier revenue lists it: how many rows the register holds of
+    it, and the przychód they come to."""
 
     month: datetime.date
     count: int
@@ -942,33 +958,37 @@ class EarlierMonth:
 
 
 def earlier_revenue(seller: Seller) -> tuple[EarlierMonth, ...]:
-    """Each month handled elsewhere with its entries' count and przychód, the FX differences the
-    register works out from the payments recorded on entries among them, every month listed, so
-    one with nothing entered shows, as Earlier revenue's check shows them."""
-    months = earlier_months(seller)
-    rows = list(earlier_entries(seller).values_list("revenue_date", "amount"))
-    if months:
-        rows += [
-            (each.revenue_date, each.amount)
-            for each in ewidencja.carried_difference_entries(seller, months[0].year)
-            if each.revenue_date.replace(day=1) in months
-        ]
-
+    """Each month handled elsewhere with its rows' count and przychód as the register and the
+    Overview hold them, an invoice issued here for it among them, every month listed, so one with
+    nothing entered shows, as Earlier revenue's check shows them."""
     counts: dict[datetime.date, int] = collections.Counter()
     revenues: dict[datetime.date, decimal.Decimal] = collections.defaultdict(decimal.Decimal)
-    for revenue_date, amount in rows:
-        month = revenue_date.replace(day=1)
+    for row in _earlier_rows(seller):
+        month = row.revenue_date.replace(day=1)
         counts[month] += 1
-        revenues[month] += amount
+        revenues[month] += row.amount
 
-    return tuple(EarlierMonth(month, counts[month], revenues[month]) for month in months)
+    return tuple(EarlierMonth(month, counts[month], revenues[month]) for month in earlier_months(seller))
+
+
+def _earlier_rows(seller: Seller) -> list[ewidencja.Entry]:
+    """The register's rows dated in the months handled elsewhere: the entries brought over, the FX
+    differences worked out from the payments recorded on them, and the invoices issued here."""
+    months = earlier_months(seller)
+    if not months:
+        return []
+
+    rows = ewidencja.register(seller, months[0].year).entries
+
+    return [row for row in rows if row.revenue_date.replace(day=1) in months]
 
 
 @dataclass(frozen=True)
 class BroughtOver:
     """What the Done page says was brought over, each part nothing where its step is left out:
 
-    - the entries of the months handled elsewhere, how many and their przychód (Earlier revenue);
+    - the entries of the months handled elsewhere, how many and their przychód, without the invoices
+      issued here (Earlier revenue);
     - the składki recorded as paid for those months, and for the year before's December and
       rozliczenie składki zdrowotnej where paid after it ended (Paid to ZUS, Paid for <year
       before>);
@@ -991,9 +1011,9 @@ def brought_over(seller: Seller, held: RyczaltPaid | None) -> BroughtOver:
     nothing where that step is left out."""
     count = revenue = None
     if entries.takes_documents(seller):
-        months = earlier_revenue(seller)
-        count = sum(each.count for each in months)
-        revenue = sum((each.revenue for each in months), obligations.ZERO)
+        rows = [row for row in _earlier_rows(seller) if row.invoice_id is None]
+        count = len(rows)
+        revenue = sum((row.amount for row in rows), obligations.ZERO)
 
     covered = models.Q(covers__in=earlier_months(seller))
     year = year_before(seller)
@@ -1149,14 +1169,11 @@ class Difference:
 
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
-SOCIAL_DIFFERS = "Check the ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
+SOCIAL_DIFFERS = "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
 NOT_PAID = "No payment recorded. Check {step}."
-# Why a month the business started part way through has no figure to set against its DRA's.
-SOCIAL_MID_MONTH = f"{obligations.STARTED_MID_MONTH} Składki for this month aren't worked out here."
-PAID_MID_MONTH = f"{obligations.STARTED_MID_MONTH} Payments for this month can't be recorded or deducted from przychód."
 
 
 def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
@@ -1200,8 +1217,6 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
         else:
             continue
 
-        # A month the business started part way through can't have its payment recorded.
-        unpaid = PAID_MID_MONTH if social_missing == SOCIAL_MID_MONTH else NOT_PAID.format(step=step)
         own_total = each.own_total
         if own_total is not None and each.health is not None:
             reason = SOCIAL_DIFFERS.format(where=where) if ours_social is not None else social_missing
@@ -1215,7 +1230,7 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
                 _difference(each.month, "Paid", own_total, sum(paid, obligations.ZERO), reason.format(step=step))
             )
         elif own_total is not None:
-            rows.append(_difference(each.month, "Paid", own_total, None, unpaid))
+            rows.append(_difference(each.month, "Paid", own_total, None, NOT_PAID.format(step=step)))
 
         if each.settlement is not None:
             settled_year = each.month.year - 1
@@ -1237,7 +1252,7 @@ def _social(month: obligations.Month) -> tuple[decimal.Decimal | None, str]:
     if month.social is not None:
         return month.social.total, ""
 
-    return None, _social_missing(month.dra_reason)
+    return None, month.dra_reason
 
 
 def _december_social(seller: Seller, december: datetime.date) -> tuple[decimal.Decimal | None, str]:
@@ -1255,14 +1270,7 @@ def _december_social(seller: Seller, december: datetime.date) -> tuple[decimal.D
     # The health bases bear only on a month whose social contributions are worked out.
     reason = obligations.dra_reason(seller, december, owed=None, bases=True, wages=published.announced is not None)
 
-    return None, _social_missing(reason)
-
-
-def _social_missing(reason: str) -> str:
-    """Why Check DRAs has no social contributions for a month, from why the month states no DRA
-    figure, or for a month the business started part way through, whose DRA is filed already, the
-    cause in place of how to fill that DRA in."""
-    return SOCIAL_MID_MONTH if reason == obligations.PART_MONTH else reason
+    return None, reason
 
 
 def _difference(

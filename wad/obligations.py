@@ -35,7 +35,7 @@ from wad.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping, Sequence
 
 ZERO = decimal.Decimal(0)
 
@@ -47,7 +47,7 @@ PAYMENT_DAY = 20
 # Art. 79 ust. 1: the health contribution is 9% of its base.
 HEALTH_RATE = decimal.Decimal(9)
 
-# Art. 81 ust. 2e: the two revenue figures that move the base from 60% of the average wage to
+# Art. 81 ust. 2e and 2f: the two revenue figures that move the base from 60% of the average wage to
 # 100% and then to 180%. In the act rather than announced annually, unlike the bases.
 FIRST_THRESHOLD = decimal.Decimal(60_000)
 SECOND_THRESHOLD = decimal.Decimal(300_000)
@@ -56,6 +56,20 @@ SECOND_THRESHOLD = decimal.Decimal(300_000)
 # of the year after it, and JPK_EWP goes with it.
 RETURN_OPENS = (2, 15)
 RETURN_DUE = (4, 30)
+
+# Art. 81 ust. 2y: the last day ZUS takes a changed health contribution for a month of the year before,
+# moved off a day off work as ZUS did in 2024, to 1 July.
+CORRECTION_DUE = (6, 30)
+
+# The last year whose overpaid health contribution has to be claimed. Dz.U. 2026 poz. 1713 art. 1
+# pkt 25, in force from September 2027, has ZUS refund it unasked where the DRA was on time, ZUS has
+# an active bank account to send it to, the seller has no arrears with ZUS, and it is over ten times
+# the 16 zł a reminder costs (art. 81 ust. 2m-2qa; Dz.U. 2021 poz. 67).
+LAST_CLAIMED_YEAR = 2026
+
+# ZUS's help on taking the insured off, which a ZUS ZWUA does: family members taken off with them are
+# registered again (https://www.zus.pl/portal/pomoc/wyrejestrowanie2.html).
+FAMILY_AGAIN = "If the ZUS ZWUA deregistered insured family members, register them again on ZUS ZCNA."
 
 # The annual health settlement rides in the DRA for April, so it falls due on 20 May.
 SETTLEMENT_DUE = (5, PAYMENT_DAY)
@@ -93,10 +107,6 @@ NO_RELIEFS = "Choose your ZUS reliefs on the seller's page."
 # Missing wages and missing health bases alike: both are entered on the year's contribution
 # bases page.
 NO_BASES = "No contribution bases for {year} yet."
-# Art. 18 ust. 9 charges a month the business started part way through on part of a base, which
-# is not worked out here. The calendar feed and the reminder emails give the cause alone.
-STARTED_MID_MONTH = "The business started mid-month."
-PART_MONTH = f"{STARTED_MID_MONTH} Fill in the DRA with ePłatnik's wizard."
 # A month before the first month in Work Another Day, whose DRA was filed elsewhere: the health
 # contribution is the one that DRA declared, which only its owner can enter.
 UNDECLARED = "Enter the składka zdrowotna from the month's DRA."
@@ -338,6 +348,10 @@ class Month:
     revenue: decimal.Decimal
     # The register's entries `revenue` adds up.
     revenue_entries: tuple[ewidencja.Entry, ...]
+    # Price cuts from earlier months taken off this month's revenue, and what this month leaves
+    # for the ones after it, its own included (`_price_cuts`).
+    cut: decimal.Decimal
+    cut_left: decimal.Decimal
     # Contributions taken off this month's revenue, and what is left to be taxed. Never more
     # than the revenue: a month cannot deduct into a loss, ryczałt being a tax on revenue.
     deducted: decimal.Decimal
@@ -366,7 +380,7 @@ class Month:
     contributions_month_only: bool
 
     # Revenue from the start of the year through this month, less social contributions paid,
-    # which is the figure art. 81 ust. 2e reads the band off.
+    # which is the figure art. 81 ust. 2f reads the band off.
     cumulative: decimal.Decimal
     bracket: Bracket | None
 
@@ -408,6 +422,10 @@ class Month:
 
     # Whether the year's PIT-28 is filed, which settled the year's ryczałt.
     returned: bool = False
+
+    # The last day ZUS takes another health contribution for the month in a corrected DRA
+    # (`CORRECTION_DUE`), or None once it has passed.
+    correct_by: datetime.date | None = None
 
     @property
     def base(self) -> decimal.Decimal:
@@ -457,11 +475,13 @@ class Month:
     def health_differs(self) -> bool:
         """Whether a month kept here declared another health contribution on its DRA than the one
         worked out now, as an earlier payment recorded late or a corrected invoice moves the band:
-        a corrected DRA may be due. A month handled elsewhere declared another tool's figure."""
+        a corrected DRA may be due, until ZUS stops taking one. A month handled elsewhere declared
+        another tool's figure."""
         worked_out = self.health_worked_out
 
         return (
-            not self.handled_elsewhere
+            self.correct_by is not None
+            and not self.handled_elsewhere
             and self.health_declared is not None
             and worked_out is not None
             and self.health_declared != worked_out
@@ -606,8 +626,7 @@ class Month:
         if self.carried_in and self.opens_schedule:
             sources.append((self.carried_in, f"from payments before {self.date:%B}"))
         elif self.carried_in:
-            previous = (self.date - datetime.timedelta(days=1)).strftime("%B")
-            sources.append((self.carried_in, f"from {previous}"))
+            sources.append((self.carried_in, f"from {self.previous_name}"))
 
         if self.deductible:
             sources.append((self.deductible, f"from payments in {self.date:%B}"))
@@ -615,13 +634,34 @@ class Month:
         if len(sources) == 1:
             sources = [(None, sources[0][1])]
 
-        carried_out = self.carried_out
-        if carried_out and self.month == DECEMBER:
-            sources.append((carried_out, "left for the PIT-28"))
-        elif carried_out:
-            sources.append((carried_out, f"moves to {datetime.date(self.year, self.month + 1, 1):%B}"))
+        if self.carried_out:
+            sources.append((self.carried_out, self._moves_to))
 
         return tuple(sources)
+
+    @property
+    def cut_sources(self) -> tuple[tuple[decimal.Decimal | None, str], ...]:
+        """Where `cut` comes from and what is left of the price cuts, as `deduction_sources` says it."""
+        sources: list[tuple[decimal.Decimal | None, str]] = []
+        if self.cut:
+            sources.append((self.cut + self.cut_left if self.cut_left else None, f"from {self.previous_name}"))
+        if self.cut_left:
+            sources.append((self.cut_left, self._moves_to))
+
+        return tuple(sources)
+
+    @property
+    def previous_name(self) -> str:
+        """The name of the month before."""
+        return f"{self.date - datetime.timedelta(days=1):%B}"
+
+    @property
+    def _moves_to(self) -> str:
+        """Where what the month's revenue could not take goes."""
+        if self.month == DECEMBER:
+            return "left for the PIT-28"
+
+        return f"moves to {datetime.date(self.year, self.month + 1, 1):%B}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -691,7 +731,8 @@ class Schedule:
 
         Not the same figure as the annual return's, and legitimately so: a month whose
         negative exchange differences outrun its revenue cannot carry the excess into the next
-        month, nor December its deductions, and the return takes them over the whole year instead.
+        month, nor December its price cuts and deductions, and the return takes them over the whole
+        year instead.
         """
         if self.mixed_rates:
             return None
@@ -836,8 +877,8 @@ class Schedule:
 
         The annual settlement charges the difference between the year at one band and the
         months paid at whichever band applied at the time: art. 81 ust. 2j takes off what the
-        monthly DRAs declared. A refund has to be claimed rather than arriving: the deadline for
-        that is 1 June.
+        monthly DRAs declared. A refund has to be claimed by 1 June, up to the year 2026's
+        (`refund_claimed`).
 
         Nothing for a year nobody could place in a band, or one with a month handled elsewhere
         whose DRA's figure is not entered (`health_reason`).
@@ -847,6 +888,11 @@ class Schedule:
             return None
 
         return self.health_settled - monthly
+
+    @property
+    def refund_claimed(self) -> bool:
+        """Whether an overpaid health contribution of the year has to be claimed (`LAST_CLAIMED_YEAR`)."""
+        return self.year <= LAST_CLAIMED_YEAR
 
     @property
     def settlement_due(self) -> bool:
@@ -933,24 +979,29 @@ def schedule(
     vat_ue = _vat_ue_deadlines(seller, year, holidays, day)
     vat = _vat_deadlines(seller, year, holidays, day)
     tax_return = filed_return(seller, year)
+    correct_by = working_day(datetime.date(year + 1, *CORRECTION_DUE), holidays)
 
     months = []
     cumulative = ZERO
     band = brackets[0] if brackets else None
 
     span = () if first is None else range(first, DECEMBER + 1)
+    cuts = _price_cuts(register, span)
 
     for month in span:
         earned = revenue.get(month, ZERO)
+
+        cut, cut_left = cuts[month]
+        left = max(earned - cut, ZERO)
 
         # Contributions paid but not yet used stay available: what art. 11 deducts is what was
         # paid during the tax year, so a payment made in a thin month is not spent by it.
         carried_in = carried
         carried += deductible.get(month, ZERO)
-        deducted = min(carried, max(earned, ZERO))
+        deducted = min(carried, left)
         carried -= deducted
 
-        taxable = max(earned - deducted, ZERO)
+        taxable = left - deducted
         tax = None if mixed else ewidencja.whole_zlote(ewidencja.whole_zlote(taxable) * (rate or ZERO) / PERCENT)
 
         cumulative += earned - social.get(month, ZERO)
@@ -984,6 +1035,8 @@ def schedule(
                 month=month,
                 revenue=earned,
                 revenue_entries=tuple(entry for entry in register.entries if entry.revenue_date.month == month),
+                cut=cut,
+                cut_left=cut_left,
                 deducted=deducted,
                 deductible=deductible.get(month, ZERO),
                 carried_in=carried_in,
@@ -1007,6 +1060,7 @@ def schedule(
                 health_estimated=health_entered is not None and month in estimated,
                 left_unpaid=left_unpaid,
                 returned=tax_return is not None,
+                correct_by=correct_by if day <= correct_by else None,
             )
         )
 
@@ -1131,7 +1185,9 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     """Whether a year the seller keeps here owes a JPK_EWP: every one from `JPK_EWP_FROM`, and 2026
     for a seller who was an active VAT payer the day its 2026 books were opened, 1 January or the
     day a business started during the year. One registered later in 2026 owes none for it, as the
-    duty is settled the day the books are opened."""
+    duty is settled the day the books are opened. Nor does one who settles VAT every quarter
+    (JPK_V7K), who starts with 2027 (https://eureka.mf.gov.pl/informacje/podglad/668277): nothing
+    here records that, so it is counted as owing one, and the guide tells it so."""
     if year != JPK_EWP_FROM_FOR_VAT:
         return year >= JPK_EWP_FROM
 
@@ -1142,11 +1198,28 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     return seller.vat_registered_from is not None and seller.vat_registered_from <= opened
 
 
+def lists_jpk_ewp(seller: Seller, year: int, today: datetime.date, *, register: ewidencja.Year | None = None) -> bool:
+    """Whether a year lists the JPK_EWP it owes (`owes_jpk_ewp`) among its dates: not once it is over
+    with nothing in its register. The file takes at least one entry, so none could be produced, sent or
+    recorded as filed, and the date would stay open for good; whether such a year owes one is not
+    settled. A file already filed for the year keeps its date, and an invoice still without its PLN
+    figure is one the register is short, not nothing. `register` is the year's where it is already built."""
+    if not owes_jpk_ewp(seller, year):
+        return False
+
+    return (
+        today.year <= year
+        or seller.filings.filter(year=year, filed_on__isnull=False).exists()
+        or bool((register or ewidencja.register(seller, year)).entries)
+        or bool(ewidencja.unconverted(ewidencja.incomplete(seller), year))
+    )
+
+
 def _deadlines(
     built: Schedule, holidays: Container[datetime.date], tax_return: TaxReturn | None
 ) -> tuple[Deadline, ...]:
     """The three dates the year itself carries, all of them in the spring after it, the JPK_EWP
-    only for a year that owes one (`owes_jpk_ewp`), and the payment the filed PIT-28 leaves to make
+    only for a year that lists one (`lists_jpk_ewp`), and the payment the filed PIT-28 leaves to make
     (`_return_payment`). None for a year with no months: one the business did not run in, or
     one before the seller's first month in Work Another Day, whose return and settlement went
     elsewhere.
@@ -1195,7 +1268,7 @@ def _deadlines(
             amount=_return_balance(built, tax_return),
         ),
         *_return_payment(built, due, tax_return),
-        *((filing,) if owes_jpk_ewp(seller, year) else ()),
+        *((filing,) if lists_jpk_ewp(seller, year, built.today, register=built.register) else ()),
         Deadline(
             kind=DeadlineKind.SETTLEMENT,
             settled_as="paid" if settlement else "",
@@ -1203,9 +1276,8 @@ def _deadlines(
             month_only=bool(settlement and settlement.month_only),
             on=working_day(datetime.date(year + 1, *SETTLEMENT_DUE), holidays),
             what=f"Rozliczenie składki zdrowotnej for {year}",
-            note=(
-                "Filed in the DRA for April. Any amount owed is due the same day. A refund must be claimed by 1 June."
-            ),
+            note="Filed in the DRA for April. Any amount owed is due the same day. "
+            + ("A refund must be claimed by 1 June." if built.refund_claimed else "An overpayment needs no claim."),
             amount=built.health_provision,
         ),
     )
@@ -1333,7 +1405,7 @@ def _registrations(seller: Seller, year: int, holidays: Container[datetime.date]
                 "switch your insurance by itself. In ePłatnik in eZUS, file ZUS ZWUA for kod "
                 f"{change.leaves.insurance_code} first, then ZUS ZUA for kod {change.joins.insurance_code}. "
                 "Date both the day the change takes effect, so no day goes uninsured. To elect chorobowe, "
-                "tick it on the ZUA."
+                f"tick it on the ZUA. {FAMILY_AGAIN}"
             ),
         )
         for change in changes
@@ -1402,6 +1474,9 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
 
     Nothing, too, for a month whose own calendar year already holds a granted one, one a year
     being the limit.
+
+    Ust. 1 pkt 3 rules out who works for a former employer, which nothing here records, so the note
+    says it.
     """
     granted = {
         month.year
@@ -1418,7 +1493,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         ),
         None,
     )
-    if claimed is None:
+    started = seller.business_started_on
+    if claimed is None or started is None:
         return None
 
     # The year already read, where the month claimed falls in it. The January after it is the
@@ -1430,6 +1506,8 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         published if claimed.year == built.year else None,
     )
 
+    applied = _application_month(claimed)
+
     return Deadline(
         # The last day of the month before it, and not moved off a weekend: the RWS goes in
         # through eZUS, which is not an office with opening hours.
@@ -1438,8 +1516,10 @@ def _holiday_application(seller: Seller, built: Schedule, published: contributio
         note=(
             "One calendar month a year. The state pays the pension, disability, accident and sickness "
             "contributions and FP and FS for it. The health contribution is not covered, and the base is "
-            f"not reduced. Apply with RWS in eZUS during {_application_month(claimed):%B %Y}, not before or "
-            "after. To claim a later month, apply during the month before it. The amount is what the "
+            f"not reduced. Apply with RWS in eZUS during {applied:%B %Y}, not before or "
+            "after. To claim a later month, apply during the month before it. You can't apply if since "
+            f"1 January {applied.year - 1} your business has worked for a client that employed you to do "
+            f"the same work in {started.year - 1} or {started.year}. The amount is what the "
             "relief saves that month, so it is negative. Record the month once ZUS grants it."
         ),
         # Negative: the month's social contributions are what stops going out, not what does.
@@ -1501,6 +1581,32 @@ def _grouped(pairs: Iterable[tuple[int, decimal.Decimal]]) -> dict[int, decimal.
     return totals
 
 
+def _price_cuts(register: ewidencja.Year, months: Iterable[int]) -> dict[int, tuple[decimal.Decimal, decimal.Decimal]]:
+    """What each month takes off its revenue of the price cuts of the months before it, and what
+    it leaves for the ones after.
+
+    A price cut, a correction for a later event (art. 14 ust. 1m PIT), larger than the revenue of
+    its month is taken off the months after it (art. 6 ust. 1e of the ryczałt act). It is compared
+    with the revenue before exchange losses, which ust. 1c gives no such carry. What the year's
+    last month leaves is not carried into the next year: the PIT-28 takes it off the whole year.
+    """
+    revenue = _grouped(
+        (entry.revenue_date.month, entry.amount)
+        for entry in register.entries
+        if entry.kind is not ewidencja.EntryKind.DIFFERENCE or entry.amount > 0
+    )
+
+    found = {}
+    left = ZERO
+    for month in months:
+        earned = revenue.get(month, ZERO)
+        taken = min(left, max(earned, ZERO))
+        left += max(-earned, ZERO) - taken
+        found[month] = (taken, left)
+
+    return found
+
+
 def _available_from(totals: dict[int, decimal.Decimal], first: int) -> dict[int, decimal.Decimal]:
     """Move anything paid before the year's obligations start into the month they start in.
 
@@ -1540,7 +1646,7 @@ def brackets_for(year: int) -> tuple[Bracket, ...]:
 def bracket_at(brackets: tuple[Bracket, ...], revenue: decimal.Decimal, *, reached: Bracket | None) -> Bracket | None:
     """The band an accumulated revenue figure puts the contribution in, never stepping back down.
 
-    Art. 81 ust. 2e reads the band off revenue accumulated from the start of the year, and a
+    Art. 81 ust. 2f reads the band off revenue accumulated from the start of the year, and a
     threshold crossed in a month is paid at the higher amount from that month on. A negative
     exchange difference can take the running total back under a threshold already crossed;
     the band does not follow it back down.
@@ -1600,17 +1706,13 @@ def dra_reason(
     if owed is not None:
         return "" if bases else NO_BASES.format(year=first.year)
 
-    started = seller.business_started_on
-    if started is None:
+    if seller.business_started_on is None:
         return NO_START_DATE
 
     if not seller.reliefs_chosen:
         return NO_RELIEFS
 
-    if not wages:
-        return NO_BASES.format(year=first.year)
-
-    return PART_MONTH if (started.year, started.month) == (first.year, first.month) else ""
+    return "" if wages else NO_BASES.format(year=first.year)
 
 
 def _contributions_settled(
@@ -1741,9 +1843,36 @@ def resplit(seller: Seller, covers: datetime.date, owed: contributions.Social, h
     contribution its DRA declared, each payment keeping its total, which is what the bank
     transferred. A DRA figure entered or imported after the payment was recorded does this, as ZUS
     divides a payment by the last DRA it holds for the month."""
-    for payment in ContributionPayment.objects.filter(seller=seller, covers=covers):
-        payment.social, payment.funds, payment.health = split_paid(payment.total, owed, health)
+    payments = list(ContributionPayment.objects.filter(seller=seller, covers=covers))
+    declared = declared_social(payments, owed, health)
+    for payment in payments:
+        payment.social, payment.funds, payment.health = split_paid(payment.total, declared, health)
         payment.save(update_fields=["social", "funds", "health"])
+
+
+def declared_social(
+    payments: Sequence[ContributionPayment], owed: contributions.Social, health: decimal.Decimal
+) -> contributions.Social:
+    """A month's social contributions as its DRA declared them, read off the payments recorded for
+    the month.
+
+    A DRA may have declared FP and FS a payer past their age did not owe
+    (`contributions.Social.funds_past_age`): left out, their share of a payment would be deducted.
+    It is taken to have where the month was paid the whole DRA with them, or a payment was recorded
+    with a share of them and the month was not paid the whole DRA without them.
+    """
+    paid = sum((payment.total for payment in payments), ZERO)
+    whole = owed.total + health
+    recorded = any(payment.funds for payment in payments)
+    if paid == whole + owed.funds_past_age or (recorded and paid != whole):
+        return _with_funds_past_age(owed)
+
+    return owed
+
+
+def _with_funds_past_age(owed: contributions.Social) -> contributions.Social:
+    """The month's social contributions with the FP and FS its payer's age leaves off."""
+    return dataclasses.replace(owed, funds=owed.funds + owed.funds_past_age, funds_past_age=ZERO)
 
 
 def split_paid(
@@ -1756,7 +1885,13 @@ def split_paid(
     each (rozporządzenie of 21 September 2017, Dz.U. 2022 poz. 1771), so a transfer of the whole
     DRA comes out as its three figures, and one of less or more in the same proportions. The
     health part takes what rounding leaves, so the three add up to what was paid.
+
+    A transfer of the whole DRA with FP and FS their payer's age leaves off is divided with them,
+    its DRA having declared them. For payments already recorded, `declared_social` says so.
     """
+    if paid == owed.total + owed.funds_past_age + health:
+        owed = _with_funds_past_age(owed)
+
     whole = owed.total + health
     if not whole:
         return ZERO, ZERO, paid
@@ -1798,11 +1933,14 @@ def health_paid(
 
     A DRA declares a band's amount, and only a payment of the whole DRA tells which one, so a
     month paid in full before all of its przychód is entered still takes the band it declared,
-    and a payment short or over takes none of its own making.
+    and a payment short or over takes none of its own making. The DRA may also have declared the FP
+    and FS its payer's age leaves off (`declared_social`).
     """
+    amounts = {band.amount for band in brackets}
     rest = paid - owed.total
-    if any(rest == band.amount for band in brackets):
-        return rest
+    for health in (rest, rest - owed.funds_past_age):
+        if health in amounts:
+            return health
 
     return worked_out
 
@@ -1814,7 +1952,7 @@ def health_counting(
     counting as well the social insurances of payments not recorded, by the first of the month
     they are paid in, a payment about to be taken off counting as its insurances taken away.
 
-    Art. 81 ust. 2e takes the social contributions paid off the przychód the band is read from, so
+    Art. 81 ust. 2g takes the social contributions paid off the przychód the band is read from, so
     a payment recorded for one month can move the band of every month after the one it was paid
     in. The joining mid-year wizard works out the months handled elsewhere this way before it
     records their payments, so each month's figure is the one its DRA declared with the months

@@ -46,6 +46,10 @@ HUNDRED: Final = decimal.Decimal(100)
 OPP_SHARE: Final = decimal.Decimal("0.015")
 TEN_GROSZY: Final = decimal.Decimal("0.1")
 
+# The nadpłata above which a correction goes with written reasons (art. 81 par. 2b Ordynacji
+# podatkowej, added by Dz.U. 2026 poz. 846 from 1 October 2026). Nothing here sends any.
+REASONS_ABOVE: Final = decimal.Decimal(10_000)
+
 # P_239 is January's ryczałt, and each month after it the next position.
 FIRST_MONTH_POSITION: Final = 239
 
@@ -158,6 +162,10 @@ class UnfilableError(Exception):
     """Raised when a year cannot be stated as a PIT-28 this application produces."""
 
 
+class ReasonsNeededError(UnfilableError):
+    """Raised for a correction that needs written reasons (`REASONS_ABOVE`), which is filed elsewhere."""
+
+
 class Figures(NamedTuple):
     """What a return states the year comes to, kept beside it so a list reads without parsing it.
 
@@ -173,9 +181,10 @@ def render(schedule: Schedule, *, purpose: str = Purpose.FIRST, opp: Opp | None 
     """Render a year as its PIT-28.
 
     Raises UnfilableError when the year cannot be stated: no form for it, more than one rate,
-    revenue below nothing, no months of business, or a taxpayer the form cannot be filled in for.
+    revenue below nothing, no months of business, a taxpayer the form cannot be filled in for, or a
+    correction that needs written reasons.
     """
-    form = _refuse_unfilable(schedule)
+    form = _refuse_unfilable(schedule, purpose)
 
     # Prefixed as the e-Deklaracje specification's own examples prefix the form's namespace.
     root = etree.Element(_name(form, "Deklaracja"), nsmap={"tns": form.namespace})
@@ -255,17 +264,17 @@ def opp_amount(ryczalt: decimal.Decimal) -> decimal.Decimal:
     return (ryczalt * OPP_SHARE).quantize(TEN_GROSZY, rounding=decimal.ROUND_DOWN)
 
 
-def refusal(schedule: Schedule) -> str:
-    """Why the year cannot be stated as a PIT-28, or nothing where it can."""
+def refusal(schedule: Schedule, *, purpose: str = Purpose.FIRST) -> str:
+    """Why the year cannot be stated as a PIT-28 filed as `purpose`, or nothing where it can."""
     try:
-        _refuse_unfilable(schedule)
+        _refuse_unfilable(schedule, purpose)
     except UnfilableError as error:
         return str(error)
 
     return ""
 
 
-def _refuse_unfilable(schedule: Schedule) -> Form:
+def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
     """Say what stops the year from being stated, before any of it is rendered, or the form it is
     stated on.
 
@@ -304,7 +313,20 @@ def _refuse_unfilable(schedule: Schedule) -> Form:
         message = f"Przychód for {year} is negative. Check the year's invoices and corrections in the Register."
         raise UnfilableError(message)
 
+    if purpose == Purpose.CORRECTION and _overpaid(schedule) > REASONS_ABOVE:
+        message = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
+        raise ReasonsNeededError(message)
+
     return form
+
+
+def _overpaid(schedule: Schedule) -> decimal.Decimal:
+    """How much more was paid for the year than its ryczałt, or less than nothing: what the return
+    states as overpaid, and what was paid of an earlier return's balance, which the form has no
+    position for."""
+    payments = schedule.seller.tax_payments.filter(settles_year=schedule.year)
+
+    return sum((payment.amount for payment in payments), -figures_of(schedule).balance)
 
 
 def _form_of(xml: bytes) -> Form:
@@ -355,7 +377,8 @@ def _taxpayer(root: etree._Element, form: Form, seller: Seller) -> None:
     """Part B: who the taxpayer is, by NIP, and where they live now.
 
     The NIP rather than the PESEL, because a taxpayer who ran a business in the year files under
-    it. A Polish address alone: a taxpayer filing PIT-28 lives in Poland.
+    it. A Polish address alone, the only kind the seller's page takes: a seller living abroad files
+    elsewhere, as the guide says.
     """
     taxpayer = etree.SubElement(root, _name(form, "Podmiot1"), rola="Podatnik")
 

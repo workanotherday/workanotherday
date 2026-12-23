@@ -31,7 +31,7 @@ from wad.edeklaracje import sending
 from wad.fakes import edeklaracje as fake
 from wad.fakes.edeklaracje import Outcome
 from wad.mcp import tools
-from wad.models import Filing, Invoice, Seller, TaxPayment, TaxReturn, VatReturn, VatUeReturn
+from wad.models import Buyer, Filing, Invoice, Seller, TaxPayment, TaxReturn, VatReturn, VatUeReturn, ViesResult
 from wad.tests import edeklaracje
 from wad.tests.clock import NOON, today_is
 from wad.tests.pages import refused
@@ -497,18 +497,60 @@ class BrokenConversationTests(SendTestCase):
         assert "RemoteProtocolError" in logs.output[0]
         assert "disconnected" not in logs.output[0]
 
-    def test_a_return_that_may_have_arrived_is_not_deleted(self) -> None:
+    def test_a_return_that_may_have_arrived_is_deleted_only_once_confirmed_not_filed(self) -> None:
         """Its bytes may be the return the Ministry holds for the year."""
         with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
             self._send()
+        delete = reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk})
+        tab = reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
 
-        response = self.client.post(reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}))
+        response = self.client.post(delete)
 
-        assert refused(response, to=reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})) == (
-            views.MAY_HAVE_ARRIVED
-        )
+        assert refused(response, to=tab, field="confirmed") == views.MAY_HAVE_ARRIVED
         assert TaxReturn.objects.filter(pk=self.tax_return.pk).exists()
-        assert 'data-opens="delete-dialog"' not in self._page()
+        page = self._page()
+        assert 'data-opens="delete-dialog"' in page
+        assert 'aria-describedby="confirmed-error"' in page
+
+        response = self.client.post(delete, {"confirmed": "on", "sends": "1"})
+
+        self.assertRedirects(response, tab)
+        assert not TaxReturn.objects.exists()
+
+    def test_a_box_ticked_before_a_later_send_lost_its_answer_deletes_nothing(self) -> None:
+        """The page was opened after the first send, and e-Urząd Skarbowy checked before the second."""
+        with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
+            self._send()
+            page = self._page()
+            self._send()
+
+        assert '<input type="hidden" name="sends" value="1">' in page
+        response = self.client.post(
+            reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}), {"confirmed": "on", "sends": "1"}
+        )
+
+        tab = reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
+        assert refused(response, to=tab, field="confirmed") == views.SENT_AGAIN
+        assert TaxReturn.objects.filter(pk=self.tax_return.pk).exists()
+        assert '<input type="hidden" name="sends" value="2">' in self._page()
+
+    def test_a_return_sent_again_is_not_deleted_once_confirmed(self) -> None:
+        """The box ticked on a page opened before the return went again says nothing of that send."""
+        with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
+            self._send()
+        self._send()
+
+        response = self.client.post(
+            reverse("tax_return_delete", kwargs={"pk": self.tax_return.pk}), {"confirmed": "on", "sends": "1"}
+        )
+
+        tab = reverse("tax_return_list", kwargs={"pk": self.seller.pk, "year": FORM_YEAR})
+        assert refused(response, to=tab) == "Not deleted: the Ministry is still processing this return."
+        assert TaxReturn.objects.filter(pk=self.tax_return.pk).exists()
+
+    def test_only_a_return_that_may_have_arrived_asks_for_confirmation_to_be_deleted(self) -> None:
+        assert 'data-opens="delete-dialog"' in self._page()
+        assert 'name="confirmed"' not in self._page()
 
     def test_a_return_that_may_have_arrived_goes_again_as_it_is_even_once_the_year_moved(self) -> None:
         """To get the UPO of what may be filed; what it stated is put right by a correction."""
@@ -1380,8 +1422,8 @@ class VatUeSendTests(VatUeSendTestCase):
         assert f"Przychód in your PIT return for {TODAY.year - 1}" in page
 
     def test_a_vat_ue_whose_answer_was_lost_is_kept_and_sent_again_for_its_upo(self) -> None:
-        """It went whole in the request, so it may be with the Ministry: it is not deleted, and the
-        gateway answers the identical return with the original's UPO."""
+        """It went whole in the request, so it may be with the Ministry: it is not deleted unless
+        confirmed not filed, and the gateway answers the identical return with the original's UPO."""
         with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
             response = self._send()
 
@@ -1389,9 +1431,11 @@ class VatUeSendTests(VatUeSendTestCase):
         stored = self._reload()
         assert stored.is_sendable
         assert stored.may_have_arrived
-        assert 'data-opens="delete-dialog"' not in self._page()
         deleted = self.client.post(reverse("vat_ue_delete", kwargs={"pk": stored.pk}))
-        assert refused(deleted, to=self._url()) == views.MAY_HAVE_ARRIVED
+        assert refused(deleted, to=self._url(), field="confirmed") == views.MAY_HAVE_ARRIVED
+        page = self._page()
+        assert 'data-opens="delete-dialog"' in page
+        assert 'aria-describedby="confirmed-error"' in page
 
         self._send()
         self._ask()
@@ -1401,6 +1445,18 @@ class VatUeSendTests(VatUeSendTestCase):
         assert fake.DUPLICATE in self.gateway.returns()[0].description
         original = self.gateway.returns()[1]
         assert stored.reference_number == original.reference
+
+    def test_a_vat_ue_that_may_have_arrived_is_deleted_once_confirmed_not_filed(self) -> None:
+        with edeklaracje.answer_lost_on_sending(), self.assertLogs("wad.edeklaracje.sending", "WARNING"):
+            self._send()
+
+        assert '<input type="hidden" name="sends" value="1">' in self._page()
+        response = self.client.post(
+            reverse("vat_ue_delete", kwargs={"pk": self.document.pk}), {"confirmed": "on", "sends": "1"}
+        )
+
+        self.assertRedirects(response, self._url())
+        assert not VatUeReturn.objects.exists()
 
     def test_a_vat_ue_that_may_have_arrived_goes_again_once_the_month_moved(self) -> None:
         """What it stated, filed, is put right by a VAT-UEK."""
@@ -1464,6 +1520,22 @@ class VatUeSendTests(VatUeSendTestCase):
                 assert response.json()["error"] == views.OUTDATED_VAT_UE_ELSEWHERE
                 assert self.gateway.requests == []
                 paid.delete()
+
+    def test_a_vat_ue_is_not_sent_once_vies_says_a_number_is_not_valid(self) -> None:
+        """Asked again since, as the month's JPK_V7M was produced or its buyer saved."""
+        for line in vatue.month(self.seller, YEAR, NOVEMBER).lines:
+            for invoice in line.invoices:
+                Buyer.objects.filter(pk=invoice.buyer_id).update(
+                    vies_number=f"{line.row.country}{line.row.number}",
+                    vies_result=ViesResult.NOT_VALID,
+                    vies_checked_on=TODAY,
+                )
+
+        response = self._send()
+
+        assert response.status_code == 409
+        assert response.json()["error"] == views.OUTDATED_VAT_UE_ELSEWHERE
+        assert self.gateway.requests == []
 
     def test_a_vat_uek_whose_baseline_was_superseded_is_not_sent(self) -> None:
         correction = self._filed_then_corrected()

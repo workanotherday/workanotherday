@@ -22,7 +22,7 @@ from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
 from wad.invoicing import refresh_drafts
-from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.notifications import Kind
 from wad.tests.factories import (
     chosen_parties,
@@ -339,6 +339,22 @@ class TaxedSellerTests(TestCase):
             ryczalt_rate=decimal.Decimal("12.00"),
         )
 
+    def _turn_taxes_on(self) -> None:
+        self.client.post(
+            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
+            {
+                "name": "Sarniecki Software",
+                "country": "PL",
+                "invoicing_enabled": "1",
+                "address": "ul. X 1",
+                "nip": "5206611611",
+                "taxes_enabled": "1",
+                "business_started_on": "2024-01-01",
+                "first_month_month": "1",
+                "first_month_year": "2024",
+            },
+        )
+
     def test_a_contract_under_it_cannot_turn_invoicing_off(self) -> None:
         """The box is on and greyed under it, and the server stores it on whatever is submitted."""
         self.seller.taxes_enabled = True
@@ -358,23 +374,33 @@ class TaxedSellerTests(TestCase):
     def test_turning_taxes_on_turns_its_contracts_invoicing_on(self) -> None:
         contract = self._contract()
 
-        self.client.post(
-            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
-            {
-                "name": "Sarniecki Software",
-                "country": "PL",
-                "invoicing_enabled": "1",
-                "address": "ul. X 1",
-                "nip": "5206611611",
-                "taxes_enabled": "1",
-                "business_started_on": "2024-01-01",
-                "first_month_month": "1",
-                "first_month_year": "2024",
-            },
-        )
+        self._turn_taxes_on()
 
         contract.refresh_from_db()
         assert contract.invoicing_enabled
+
+    def test_the_year_counts_invoices_issued_before_taxes_at_the_rate_the_contract_has_by_then(self) -> None:
+        """Turning taxes on gives the contract the usual rate, which its form can still change first."""
+        contract = self._contract()
+        Contract.objects.filter(pk=contract.pk).update(ryczalt_rate=None)
+        invoice = store_invoice(contract, month=LAST_MONTH)
+        issued = Invoice.objects.filter(pk=invoice.pk)
+        issued.update(state=Invoice.State.ACCEPTED, revenue_pln=decimal.Decimal("40000.00"))
+
+        self._turn_taxes_on()
+
+        contract.refresh_from_db()
+        assert contract.ryczalt_rate == RYCZALT_RATE
+        assert issued.get().ryczalt_rate is None
+
+        Contract.objects.filter(pk=contract.pk).update(ryczalt_rate=decimal.Decimal("8.50"))
+        year = {"pk": self.seller.pk, "year": LAST_MONTH.year}
+        for page in (reverse("obligations", kwargs=year), reverse("month", kwargs={**year, "month": LAST_MONTH.month})):
+            with self.subTest(page=page):
+                issued.update(ryczalt_rate=None)
+
+                assert self.client.get(page).context["schedule"].revenue == decimal.Decimal("40000.00")
+                assert issued.get().ryczalt_rate == decimal.Decimal("8.50")
 
     def test_without_taxes_a_contract_may_turn_invoicing_off(self) -> None:
         """Only a taxed seller holds the box on."""

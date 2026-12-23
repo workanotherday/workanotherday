@@ -12,7 +12,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad.models import RegisterEntry, Seller
-from wad.tests.browser.conftest import choose, dropdown
+from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back
 from wad.tests.factories import make_contract
 
 if TYPE_CHECKING:
@@ -100,6 +100,32 @@ def test_add_entry_s_type_decides_the_fields_asked_for(logged_in: Page, seller: 
     expect(paid_on).to_be_hidden()
     expect(paid_on).to_be_disabled()
     expect(dialog.locator("#revenue_date")).to_have_accessible_name("Paid on")
+
+
+def test_a_rate_chosen_before_leaving_is_the_one_shown_after_back(logged_in: Page, seller: Seller) -> None:
+    """The browser puts the rate back, which the fold, closed as the page opens, would hide."""
+    page = _way_in(logged_in, seller, "ksef")
+    page.locator("[data-rate-fold] > summary").click()
+    choose(page, "rate", "8.5%")
+
+    leave_and_come_back(page)
+
+    expect(page.locator("#rate")).to_have_value("8.50")
+    expect(dropdown(page, "rate")).to_be_visible()
+    expect(dropdown(page, "rate")).to_contain_text("8.5%")
+
+
+def test_add_entry_asks_for_the_currency_s_fields_after_back(logged_in: Page, seller: Seller) -> None:
+    page = _way_in(logged_in, seller, "typed")
+    page.get_by_role("button", name="Add entry").click()
+    choose(page, "currency", "EUR")
+
+    leave_and_come_back(page)
+    page.get_by_role("button", name="Add entry").click()
+
+    expect(page.locator("#currency")).to_have_value("EUR")
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+    expect(page.get_by_role("dialog").locator("#paid_on")).to_be_enabled()
 
 
 def test_the_hub_says_why_a_step_is_not_needed(logged_in: Page, seller: Seller) -> None:

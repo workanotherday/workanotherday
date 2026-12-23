@@ -37,7 +37,7 @@ from wad.models import (
     ZusRegistration,
 )
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, store_invoice
+from wad.tests.factories import enter_revenue, make_contract, store_invoice
 
 if TYPE_CHECKING:
     from wad.tests.http import Publisher
@@ -246,9 +246,8 @@ class MonthTests(NotificationsTestCase):
             2027, 2, 22
         )
 
-    def test_a_mid_month_starts_first_month_goes_once_its_dra_is_recorded(self) -> None:
-        """No składki figure for a month the business started part way through: no payment can be
-        recorded against it, so it does not hold the month."""
+    def test_a_mid_month_starts_first_month_goes_once_its_skladki_are_paid(self) -> None:
+        """The składki of a month the business started part way through are owed as any other's."""
         self.seller.business_started_on = datetime.date(2026, 11, 16)
         self.seller.save()
         key = self._month_key(NOVEMBER, "soon")
@@ -256,6 +255,9 @@ class MonthTests(NotificationsTestCase):
         assert key in self._keys(NOVEMBER_LISTED)
 
         self._declared(NOVEMBER)
+        assert key in self._keys(NOVEMBER_LISTED)
+
+        self._contributed(NOVEMBER)
         assert key not in self._keys(NOVEMBER_LISTED)
 
     def test_a_year_without_bases_goes_once_the_dra_is_recorded_and_comes_back_with_its_figure(self) -> None:
@@ -415,6 +417,7 @@ class YearDateTests(NotificationsTestCase):
         """Due on 2 May 2028: 30 April is a Sunday, and 1 May a holiday."""
         self._settle_year(2025)
         self._settle_year(2026)
+        enter_revenue(self.seller, datetime.date(2027, 3, 31))
         for day, name in ((datetime.date(2028, 5, 1), "Labour Day"), (datetime.date(2028, 5, 3), "Constitution Day")):
             Holiday.objects.create(country_code=POLAND, year=2028, date=day, name=name, fetched_at=timezone.now())
         today = datetime.date(2028, 4, 27)

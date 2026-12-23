@@ -11,7 +11,7 @@ where there is one. Laid out by the caller: each grows to fill its row.
 <div class="min-w-0 flex-1" data-unit="day">
     <label for="max_working_days" class="form-label">Max working days a year</label>
     <div class="flex">
-        <input type="number" id="max_working_days" name="max_working_days" min="1" placeholder="No limit"
+        <input type="number" id="max_working_days" name="max_working_days" min="1" max="366" placeholder="No limit"
                value="{% kept "max_working_days" contract.max_working_days|default_if_none:'' %}"
                class="field field-joined min-w-24 flex-1 figures placeholder:font-sans" aria-describedby="cap-off{% if "max_working_days" in errors %} max_working_days-error{% endif %}"{% if "max_working_days" in errors %} aria-invalid="true"{% endif %}>
         <span id="cap-off" class="field-addon"><span id="cap-left"></span></span>

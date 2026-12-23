@@ -29,6 +29,7 @@ from wad.documents import (
     invoice_pdf,
     printable,
     records_html,
+    records_pdf,
     service_period,
     verification_url,
 )
@@ -555,6 +556,17 @@ class RenderFailureTests(DocumentTestCase):
         does, and the caller answers both the same way."""
         with renderer_fails(), pytest.raises(RenderError, match="could not render invoice"):
             invoice_pdf(self.invoice)
+
+    def test_a_failure_names_a_contract_by_its_id(self) -> None:
+        """The error is reported outside the application (wad/error_reports.py), and a contract's name
+        is often its client's."""
+        contract = self.invoice.contract
+
+        with renderer_fails(), pytest.raises(RenderError) as raised:
+            records_pdf(contract, datetime.date(2026, 7, 1), datetime.date(2026, 7, 31))
+
+        assert str(contract.pk) in str(raised.value)
+        assert contract.name not in str(raised.value)
 
 
 class RefusedFetchTests(SimpleTestCase):

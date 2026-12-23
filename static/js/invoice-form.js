@@ -92,4 +92,5 @@
     });
 
     follow();
+    window.addEventListener('pageshow', follow);
 })();

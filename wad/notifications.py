@@ -7,7 +7,7 @@ until it is opened, and whether it was emailed.
 
 Every line is something this application tracks, records as settled, or lets the user file or
 record: a month's ryczałt, DRA and składki, a month's VAT-UE and the VAT-UEK a filed one needs,
-the PIT-28, the JPK_EWP of a year that owes one (`obligations.owes_jpk_ewp`), last year's
+the PIT-28, the JPK_EWP of a year that owes one (`obligations.lists_jpk_ewp`), last year's
 rozliczenie składki zdrowotnej, the ZUS ZWUA and ZUS ZUA a change of regime asks for, an invoice
 unpaid past its due date, the month's invoice not issued yet, and an invoice KSeF rejected. Staff
 are also told of a year's contribution bases not entered once they can be (`_bases`). The add-ons list
@@ -405,8 +405,9 @@ def _year_dates(schedule: obligations.Schedule, today: datetime.date, seller: st
 
 def _registration_note(leaves: contributions.Regime, opens_on: datetime.date) -> str:
     """What a reminder email says under ZUS ZWUA and ZUS ZUA, which state no amount: the relief
-    that ended the day before the change on `opens_on`, and where they are filed."""
-    return f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}. To file in eZUS."
+    that ended the day before the change on `opens_on`, where they are filed, and the family members
+    to register again."""
+    return f"{capfirst(leaves.label)} ended on {written(opens_on - DAY)}. To file in eZUS. {obligations.FAMILY_AGAIN}"
 
 
 def _overdue(user: User, today: datetime.date, *, several: bool) -> list[Notification]:
