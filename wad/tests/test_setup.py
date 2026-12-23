@@ -40,6 +40,7 @@ SETUP = {
     "email": "jan@example.com",
     "buyer-name": "Alderpine Systems",
     "buyer-country": "CH",
+    "buyer-type": "business",
     "buyer-email": "ap@alderpine.example",
     "start_date": "2026-01-01",
     "end_date": "2026-12-31",
@@ -145,28 +146,34 @@ class FormTests(SetupTestCase):
         """Either case rules both reliefs out, so one Yes or No answers both. The employer case
         counts from the start of the year before the start date to that date, which
         static/js/setup.js writes in once there is one, as art. 18 ust. 1 Prawo przedsiębiorców and
-        art. 18a ust. 2 pkt 2 ustawy o systemie ubezpieczeń społecznych count it. Both count only
-        what Polish social insurance covered, as ZUS has ruled."""
+        art. 18a ust. 2 pkt 2 ustawy o systemie ubezpieczeń społecznych count it. Both leave
+        out what another country's social insurance covered, but ZUS says so of a business only in the
+        EU, the EEA and Switzerland, so one elsewhere is named and is a question for ZUS."""
         response = self.client.get(reverse("setup"))
 
         self.assertContains(response, "Does either of these apply to you?")
         self.assertContains(
             response,
-            "You ran another business in Poland in the 60 months before <span data-started-on>your start date</span>.",
+            "You ran another business in Poland, or outside the EU, the EEA and Switzerland, in the 60 months before "
+            "<span data-started-on>your start date</span>.",
         )
         self.assertContains(
             response,
             "<span data-employment-window>Before your start date, in that year or the year before</span>, you were "
             "employed in Poland by a client you now do the same work for.",
         )
-        self.assertContains(response, "Abroad, under another country's social insurance, doesn't count.")
+        self.assertContains(
+            response,
+            "A job abroad, or a business in the EU, the EEA or Switzerland, doesn't count if another country's social "
+            "insurance covered it. If you ran a business elsewhere abroad, ask ZUS before you answer.",
+        )
         self.assertNotContains(response, 'name="ran_business"')
 
-    def test_the_zus_step_says_a_job_or_a_pension_is_not_covered(self) -> None:
+    def test_the_zus_step_offers_a_job_or_a_pension_unticked(self) -> None:
         response = self.client.get(reverse("setup"))
 
-        self.assertContains(response, "Also have a job or a pension?")
-        self.assertContains(response, f"{reverse('guide_chapter', args=('taxes',))}#not-covered")
+        self.assertContains(response, '<input type="checkbox" id="insured" class="check">', html=True)
+        self.assertContains(response, f"{reverse('guide_chapter', args=('taxes',))}#insured-elsewhere")
 
     def test_every_step_is_listed_and_only_the_first_page_shows(self) -> None:
         page = self.client.get(reverse("setup")).content.decode()
@@ -557,6 +564,22 @@ class TaxStepsTests(SetupTestCase):
         self._create(**{**TAXES, "chorobowe": "0"})
 
         assert not Seller.objects.get(user=self.user).chorobowe
+
+    def test_a_job_beside_the_business_is_kept(self) -> None:
+        self._create(**TAXES, insured_elsewhere="job", insured_elsewhere_from="2025-03-01", insured_elsewhere_until="")
+
+        seller = Seller.objects.get(user=self.user)
+        assert (seller.insured_elsewhere, seller.insured_elsewhere_from, seller.insured_elsewhere_until) == (
+            "job",
+            datetime.date(2025, 3, 1),
+            None,
+        )
+
+    def test_a_job_with_no_first_day_is_refused(self) -> None:
+        response = self._create(**TAXES, insured_elsewhere="job", insured_elsewhere_from="")
+
+        assert response.context["errors"] == {"insured_elsewhere_from": "Enter the first day."}
+        self.assertContains(response, '<input type="checkbox" id="insured" class="check" checked>', html=True)
 
     def test_about_you_set_up_later_leaves_its_fields_empty(self) -> None:
         self._create(**TAXES, later=["about-you"])

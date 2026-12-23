@@ -143,19 +143,19 @@ class ScheduleTestCase(TaxpayerTestCase):
     ) -> obligations.Schedule:
         """The year under test, read on a named day where the day matters.
 
-        Only the wakacje application and the last day to correct a DRA read it, and the year under
-        test is one that is over, so a schedule that did not name the day would state no
-        application at all.
+        Only the wakacje application, the last day to correct a DRA and what a filed PIT-28 settles
+        read it, and the year under test is one that is over, so a schedule that did not name the
+        day would state no application at all.
         """
         return obligations.schedule(self.seller, YEAR, holidays or set(), today=today or datetime.date(YEAR, 1, 1))
 
-    def _month(self, month: int) -> obligations.Month:
+    def _month(self, month: int, today: datetime.date | None = None) -> obligations.Month:
         """The schedule's entry for one month of the year.
 
         Found by its number rather than by its place in the list: the schedule runs from the
         month the business started, which is not the month the first invoice was raised.
         """
-        return next(each for each in self._schedule().months if each.month == month)
+        return next(each for each in self._schedule(today=today).months if each.month == month)
 
     def _paid_zus(self, on: datetime.date, *, social: str = "0", health: str = "0") -> None:
         ContributionPayment.objects.create(seller=self.seller, paid_on=on, social=D(social), health=D(health))
@@ -1198,8 +1198,10 @@ class ContributionDueTests(ScheduleTestCase):
 class ObligationTests(ScheduleTestCase):
     """The transfers a month owes, which is what the page lists and one press records."""
 
-    def _obligations(self, month: int) -> dict[obligations.Kind, obligations.Obligation]:
-        return {each.kind: each for each in self._month(month).obligations}
+    def _obligations(
+        self, month: int, today: datetime.date | None = None
+    ) -> dict[obligations.Kind, obligations.Obligation]:
+        return {each.kind: each for each in self._month(month, today).obligations}
 
     def test_a_month_owes_a_ryczalt_transfer_and_a_skladki_one(self) -> None:
         """Two payees, so two transfers, both falling due on the same day."""
@@ -1257,12 +1259,49 @@ class ObligationTests(ScheduleTestCase):
         self._issued(3)
         self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4700")
         self._settles(datetime.date(YEAR, 3, 1))
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert not self._obligations(3)[obligations.Kind.RYCZALT].is_payable
-        assert self._month(3).is_settled
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
+        assert self._month(3, filed_on).is_settled
+
+    def test_a_filed_pit_28_settles_a_ryczalt_never_recorded_as_paid(self) -> None:
+        """The return's balance took it in whole, so there is no transfer of its own left to make.
+        The składki are not the return's, so they still leave the month unsettled."""
+        self._issued(3)
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
+        assert self._obligations(3, filed_on)[obligations.Kind.SKLADKI].is_payable
+        assert not self._month(3, filed_on).is_settled
+
+        self._settles(datetime.date(YEAR, 3, 1))
+
+        assert not self._month(3, filed_on).is_payable
+        assert self._month(3, filed_on).is_settled
+
+    def test_a_filed_pit_28_settles_a_ryczalt_at_two_rates(self) -> None:
+        """It is owed until the return is filed."""
+        self._issued(3)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+        assert self._obligations(3)[obligations.Kind.RYCZALT].is_payable
+
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+
+        assert not self._obligations(3, filed_on)[obligations.Kind.RYCZALT].is_payable
+
+        # With no składki figure either, the return is all that settles the month.
+        SocialContributionYear.objects.all().delete()
+        assert self._obligations(3, filed_on)[obligations.Kind.SKLADKI].amount is None
+        assert self._month(3, filed_on).is_settled
+
+        # Nor does recording one paid before the filing leave it unsettled.
+        self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4000")
+        assert self._month(3, filed_on).is_settled
 
     def test_a_figure_fallen_below_what_was_paid_leaves_nothing_to_pay(self) -> None:
         """An overpayment is no transfer to make: the month stays settled."""
@@ -3010,6 +3049,127 @@ class PaymentRecordTests(PageTestCase):
         assert TaxPayment.objects.get().amount == D(4800)
         assert self._month(3).tax == D(0)
 
+    @today_is(datetime.date(YEAR + 1, 7, 1))
+    def test_a_ryczalt_paid_before_the_pit_28_was_filed_is_recorded_after_it(self) -> None:
+        """A later one pays what the return left, so it is recorded against the year. The first
+        filing decides: a correction filed since moves nothing."""
+        self._issued(3)
+        first = datetime.date(YEAR + 1, 4, 1)
+        for filed_on in (first, datetime.date(YEAR + 1, 6, 1)):
+            TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+
+        refused = self.client.get(
+            self._record(3, obligations.Kind.RYCZALT, paid_on=first + datetime.timedelta(days=1)).url
+        )
+
+        assert not TaxPayment.objects.exists()
+        self.assertContains(
+            refused,
+            f"PIT-28 for {YEAR} was filed on 1 April {YEAR + 1}. "
+            "Record a later payment under PIT-28 on the year&#x27;s Overview.",
+        )
+        self.assertContains(refused, '<details class="fold-line" open>')
+
+        self._record(3, obligations.Kind.SKLADKI, paid_on=first + datetime.timedelta(days=1))
+        self._record(3, obligations.Kind.RYCZALT, paid_on=first)
+
+        assert TaxPayment.objects.get().paid_on == first
+        assert ContributionPayment.objects.get().paid_on == first + datetime.timedelta(days=1)
+
+    def test_decembers_ryczalt_stays_due_on_its_own_date_after_a_pit_28_sent_before_it(self) -> None:
+        """It is due by 20 January whatever is filed (art. 21 ust. 1). Recorded then, it comes off what
+        the return left to pay, which covers November's, due already when the return was sent."""
+        self._issued(11)
+        self._issued(12)
+        filed_on = datetime.date(YEAR + 1, 1, 5)
+        paid_on = datetime.date(YEAR + 1, 1, 18)
+        with today_is(filed_on):
+            balance = self._schedule().balance
+            TaxReturn.objects.create(
+                seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on, balance=balance
+            )
+
+        with today_is(paid_on):
+            assert not self._month(11, paid_on).obligations[0].is_payable
+            december = self._month(12, paid_on).obligations[0]
+            assert december.is_payable
+            self.assertContains(self._month_page(12), f'value="{paid_on.isoformat()}"')
+
+            self._record(12, obligations.Kind.RYCZALT, paid_on=paid_on)
+
+            assert TaxPayment.objects.get().covers == datetime.date(YEAR, 12, 1)
+            left = [each.amount for each in self._schedule().deadlines if each.what.startswith("PIT-28 payment")]
+            assert balance is not None
+            assert december.amount
+            assert left == [balance - december.amount]
+            TaxPayment.objects.all().delete()
+
+        overdue = datetime.date(YEAR + 1, 2, 1)
+        with today_is(overdue):
+            assert self._month(12, overdue).obligations[0].settled_in_return
+            self.assertContains(self._month_page(12), f'max="{self._month(12).due_on.isoformat()}"')
+
+    @today_is(datetime.date(YEAR + 1, 7, 1))
+    def test_a_ryczalt_recorded_with_a_day_after_the_filing_stays_readable_and_can_be_taken_off(self) -> None:
+        """One recorded before such days were refused. Taken off, it is recorded against the year
+        instead, and the two are never both asked for."""
+        self._issued(3)
+        first = datetime.date(YEAR + 1, 4, 1)
+        paid_on = first + datetime.timedelta(days=9)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=first)
+        TaxPayment.objects.create(
+            seller=self.seller, covers=datetime.date(YEAR, 3, 1), paid_on=paid_on, amount=self._month(3).tax
+        )
+
+        self.assertContains(self._month_page(3), "Paid on 10 Apr.")
+        assert self._schedule().balance == 0
+        assert obligations.DeadlineKind.RETURN_PAYMENT not in {each.kind for each in self._schedule().deadlines}
+
+        self._remove(3, obligations.Kind.RYCZALT)
+
+        self.assertContains(self._month_page(3), "Settled in PIT-28.")
+        assert self._schedule().balance == D(4800)
+        self.client.post(
+            reverse("return_payment_record", kwargs={"pk": self.seller.pk, "year": YEAR}),
+            {"paid_on": paid_on.isoformat(), "amount": "4800.00"},
+        )
+        payment = TaxPayment.objects.get()
+        assert (payment.covers, payment.settles_year, payment.amount) == (None, YEAR, D(4800))
+        assert all(
+            each.is_settled
+            for each in self._schedule().deadlines
+            if each.kind is obligations.DeadlineKind.RETURN_PAYMENT
+        )
+
+    @today_is(datetime.date(YEAR + 1, 7, 1))
+    def test_a_ryczalt_at_two_rates_paid_before_the_filing_is_recorded_at_its_figure(self) -> None:
+        """The fold asks for the day alone, the month having a figure, and one refused comes back in the
+        fold, open."""
+        self._issued(3)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+        record = reverse(
+            "payments_record",
+            kwargs={"pk": self.seller.pk, "year": YEAR, "month": 3, "kind": obligations.Kind.RYCZALT},
+        )
+
+        page = self._month_page(3)
+        self.assertContains(page, '<details class="fold-line">')
+        self.assertNotContains(page, 'id="ryczalt_amount"')
+
+        self.client.post(record, {"paid_on": ""})
+        self.assertContains(self._month_page(3), '<details class="fold-line" open>')
+
+        self.client.post(record, {"paid_on": filed_on.isoformat()})
+
+        payment = TaxPayment.objects.get()
+        assert (payment.covers, payment.paid_on) == (datetime.date(YEAR, 3, 1), filed_on)
+        assert payment.amount == D(4800)
+        self.assertContains(self._month_page(3), "Mark as unpaid")
+
     def test_december_lands_on_the_year_it_covers(self) -> None:
         """Paid in January, and it is the year it settles that the page for it belongs to."""
         self._issued(12)
@@ -3261,6 +3421,28 @@ class PaymentRecordTests(PageTestCase):
         self.assertContains(response, "Settled in PIT-28.")
         self.assertNotContains(response, "Transfer the remaining")
         self.assertContains(response, '<span class="chip chip-paid">Settled</span>')
+
+    def test_a_ryczalt_unpaid_when_the_pit_28_was_filed_is_settled_by_it(self) -> None:
+        """The PIT-28 payment is what is due, so neither the month's page nor the year's row asks
+        for the month's transfer too. One made before the filing can still be recorded, in a fold."""
+        self.seller.business_started_on = datetime.date(YEAR, 3, 1)
+        self.seller.save()
+        self._issued(3)
+        for month in range(3, 13):
+            self._declares(datetime.date(YEAR, month, 1))
+            self._settles(datetime.date(YEAR, month, 1))
+        TaxReturn.objects.create(
+            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
+        )
+
+        month_page = self._month_page(3)
+
+        self.assertContains(month_page, "Settled in PIT-28.")
+        self.assertContains(month_page, '<span class="chip chip-paid">Settled</span>')
+        self.assertContains(month_page, "Paid before the PIT-28 was filed")
+        self.assertContains(month_page, f'max="{YEAR + 1}-04-01"')
+        self.assertNotContains(month_page, "Transfer details")
+        self.assertContains(self._page(), f"Every month of {YEAR} is settled.")
 
     def test_each_transfer_can_be_taken_off_as_paid_on_its_own(self) -> None:
         """One marked wrongly misstates what the return settles, and the other one stands."""
@@ -3582,7 +3764,7 @@ class HolidayRecordTests(PageTestCase):
 
         assert refused(response, to=self._month_url(8)) == (
             "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-            "Months on ulga na start don't count."
+            "Months on ulga na start or insured elsewhere don't count."
         )
         assert not ContributionHoliday.objects.exists()
         assert obligations.is_claimable(self.seller, datetime.date(YEAR, 9, 1))
@@ -4110,6 +4292,198 @@ class FiledHealthTests(PageTestCase):
         assert ContributionPayment.objects.get().health == LOWER_AMOUNT
 
 
+class InsuredElsewhereTests(PageTestCase):
+    """A job from 1 April to 10 September beside a business on pełne składki: only the składka
+    zdrowotna is owed from April to August, and September's składki społeczne for 20 days."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(YEAR, 4, 1)
+        self.seller.insured_elsewhere_until = datetime.date(YEAR, 9, 10)
+        self.seller.pesel = "85031401237"
+        self.seller.regon = "123456785"
+        self.seller.short_name = "Sarniecki Software"
+        self.seller.save()
+
+    def _social(self, month: int) -> contributions.Social:
+        social = self._month(month).social
+        assert social is not None
+
+        return social
+
+    def _file(self, month: int) -> str:
+        response = self.client.get(
+            reverse("declaration_file", kwargs={"pk": self.seller.pk, "year": YEAR, "month": month})
+        )
+        assert response.status_code == 200
+        dra.validate(response.content)
+
+        return response.content.decode()
+
+    def test_the_month_owes_the_skladka_zdrowotna_alone(self) -> None:
+        june = self._month(6)
+
+        assert june.dra_total == LOWER_AMOUNT
+        page = self._month_page(6)
+        self.assertContains(page, "None owed while insured elsewhere")
+        self.assertNotContains(page, "Podstawa <span")
+
+        self._record(6, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 7, 15))
+
+        payment = ContributionPayment.objects.get()
+        assert (payment.social, payment.funds, payment.health) == (0, 0, LOWER_AMOUNT)
+
+    def test_a_year_at_two_rates_splits_the_skladka_zdrowotna_alone(self) -> None:
+        """June takes half of May's 498.35, 249.18: 166.12 off 40 000 at 12% and 83.06 off 20 000 at
+        8.5%, so 4 780.08 and 1 692.945. July takes the same off 40 000 at 12%. The year takes 498.35:
+        398.68 off 80 000 and 99.67 off 20 000, so 9 552.12 and 1 691.50."""
+        self._issued(6)
+        self._entry_at_8_5(6, "20000.00")
+        self._issued(7)
+        for month in (5, 6):
+            self._record(month, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, month + 1, 15))
+        assert {(each.social, each.funds) for each in ContributionPayment.objects.all()} == {(0, 0)}
+
+        june, july = self._month(6), self._month(7)
+
+        assert [(each.rate, each.deducted, each.base) for each in june.by_rate] == [
+            (D(12), D("166.12"), D(39834)),
+            (D("8.50"), D("83.06"), D(19917)),
+        ]
+        assert june.deducted == D("249.18")
+        assert (june.tax, july.tax) == (D(6473), D(4770))
+        schedule = self._schedule()
+        assert [(each.rate, each.deducted) for each in schedule.register.by_rate] == [
+            (D(12), D("398.68")),
+            (D("8.50"), D("99.67")),
+        ]
+        assert schedule.annual_tax == D(11244)
+        assert self._month_page(6).status_code == self._page().status_code == 200
+
+    def test_the_month_the_job_ends_in_owes_the_rest_of_it(self) -> None:
+        self.assertContains(self._month_page(9), "pełne składki, 20 days insured")
+        assert SOCIAL_TOTAL / 2 < self._social(9).total < SOCIAL_TOTAL
+        assert self._social(10).total == SOCIAL_TOTAL
+
+    def test_the_file_states_no_social_contributions_under_the_same_code(self) -> None:
+        body = self._file(6)
+
+        assert "<p1>0510</p1><p2>0</p2><p3>0</p3>" in body
+        assert str(self._social(3).base) in self._file(3)
+        assert str(self._social(3).base) not in body
+
+    def test_a_pension_is_the_codes_fifth_digit(self) -> None:
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        assert "<p1>0510</p1><p2>1</p2><p3>0</p3>" in self._file(6)
+
+    def test_a_month_a_pension_ends_in_has_no_file(self) -> None:
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        page = self._month_page(9)
+        self.assertContains(page, "changes during the month. Fill in the ")
+        self.assertNotContains(page, "Download KEDU file")
+
+    def test_both_changes_are_due_on_their_forms(self) -> None:
+        """ZUS ZZA registers for the składka zdrowotna alone."""
+        started, ended = obligations.schedule(self.seller, YEAR, set()).registrations
+
+        assert started.what == f"ZUS ZWUA (05 10 00) and ZUS ZZA (05 10 00), both dated 1 April {YEAR}"
+        assert f"Only the składka zdrowotna is due from 1 April {YEAR}." in started.note
+        assert "chorobowe" not in started.note
+        assert ended.what == f"ZUS ZWUA (05 10 00) and ZUS ZUA (05 10 00), both dated 11 September {YEAR}"
+        assert f"Pełne składki start on 11 September {YEAR}." in ended.note
+
+    def test_each_change_is_recorded_apart(self) -> None:
+        """Two in one year, so each has a field of its own for a refused date to come back to."""
+        url = reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR})
+        ended = {
+            "effective_on": f"{YEAR}-09-11",
+            "leaves": "health",
+            "joins": "full",
+            "leaves_code": "05 10 00",
+            "joins_code": "05 10 00",
+        }
+
+        response = self.client.post(url, {**ended, "filed_on": f"{YEAR}-09-01"})
+
+        field = f"registration_filed_on-{YEAR}-09-11"
+        assert refused(response, to=self._year_url(), field=field) == f"Enter a date from 11 September {YEAR} to today."
+        page = self._page()
+        self.assertContains(page, f'id="{field}"', count=1)
+        self.assertContains(page, f'id="registration_filed_on-{YEAR}-04-01"', count=1)
+        self.assertContains(page, f'id="{field}-error"', count=1)
+
+        self.client.post(url, {**ended, "filed_on": f"{YEAR}-09-12"})
+
+        first, second = obligations.schedule(self.seller, YEAR, set()).registrations
+        assert (first.is_settled, second.is_settled) == (False, True)
+
+    def test_forms_filed_under_another_code_do_not_settle_the_change(self) -> None:
+        """The job corrected to an emerytura from the same day: still to the składka zdrowotna
+        alone, but under a kod tytułu the ZUS ZZA recorded did not name."""
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        change = {"effective_on": f"{YEAR}-04-01", "leaves": "full", "joins": "health"}
+        codes = {"leaves_code": started.leaves_code, "joins_code": started.joins_code}
+        self.client.post(
+            reverse("registration_record", kwargs={"pk": self.seller.pk, "year": YEAR}),
+            {**change, **codes, "filed_on": f"{YEAR}-04-03"},
+        )
+        assert obligations.schedule(self.seller, YEAR, set()).registrations[0].is_settled
+
+        self.seller.insured_elsewhere = "emerytura"
+        self.seller.save()
+
+        started, _ = obligations.schedule(self.seller, YEAR, set()).registrations
+        assert (started.joins_code, started.is_settled) == ("05 10 10", False)
+
+    def test_what_was_paid_and_filed_before_the_job_was_entered_stays(self) -> None:
+        """Składki społeczne paid for months a job entered later covers are deducted as they were,
+        the year's figures being those of its payments, and the months stay filed and paid."""
+        with_job = (self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until)
+        self.seller.insured_elsewhere = ""
+        self.seller.insured_elsewhere_from = self.seller.insured_elsewhere_until = None
+        self.seller.save()
+        self.client.post(
+            reverse("declaration_record", kwargs={"pk": self.seller.pk, "year": YEAR, "month": 6}),
+            {"filed_on": f"{YEAR}-07-10", "health": str(LOWER_AMOUNT)},
+        )
+        self._record(6, obligations.Kind.SKLADKI, paid_on=datetime.date(YEAR, 7, 15))
+        before = obligations.schedule(self.seller, YEAR, set())
+
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from, self.seller.insured_elsewhere_until = with_job
+        self.seller.save()
+
+        after = obligations.schedule(self.seller, YEAR, set())
+        assert ContributionPayment.objects.get().social > 0
+        assert after.tax == before.tax
+        assert after.deadlines == before.deadlines
+        june = self._month(6)
+        assert june.is_declared
+        assert all(due.is_settled for due in june.obligations if due.kind is obligations.Kind.SKLADKI)
+
+    def test_wakacje_granted_before_the_job_was_entered_can_be_taken_off(self) -> None:
+        """Else the year stays used up, with nowhere to free it."""
+        ContributionHoliday.objects.create(seller=self.seller, month=datetime.date(YEAR, 6, 1))
+
+        self.assertContains(self._month_page(6), "Mark as not granted")
+
+    def test_wakacje_skladkowe_need_skladki_spoleczne(self) -> None:
+        """Art. 17a ust. 1 pkt 4: owed in the month before the application, so in September for
+        November."""
+        claimable = [
+            number for number in range(1, 13) if obligations.is_claimable(self.seller, datetime.date(YEAR, number, 1))
+        ]
+
+        assert claimable == [1, 2, 3, 11, 12]
+        self.assertNotContains(self._month_page(6), "<h2>Wakacje składkowe</h2>")
+
+
 class DeclarationFileTests(PageTestCase):
     """The month's DRA as a KEDU file for ePłatnik's Import KEDU, and where it is offered.
 
@@ -4498,7 +4872,13 @@ class DeclarationFileTests(PageTestCase):
 # The day the taxpayer in `RegistrationTests` moves from ulga na start to preferencyjne składki,
 # and that change as the year's page shows it to the forms recording it.
 CHANGE = datetime.date(YEAR, 3, 1)
-SHOWN = {"effective_on": CHANGE.isoformat(), "leaves": "ulga", "joins": "preferential"}
+SHOWN = {
+    "effective_on": CHANGE.isoformat(),
+    "leaves": "ulga",
+    "joins": "preferential",
+    "leaves_code": "05 40 00",
+    "joins_code": "05 70 00",
+}
 
 # What recording forms for a change the year no longer carries says.
 CHANGED = "Not recorded: the forms due have changed. Check them and record again."
@@ -4619,7 +4999,7 @@ class RegistrationTests(PageTestCase):
         """Both forms are dated the day the change takes effect, so they cannot have gone before it."""
         response = self._record_filing(datetime.date(YEAR, 2, 28))
 
-        message = refused(response, to=self._year_url(), field="registration_filed_on")
+        message = refused(response, to=self._year_url(), field=f"registration_filed_on-{YEAR}-03-01")
         assert message == f"Enter a date from 1 March {YEAR} to today."
         assert not ZusRegistration.objects.exists()
 
@@ -4627,7 +5007,7 @@ class RegistrationTests(PageTestCase):
         with today_is(datetime.date(YEAR, 3, 5)):
             response = self._record_filing(datetime.date(YEAR, 3, 6))
 
-        assert refused(response, to=self._year_url(), field="registration_filed_on") == (
+        assert refused(response, to=self._year_url(), field=f"registration_filed_on-{YEAR}-03-01") == (
             f"Enter a date from 1 March {YEAR} to today."
         )
 
@@ -4654,9 +5034,9 @@ class RegistrationTests(PageTestCase):
         self._record_filing(datetime.date(YEAR, 3, 5))
         self.seller.preferential_contributions = False
         self.seller.save()
-        self._record_filing(datetime.date(YEAR, 3, 6), joins="full")
+        self._record_filing(datetime.date(YEAR, 3, 6), joins="full", joins_code="05 10 00")
 
-        self._remove_filing(joins="full")
+        self._remove_filing(joins="full", joins_code="05 10 00")
 
         assert list(ZusRegistration.objects.values_list("leaves", "joins")) == [("ulga", "preferential")]
 
@@ -4687,6 +5067,8 @@ class RegistrationTests(PageTestCase):
             effective_on=datetime.date(YEAR, 1, 1),
             leaves="preferential",
             joins="full",
+            leaves_code="05 70 00",
+            joins_code="05 10 00",
             filed_on=datetime.date(YEAR, 1, 5),
         )
         assert obligations.schedule(self.seller, YEAR - 1, set()).registrations[0].is_settled
@@ -4742,7 +5124,13 @@ class SettlementRecordTests(PageTestCase):
         )
 
     def _remove_settlement(self, year: int = YEAR):  # noqa: ANN202
-        return self.client.post(reverse("settlement_remove", kwargs={"pk": self.seller.pk, "year": year}))
+        """Take off the payment recorded last."""
+        last = ContributionPayment.objects.filter(settles_year=year).order_by("-created_at").first()
+
+        return self.client.post(
+            reverse("settlement_remove", kwargs={"pk": self.seller.pk, "year": year}),
+            {"payment": last.pk if last else ""},
+        )
 
     def _payable_year(self) -> None:
         """A year whose band rises part way through, which is what the settlement charges for."""
@@ -4877,9 +5265,75 @@ class SettlementRecordTests(PageTestCase):
 
         response = self._page()
         self.assertNotContains(response, ">Record payment</button>")
-        self.assertContains(response, f"Paid on {today_in_poland():%-d %b %Y}.")
+        self.assertContains(response, f"on {today_in_poland():%-d %b %Y}.")
         self.assertContains(response, f'action="{remove}"')
         self.assertContains(response, ">Mark as unpaid</button>")
+
+    def _settlement(self) -> obligations.Deadline:
+        deadlines = self._schedule().deadlines
+
+        return next(each for each in deadlines if each.kind is obligations.DeadlineKind.SETTLEMENT)
+
+    def test_one_that_rose_after_it_was_paid_is_due_for_the_rest(self) -> None:
+        """Paid short of what it comes to now, as an invoice added since leaves it: what is left is
+        due, and recording it records that and settles the year."""
+        self._payable_year()
+        self._record_settlement()
+        provision = self._schedule().health_provision
+        assert provision is not None
+        ContributionPayment.objects.filter(settles_year=YEAR).update(health=provision - 100)
+
+        assert not self._settlement().is_settled
+        assert self._settlement().amount == D(100)
+        response = self._page()
+        self.assertContains(response, f'<span class="money">{money(D(100))}</span> left to pay.')
+        self.assertContains(response, f'<span class="money">{money(D(100))}</span> for {YEAR}.')
+        self.assertContains(response, 'data-opens="settlement-dialog">Record payment</button>')
+        self.assertContains(response, ">Mark as unpaid</button>")
+
+        self._record_settlement()
+
+        paid = ContributionPayment.objects.filter(settles_year=YEAR).values_list("health", flat=True)
+        assert sorted(paid) == sorted([D(100), provision - 100])
+        assert self._settlement().is_settled
+        assert self._settlement().amount == provision
+
+    def test_one_paid_in_two_parts_is_taken_off_a_part_at_a_time(self) -> None:
+        """The other keeps its day and its amount, which decide what the year it was paid in deducts."""
+        self._payable_year()
+        self._record_settlement()
+        provision = self._schedule().health_provision
+        assert provision is not None
+        ContributionPayment.objects.filter(settles_year=YEAR).update(health=provision - 100)
+        self._record_settlement(paid_on=f"{YEAR + 1}-01-01")
+        page = self._page()
+        self.assertContains(page, f'Paid <span class="money">{money(provision - 100)}</span>')
+        self.assertContains(page, f'Paid <span class="money">{money(D(100))}</span> on 1 Jan {YEAR + 1}.')
+
+        self._remove_settlement()
+
+        left = ContributionPayment.objects.get(settles_year=YEAR)
+        assert (left.paid_on, left.health) == (today_in_poland(), provision - 100)
+        assert not self._settlement().is_settled
+        assert self._settlement().amount == D(100)
+
+        self._remove_settlement()
+
+        assert not ContributionPayment.objects.filter(settles_year=YEAR).exists()
+        assert self._settlement().amount == provision
+
+    def test_one_that_fell_after_it_was_paid_states_what_was_paid_and_overpaid(self) -> None:
+        self._payable_year()
+        self._record_settlement()
+        provision = self._schedule().health_provision
+        assert provision is not None
+        ContributionPayment.objects.filter(settles_year=YEAR).update(health=provision + 100)
+
+        assert self._settlement().is_settled
+        assert self._settlement().amount == provision + 100
+        page = self._page()
+        self.assertContains(page, f'<span class="money">{money(D(100))}</span> overpaid.')
+        self.assertContains(page, f'Paid <span class="money">{money(provision + 100)}</span>')
 
     def test_a_year_still_running_greys_the_press_saying_from_when(self) -> None:
         self._payable_year()
@@ -5088,7 +5542,7 @@ class ReturnPaymentTests(PageTestCase):
         self.assertContains(response, ">Record payment</button>")
         self.assertContains(response, ">Mark as unpaid</button>")
 
-        self._record_payment()
+        self._record_payment(amount="500")
 
         assert sorted(TaxPayment.objects.filter(settles_year=YEAR).values_list("amount", flat=True)) == [
             D(500),
@@ -5097,6 +5551,51 @@ class ReturnPaymentTests(PageTestCase):
         payment = self._payment()
         assert payment is not None
         assert payment.is_settled
+
+    def test_a_payment_recorded_after_a_correction_is_taken_at_what_was_paid(self) -> None:
+        """Made before the correction, it paid what the return stated then, and what the correction
+        added is still to pay."""
+        self._filed()
+        self._filed(balance=self.STATED + 300, filed_on=datetime.date(YEAR + 1, 3, 1))
+        self.assertContains(self._page(), f'value="{self.STATED + 300}"')
+        assert refused(self._record_payment(amount="0"), to=self._year_url(), field="return_amount") == (
+            tax_payments.AMOUNT_REFUSED
+        )
+
+        self._record_payment(paid_on=f"{YEAR + 1}-02-20", amount=str(self.STATED))
+
+        payment = self._payment()
+        assert payment is not None
+        assert (payment.amount, payment.is_settled) == (D(300), False)
+
+        self._record_payment(amount="300")
+
+        assert refused(self._record_payment(amount="300"), to=self._year_url()) == (
+            f"Not recorded: PIT-28 for {YEAR} already paid."
+        )
+
+    def test_a_months_ryczalt_paid_after_the_filing_counts_towards_what_the_return_stated(self) -> None:
+        """One recorded on its month before the filing was recorded, or before such a day was
+        refused. One the return had already taken off, or one made before the filing, does not."""
+        self._filed(balance=D(4800), filed_on=datetime.date(YEAR + 1, 2, 15))
+        march = datetime.date(YEAR, 3, 1)
+        for paid_on, before, due in (
+            (datetime.date(YEAR + 1, 2, 16), False, False),
+            (datetime.date(YEAR + 1, 2, 16), True, True),
+            (datetime.date(YEAR + 1, 2, 15), False, True),
+        ):
+            with self.subTest(paid_on=paid_on, before=before):
+                TaxPayment.objects.all().delete()
+                paid = TaxPayment.objects.create(seller=self.seller, covers=march, paid_on=paid_on, amount=D(4800))
+                if before:
+                    TaxPayment.objects.filter(pk=paid.pk).update(
+                        created_at=TaxReturn.objects.get().created_at - datetime.timedelta(hours=1)
+                    )
+
+                payment = self._payment()
+
+                assert payment is not None
+                assert (payment.is_settled, payment.amount) == (not due, D(4800))
 
     def test_of_two_returns_filed_on_one_day_the_later_made_stands(self) -> None:
         """A correction filed the day the return was: its figure is the one to pay."""
@@ -5151,6 +5650,28 @@ class ReturnPaymentTests(PageTestCase):
         assert payment.is_settled
         assert payment.amount == D(1500)
         self.assertNotContains(self._page(), ">Record payment</button>")
+
+    def test_a_late_ryczalt_counts_towards_a_return_at_two_rates_recorded_by_hand(self) -> None:
+        """Paid after the filing and recorded on its month before the filing was: the balance worked
+        out here takes it off, so only the rest is due, and nothing once the months cover the year."""
+        self._issued(3)
+        self.contract.ryczalt_rate = D("8.50")
+        self.contract.save()
+        self._issued(4)
+        late = datetime.date(YEAR + 1, 3, 20)
+        self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4800", on=late)
+        self._filed(balance=None)
+
+        payment = self._payment()
+
+        assert payment is not None
+        assert (payment.is_settled, payment.amount) == (False, D(3400))
+        self.assertContains(self._page(), 'value="3400.00"')
+
+        self._paid_ryczalt(datetime.date(YEAR, 4, 1), "3400", on=late)
+
+        assert self._payment() is None
+        self.assertNotContains(self._page(), 'id="return_paid_on"')
 
     def test_a_return_recorded_by_hand_claiming_a_refund_says_so(self) -> None:
         """More ryczałt paid for the months than the year works out to: the refund is the one

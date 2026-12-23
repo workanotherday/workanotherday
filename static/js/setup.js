@@ -28,11 +28,12 @@
 // What only applies to some businesses is disabled where it does not, as on the seller form: a
 // NIP and its lookup in Poland (data-polish), other tax numbers elsewhere (data-abroad), what
 // issuing invoices needs while invoicing is on (data-invoicing), who a JDG's owner is
-// (data-jdg-only) and what keeping its taxes here asks (data-taxes). A form the server refused
-// comes back with the first page holding an error open, and the box at its head lists only what
-// is still wrong as the pages are gone through. Invoicing turned off for a JDG says what it
-// takes with it (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the
-// NIP's lookup static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
+// (data-jdg-only), what keeping its taxes here asks (data-taxes) and which job or pension insures
+// the owner too (data-insured). A form the server refused comes back with the first page holding an
+// error open, and the box at its head lists only what is still wrong as the pages are gone
+// through. Invoicing turned off for a JDG says what it takes with it
+// (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
+// static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
 // static/js/taxpayer.js's.
 (() => {
     const form = document.getElementById('setup');
@@ -73,6 +74,7 @@
         '[data-jdg-question]': () => polish() && found.value !== '1',
         '[data-after-lookup]': () => !polish() || lookedUp(),
         '[data-taxes]': taxes,
+        '[data-insured]': () => byId('insured').checked,
         '[data-jdg-without-invoicing]': () => jdg() && !invoicing.checked,
         '[data-suspended]': () => ceidgStatus.value === 'suspended' && byId('taxes_enabled').value === '1',
     };
@@ -175,6 +177,8 @@
         return field.value.trim();
     };
     const inHours = () => shown('unit') === 'hour';
+    // Whose tax number, typed before that was chosen, is hidden and not kept.
+    const privateBuyer = () => shown('buyer-type') === 'private';
     const ticked = id => !byId(id).disabled && byId(id).checked;
     // The parts given, parted by sep: a part holding nothing is left out.
     const joined = (sep, ...parts) => parts.filter(Boolean).join(sep);
@@ -203,7 +207,14 @@
             return elected.filter(Boolean).join(', ') || 'None';
         },
         chorobowe: () => (byId('chorobowe').disabled ? '' : shown('chorobowe') ? 'Yes' : 'No'),
+        insured_elsewhere: () => {
+            const by = shown('insured_elsewhere');
+            const [first, last] = [shown('insured_elsewhere_from'), shown('insured_elsewhere_until')];
+            return by && joined('\n', by, last ? term(first, last) : `From ${date(first)}`);
+        },
         ksef_token: () => (byId('ksef_token').disabled ? '' : shown('ksef_token') ? 'Added' : 'Not added'),
+        'buyer-type': () => (privateBuyer() ? 'Private person' : 'Business'),
+        'buyer-tax_id': () => (privateBuyer() ? '' : shown('buyer-tax_id')),
         term: () => term(shown('start_date'), shown('end_date')),
         cap: () => {
             const cap = shown(inHours() ? 'max_hours_per_month' : 'max_working_days');
@@ -410,7 +421,7 @@
     // address's building and unit are not; one drawn as refused, as the line under it says.
     const FOLLOWS = {
         end_date: ['start_date'],
-        'buyer-tax_id': ['buyer-country'],
+        'buyer-tax_id': ['buyer-country', 'buyer-type-value'],
         currency: ['rate'],
         first_month_month: ['first_month_year', 'business_started_on'],
         date_of_birth: ['pesel'],
@@ -418,6 +429,7 @@
         residence_county: ['residence_voivodeship'],
         residence_commune: ['residence_voivodeship', 'residence_county'],
         zus_account: ['nip'],
+        insured_elsewhere_until: ['insured_elsewhere_from'],
     };
     const held = field => [field.id, ...(FOLLOWS[field.id] ?? [])].map(id => byId(id)?.value).join('\n');
     const errorSummary = document.querySelector('[data-error-summary]');
@@ -615,6 +627,7 @@
         sync();
         show(pages()[index()], { focus: false });
     };
+    byId('insured').addEventListener('change', sync);
     country.addEventListener('change', redraw);
     invoicing.addEventListener('change', redraw);
 

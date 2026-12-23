@@ -180,6 +180,17 @@ class DecemberTests(PaidForTestCase):
         payment = ContributionPayment.objects.get(seller=self.seller)
         assert (payment.social, payment.funds, payment.health) == (D(0), D(0), D("456.78"))
 
+    def test_beside_a_job_it_is_all_health(self) -> None:
+        """A December insured through a job owed no social ones either."""
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = datetime.date(BEFORE, 12, 1)
+        self.seller.save()
+
+        self._save(december_month=f"{YEAR}-01", december_amount="456.78")
+
+        payment = ContributionPayment.objects.get(seller=self.seller)
+        assert (payment.social, payment.funds, payment.health) == (D(0), D(0), D("456.78"))
+
     def test_an_amount_below_its_social_ones_is_refused(self) -> None:
         """It could not have paid the whole DRA. Nothing is saved, the rozliczenie typed beside it
         included."""
@@ -628,7 +639,7 @@ class PaidInTests(CallerMixin, PaidForTestCase):
         self.seller.first_month = datetime.date(BEFORE, 3, 1)
         self.seller.save()
 
-        self.assertContains(self._page(BEFORE), f"Paid in May {YEAR}.")
+        self.assertContains(self._page(BEFORE), f'Paid <span class="money">{money(D("1234.56"))}</span> in May {YEAR}.')
 
         self.authorise()
         found = self.found("list_deadlines", {"seller_id": str(self.seller.id), "year": BEFORE})

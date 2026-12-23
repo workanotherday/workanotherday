@@ -183,6 +183,119 @@ def test_the_tax_offices_are_those_of_the_home_address_s_wojewodztwo(setup: Page
     expect(option(setup, WARSAW_OFFICE)).to_have_count(0)
 
 
+def test_a_private_client_is_asked_no_tax_number(setup: Page) -> None:
+    """Choosing Private person hides the number, typed or not, and Check says the type without it."""
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "No")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill(ADDRESS)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    expect(_heading(setup, "Your client")).to_be_focused()
+    setup.locator("#buyer-name").fill("Jane Roe")
+    choose(setup, "buyer-country", "Canada")
+    number = setup.locator("#buyer-tax_id")
+    number.fill("12-3456789")
+
+    _press(setup, "Private person")
+
+    expect(number).to_be_hidden()
+
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    client = setup.locator("[data-summary=client]")
+
+    expect(client.locator("[data-shows=buyer-type]")).to_have_text("Private person")
+    expect(client.locator("[data-shows=buyer-tax_id]")).to_be_hidden()
+
+    client.get_by_role("button", name="Edit").click()
+    _press(setup, "Business")
+
+    expect(number).to_have_value("12-3456789")
+    expect(number).to_be_visible()
+
+
+def test_a_vat_number_refused_does_not_hold_up_a_private_client(setup: Page) -> None:
+    """The form comes back with the number refused, which Private person hides along with it."""
+    setup.locator("#nip").fill(NIP)
+    _press(setup, "No")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill(ADDRESS)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    setup.locator("#buyer-name").fill("Jane Roe")
+    choose(setup, "buyer-country", "Germany")
+    setup.locator("#buyer-tax_id").fill("123")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    _press(setup, "Create")
+    expect(setup.locator("#buyer-tax_id")).to_have_attribute("aria-invalid", "true")
+
+    _press(setup, "Private person")
+    _press(setup, "Continue")
+
+    expect(_heading(setup, "Your client")).to_be_hidden()
+    expect(setup.locator("[data-error-summary]")).to_be_hidden()
+
+
+def test_a_private_client_leaves_the_sellers_other_tax_numbers(setup: Page) -> None:
+    """The seller's field has the same name as a buyer's, which Private person hides."""
+    choose(setup, "country", "Germany")
+    setup.locator("#name").fill("Modrzewiak IT")
+    setup.locator("#address").fill("Hauptstrasse 1\n10115 Berlin")
+    numbers = setup.locator("#tax_ids")
+    numbers.fill("USt-IdNr: DE123456789")
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    expect(_heading(setup, "Your client")).to_be_focused()
+
+    _press(setup, "Private person")
+    _press(setup, "Back")
+    _press(setup, "Back")
+
+    expect(numbers).to_be_visible()
+
+
+@pytest.mark.usefixtures("lookup")
+def test_a_job_beside_the_business_is_asked_for_once_its_box_is_ticked(setup: Page) -> None:
+    """Its kind and first day are then required, and Check names it; unticked, it is left out."""
+    _find_my_business(setup, NIP)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    expect(_heading(setup, "ZUS")).to_be_focused()
+    setup.locator("[data-answers=reliefs_excluded] [data-value=yes]").click()
+    box = setup.get_by_label("Also insured through a job or a pension")
+    first = setup.locator("#insured_elsewhere_from")
+    expect(first).to_be_hidden()
+
+    box.check()
+    _press(setup, "Continue")
+
+    expect(setup.locator("#insured_elsewhere-error")).to_be_visible()
+    expect(first).to_have_attribute("aria-invalid", "true")
+
+    choose(setup, "insured_elsewhere", "A job (umowa o pracę) paying at least the minimum wage")
+    first.fill("2025-03-01")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+
+    shown = setup.locator("[data-shows=insured_elsewhere]")
+    expect(shown).to_have_text("A job (umowa o pracę) paying at least the minimum wage\nFrom 1 Mar 2025")
+
+    setup.locator("[data-summary=zus] [data-edits]").click()
+    box.uncheck()
+    expect(first).to_be_disabled()
+    _press(setup, "Continue")
+
+    expect(shown).to_be_hidden()
+
+
 def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page) -> None:
     """The browser puts the country back once the page has opened as Poland's: a business abroad is
     asked no NIP, and goes on to Invoicing."""

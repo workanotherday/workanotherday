@@ -427,6 +427,97 @@ class VatRegistrationTests(SellerFormTestCase):
         )
 
 
+class InsuredElsewhereTests(SellerFormTestCase):
+    """The job or pension beside the business, asked for under the reliefs."""
+
+    JOB: ClassVar = {
+        "insured_elsewhere": "job",
+        "insured_elsewhere_from": "2025-03-01",
+        "insured_elsewhere_until": "2026-09-10",
+    }
+
+    def _stored(self) -> tuple[str, datetime.date | None, datetime.date | None]:
+        seller = Seller.objects.get()
+
+        return seller.insured_elsewhere, seller.insured_elsewhere_from, seller.insured_elsewhere_until
+
+    def test_it_is_stored_and_shown(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+
+        assert self._stored() == ("job", datetime.date(2025, 3, 1), datetime.date(2026, 9, 10))
+
+        page = self.client.get(reverse("seller_edit", args=[Seller.objects.get().pk]))
+        self.assertContains(
+            page,
+            '<option value="job" selected>A job (umowa o pracę) paying at least the minimum wage</option>',
+            html=True,
+        )
+        self.assertContains(page, 'value="2025-03-01"')
+        self.assertContains(page, 'value="2026-09-10"')
+
+    def test_the_last_day_may_be_left_open(self) -> None:
+        self._post(reverse("seller_create"), **{**self.JOB, "insured_elsewhere_until": ""})
+
+        assert self._stored() == ("job", datetime.date(2025, 3, 1), None)
+
+    def test_unticked_it_is_taken_off(self) -> None:
+        """The form then sends none of the three."""
+        self._post(reverse("seller_create"), **self.JOB)
+        self._post(reverse("seller_edit", args=[Seller.objects.get().pk]))
+
+        assert self._stored() == ("", None, None)
+
+    def test_a_seller_moved_abroad_loses_it(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+        self._post(reverse("seller_edit", args=[Seller.objects.get().pk]), **{**self.JOB, "country": "NL", "nip": ""})
+
+        assert self._stored() == ("", None, None)
+
+    def test_taxes_turned_off_keep_it(self) -> None:
+        self._post(reverse("seller_create"), **self.JOB)
+        self.client.post(
+            reverse("seller_edit", args=[Seller.objects.get().pk]),
+            data={"name": "S", "address": "ul. X 1", "country": "PL", "nip": NIP, "invoicing_enabled": "1"},
+        )
+
+        assert not Seller.objects.get().taxes_enabled
+        assert self._stored()[0] == "job"
+
+    def test_what_is_wrong_is_refused(self) -> None:
+        late = views.today_in_poland().year + 11
+        for sent, refused in (
+            ({"insured_elsewhere": ""}, {"insured_elsewhere": "Choose a job or a pension."}),
+            ({"insured_elsewhere": "zlecenie"}, {"insured_elsewhere": "Choose a job or a pension."}),
+            ({"insured_elsewhere_from": ""}, {"insured_elsewhere_from": "Enter the first day."}),
+            ({"insured_elsewhere_from": "2025-02-30"}, {"insured_elsewhere_from": "Enter a valid date."}),
+            ({"insured_elsewhere_until": "x"}, {"insured_elsewhere_until": "Enter a valid date."}),
+            (
+                {"insured_elsewhere_until": "2025-02-28"},
+                {"insured_elsewhere_until": "Enter 1 March 2025 or later."},
+            ),
+            ({"insured_elsewhere_until": "9999-12-31"}, {"insured_elsewhere_until": f"Enter a date before {late}."}),
+            (
+                {"insured_elsewhere_from": "9999-12-31", "insured_elsewhere_until": ""},
+                {"insured_elsewhere_from": f"Enter a date before {late}."},
+            ),
+        ):
+            with self.subTest(sent=sent):
+                response = self._post(reverse("seller_create"), **{**self.JOB, **sent})
+
+                assert response.context["errors"] == refused
+                assert not Seller.objects.exists()
+
+    def test_a_refused_form_shows_what_it_sent(self) -> None:
+        response = self._post(reverse("seller_create"), **{**self.JOB, "insured_elsewhere_from": ""})
+
+        self.assertContains(response, 'value="2026-09-10"')
+        self.assertContains(
+            response,
+            '<option value="job" selected>A job (umowa o pracę) paying at least the minimum wage</option>',
+            html=True,
+        )
+
+
 class VatUeRegistrationTests(SellerFormTestCase):
     """The day the taxpayer's VAT-UE registration took effect, kept with the taxes."""
 
@@ -719,3 +810,54 @@ class BuyerTaxNumberTests(TestCase):
         self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "tax_id": "CHE-123.456.788"})
 
         assert Buyer.objects.get().tax_id == "CHE-123.456.788"
+
+
+class BuyerTypeTests(TestCase):
+    """A buyer is a business or a private person, which decides whether its invoices go to KSeF."""
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="owner")
+        self.client.force_login(self.user)
+
+    def _create(self, **fields: str):  # noqa: ANN202
+        return self.client.post(reverse("buyer_create"), {"name": "Acme", "country": "US", **fields})
+
+    def _chosen(self, page: str) -> list[str]:
+        return re.findall(r'data-value="(business|private)" aria-current="true"', page)
+
+    def test_a_buyer_without_a_type_or_a_tax_number_is_refused(self) -> None:
+        response = self._create()
+
+        assert response.context["errors"] == {"type": "Choose Business or Private person."}
+        assert not Buyer.objects.exists()
+
+    def test_the_type_chosen_is_kept(self) -> None:
+        for chosen, business in (("business", True), ("private", False)):
+            with self.subTest(chosen):
+                Buyer.objects.all().delete()
+                self._create(type=chosen)
+
+                assert Buyer.objects.get().is_business is business
+
+    def test_a_tax_number_says_it_is_a_business(self) -> None:
+        self._create(tax_id="12-3456789")
+
+        assert Buyer.objects.get().is_business is True
+
+    def test_a_private_persons_tax_number_is_dropped_unchecked(self) -> None:
+        """Its other tax numbers too, which an invoice prints."""
+        self._create(type="private", country="DE", tax_id="not a VAT number", tax_ids="Registry no: 123")
+
+        buyer = Buyer.objects.get()
+        assert (buyer.is_business, buyer.tax_id, buyer.tax_ids) == (False, "", "")
+
+    def test_the_form_starts_on_what_is_known(self) -> None:
+        """A new buyer on Business, and one stored without a number before this was asked on neither."""
+        stored = Buyer.objects.create(user=self.user, name="Acme", country="US")
+        edit = reverse("buyer_edit", kwargs={"pk": stored.pk})
+
+        assert self._chosen(self.client.get(reverse("buyer_create")).content.decode()) == ["business"]
+        assert self._chosen(self.client.get(edit).content.decode()) == []
+        for business, chosen in ((True, "business"), (False, "private")):
+            Buyer.objects.update(is_business=business)
+            assert self._chosen(self.client.get(edit).content.decode()) == [chosen]

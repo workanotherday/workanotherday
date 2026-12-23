@@ -1,5 +1,5 @@
-"""The seller form come back to through the browser's history, which loads it again and puts back what
-its fields held (wad/party_form.html)."""
+"""The seller form's own script (wad/party_form.html): what it shows as its boxes are ticked, and as it
+is come back to through the browser's history, which loads it again and puts back what its fields held."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad.models import Seller
-from wad.tests.browser.conftest import dropdown, leave_and_come_back
+from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back
 from wad.tests.factories import make_seller
 
 if TYPE_CHECKING:
@@ -72,3 +72,34 @@ def test_the_vat_answer_shown_is_the_one_put_back(form: Page) -> None:
     expect(form.get_by_role("button", name="Active VAT payer")).to_have_attribute("aria-current", "true")
     expect(form.get_by_role("button", name="Not registered")).to_have_attribute("aria-current", "false")
     expect(form.locator("#vat_registered_from")).to_be_visible()
+
+
+def test_a_job_or_a_pension_is_asked_for_only_once_its_box_is_ticked(logged_in: Page) -> None:
+    """Out of sight its fields are disabled, so they are not sent and the server takes it off."""
+    logged_in.goto(reverse("seller_create"))
+    logged_in.locator("#taxes_enabled").check()
+    box = logged_in.get_by_label("Also insured through a job or a pension")
+    first = logged_in.locator("#insured_elsewhere_from")
+    expect(first).to_be_hidden()
+
+    box.check()
+    expect(first).to_be_visible()
+    expect(first).to_be_enabled()
+
+    box.uncheck()
+    expect(first).to_be_hidden()
+    expect(first).to_be_disabled()
+
+
+def test_the_job_or_pension_chosen_stays_within_a_phone_s_width(logged_in: Page) -> None:
+    """The longest choice is wider than a phone, and is cut rather than widening the fields."""
+    logged_in.set_viewport_size({"width": 390, "height": 844})
+    logged_in.goto(reverse("seller_create"))
+    logged_in.locator("#taxes_enabled").check()
+    logged_in.get_by_label("Also insured through a job or a pension").check()
+    choose(logged_in, "insured_elsewhere", "A renta, except z tytułu niezdolności do pracy or socjalna")
+
+    for field in (dropdown(logged_in, "insured_elsewhere"), logged_in.locator("#insured_elsewhere_from")):
+        box = field.bounding_box()
+        assert box is not None
+        assert box["x"] + box["width"] <= 390

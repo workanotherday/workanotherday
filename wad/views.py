@@ -107,6 +107,7 @@ from wad.invoicing import (
     NumberTakenError,
     PaymentDateError,
     convert_payment,
+    correction_refusal,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -117,6 +118,8 @@ from wad.invoicing import (
     refresh_draft_rates,
     refresh_drafts,
     restate_payment,
+    restated_business,
+    sale_refusal,
     settle,
     unsettleable_reason,
 )
@@ -124,7 +127,7 @@ from wad.jpk_gateway import sending as gateway
 from wad.jpk_gateway.payload import PackagingError
 from wad.ksef import reading, sending, submission
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH, MAX_REASON_LENGTH
-from wad.ksef.invoice import POLISH_BUYER_REFUSAL, UnsupportedSaleError
+from wad.ksef.invoice import UnsupportedSaleError
 from wad.mail import (
     DEFAULT_SUBJECT,
     PLACEHOLDERS,
@@ -169,6 +172,7 @@ from wad.models import (
     Filing,
     HealthContributionYear,
     Holiday,
+    InsuredElsewhere,
     Invite,
     Invoice,
     InvoiceLine,
@@ -948,19 +952,20 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
     """Open a contract just made on its calendar, which says what to do there first."""
     feedback.notice(request, "Contract created.")
-    _warn_if_domestic(request, contract)
+    _warn_if_unissuable(request, contract)
 
     return redirect("calendar", pk=contract.pk)
 
 
-def _warn_if_domestic(request: AuthenticatedHttpRequest, contract: Contract) -> None:
+def _warn_if_unissuable(request: AuthenticatedHttpRequest, contract: Contract) -> None:
     """Say, as a contract invoiced here is saved, that its invoices can't be issued here where it
-    bills a buyer in Poland: before its first month is over, rather than when it is invoiced. A
-    seller whose taxes are kept here is told to add the invoices issued elsewhere to the register,
-    where its taxes read them (`entries.typed_in`)."""
-    if contract.invoicing_enabled and contract.domestic:
+    bills a buyer in Poland or a private person: before its first month is over, rather than when it
+    is invoiced. A seller whose taxes are kept here is told to add the invoices issued elsewhere to
+    the register, where its taxes read them (`entries.typed_in`)."""
+    refusal = sale_refusal(contract)
+    if contract.invoicing_enabled and refusal:
         add = " Issue them elsewhere, then add each on the Register tab." if contract.seller.keeps_taxes else ""
-        feedback.warn(request, f"{POLISH_BUYER_REFUSAL}{add}")
+        feedback.warn(request, f"{refusal}{add}")
 
 
 # The setup wizard's steps in order, by the name its pages give as their step (wad/setup.html).
@@ -1017,6 +1022,7 @@ SETUP_SUMMARY = (
             ("zus_account", "ZUS account"),
             ("reliefs", "Reliefs"),
             ("chorobowe", "Chorobowe"),
+            ("insured_elsewhere", "Also insured through"),
         ),
         "Needed for your składki and DRA.",
     ),
@@ -1027,6 +1033,7 @@ SETUP_SUMMARY = (
             ("buyer-name", "Name"),
             ("buyer-country", "Country"),
             ("buyer-address", "Address"),
+            ("buyer-type", "Type"),
             ("buyer-tax_id", "Tax number"),
             ("buyer-email", "Email for invoices"),
         ),
@@ -1053,7 +1060,16 @@ SETUP_JDG_FIELDS = ("regon", "first_name", "last_name", "business_started_on", "
 SETUP_TAXES_FIELDS = ("taxes_enabled", "tax_form", "first_month_month", "first_month_year")
 SETUP_TAX_STEP_FIELDS = {
     "about-you": ("date_of_birth", "pesel", *parties.RESIDENCE_FIELDS, "kod_urzedu"),
-    "zus": ("short_name", "zus_account", "ulga_na_start", "preferential_contributions", "chorobowe"),
+    "zus": (
+        "short_name",
+        "zus_account",
+        "ulga_na_start",
+        "preferential_contributions",
+        "chorobowe",
+        "insured_elsewhere",
+        "insured_elsewhere_from",
+        "insured_elsewhere_until",
+    ),
 }
 
 
@@ -1113,6 +1129,7 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
         # The tax steps' fields, as the seller form offers them.
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "month_names": MONTH_NAMES,
         "first_month": _first_month_shown(None),
         "ryczalt_rates": ryczalt_rates(),
@@ -1331,7 +1348,7 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
             )
 
         feedback.toast(request, "Contract saved.")
-        _warn_if_domestic(request, contract)
+        _warn_if_unissuable(request, contract)
 
         return redirect("calendar", pk=contract.pk)
 
@@ -1911,9 +1928,10 @@ def invoice_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _invoice_form(request, record)
 
     fields, lines, errors = drafting.submitted(request.POST)
-    # A rate other than 0 is what a buyer in Poland would need, so the refusal says why there is none.
-    if "vat_rate" in errors and record.domestic:
-        errors["vat_rate"] = f"{errors['vat_rate']} {POLISH_BUYER_REFUSAL}"
+    # A rate other than 0 is what a buyer in Poland or a private person would need, so the refusal
+    # says why there is none.
+    if "vat_rate" in errors and (refusal := sale_refusal(record)):
+        errors["vat_rate"] = f"{errors['vat_rate']} {refusal}"
     if not errors:
         try:
             drafting.save(record, fields, lines)
@@ -1998,14 +2016,13 @@ def _invoice_ksef_refusal(record: Invoice) -> str:
     is the taxpayer whose NIP the frozen XML names and whose credential the send will
     authenticate with. Re-pointing the contract afterwards does not change either.
 
-    A draft to a buyer in Poland is refused for that first, as Mark as issued refuses it.
+    A draft to a buyer in Poland or a private person is refused for that first, as Mark as issued
+    refuses it.
     """
-    if record.domestic:
-        return POLISH_BUYER_REFUSAL
+    if refusal := sale_refusal(record):
+        return refusal
     if record.seller_country != POLAND:
         return "Only sellers in Poland send to KSeF."
-    if not record.buyer_tax_id:
-        return "The buyer has no tax number."
     if record.seller is None:
         return f"Invoice {record.number} has no seller."
 
@@ -2085,6 +2102,14 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+def _elsewhere(record: Invoice) -> str:
+    """Where a document that can't be issued here goes: another tool, and then the register where
+    the seller's taxes are kept here and read it (`entries.typed_in`)."""
+    keeps_taxes = record.seller is not None and record.seller.keeps_taxes
+
+    return "elsewhere, then add it on the Register tab" if keeps_taxes else "elsewhere"
+
+
 class NotCorrectableError(Exception):
     """Raised when an invoice can't be corrected, saying why (`_correctable`)."""
 
@@ -2101,6 +2126,9 @@ def _correctable(record: Invoice) -> str:
     And only the last document in a chain. A correction states the state it found and the state
     it leaves, so two drawn up against the same state would each undo the other's arithmetic
     and the second one issued would restate a figure that had already moved.
+
+    Nor one whose correction can't be issued here (`correction_refusal`), which is said before it is
+    drawn up, with what to do instead.
     """
     if not record.is_issued:
         return f"Invoice {record.number} {record.state_phrase}."
@@ -2109,7 +2137,8 @@ def _correctable(record: Invoice) -> str:
 
     existing = record.corrections.first()
     if existing is None:
-        return ""
+        refusal = correction_refusal(record)
+        return f"{refusal} To correct this one, issue the correction {_elsewhere(record)}." if refusal else ""
 
     if existing.is_issued:
         return f"{record.number} is already corrected by {existing.number}. Correct that correction instead."
@@ -2381,7 +2410,7 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     the invoice uncorrected or read the same number as the next.
 
     Raises InvoiceInputError for anything a correction cannot mean, and NotCorrectableError where
-    the invoice was corrected meanwhile.
+    the invoice was corrected meanwhile, or its buyer said to be a private person.
     """
     reason, cause = _correction_reason(payload), _correction_cause(payload)
     # An invoice stored with more lines than one is saved with can still be corrected.
@@ -2396,10 +2425,13 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
         raise InvoiceInputError(message)
 
     with transaction.atomic():
-        if editing is None and (refusal := _correctable(corrected)):
+        # Read under the write lock, as `drafting.save` reads the parties: a buyer saved meanwhile
+        # is copied as saved, or reaches the draft this writes (`refresh_drafts`).
+        stored = Invoice.objects.select_related("buyer").get(pk=corrected.pk)
+        if editing is None and (refusal := _correctable(stored)):
             raise NotCorrectableError(refusal)
 
-        fields = _correction_fields(corrected, reason, cause)
+        fields = _correction_fields(corrected, reason, cause) | {"buyer_is_business": restated_business(stored)}
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.
@@ -2583,6 +2615,7 @@ def _party_context(
         "selected_country": country,
         "tax_offices": TAX_OFFICES,
         "voivodeships": VOIVODESHIPS.values(),
+        "insured_elsewhere_choices": InsuredElsewhere.choices,
         "list_url": reverse(f"{kind}_list"),
         "delete_url": reverse(f"{kind}_delete", kwargs={"pk": party.pk}) if party else "",
         # What the elections come to in months, which is the whole of the derivation being
@@ -5622,6 +5655,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     holidays, stale = get_holidays_for_years(POLAND, [year, year + 1])
     schedule = obligations.schedule(seller, year, {holiday.date for holiday in holidays}, today=today)
     deadlines = {deadline.kind: deadline for deadline in schedule.deadlines}
+    settlement_payments = list(seller.contribution_payments.filter(settles_year=year))
 
     # The year being paid for right now, when it is not the year on the page. ZUS publishes
     # its bases each January and nothing here goes and fetches them, so an instance can be
@@ -5654,6 +5688,13 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_corrected": _return_corrected(seller, year),
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),
             "settlement_deadline": deadlines.get(obligations.DeadlineKind.SETTLEMENT),
+            # What is recorded as paid of the settlement, and how much more that is than it comes to.
+            "settlement_payments": settlement_payments,
+            "settlement_overpaid": (
+                max(sum(payment.total for payment in settlement_payments) - schedule.health_provision, 0)
+                if settlement_payments and schedule.health_provision is not None
+                else None
+            ),
             "return_opens": datetime.date(year + 1, *obligations.RETURN_OPENS),
             "tax_return": tax_return,
             # The file that stands for the year, the newest of its files, and the day the last of
@@ -5682,7 +5723,6 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             # were paid in that December instead, recorded while it was a month kept here.
             "december_paid": december.filter(joining.paid_after(year)).first(),
             "december_paid_before": december.exclude(joining.paid_after(year)).exists(),
-            "settlement_paid": seller.contribution_payments.filter(settles_year=year).first(),
             # On the first month's year, while the joining mid-year wizard has required steps not done.
             "joining_due": seller.taxes_from is not None
             and seller.taxes_from.year == year
@@ -5740,8 +5780,10 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     # year's figures can.
     settlement = dra.settlement(due, seller, today=today) if dra_owed else ""
 
+    until = obligations.ryczalt_until(seller, due)
     regime = contributions.regime_on(seller, due.date)
     taken = seller.contribution_holidays.filter(month__year=year).exclude(month=due.date).first()
+    granted = seller.contribution_holidays.filter(month=due.date).exists()
 
     # The month's VAT-UE, which has a page of its own, where the month has one to file: not one
     # handled elsewhere, unless a return for it is kept here.
@@ -5760,6 +5802,8 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "month": due,
             "year": year,
             "ryczalt": ryczalt,
+            # The last day a transfer paid the month's ryczałt, where it has passed.
+            "ryczalt_until": until if until is not None and until < today else None,
             "skladki": skladki,
             "steps": steps,
             "primary": next((name for name, state in steps.items() if state == "open"), ""),
@@ -5772,9 +5816,10 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "transfer_amounts": {
                 obligation.kind.value: f"{obligation.amount:.2f}" for obligation in due.obligations if obligation.amount
             },
-            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all.
-            "holiday_offered": regime is not None and regime is not contributions.Regime.ULGA,
-            "holiday_granted": seller.contribution_holidays.filter(month=due.date).exists(),
+            # Wakacje składkowe, for a month under a regime that owes składki społeczne at all, or one
+            # recorded as granted before the seller's page said it owes none, to take it off again.
+            "holiday_offered": granted or (regime is not None and regime.owes_social),
+            "holiday_granted": granted,
             "holiday_taken": taken.month if taken else None,
             "holiday_claimable": obligations.is_claimable(seller, due.date),
             "vat_ue": (
@@ -5810,17 +5855,18 @@ def _transfer_step(
     contribution is entered (`undeclared`), which the payment is divided by. Składki
     with no figure for another reason, such as a year whose wages aren't entered, are not recorded
     (`unstated`); where the reason is reliefs not chosen yet, the step gives it (`none`).
+
+    A ryczałt never recorded as paid that the year's filed PIT-28 settles is not due (`returned`),
+    but one paid before the filing can still be recorded.
     """
     if obligation.is_settled:
         return "done"
 
-    if not obligation.owed:
-        if obligation.kind is obligations.Kind.RYCZALT or obligation.amount is not None:
-            return "ryczalt_paid" if obligation.kind is obligations.Kind.RYCZALT and in_wizard else "elsewhere"
+    if obligation.settled_in_return:
+        return "returned"
 
-        # Składki waiting on the reliefs go on to say so, as a month kept here does (`none`).
-        if obligation.reason != obligations.NO_RELIEFS:
-            return "undeclared" if due.social is not None and due.undeclared else "unstated"
+    if not obligation.owed and (state := _elsewhere_step(obligation, due, in_wizard=in_wizard)):
+        return state
 
     if not obligation.amount:
         return "none"
@@ -5829,6 +5875,21 @@ def _transfer_step(
         return "waiting"
 
     return "open"
+
+
+def _elsewhere_step(obligation: obligations.Obligation, due: obligations.Month, *, in_wizard: bool) -> str:
+    """Where a transfer of a month handled elsewhere, not recorded as paid, stands (`_transfer_step`),
+    or nothing for składki waiting on the reliefs, which go on to say so as a month kept here does."""
+    if obligation.kind is obligations.Kind.RYCZALT:
+        return "ryczalt_paid" if in_wizard else "elsewhere"
+
+    if obligation.amount is not None:
+        return "elsewhere"
+
+    if obligation.reason == obligations.NO_RELIEFS:
+        return ""
+
+    return "undeclared" if due.social is not None and due.undeclared else "unstated"
 
 
 @require_GET
@@ -5986,7 +6047,7 @@ def _holiday_taken(seller: Seller, granted: datetime.date) -> str:
 # Why a month cannot be recorded as under wakacje składkowe (art. 17a ust. 1 pkt 4 ustawy o sus).
 HOLIDAY_NOT_CLAIMABLE = (
     "Not recorded: wakacje składkowe need składki społeczne owed two months before. "
-    "Months on ulga na start don't count."
+    "Months on ulga na start or insured elsewhere don't count."
 )
 
 
@@ -6846,7 +6907,8 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     pages neither state it nor settle it.
 
     The amount comes from the schedule rather than from the request, as a month's does: the
-    difference is worked out here and there is nothing for a payer to type. It goes in as
+    difference is worked out here and there is nothing for a payer to type. One that rose after
+    it was paid takes another payment, of what is left. It goes in as
     health alone, art. 11 ust. 1a deducting half of it on the cash basis the payment date
     decides - a settlement paid in May is deducted from the year it was paid in, not the year
     it settles. So the day is entered: never one before the year it settles is over, and never
@@ -6870,13 +6932,13 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
     with transaction.atomic():
         if _settles_elsewhere(seller, year):
             typed["settled_amount"] = str(request.POST.get("amount", "")).strip()
-            provision = None
+            settled = seller.contribution_payments.filter(settles_year=year).exists()
+            left = None
         else:
-            # Without holidays, which shift the date and bear on no figure: what is wanted is the
-            # provision, and whether the year is over enough for it to be one.
+            # Without holidays, which shift the date and bear on no figure: what is wanted is what
+            # is left to pay, and whether the year is over enough for it to be a payment.
             schedule = obligations.schedule(seller, year, set(), today=today)
-            provision = schedule.health_provision
-            if not schedule.settlement_payable or provision is None:
+            if not schedule.settlement_payable:
                 return feedback.refuse(
                     request,
                     f"Not recorded: no rozliczenie składki zdrowotnej is due for {year}.",
@@ -6884,7 +6946,11 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
                     **page,
                 )
 
-        if seller.contribution_payments.filter(settles_year=year).exists():
+            settlement = next(each for each in schedule.deadlines if each.kind is obligations.DeadlineKind.SETTLEMENT)
+            settled = settlement.is_settled
+            left = settlement.amount
+
+        if settled:
             return feedback.refuse(
                 request,
                 f"Not recorded: {year}'s rozliczenie składki zdrowotnej is already paid.",
@@ -6896,14 +6962,14 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
         if isinstance(paid_on, str):
             return feedback.refuse(request, paid_on, "obligations", **page, field="settled_on", typed=typed)
 
-        if provision is None:
-            provision = tax_payments.read_paid_amount(typed["settled_amount"])
-            if provision is None:
+        if left is None:
+            left = tax_payments.read_paid_amount(typed["settled_amount"])
+            if left is None:
                 return feedback.refuse(
                     request, tax_payments.AMOUNT_REFUSED, "obligations", **page, field="settled_amount", typed=typed
                 )
 
-        ContributionPayment.objects.create(seller=seller, settles_year=year, paid_on=paid_on, health=provision)
+        ContributionPayment.objects.create(seller=seller, settles_year=year, paid_on=paid_on, health=left)
 
     return redirect("obligations", pk=seller.pk, year=year)
 
@@ -6911,8 +6977,8 @@ def settlement_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> 
 @require_POST
 def return_payment_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Record what the year's filed PIT-28 leaves to pay as paid (`tax_payments.record_return_payment`),
-    on the day entered and, for a return recorded by hand, at the amount entered. The seller is
-    read and the row written under the write lock, as `payments_record` does."""
+    on the day entered and, for a return recorded by hand or corrected since, at the amount entered.
+    The seller is read and the row written under the write lock, as `payments_record` does."""
     typed = {"return_paid_on": str(request.POST.get("paid_on", "")).strip()}
     amount = request.POST.get("amount")
     if amount is not None:
@@ -7090,27 +7156,29 @@ def _forget_december_grant(seller: Seller, december: datetime.date) -> None:
 def settlement_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """Take a year's settlement payment off again, where it was recorded by mistake.
 
-    Keyed by the year rather than by the payment, as a month's removal is by the month: the
-    year is what the page shows as settled.
+    The one the form names, of a settlement that rose and was paid in parts: the others stand, each
+    on its own day, the year it was paid in being the year that deducts it.
     """
     seller = taxpayer(request, pk)
 
-    seller.contribution_payments.filter(settles_year=year).delete()
+    for payment in seller.contribution_payments.filter(settles_year=year):
+        if str(payment.pk) == request.POST.get("payment"):
+            payment.delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
 
 
 @require_POST
 def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Record that the ZUS ZWUA and ZUS ZUA a change of regime asks for were filed, and on which day.
+    """Record that the ZUS forms a change of regime asks for were filed, and on which day.
 
     Pressed on the year's Overview straight after filing them in eZUS, as a month's DRA is on its
     page. The change is the one the year carries (`obligations.registration_changes`) as the page
-    showed it: the day it takes effect, which both forms are dated, and the regimes it moves from
-    and to, which name their codes. A page shown before the start date or the reliefs were changed
-    can name a change there no longer is, and is refused. Never a filing day before the change,
-    and never one that has not arrived. A second press is the change already recorded and keeps
-    what it was first recorded with.
+    showed it: the day it takes effect, which both forms are dated, the regimes it moves from and
+    to, and their codes. A page shown before the start date, the reliefs, or a job or a pension
+    were changed can name a change there no longer is, and is refused. Never a filing day before
+    the change, and never one that has not arrived. A second press is the change already recorded
+    and keeps what it was first recorded with.
     """
     seller = taxpayer(request, pk)
 
@@ -7121,13 +7189,13 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             request, "Not recorded: the forms due have changed. Check them and record again.", "obligations", **page
         )
 
-    typed = {"registration_filed_on": str(request.POST.get("filed_on", "")).strip()}
+    # The date's field as the page names it for this change, one of several there may be.
+    field = f"registration_filed_on-{change.on:%Y-%m-%d}"
+    typed = {field: str(request.POST.get("filed_on", "")).strip()}
     try:
-        filed_on = datetime.date.fromisoformat(typed["registration_filed_on"])
+        filed_on = datetime.date.fromisoformat(typed[field])
     except ValueError:
-        return feedback.refuse(
-            request, "Enter a valid date.", "obligations", **page, field="registration_filed_on", typed=typed
-        )
+        return feedback.refuse(request, "Enter a valid date.", "obligations", **page, field=field, typed=typed)
 
     if not change.on <= filed_on <= today_in_poland():
         return feedback.refuse(
@@ -7135,7 +7203,7 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
             f"Enter a date from {change.on:%-d %B %Y} to today.",
             "obligations",
             **page,
-            field="registration_filed_on",
+            field=field,
             typed=typed,
         )
 
@@ -7144,6 +7212,8 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
         effective_on=change.on,
         leaves=str(change.leaves),
         joins=str(change.joins),
+        leaves_code=change.leaves_code,
+        joins_code=change.joins_code,
         defaults={"filed_on": filed_on},
     )
 
@@ -7152,9 +7222,9 @@ def registration_record(request: AuthenticatedHttpRequest, pk: str, year: int) -
 
 @require_POST
 def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """Take a change's ZUS ZWUA and ZUS ZUA off as filed again, where they were recorded by mistake.
+    """Take a change's ZUS forms off as filed again, where they were recorded by mistake.
 
-    The change as the page showed it, by its day and its regimes, so forms recorded for another
+    The change as the page showed it, by its day, its regimes and their codes, so forms recorded for another
     change that day stay.
     """
     seller = taxpayer(request, pk)
@@ -7162,7 +7232,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
     change = _posted_change(request, obligations.registration_changes(seller, year))
     if change is not None:
         seller.zus_registrations.filter(
-            effective_on=change.on, leaves=str(change.leaves), joins=str(change.joins)
+            effective_on=change.on,
+            leaves=str(change.leaves),
+            joins=str(change.joins),
+            leaves_code=change.leaves_code,
+            joins_code=change.joins_code,
         ).delete()
 
     return redirect("obligations", pk=seller.pk, year=year)
@@ -7171,17 +7245,11 @@ def registration_remove(request: AuthenticatedHttpRequest, pk: str, year: int) -
 def _posted_change(
     request: AuthenticatedHttpRequest, changes: tuple[contributions.Change, ...]
 ) -> contributions.Change | None:
-    """The one of `changes` a form names by its day and its regimes, or nothing where none is."""
-    posted = (
-        str(request.POST.get("effective_on", "")),
-        str(request.POST.get("leaves", "")),
-        str(request.POST.get("joins", "")),
-    )
+    """The one of `changes` a form names by its day, its regimes and their codes, or nothing where none is."""
+    names = ("effective_on", "leaves", "joins", "leaves_code", "joins_code")
+    posted = tuple(str(request.POST.get(name, "")) for name in names)
 
-    return next(
-        (change for change in changes if (change.on.isoformat(), str(change.leaves), str(change.joins)) == posted),
-        None,
-    )
+    return next((change for change in changes if change.named == posted), None)
 
 
 def _joiner(request: AuthenticatedHttpRequest, pk: str) -> Seller:
@@ -9357,9 +9425,6 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     remind_reason = undeliverable_reason(record) if reminding else ""
 
     corrections_apply = _corrections_apply(record)
-    issue_confirm_text = "You can't change or delete it afterwards."
-    if corrections_apply:
-        issue_confirm_text += " To fix it, issue a correction."
 
     return render(
         request,
@@ -9389,9 +9454,6 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "corrections_apply": corrections_apply,
             "uncorrectable_reason": _correctable(record) if record.is_issued else "",
             "corrections": list(record.corrections.all()),
-            # What the Mark as issued dialog warns of: a correction is offered as the fix only
-            # where one is the document an issued invoice is put right by.
-            "issue_confirm_text": issue_confirm_text,
         },
     )
 
@@ -9440,13 +9502,13 @@ def _issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
 def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
-    A draft to a buyer in Poland is held up by that alone, as nothing added to it would get it
-    issued. Any other is held up by a detail it lacks or a line at 0, each named with where to put it
-    right; by whatever else stops it being issued; or by an issue date that has passed, an invoice
-    being dated the day it is issued.
+    A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
+    it would get it issued, and says where to issue it instead. Any other is held up by a detail it
+    lacks or a line at 0, each named with where to put it right; by whatever else stops it being
+    issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """
-    if record.domestic:
-        return InvoiceStep("current", blocked=POLISH_BUYER_REFUSAL)
+    if refusal := sale_refusal(record):
+        return InvoiceStep("current", blocked=f"{refusal} Issue this one {_elsewhere(record)}.")
 
     missing = tuple(draft_missing(record))
     at_zero = lines_at_zero(record)
@@ -9726,10 +9788,11 @@ def invoice_mark_issued(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     with transaction.atomic():
         record.refresh_from_db()
         # Before the route, as Send refuses it: no route issues it.
-        if record.state == Invoice.State.DRAFT and record.domestic:
+        refusal = sale_refusal(record)
+        if record.state == Invoice.State.DRAFT and refusal:
             return feedback.refuse(
                 request,
-                feedback.not_done("issued", POLISH_BUYER_REFUSAL),
+                feedback.not_done("issued", refusal),
                 "invoice_detail",
                 pk=record.pk,
                 field="issue",

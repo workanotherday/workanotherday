@@ -65,7 +65,7 @@ from wad.models import (
     generate_calendar_token,
     hash_token,
 )
-from wad.tests.factories import make_contract, store_invoice
+from wad.tests.factories import issue_outside_ksef, make_contract, store_invoice
 from wad.tests.served import served_patterns
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_mcp import INSTANCE, TOKEN, CallerMixin
@@ -546,8 +546,7 @@ class IsolationTestCase(TestCase):
             vat_registered_from=month(2),
             taxes_enabled=True,
         )
-        # No tax number, so its invoices are issued outside KSeF, by the page's Mark as issued,
-        # which is the one way of issuing a test can take.
+        # No tax number, as a buyer invoiced outside KSeF before it was asked about has.
         buyer = Buyer.objects.create(
             user=user,
             name=f"{name} Client AG",
@@ -584,7 +583,7 @@ class IsolationTestCase(TestCase):
         self.client.force_login(user)
 
         invoice = store_invoice(contract, month=INVOICED, number=f"{name.upper()}/1/{YEAR}")
-        self._step(reverse("invoice_mark_issued", kwargs={"pk": invoice.pk}))
+        issue_outside_ksef(invoice)
         self._step(reverse("invoice_payment", kwargs={"pk": invoice.pk}), {"paid_on": PAID_ON.isoformat()})
         self._step(
             reverse("invoice_correct", kwargs={"pk": invoice.pk}),
@@ -620,6 +619,8 @@ class IsolationTestCase(TestCase):
             effective_on=month(7),
             leaves="ulga",
             joins="preferential",
+            leaves_code="05 40 00",
+            joins_code="05 70 00",
             filed_on=datetime.date(YEAR, 7, 3),
         )
         of_addons: dict[str, Model] = {}

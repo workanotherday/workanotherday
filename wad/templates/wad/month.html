@@ -145,7 +145,7 @@ month kept here does.
 
                 {% comment %} The ryczałt goes to the tax office and waits for no DRA. {% endcomment %}
                 <div class="mt-5 border-t border-edge pt-5">
-                    <div class="step{% if steps.ryczalt == 'done' %} step-done{% elif steps.ryczalt == 'open' %} step-current{% endif %}">
+                    <div class="step{% if steps.ryczalt == 'done' or steps.ryczalt == 'returned' %} step-done{% elif steps.ryczalt == 'open' %} step-current{% endif %}">
                         <span class="step-mark" aria-hidden="true"></span>
                         {% include "wad/_transfer_step.html" with obligation=ryczalt state=steps.ryczalt name="Ryczałt" kind="ryczalt" payee="To the tax office" dialog="tax-dialog" %}
                     </div>
@@ -253,8 +253,8 @@ month kept here does.
                                 {% if month.social %}
                                 {% comment %}
                                 The base heads the card because that is where its arithmetic starts:
-                                every social component below is that percentage of it. Ulga na start
-                                has no base at all, and so has no row here.
+                                every social component below is that percentage of it. A month under
+                                ulga na start or insured elsewhere has no base, and so no row here.
                                 {% endcomment %}
                                 {% if month.social.base %}
                                 <tr class="border-b border-edge">
@@ -302,7 +302,7 @@ month kept here does.
 
             {% comment %}
             Wakacje składkowe, recorded against the month claimed once ZUS has granted it: one month
-            a calendar year, never one under ulga na start.
+            a calendar year, never one that owes no składki społeczne, unless recorded before it owed none.
             {% endcomment %}
             {% if holiday_offered %}
             <section>

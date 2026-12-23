@@ -244,8 +244,8 @@ def month(seller: Seller, year: int, number: int) -> Month:
 
 def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
     """The contracts that ran in the month, invoice here, and have no invoice for it. One with a buyer
-    in Poland, whose invoices are issued elsewhere, is among them until its invoice is added to the
-    register, which sends the month elsewhere."""
+    in Poland or a private person, whose invoices are issued elsewhere, is among them until its invoice
+    is added to the register, which sends the month elsewhere."""
     return vatue.without_invoice(Contract.objects.filter(seller=seller), read.date, read.ends)
 
 

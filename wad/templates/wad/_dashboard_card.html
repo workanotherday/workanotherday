@@ -15,7 +15,7 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
             <p class="text-xs text-subtle mt-0.5" data-unmarked>{% for term in card.terms %}{% if not forloop.first %} &middot; {% endif %}{% if term.amount is not None %}<span class="money">{{ term.currency }} {{ term.amount|money }}</span>&nbsp;{% endif %}{{ term.text }}{% endfor %}</p>
         </div>
         {% if card.blocked %}<span class="chip chip-blocked">Blocked</span>
-        {% elif card.state == "calendar" or card.state == "domestic" %}{# Nothing that changes: no chip, and not Issued. #}
+        {% elif card.state == "calendar" or card.state == "unissuable" %}{# Nothing that changes: no chip, and not Issued. #}
         {% elif card.state == "starts" %}<span class="chip chip-quiet">Starts {{ contract.start_date|date:"j M" }}</span>
         {% elif card.state == "started" %}<span class="chip chip-quiet">Started {{ contract.start_date|date:"j M" }}</span>
         {% elif card.state == "elsewhere" %}<span class="chip chip-quiet">Handled elsewhere</span>
@@ -61,7 +61,7 @@ draws it for contracts never saved, its name leading to `card_calendar_url`.
             {% elif card.state == "not_started" %}
             {% if card.estimate is not None %}<div class="money text-[20px] font-bold tracking-tight text-subtle">{{ contract.currency }} {{ card.estimate|money }}</div>{% endif %}
             <div class="text-xs text-subtle mt-0.5">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }} worked in {{ card.month|date:"F" }}</div>
-            {% elif card.state == "calendar" or card.state == "domestic" or card.state == "elsewhere" or card.state == "registered" %}
+            {% elif card.state == "calendar" or card.state == "unissuable" or card.state == "elsewhere" or card.state == "registered" %}
             <div class="text-[20px] font-bold tracking-tight">{{ card.worked|floatformat:"-1" }} {% if contract.tracked_in_hours %}hour{% else %}day{% endif %}{{ card.worked|pluralize }}</div>
             <div class="text-xs text-subtle mt-0.5">worked in {{ card.month|date:"F" }}{% if card.off %}, {{ card.off|floatformat:"-1" }} off{% endif %}</div>
             {% elif card.state == "no_work" %}

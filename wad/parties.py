@@ -16,6 +16,7 @@ from wad.models import (
     RESIDENCE_LENGTHS,
     RYCZALT_RATE,
     Buyer,
+    InsuredElsewhere,
     Seller,
     TaxForm,
 )
@@ -124,10 +125,15 @@ def validate(post_data: QueryDict, *, is_seller: bool, address_and_nip: bool = F
             # taxes off and `seller_fields` keeps: wrong is refused, missing is not.
             errors.update(_start_date_errors(post_data, required=False) | _regon_errors(post_data))
 
+    # Asked of every buyer, and answered by a tax number too, which only a business gives. Without
+    # either, nothing says whether its invoices go to KSeF.
+    if not is_seller and _business(post_data) is None:
+        errors["type"] = "Choose Business or Private person."
+
     # A Polish buyer's tax number is its NIP, which the invoice prints as one. A business in
     # another member state's is its VAT number, which a VAT-UE reports, so it has to be built as
     # that state's are.
-    tax_id = str(post_data.get("tax_id", "")).strip()
+    tax_id = _tax_id(post_data)
     if not is_seller and country == POLAND and tax_id and not valid_nip(bare_nip(tax_id)):
         errors["tax_id"] = nip_refusal(bare_nip(tax_id))
     elif not is_seller and country != POLAND and country in EU_COUNTRY_CODES and tax_id:
@@ -218,7 +224,46 @@ def _taxpayer_errors(post_data: QueryDict, *, nip: str) -> dict[str, str]:
     if zus_account and not nrb.valid_zus_account(zus_account, nip=nip):
         errors["zus_account"] = "Enter the ZUS account ZUS gave you: 26 digits, ending with the NIP."
 
+    errors.update(_insured_elsewhere_errors(post_data))
+
     return errors
+
+
+def _insured_elsewhere_errors(post_data: QueryDict) -> dict[str, str]:
+    """What is wrong with a submitted job or pension beside the business: which it is and its first
+    day are required, its last is not. The form sends none of the three without one."""
+    names = ("insured_elsewhere", "insured_elsewhere_from", "insured_elsewhere_until")
+    if not any(name in post_data for name in names):
+        return {}
+
+    by, first, last = (str(post_data.get(name, "")) for name in names)
+    errors: dict[str, str] = {}
+    if by not in InsuredElsewhere.values:
+        errors["insured_elsewhere"] = "Choose a job or a pension."
+
+    if not first:
+        errors["insured_elsewhere_from"] = "Enter the first day."
+    elif refusal := _day_refusal(first):
+        errors["insured_elsewhere_from"] = refusal
+
+    started, ended = _date(first), _date(last)
+    if last and (refusal := _day_refusal(last)):
+        errors["insured_elsewhere_until"] = refusal
+    elif started is not None and ended is not None and ended < started:
+        errors["insured_elsewhere_until"] = f"Enter {started:%-d %B %Y} or later."
+
+    return errors
+
+
+def _day_refusal(value: str) -> str:
+    """What is wrong with a submitted day no later than `latest_start`, or nothing."""
+    if _date(value) is None:
+        return "Enter a valid date."
+
+    if started_on(value) is None:
+        return f"Enter a date before {latest_start().year + 1}."
+
+    return ""
 
 
 def nip_refusal(nip: str) -> str:
@@ -242,13 +287,9 @@ def _start_date_errors(post_data: QueryDict, *, required: bool) -> dict[str, str
     if not started:
         return {"business_started_on": "Enter the business start date."} if required else {}
 
-    if _date(started) is None:
-        return {"business_started_on": "Enter a valid date."}
+    refusal = _day_refusal(started)
 
-    if started_on(started) is None:
-        return {"business_started_on": f"Enter a date before {latest_start().year + 1}."}
-
-    return {}
+    return {"business_started_on": refusal} if refusal else {}
 
 
 def _regon_errors(post_data: QueryDict) -> dict[str, str]:
@@ -487,6 +528,10 @@ def seller_fields(post_data: QueryDict) -> dict[str, object]:
             "preferential_contributions": _checked(post_data.get("preferential_contributions")),
             "reliefs_chosen": True,
             "chorobowe": _checked(post_data.get("chorobowe")),
+            # What insures the payer beside the business, sent only where something does.
+            "insured_elsewhere": str(post_data.get("insured_elsewhere", "")),
+            "insured_elsewhere_from": _date(post_data.get("insured_elsewhere_from")),
+            "insured_elsewhere_until": _date(post_data.get("insured_elsewhere_until")),
         }
     elif not in_poland:
         # A taxpayer established elsewhere pays no ZUS contributions and files nothing here, so
@@ -510,6 +555,9 @@ def seller_fields(post_data: QueryDict) -> dict[str, object]:
             "ulga_na_start": False,
             "preferential_contributions": False,
             "chorobowe": False,
+            "insured_elsewhere": "",
+            "insured_elsewhere_from": None,
+            "insured_elsewhere_until": None,
         }
 
     return fields
@@ -578,11 +626,24 @@ def follow_switches(seller: Seller) -> None:
         seller.contracts.filter(ryczalt_rate__isnull=True).update(ryczalt_rate=RYCZALT_RATE)
 
 
-def buyer_fields(post_data: QueryDict) -> dict[str, str]:
+def _tax_id(post_data: QueryDict) -> str:
+    """A submitted buyer's tax number. None for a private person, whose form hides the field."""
+    return "" if post_data.get("type") == "private" else str(post_data.get("tax_id", "")).strip()
+
+
+def _business(post_data: QueryDict) -> bool | None:
+    """Whether a submitted buyer is a business. None where neither its type nor a tax number says."""
+    if post_data.get("type") == "private":
+        return False
+
+    return True if post_data.get("type") == "business" or _tax_id(post_data) else None
+
+
+def buyer_fields(post_data: QueryDict) -> dict[str, object]:
     """Read a submitted buyer. A Polish buyer's tax number is its NIP, stored bare as the invoice
     states it."""
     country = str(post_data.get("country", "")).strip().upper()
-    tax_id = str(post_data.get("tax_id", "")).strip()
+    tax_id = _tax_id(post_data)
 
     return {
         "name": str(post_data.get("name", "")).strip(),
@@ -590,5 +651,7 @@ def buyer_fields(post_data: QueryDict) -> dict[str, str]:
         "country": country,
         "email": str(post_data.get("email", "")).strip(),
         "tax_id": bare_nip(tax_id) if country == POLAND else tax_id,
-        "tax_ids": str(post_data.get("tax_ids", "")).strip(),
+        # Hidden for a private person too, whose invoice would print what a business before it left.
+        "tax_ids": "" if _business(post_data) is False else str(post_data.get("tax_ids", "")).strip(),
+        "is_business": _business(post_data),
     }

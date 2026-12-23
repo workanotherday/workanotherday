@@ -602,7 +602,7 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], latest_over: 
     """Each month of the term that is over, has work in it and no invoice yet: a row to create one from.
 
     A month invoiced elsewhere (`Contract.invoiced_elsewhere`) has none: one before the seller's first
-    month in Work Another Day, and every month of a contract billing a buyer in Poland.
+    month in Work Another Day, and every month of a contract whose invoices can't be issued here.
     """
     if not contract.invoicing_enabled:
         return []

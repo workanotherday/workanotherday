@@ -29,11 +29,12 @@ def freeze(record: Invoice) -> None:
     fresh one per attempt would change the bytes, and with them the digest the
     verification code resolves to - which is how one invoice quietly becomes two.
 
-    Already-frozen invoices are left alone. Validation happens here because a rejected
+    Already-frozen invoices are left alone, except a draft KSeF never got, whose bytes were made
+    before the application changed what a file states (`_frozen`). Validation happens here because a rejected
     invoice is not an issued one, and KSeF explains its rejections poorly.
 
     Other requests run meanwhile, on other threads. The bytes are stored only
-    where the invoice still has none and still renders to them, checked under the write lock
+    where the invoice still has none to keep and still renders to them, checked under the write lock
     the transaction takes: another request may have frozen it first, in which case its bytes
     are the ones kept, or edited it, in which case these describe an invoice that no longer
     exists.
@@ -41,7 +42,7 @@ def freeze(record: Invoice) -> None:
     Raises InvoiceStateError when the invoice changed while it was being frozen, or has a line
     at 0, which it is not issued with, and SchemaValidationError when FA(3) cannot state it.
     """
-    if record.xml:
+    if _frozen(record):
         return
 
     # In UTC, as the invoice states when it was made.
@@ -51,7 +52,7 @@ def freeze(record: Invoice) -> None:
 
     with transaction.atomic():
         current = Invoice.objects.get(pk=record.pk)
-        if not current.xml:
+        if not _frozen(current):
             # Asked of the lines the bytes are checked against, under the same lock: a line
             # saved at 0 since the page refused it would otherwise go out in both renders.
             at_zero = lines_at_zero(current)
@@ -69,6 +70,20 @@ def freeze(record: Invoice) -> None:
             )
 
     record.refresh_from_db()
+
+
+def _frozen(record: Invoice) -> bool:
+    """Whether the invoice has the bytes it is to be sent with.
+
+    Bytes KSeF may hold are kept whatever the invoice now renders to (`Invoice.keeps_file`). Those of
+    any other draft are kept only while it still renders to them. Replacing them issues nothing twice,
+    as KSeF never got them: the draft was not sent, its send did not reach KSeF (`release_claim`), or
+    it was only rehearsed, in another KSeF.
+    """
+    if not record.xml or record.frozen_at is None:
+        return False
+
+    return record.keeps_file or _rendered(record, record.frozen_at) == bytes(record.xml)
 
 
 def _rendered(record: Invoice, frozen_at: datetime.datetime) -> bytes:
@@ -92,7 +107,8 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
 
     Only the bytes this record holds can be claimed. An edit landing between the freeze and
     the claim discards them, and what would go to KSeF then is not what was validated, or
-    nothing at all.
+    nothing at all. Nor can an invoice whose buyer has been said to be a private person since it was
+    checked, which its bytes don't show.
 
     The references of an earlier send are cleared with the claim, such as those of a refused
     invoice edited back to a draft. This send is resolved by its own references alone, and
@@ -116,8 +132,10 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
         "session_state": "",
         "demo_real_ksef": demo_real_ksef,
     }
-    claimed = Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256).update(
-        **claim
+    claimed = (
+        Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256)
+        .exclude(buyer_tax_id="", buyer_is_business=False)
+        .update(**claim)
     )
 
     if not claimed:

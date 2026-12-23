@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import hashlib
 import itertools
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -11,6 +12,7 @@ from django.test import TestCase
 
 from wad.invoicing import next_number, refresh_drafts, to_domain
 from wad.ksef import fa3, validation
+from wad.ksef.invoice import UnsupportedSaleError
 from wad.ksef.submission import (
     InvoiceStateError,
     claim_for_sending,
@@ -179,6 +181,104 @@ class FreezeTests(InvoiceTestCase):
         claim_for_sending(record)
 
         assert record.xml_sha256 == digest
+
+    def _frozen_without_the_prefix(self) -> tuple[Invoice, bytes]:
+        """A draft to an EU buyer whose file was made before files stated PL before the NIP."""
+        record = self._draft()
+        Invoice.objects.filter(pk=record.pk).update(buyer_country="DE", buyer_tax_id="123456789")
+        record.refresh_from_db()
+        freeze(record)
+        earlier = bytes(record.xml).replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")  # ty: ignore[invalid-argument-type]
+        digest = hashlib.sha256(earlier).hexdigest()
+        Invoice.objects.filter(pk=record.pk).update(xml=earlier, xml_sha256=digest)
+        record.refresh_from_db()
+
+        return record, earlier
+
+    def test_a_draft_s_file_from_before_a_change_to_what_files_state_is_made_again(self) -> None:
+        record, _ = self._frozen_without_the_prefix()
+
+        freeze(record)
+        claim_for_sending(record)
+
+        stored = Invoice.objects.get(pk=record.pk)
+        assert stored.xml is not None
+        assert fa3.states_seller_prefix(bytes(stored.xml))
+        assert stored.xml_sha256 == hashlib.sha256(bytes(stored.xml)).hexdigest()
+
+    def test_an_invoice_past_a_draft_keeps_the_file_it_was_sent_with(self) -> None:
+        for state in (Invoice.State.SENDING, Invoice.State.ACCEPTED, Invoice.State.REJECTED):
+            with self.subTest(state=state):
+                Invoice.objects.all().delete()
+                record, earlier = self._frozen_without_the_prefix()
+                Invoice.objects.filter(pk=record.pk).update(state=state)
+                record.refresh_from_db()
+
+                freeze(record)
+
+                assert bytes(Invoice.objects.get(pk=record.pk).xml) == earlier  # ty: ignore[invalid-argument-type]
+
+    def _rejected_and_saved_unchanged(self) -> tuple[Invoice, bytes]:
+        """A draft again, with the file KSeF refused, as `drafting.save` leaves it."""
+        record, earlier = self._frozen_without_the_prefix()
+        claim_for_sending(record)
+        record_rejection(record, error="KSeF already has an invoice with this number.")
+        Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.DRAFT, error="", session_state="")
+        record.refresh_from_db()
+
+        return record, earlier
+
+    def test_a_rejected_invoice_saved_unchanged_keeps_the_file_ksef_may_hold(self) -> None:
+        """KSeF's copy is recognised by the digest of the stored file."""
+        record, earlier = self._rejected_and_saved_unchanged()
+
+        freeze(record)
+        assert bytes(record.xml) == earlier  # ty: ignore[invalid-argument-type]
+
+        # A send that then fails before it reaches KSeF says nothing of what KSeF holds.
+        claim_for_sending(record)
+        release_claim(record, error="KSeF could not be reached.")
+        freeze(record)
+        assert bytes(record.xml) == earlier  # ty: ignore[invalid-argument-type]
+
+    def test_a_file_made_after_a_rejection_is_made_again(self) -> None:
+        """The invoice was edited after KSeF refused it, so KSeF never got the file it has now."""
+        record, earlier = self._rejected_and_saved_unchanged()
+        Invoice.objects.filter(pk=record.pk).update(xml=None, xml_sha256="", frozen_at=None)
+        record.refresh_from_db()
+        freeze(record)
+        Invoice.objects.filter(pk=record.pk).update(xml=earlier)
+        record.refresh_from_db()
+
+        freeze(record)
+
+        assert fa3.states_seller_prefix(bytes(record.xml))  # ty: ignore[invalid-argument-type]
+
+    def test_a_draft_whose_send_failed_before_ksef_got_it_is_made_again(self) -> None:
+        record, _ = self._frozen_without_the_prefix()
+        claim_for_sending(record)
+        release_claim(record, error="KSeF could not be reached.")
+
+        freeze(record)
+
+        assert fa3.states_seller_prefix(bytes(record.xml))  # ty: ignore[invalid-argument-type]
+
+    def test_a_correction_states_the_seller_as_the_corrected_invoice_s_file_does(self) -> None:
+        """An invoice sent without PL before the NIP is corrected by one that adds it."""
+        original, _ = self._frozen_without_the_prefix()
+        correction = store_invoice(self._contract("Other client"), month=PERIOD[0])
+        Invoice.objects.filter(pk=correction.pk).update(
+            corrects=original, correction_reason="Days corrected", buyer_country="DE", buyer_tax_id="123456789"
+        )
+        correction.refresh_from_db()
+
+        freeze(correction)
+        assert b"<Podmiot1K>" in bytes(correction.xml)  # ty: ignore[invalid-argument-type]
+
+        freeze(original)
+        correction = Invoice.objects.get(pk=correction.pk)
+        freeze(correction)
+        assert b"<Podmiot1K>" not in bytes(correction.xml)  # ty: ignore[invalid-argument-type]
 
     def test_a_line_saved_at_0_after_the_page_checked_it_is_refused(self) -> None:
         """Send and Test in KSeF demo refuse a line priced 0 before they freeze, and a second
@@ -469,6 +569,18 @@ class ContractDeletionTests(InvoiceTestCase):
         assert refused(response, to=edit_url) == f"Not deleted: {self.contract.name} has invoices."
         self.assertContains(self.client.get(edit_url), f"Not deleted: {self.contract.name} has invoices.")
         assert Contract.objects.filter(pk=self.contract.pk).exists()
+
+
+class BuyerMappingTests(InvoiceTestCase):
+    def test_an_invoice_to_a_private_person_is_not_rendered(self) -> None:
+        """Such a sale is usually taxed in Poland, which FA(3) as rendered here never states."""
+        self.buyer.tax_id = ""
+        self.buyer.is_business = False
+        self.buyer.save()
+        record = self._draft()
+
+        with pytest.raises(UnsupportedSaleError, match="private persons"):
+            to_domain(record)
 
 
 class PaymentMappingTests(InvoiceTestCase):

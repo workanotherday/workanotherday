@@ -380,6 +380,21 @@ class TaxForm(models.TextChoices):
     RYCZALT = "ryczalt", "Ryczałt"
 
 
+class InsuredElsewhere(models.TextChoices):
+    """What beside the business insures a sole trader, leaving the business owing ZUS the health
+    contribution alone (ustawa o sus).
+
+    A job whose base is the minimum wage or more, art. 9 ust. 1 and 1a, two part-time ones counted
+    together. A right to an emerytura or a renta, art. 9 ust. 5, but for a renta z tytułu
+    niezdolności do pracy, under which ust. 4c keeps the social contributions due, and a renta
+    socjalna, which is no renta here (example 30 of ZUS's guide for sole traders).
+    """
+
+    JOB = "job", "A job (umowa o pracę) paying at least the minimum wage"
+    EMERYTURA = "emerytura", "An emerytura"
+    RENTA = "renta", "A renta, except z tytułu niezdolności do pracy or socjalna"
+
+
 class Seller(models.Model):
     """A taxpayer the user issues invoices as.
 
@@ -538,6 +553,13 @@ class Seller(models.Model):
     # Not dated for the reason the reliefs are not: what a month was actually assessed at is
     # in the payment recorded for it, whatever the elections now say.
     chorobowe = models.BooleanField(default=False)
+
+    # What else insures the payer (`InsuredElsewhere`), from which day and, where it has ended or
+    # will, to which: a job's last day. Empty where the business alone does. One period is kept, so
+    # a second job after a break takes the first's place.
+    insured_elsewhere = models.CharField(max_length=9, choices=InsuredElsewhere.choices, blank=True, default="")
+    insured_elsewhere_from = models.DateField(null=True, blank=True)
+    insured_elsewhere_until = models.DateField(null=True, blank=True)
 
     # Whether the joining mid-year wizard's First month was saved (wad/joining.py). Set aside with the
     # wizard's other answers when the start date or the first month changes (`joining.set_aside`).
@@ -805,7 +827,7 @@ class ContributionHoliday(models.Model):
 
     Dated rather than derived, unlike everything on the seller: which month is claimed is a
     choice made in an application ZUS grants or refuses, and no rule produces it. One a year is
-    the statutory limit and a month under ulga na start cannot be claimed at all, both of which
+    the statutory limit and a month owing no social contributions cannot be claimed at all, both of which
     are checked where the month is recorded; the schema carries only the per-month uniqueness.
     """
 
@@ -885,13 +907,14 @@ class ContributionDeclaration(models.Model):
 
 
 class ZusRegistration(models.Model):
-    """The ZUS ZWUA and ZUS ZUA a change of regime asks for, recorded as filed: the change, by the
-    day it takes effect and the regimes it moves from and to, and the day the forms went.
+    """The ZUS ZWUA, with ZUS ZUA or ZUS ZZA, a change of regime or of kod tytułu ubezpieczenia asks
+    for, recorded as filed: the change, by the day it takes effect and the regimes it moves from and
+    to, with the kod tytułu of each, and the day the forms went.
 
-    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes as
-    well as the day: a start date or reliefs entered differently after the forms went can change
-    the regime left or the one joined that same day, which takes a ZUS ZWUA or a ZUS ZUA under
-    another kod tytułu ubezpieczenia, and the forms recorded no longer stand for that change.
+    Filed in eZUS, like the DRA, so all that is kept is that they went. Keyed by both regimes and
+    both codes as well as the day: a start date, reliefs, or a job or a pension entered differently
+    after the forms went can change what is left or joined that same day, which takes other forms,
+    and those recorded no longer stand for that change.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -902,6 +925,9 @@ class ZusRegistration(models.Model):
     # The regimes the change moves from and to, as `contributions.Regime` names them.
     leaves = models.CharField(max_length=20)
     joins = models.CharField(max_length=20)
+    # The kod tytułu ubezpieczenia of the ZUS ZWUA, and of the ZUS ZUA or ZUS ZZA.
+    leaves_code = models.CharField(max_length=8)
+    joins_code = models.CharField(max_length=8)
     filed_on = models.DateField()
 
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
@@ -910,12 +936,13 @@ class ZusRegistration(models.Model):
         ordering: ClassVar = ["-effective_on"]
         constraints: ClassVar = [
             models.UniqueConstraint(
-                fields=["seller", "effective_on", "leaves", "joins"], name="unique_registration_per_change"
+                fields=["seller", "effective_on", "leaves", "joins", "leaves_code", "joins_code"],
+                name="unique_registration_per_change",
             ),
         ]
 
     def __str__(self) -> str:
-        return f"ZUS ZWUA and ZUS ZUA {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
+        return f"ZUS registration {self.effective_on:%Y-%m-%d} (filed {self.filed_on})"
 
 
 class TaxPayment(models.Model):
@@ -1709,7 +1736,8 @@ class Buyer(models.Model):
     """Someone the user invoices.
 
     tax_id is the identifier sent as structured data: a VAT number without its country
-    prefix for an EU business, and whatever the buyer's own country issues otherwise.
+    prefix for an EU business, and whatever the buyer's own country issues otherwise. A private
+    person has none, and a business outside the EU may have none.
     """
 
     # The reverse relations Django adds at runtime, declared for the type checker.
@@ -1724,6 +1752,9 @@ class Buyer(models.Model):
     country = models.CharField(max_length=2)
     tax_id = models.CharField(max_length=50, blank=True, default="")
     tax_ids = models.TextField(blank=True, default="")
+    # Whether it is a business, asked because one outside the EU may have no tax number. Null where
+    # that was never answered. A tax number makes it a business whatever stands here (`business`).
+    is_business = models.BooleanField(null=True)
 
     # Where invoices are sent. Art. 106gb ust. 4 requires an invoice to be made available to
     # a buyer without a Polish NIP in a manner agreed with them, and for this application
@@ -1743,6 +1774,11 @@ class Buyer(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def business(self) -> bool | None:
+        """Whether it is a business rather than a private person. None where nothing says."""
+        return True if self.tax_id else self.is_business
 
 
 class TimeUnit(models.TextChoices):
@@ -1913,21 +1949,34 @@ class Contract(models.Model):
         """Whether invoices for this contract go through Poland's KSeF.
 
         Since 1 April 2026 a taxpayer established in Poland issues every invoice to a business
-        through KSeF, foreign buyers included. A buyer with no tax number is a consumer, outside
-        it. Whether the seller has what KSeF needs is a question asked before issuing, not this.
+        through KSeF, foreign buyers included. Only a private person is outside it (art. 106ga
+        ust. 2 pkt 4 of the VAT act), so a buyer that nothing says is one counts as a business.
+        Whether the invoice has what KSeF needs is a question asked before issuing, not this.
         """
-        return self.seller.country == POLAND and bool(self.buyer.tax_id)
+        return self.seller.country == POLAND and not self.to_private_person
 
     @property
     def domestic(self) -> bool:
         """Whether a seller in Poland bills a buyer there. The sale is taxed in Poland, and no
-        invoice here states Polish VAT, so its months are invoiced elsewhere."""
+        invoice here states Polish VAT."""
         return self.seller.country == POLAND == self.buyer.country
 
+    @property
+    def to_private_person(self) -> bool:
+        """Whether a seller in Poland bills a private person. Such a sale is usually taxed in Poland
+        (art. 28c of the VAT act), and no invoice here states Polish VAT. Some, such as consulting for a
+        person living outside the EU, are not (art. 28l), which nothing here tells apart."""
+        return self.seller.country == POLAND and self.buyer.business is False
+
+    @property
+    def unissuable(self) -> bool:
+        """Whether its invoices can't be issued here, so that its months are invoiced elsewhere."""
+        return self.domestic or self.to_private_person
+
     def invoiced_elsewhere(self, month: datetime.date) -> bool:
-        """Whether `month`, its first day, is invoiced elsewhere: the contract is `domestic`, or its
+        """Whether `month`, its first day, is invoiced elsewhere: the contract is `unissuable`, or its
         seller handled the month elsewhere."""
-        return self.domestic or self.seller.handled_elsewhere(month)
+        return self.unissuable or self.seller.handled_elsewhere(month)
 
 
 class TimeOff(models.Model):
@@ -2088,6 +2137,8 @@ class Invoice(models.Model):
     buyer_address = models.CharField(max_length=512)
     buyer_country = models.CharField(max_length=2)
     buyer_tax_id = models.CharField(max_length=50, blank=True, default="")
+    # `Buyer.business`. Null on an invoice to a buyer without a tax number from before that was asked.
+    buyer_is_business = models.BooleanField(null=True)
 
     # Identifiers the parties print on their invoices, which KSeF has no field for: it
     # carries the structured NIP and tax identifier instead, which the document prints above
@@ -2286,6 +2337,20 @@ class Invoice(models.Model):
         return self.state == self.State.SENDING
 
     @property
+    def keeps_file(self) -> bool:
+        """Whether its stored file must stay as it is, because KSeF may hold it.
+
+        So it is for any invoice past a draft, and for a rejected one saved unchanged: KSeF's copy is
+        recognised by the digest of this file (`sending._duplicate_refusal`). KSeF answered about the
+        file if it settled the invoice after the file was made. An edit discards the file, so one made
+        after a rejection is later than it.
+        """
+        if self.state != self.State.DRAFT:
+            return True
+
+        return self.settled_at is not None and self.frozen_at is not None and self.settled_at >= self.frozen_at
+
+    @property
     def awaits_upo(self) -> bool:
         """Whether KSeF accepted it and its receipt is still to be fetched, by its reference. An
         invoice accepted as a duplicate has no receipt, and keeps no reference."""
@@ -2332,21 +2397,33 @@ class Invoice(models.Model):
     def goes_to_ksef(self) -> bool:
         """Whether this invoice is issued through KSeF.
 
-        A draft goes there when its own copy of the parties is a Polish seller billing a buyer
-        with a tax number, as `Contract.issues_through_ksef` says of the contract. Anything past
+        A draft goes there when its own copy of the parties is a Polish seller billing anyone but
+        a private person, as `Contract.issues_through_ksef` says of the contract. Anything past
         a draft answers from what became of it: an invoice issued by hand is not KSeF's, one sent
         there is, whatever the parties are now.
         """
         if self.state == self.State.DRAFT:
-            return self.seller_country == POLAND and bool(self.buyer_tax_id)
+            return self.seller_country == POLAND and not self.to_private_person
 
         return self.state != self.State.ISSUED
 
     @property
     def domestic(self) -> bool:
         """Whether its own copy of the parties is a seller in Poland billing a buyer there, as
-        `Contract.domestic` says of the contract: an invoice that can't be issued here."""
+        `Contract.domestic` says of the contract."""
         return self.seller_country == POLAND == self.buyer_country
+
+    @property
+    def to_private_person(self) -> bool:
+        """Whether its own copy of the parties is a seller in Poland billing a private person, as
+        `Contract.to_private_person` says of the contract."""
+        return self.seller_country == POLAND and not self.buyer_tax_id and self.buyer_is_business is False
+
+    @property
+    def unissuable(self) -> bool:
+        """Whether it is an invoice that can't be issued here, as `Contract.unissuable` says of the
+        contract."""
+        return self.domestic or self.to_private_person
 
     @property
     def converts_to_pln(self) -> bool:

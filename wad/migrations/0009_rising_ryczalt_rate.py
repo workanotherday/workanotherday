@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("wad", "0006_count_return_sends"),
+        ("wad", "0008_buyer_is_business"),
     ]
 
     operations = [

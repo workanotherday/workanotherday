@@ -18,6 +18,10 @@ CURRENCY_PRECISION = decimal.Decimal("0.01")
 # not state.
 POLISH_BUYER_REFUSAL = "Invoices to buyers in Poland can't be issued here."
 
+# The same for a private person anywhere (`Contract.to_private_person`), whose sale is usually taxed
+# in Poland too (art. 28c of the VAT act).
+PRIVATE_BUYER_REFUSAL = "Invoices to private persons can't be issued here."
+
 
 class UnsupportedSaleError(Exception):
     """Raised for a sale this module cannot express as an invoice."""
@@ -74,7 +78,8 @@ class Buyer:
     """The business being invoiced, established outside Poland.
 
     tax_id is the buyer's VAT number without its country prefix for an EU business, and
-    whatever identifier its own country issues otherwise.
+    whatever identifier its own country issues otherwise. Empty for a business outside the EU
+    without one, and on a correction of an invoice that was issued without one.
     """
 
     name: str
@@ -137,12 +142,16 @@ class Correction:
     `ksef_number` is empty for an invoice issued outside KSeF, which the correction has to say
     rather than leave unstated: the schema keeps a flag for each case and exactly one of them
     has to be given.
+
+    `seller_prefixed` is whether that invoice states PL before the seller's NIP, which one to a
+    business in another member state may lack. The correction then states the seller as it was.
     """
 
     reason: str
     number: str
     issue_date: datetime.date
     ksef_number: str = ""
+    seller_prefixed: bool = False
     before: tuple[InvoiceLine, ...] = ()
 
     def __post_init__(self) -> None:

@@ -1051,8 +1051,8 @@ class MonthNoteTests(ScheduleTestCase):
     """What the calendar feed and the reminder emails say of a month under its title
     (`ical.month_note`), on the register's taxpayer, in business since the year before."""
 
-    def _note(self, number: int) -> str:
-        return ical.month_note(self._month(number))
+    def _note(self, number: int, today: datetime.date | None = None) -> str:
+        return ical.month_note(self._month(number, today))
 
     def test_both_transfers_to_pay_are_named_apart(self) -> None:
         self._issued(3)
@@ -1080,11 +1080,18 @@ class MonthNoteTests(ScheduleTestCase):
         self._issued(3)
         self._paid_ryczalt(datetime.date(YEAR, 3, 1), "4700")
         self._settles(datetime.date(YEAR, 3, 1))
-        TaxReturn.objects.create(
-            seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=datetime.date(YEAR + 1, 4, 1)
-        )
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
 
-        assert self._note(3) == "DRA to file in eZUS. Paid: ryczałt 4700.00 PLN, składki 2286.64 PLN."
+        assert self._note(3, filed_on) == "DRA to file in eZUS. Paid: ryczałt 4700.00 PLN, składki 2286.64 PLN."
+
+    def test_a_ryczalt_unpaid_when_the_pit_28_was_filed_is_settled_in_it(self) -> None:
+        self._issued(3)
+        self._settles(datetime.date(YEAR, 3, 1))
+        filed_on = datetime.date(YEAR + 1, 4, 1)
+        TaxReturn.objects.create(seller=self.seller, year=YEAR, state=TaxReturn.State.FILED, filed_on=filed_on)
+
+        assert self._note(3, filed_on) == "DRA to file in eZUS. Paid: składki 2286.64 PLN. Ryczałt settled in PIT-28."
 
     def test_a_year_at_two_ryczalt_rates_states_the_month_s_ryczalt(self) -> None:
         self._issued(3)
