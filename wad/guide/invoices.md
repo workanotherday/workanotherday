@@ -96,7 +96,8 @@ in instalments are not tracked. Recording another date replaces the first.
 For a seller in Poland, the payment of an invoice in another currency gives an FX (foreign exchange) difference (art. 24c
 of the PIT act). It is the invoice's total, after any corrections, at the NBP rate of the last working day before that day, less
 its przychód after corrections (the **After corrections** figure on the invoice's page, where it has any). A gain adds
-to the year's przychód and a loss reduces it, both on the day of the payment.
+to the year's przychód and a loss reduces it, both on the day of the payment. If the payment arrives before the period
+billed ends, both count on the period's last day.
 
 ![The Przychód in PLN card after a payment: both rates and the FX difference](screenshot:invoice-pln)
 

@@ -14,7 +14,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 
 from wad import nrb
-from wad.calendar_utils import now_in_poland
+from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.regions import region_name
 
@@ -1142,6 +1142,18 @@ class RegisterEntry(models.Model):
             return None
 
         return paid - self.amount
+
+    @property
+    def payable_from(self) -> datetime.date:
+        """The first day a payment of it can be recorded on, as `Invoice.payable_from` says it: the
+        day it was entered, which an imported invoice's issue date is, or the day its revenue arose
+        where that is earlier."""
+        return min(self.entered_on, self.revenue_date)
+
+    @property
+    def difference_date(self) -> datetime.date | None:
+        """The day its exchange difference arises, as `Invoice.difference_date` says it."""
+        return max(self.paid_on, self.revenue_date) if self.paid_on else None
 
 
 class Purchase(models.Model):
@@ -2455,19 +2467,40 @@ class Invoice(models.Model):
     def exchange_difference(self) -> decimal.Decimal | None:
         """What art. 24c PIT adds to or takes off revenue once the money has landed.
 
-        Nothing until both values are known. Positive where the revenue as booked was worth
-        less than what arrived, which increases revenue; negative the other way, which
+        Nothing until both values are known, nor before the revenue arises (`difference_date`): an
+        invoice in PLN paid early has both values sooner. Positive where the revenue as booked was
+        worth less than what arrived, which increases revenue; negative the other way, which
         reduces it in the year it arises, ryczalt having no cost category for it to become
         instead.
 
         Measured against the revenue as corrected, because what was booked for this invoice is
         what its corrections left standing, and what arrived is a payment of that.
         """
+        if self.payment_pln is None or self.revenue_date > today_in_poland():
+            return None
+
         booked = self.revenue_after_corrections
-        if booked is None or self.payment_pln is None:
+        if booked is None:
             return None
 
         return self.payment_pln - booked
+
+    @property
+    def payable_from(self) -> datetime.date:
+        """The first day a payment of it can be recorded on: the day it was issued, which may be
+        before its period ends, or the day its revenue arose where that is earlier."""
+        return min(self.issue_date, self.revenue_date)
+
+    @property
+    def difference_date(self) -> datetime.date | None:
+        """The day its exchange difference arises, or nothing until it is paid.
+
+        The day the money landed, or the day the revenue arose where the money came first: art. 24c
+        measures the revenue due against its value when received, so until there is revenue there is
+        nothing to measure. The rate is that of the day the money landed either way (ruling
+        IPPB5/423-213/09-2/AM, on the same rule in art. 15a of the CIT act).
+        """
+        return max(self.paid_on, self.revenue_date) if self.paid_on else None
 
     @property
     def delivered_at(self) -> datetime.datetime | None:

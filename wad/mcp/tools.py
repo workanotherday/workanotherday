@@ -2147,8 +2147,8 @@ TOOLS: tuple[Tool, ...] = (
             "Records the day an issued invoice was paid, replacing a day recorded before, and "
             "converts the payment at NBP's rate for the working day before it, which gives the "
             "exchange difference. Only for an issued invoice whose revenue is counted in PLN, and "
-            "not a correction: its invoice is paid. The day must be from the invoice's revenue "
-            "date to today. Answers with get_invoice."
+            "not a correction: its invoice is paid. The day must be from the invoice's issue "
+            "date or revenue date, whichever is earlier, to today. Answers with get_invoice."
         ),
         schema=input_schema(
             {"invoice_id": INVOICE_ID, "paid_on": {"type": "string", "description": "The day paid, as YYYY-MM-DD."}},

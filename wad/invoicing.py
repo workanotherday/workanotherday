@@ -543,12 +543,12 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = T
 
     A figure costs a request, so it is asked for where the answer can exist and the page asking
     needs it - the year being read, whose revenue dates have arrived. A year needs the revenue that
-    arose in it, the payments made in it, and the revenue those are measured against. A VAT return
-    states no payment, and leaves them out with `payments` off. NBP being out of reach stops the
-    rest: unreachable for one invoice is unreachable for the next, and walking a whole history into
-    the same timeout is how one page load holds the process for minutes. A currency and day it has
-    no rate for is asked about once, and holds up only what needs that rate. What is left keeps its
-    gap until the page is opened again.
+    arose in it, the payments whose exchange difference arises in it, and the revenue those are
+    measured against. A VAT return states no payment, and leaves them out with `payments` off. NBP
+    being out of reach stops the rest: unreachable for one invoice is unreachable for the next, and
+    walking a whole history into the same timeout is how one page load holds the process for
+    minutes. A currency and day it has no rate for is asked about once, and holds up only what needs
+    that rate. What is left keeps its gap until the page is opened again.
     """
     today = today_in_poland()
     reachable = True
@@ -581,15 +581,15 @@ def fill_gaps(records: Iterable[InvoiceRecord], year: int, *, payments: bool = T
         if not reachable or not record.converts_to_pln:
             continue
 
-        paid_on = record.original.paid_on if payments else None
-        paid_in_year = paid_on is not None and paid_on.year == year
+        difference_date = record.original.difference_date if payments else None
+        difference_in_year = difference_date is not None and difference_date.year == year
 
-        needed = paid_in_year or record.revenue_date.year == year
+        needed = difference_in_year or record.revenue_date.year == year
         try:
             if needed and record.revenue_pln is None:
                 _fill_revenue(record, today, convert)
 
-            if paid_in_year and not record.is_correction and record.payment_pln is None:
+            if difference_in_year and not record.is_correction and record.payment_pln is None:
                 convert_payment(record, convert)
         except nbp.RateUnavailableError:
             logger.warning("NBP could not be asked for the rates of invoice %s", record.pk, exc_info=True)
@@ -637,25 +637,17 @@ def settle(record: InvoiceRecord, paid_on: datetime.date | None) -> None:
     one recorded can be moved or cleared. Raises PaymentDateError for a day the money cannot have
     landed on.
     """
-    earliest = f"{record.revenue_date:%-d %B %Y}"
-    # An invoice issued on its month's last working day is issued before its revenue arises, and no
-    # day up to today will do until then.
-    if paid_on and record.revenue_date > today_in_poland():
-        message = f"You can record the payment from {earliest}."
-        raise PaymentDateError(message)
-
     # A day still to come has no rate published for the working day before it, and no money
     # has landed on it either.
     if paid_on and paid_on > today_in_poland():
         message = "Enter a date up to today."
         raise PaymentDateError(message)
 
-    # Nor before the revenue it settles arose. Art. 24c measures the difference between what the
-    # revenue was booked at and what it was worth when the money came in, so a receipt dated
-    # before the revenue date is not an early payment but a date entered wrongly - and it would
-    # put the difference in the ewidencja before the invoice it arose on.
-    if paid_on and paid_on < record.revenue_date:
-        message = f"Enter a date from {earliest} to today."
+    # Nor before both the invoice and its revenue. An invoice issued on its month's last working day
+    # can be paid before its revenue arises, and its exchange difference then waits for the revenue
+    # (`Invoice.difference_date`).
+    if paid_on and paid_on < record.payable_from:
+        message = f"Enter a date from {record.payable_from:%-d %B %Y} to today."
         raise PaymentDateError(message)
 
     record_payment(record, paid_on)

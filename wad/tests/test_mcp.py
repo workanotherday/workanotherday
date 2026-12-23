@@ -2191,11 +2191,12 @@ class InvoicePaymentTests(InvoiceWriteTestCase):
             f"Enter a date from {last_day(3):%-d %B %Y} to today. Nothing was saved.",
         )
 
-        # Issued before its month was over: no day up to today will do yet.
+        # Issued before its month was over: the day it was issued is the first.
         Invoice.objects.filter(pk=self.issued.pk).update(period_end=tomorrow)
+        before_issue = self.issued.issue_date - datetime.timedelta(days=1)
         self._refused(
-            self._record(self.issued, tomorrow.isoformat()),
-            f"You can record the payment from {tomorrow:%-d %B %Y}. Nothing was saved.",
+            self._record(self.issued, before_issue.isoformat()),
+            f"Enter a date from {self.issued.issue_date:%-d %B %Y} to today. Nothing was saved.",
         )
         Invoice.objects.filter(pk=self.issued.pk).update(period_end=last_day(3))
 

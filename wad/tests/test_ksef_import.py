@@ -1103,6 +1103,26 @@ class PaymentTests(ImportTestCase):
         assert difference.amount == D("-100.00")
         assert YEAR + 1 in ewidencja.years(self.seller)
 
+    def test_a_payment_before_the_revenue_date_is_dated_with_it(self) -> None:
+        """January's invoice, issued and paid in the December before: converted at the rate before
+        the day it was paid, its difference arises with its revenue, in January's year."""
+        self.seller.business_started_on = datetime.date(YEAR - 1, 1, 1)
+        self.seller.save()
+        paid_on = datetime.date(YEAR - 1, 12, 28)
+        self._elsewhere("FV/1", 1, issued=datetime.date(YEAR - 1, 12, 15))
+        self._import()
+        entry = RegisterEntry.objects.get(document="FV/1")
+        self._paid_at("4.3000", paid_on)
+
+        self._pay(entry, paid_on.isoformat())
+
+        entry.refresh_from_db()
+        assert (entry.paid_on, entry.payment_rate) == (paid_on, D("4.3000"))
+        (difference,) = self._differences()
+        assert (difference.revenue_date, difference.amount) == (datetime.date(YEAR, 1, 31), D("100.00"))
+        assert not self._differences(YEAR - 1)
+        assert ewidencja.years(self.seller) == [YEAR]
+
     def test_a_payment_at_the_booked_rate_adds_no_difference(self) -> None:
         entry = self._imported()
         self._paid_at("4.2000")
@@ -1139,6 +1159,15 @@ class PaymentTests(ImportTestCase):
                 self.assertContains(response, f"Enter a date from 31 January {YEAR} to today.")
                 entry.refresh_from_db()
                 assert entry.paid_on is None
+
+    def test_a_day_nbp_has_no_rate_for_records_nothing(self) -> None:
+        entry = self._imported()
+
+        response = self._pay(entry, PAID_ON.isoformat())
+
+        self.assertContains(response, "NBP has no exchange rate for this date.")
+        entry.refresh_from_db()
+        assert entry.paid_on is None
 
     def test_nbp_unreachable_records_nothing(self) -> None:
         entry = self._imported()

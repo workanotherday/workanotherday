@@ -259,13 +259,26 @@ def conversion(seller: Seller, post_data: QueryDict, entry: RegisterEntry | None
     # A day outside the payment's bounds is refused with them (`payment_refusal`).
     payment = None
     paid_on = _sent_date(post_data, "paid_on")
-    if paid_on is not None and revenue_date <= paid_on <= today_in_poland():
+    entered_on = _sent_date(post_data, "entered_on") or revenue_date
+    if (
+        paid_on is not None
+        and not _entered_on_refusal(seller, entered_on)
+        and min(entered_on, revenue_date) <= paid_on <= today_in_poland()
+    ):
         try:
             payment = nbp.rate_before(currency, paid_on)
-        except nbp.RateUnavailableError:
-            refusals["paid_on"] = NBP_UNREACHABLE
+        except nbp.RateUnavailableError as error:
+            refusals["paid_on"] = _no_payment_rate(error)
 
     return Conversion(rate=rate, payment=payment, refusals=refusals)
+
+
+def _no_payment_rate(error: nbp.RateUnavailableError) -> str:
+    """What to say of a payment's day NBP gave no rate for: whether asking again later can help."""
+    if isinstance(error, nbp.NoTablePublishedError):
+        return "NBP has no exchange rate for this date."
+
+    return NBP_UNREACHABLE
 
 
 def _sent_date(post_data: QueryDict, field: str) -> datetime.date | None:
@@ -298,8 +311,9 @@ def submitted(
     mid-year's Earlier revenue takes only the months before the first month.
 
     An amount in another currency is converted at the rate `converted` holds (`conversion`). A
-    payment recorded on `entry` holds its currency, and the day of the przychód to the day it was
-    paid at the latest. A new entry may come with the day it was paid (`_payment`).
+    payment recorded on `entry` holds its currency, and the day it was entered or that of the
+    przychód to the day it was paid at the latest. A new entry may come with the day it was paid
+    (`_payment`).
     """
     errors: dict[str, str] = {}
     difference = post_data.get("difference") or not (kept_here or takes_documents(seller))
@@ -317,18 +331,26 @@ def submitted(
         )
         if refusal:
             errors["revenue_date"] = refusal
-        elif entry is not None and entry.paid_on is not None and revenue_date > entry.paid_on:
-            errors["revenue_date"] = f"Enter the payment date, {entry.paid_on.day} {entry.paid_on:%B %Y}, or earlier."
 
     # Left blank, an entry is entered on the day its revenue arose, as an FX difference is.
     entered_on = revenue_date
     if str(post_data.get("entered_on", "")).strip():
         entered_on = submitted_date(post_data, "entered_on", errors, "")
-        started = seller.business_started_on
-        if entered_on is not None and entered_on > today_in_poland():
-            errors["entered_on"] = "Enter today or earlier."
-        elif entered_on is not None and started is not None and entered_on < started:
-            errors["entered_on"] = f"Enter {started.day} {started:%B %Y} or later."
+        refusal = _entered_on_refusal(seller, entered_on) if entered_on is not None else ""
+        if refusal:
+            errors["entered_on"] = refusal
+
+    if (
+        not errors
+        and entry is not None
+        and entry.paid_on is not None
+        and entered_on is not None
+        and revenue_date is not None
+        and min(entered_on, revenue_date) > entry.paid_on
+    ):
+        # Paid before its revenue arose, it was the day it was entered that allowed the payment.
+        field = "entered_on" if entry.revenue_date > entry.paid_on else "revenue_date"
+        errors[field] = f"Enter the payment date, {entry.paid_on.day} {entry.paid_on:%B %Y}, or earlier."
 
     if not document:
         errors["document"] = (
@@ -568,6 +590,17 @@ def _keeps_filed_amount(post_data: QueryDict, entry: RegisterEntry | None) -> bo
     return sent == (entry.currency, entry.currency_amount, entry.revenue_date)
 
 
+def _entered_on_refusal(seller: Seller, entered_on: datetime.date) -> str:
+    """What is wrong with the day an entry was entered, or nothing."""
+    started = seller.business_started_on
+    if entered_on > today_in_poland():
+        return "Enter today or earlier."
+    if started is not None and entered_on < started:
+        return f"Enter {started.day} {started:%B %Y} or later."
+
+    return ""
+
+
 def _revenue_date_refusal(seller: Seller, kind: str, revenue_date: datetime.date, *, kept_here: bool) -> str:
     """What is wrong with the day an entry's revenue arose, or nothing. A document issued elsewhere
     in a month kept here (`kept_here`) is dated from the first month, and not before the business
@@ -628,10 +661,10 @@ def _difference_invoices(seller: Seller, pk: object, document: str, ksef_number:
 
 def _before_invoice_refusal(kind: str, invoices: QuerySet[RegisterEntry], revenue_date: datetime.date) -> str:
     """What is wrong with the day of an FX difference on `invoices` (`_difference_invoices`) dated
-    before the earliest of them, or nothing: it arises on the invoice's payment, which comes after
-    its przychód. They count whether or not they take their payment here, as one uploaded in PLN
-    does not. One on an invoice whose payment is recorded is refused whatever its date
-    (`submitted`)."""
+    before the earliest of them, or nothing: it arises on the invoice's payment, or on its przychód
+    where the payment came first. They count whether or not they take their payment here, as one
+    uploaded in PLN does not. One on an invoice whose payment is recorded is refused whatever its
+    date (`submitted`)."""
     if kind != RegisterEntry.Kind.DIFFERENCE:
         return ""
 
@@ -1111,7 +1144,7 @@ def _keep_payments(seller: Seller, rows: list[RegisterEntry], replaced: set[obje
         if entry.paid_on is None:
             continue
 
-        if row is not None and row.revenue_date <= entry.paid_on:
+        if row is not None and row.payable_from <= entry.paid_on:
             row.paid_on = entry.paid_on
             row.payment_rate = entry.payment_rate
             row.payment_rate_date = entry.payment_rate_date
@@ -1561,14 +1594,14 @@ def payment_refusal(entry: RegisterEntry, paid_on: datetime.date | None) -> str:
     """What is wrong with recording `paid_on` as the day the entry's invoice was paid, or nothing.
     Nothing clears a payment recorded.
 
-    Dated from the day its revenue arose, art. 24c measuring the difference from then on, to
-    today. Refused for an invoice that has an FX difference typed in, which would count twice.
+    Dated from the day it was entered or its revenue arose, whichever is earlier, to today. Refused
+    for an invoice that has an FX difference typed in, which would count twice.
     """
     if paid_on is None:
         return ""
 
-    if paid_on > today_in_poland() or paid_on < entry.revenue_date:
-        return f"Enter a date from {entry.revenue_date.day} {entry.revenue_date:%B %Y} to today."
+    if paid_on > today_in_poland() or paid_on < entry.payable_from:
+        return f"Enter a date from {entry.payable_from.day} {entry.payable_from:%B %Y} to today."
 
     if typed_differences(entry.seller, entry.document).exists():
         return f"Invoice {entry.document} already has an FX difference entry. Delete it, then record the payment."
@@ -1580,12 +1613,12 @@ def payment_rate(entry: RegisterEntry, paid_on: datetime.date) -> nbp.Rate:
     """NBP's rate the entry's invoice paid on `paid_on` is converted at: the working day before's
     (art. 24c ust. 4 PIT).
 
-    Raises PaymentRefusedError where NBP could not be asked.
+    Raises PaymentRefusedError where NBP could not be asked or has no rate for it.
     """
     try:
         return nbp.rate_before(entry.currency, paid_on)
     except nbp.RateUnavailableError as error:
-        message = NBP_UNREACHABLE
+        message = _no_payment_rate(error)
         raise PaymentRefusedError(message) from error
 
 

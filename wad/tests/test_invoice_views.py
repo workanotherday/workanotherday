@@ -1485,9 +1485,7 @@ class PaymentDateTests(InvoiceViewTestCase):
         assert self.record.paid_on is None
 
     def test_a_day_before_the_revenue_arose_is_refused(self) -> None:
-        """Art. 24c measures the difference from the revenue date forward, so a receipt dated
-        before it is not an early payment but a date entered wrongly - and it would put the
-        difference in the register ahead of the invoice it came from."""
+        """On an invoice issued after its period, the revenue date is the first day it takes."""
         self._issue()
 
         response = self._pay((self.record.revenue_date - datetime.timedelta(days=1)).isoformat())

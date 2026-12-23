@@ -969,7 +969,7 @@ def schedule(
     their own clock.
 
     Revenue comes from the register, so the two agree by construction: an invoice enters both
-    on its revenue date and an exchange difference on the day the money landed.
+    on its revenue date and an exchange difference on the day it arises (`Invoice.difference_date`).
 
     The months run to December, because what the page is for is the payments still to come.
     Where they start is `_first_month`, and it is what the health settlement counts months

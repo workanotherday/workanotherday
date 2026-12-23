@@ -36,6 +36,9 @@ TIMEOUT = 5
 # which is four or five.
 MAX_LOOKBACK_DAYS = 10
 
+# The first table A NBP's API answers with, 1/A/NBP/2002.
+FIRST_TABLE = datetime.date(2002, 1, 2)
+
 # The currency the tables are quoted in, and the one every Polish tax figure is in.
 PLN = "PLN"
 
@@ -129,12 +132,16 @@ def rate_before(currency: str, day: datetime.date) -> Rate:
 
     Raises DateNotArrivedError for a day still to come, RateUnreachableError when NBP cannot be
     asked or says something that cannot be read, and NoTablePublishedError when it was asked and
-    has published nothing. All three are RateUnavailableError.
+    has published nothing, or the day is before its first table. All three are RateUnavailableError.
     """
     today = today_in_poland()
     if day > today:
         message = f"{day} has not arrived, so the last working day before it may not have either."
         raise DateNotArrivedError(message)
+
+    if day <= FIRST_TABLE:
+        message = f"NBP has no table A rate for {currency} before {day}: its first is of {FIRST_TABLE}."
+        raise NoTablePublishedError(message)
 
     if settings.DEMO:
         return _kept(currency, day)
