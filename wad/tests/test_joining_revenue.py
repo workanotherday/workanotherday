@@ -32,6 +32,7 @@ from wad.models import (
     ContributionDeclaration,
     ContributionPayment,
     Filing,
+    Invoice,
     RegisterEntry,
     Seller,
     SocialContributionYear,
@@ -1935,6 +1936,18 @@ class CountedTwiceTests(RevenueTestCase):
 
         assert self._twice() == []
 
+    def test_an_invoice_issued_here_to_a_buyer_without_a_tax_number_is_noticed(self) -> None:
+        issued = self._issued(5)
+        Invoice.objects.filter(pk=issued.pk).update(buyer_country="US", buyer_tax_id="", buyer_is_business=True)
+        document = issued.number.replace("-", "/")
+        typed = self._entry(
+            document=document, revenue_date=issued.revenue_date, amount=issued.revenue_pln, buyer_country="US"
+        )
+        assert self._twice() == [(document, (issued.number,))]
+
+        RegisterEntry.objects.filter(pk=typed.pk).update(buyer_country="CA")
+        assert self._twice() == []
+
     # An entry of March typed in, for a month of more than are worth storing. A year may hold 5,000
     # (`entries.MOST_ENTRIES`).
     ROW = ewidencja.Entry(
@@ -2045,6 +2058,18 @@ class DeclaredTests(RevenueTestCase):
             "Check that nothing is entered twice.",
         )
         self.assertContains(response, ">Gap<", count=2)
+
+    def test_a_business_beside_a_job_declares_its_przychod_whole(self) -> None:
+        """It pays no social contributions to take off, only the składka zdrowotna."""
+        self.seller.insured_elsewhere = "job"
+        self.seller.insured_elsewhere_from = month(1)
+        self.seller.save()
+        self._entry()
+        self._declared(m3="70000.00")
+        assert self._gaps() == []
+
+        self._entry(document="March 2026")
+        assert self._gaps() == [(3, "more")]
 
     def test_a_missing_invoice_is_marked(self) -> None:
         """The table shows though the register holds nothing."""
