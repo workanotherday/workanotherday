@@ -1342,14 +1342,21 @@ def _how_to_file(built: Schedule, *, correction: bool = False) -> str:
     if return_unsettled(built.seller, built.year):
         return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
 
+    # The tab produces none until then (`views._return_reason`), and the amount can change what is filed.
+    if built.today.year > built.year and _unconverted(built):
+        return "Don't file it yet: an invoice has no PLN amount. The year's PIT-28 tab names it."
+
     if files_elsewhere(built):
-        # One produced before is deleted first, as on the tab (`views._outdated`).
+        what = "a correction" if correction else "your PIT-28"
+        how = f"File {what} in e-Urząd Skarbowy and record it on the year's PIT-28 tab"
+        # Another recorded against one produced before would be taken to state its figures (`views._outdated`).
         newest = built.seller.tax_returns.filter(year=built.year).first()
-        delete = "Delete the return produced on the year's PIT-28 tab. " if newest and not newest.is_filed else ""
-        return (
-            f"{delete}File {'a correction' if correction else 'it'} in e-Urząd Skarbowy and record it on the year's "
-            "PIT-28 tab: Work Another Day doesn't produce it for a year with przychód below zero at one rate."
-        )
+        if newest is not None and not newest.is_filed:
+            how = (
+                "If you filed the return produced on the year's PIT-28 tab, record that there. If not, delete it, file "
+                f"{what} in e-Urząd Skarbowy and record it there"
+            )
+        return f"{how}: Work Another Day doesn't produce it for a year with przychód below zero at one rate."
 
     if correction:
         return (
@@ -1373,9 +1380,14 @@ def files_elsewhere(built: Schedule) -> bool:
     return (
         built.today.year > built.year
         and built.register.rate_below_nothing is not None
-        and not ewidencja.unconverted(ewidencja.incomplete(built.seller), built.year)
+        and not _unconverted(built)
         and not return_unsettled(built.seller, built.year)
     )
+
+
+def _unconverted(built: Schedule) -> bool:
+    """Whether an invoice of the year is short of its PLN figure."""
+    return bool(ewidencja.unconverted(ewidencja.incomplete(built.seller), built.year))
 
 
 def return_unsettled(seller: Seller, year: int) -> bool:
