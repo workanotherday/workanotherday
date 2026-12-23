@@ -1300,6 +1300,17 @@ class RehearsalViewTests(KsefViewTestCase):
 
         assert not Invoice.objects.filter(state__in=Invoice.ISSUED_STATES).exists()
 
+    def test_one_rehearsed_is_not_sent_once_its_buyer_is_said_to_be_a_private_person(self) -> None:
+        """What was rehearsed names a business, and would go out as its invoice."""
+        buyer = {"name": self.buyer.name, "address": self.buyer.address, "country": "CH", "type": "private"}
+
+        with talking_to():
+            self._rehearse()
+            self.client.post(reverse("buyer_edit", kwargs={"pk": self.buyer.pk}), buyer)
+            response = self._send(self.record)
+
+        assert self._not_sent(response) == "Not sent: invoices to private persons can't be issued here."
+
     def test_an_invoice_dated_another_day_is_not_rehearsed(self) -> None:
         """Freezing bytes that cannot be sent as they stand is the one thing a rehearsal
         must not do: redating to send discards them, so production would receive a

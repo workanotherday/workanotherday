@@ -310,6 +310,25 @@ class DraftsFollowPartiesTests(TestCase):
         assert record.buyer_address == PARTY_ADDRESS
         assert record.xml_sha256 == "digest"
 
+    def test_a_draft_with_frozen_bytes_takes_a_buyer_said_to_be_a_private_person(self) -> None:
+        """Its bytes name a business, so they go. A correction keeps them, restating the business its
+        invoice was issued to."""
+        buyer = make_buyer(self.user)
+        buyer.tax_id = "CHE-123.456.788"
+        buyer.save()
+        record = self._draft(make_seller(self.user, "PL"), buyer)
+        correction = store_invoice(record.contract, month=LAST_MONTH, number="KOR-1")
+        Invoice.objects.filter(pk=correction.pk).update(corrects=record)
+        Invoice.objects.update(xml=b"<Faktura/>", xml_sha256="digest", frozen_at=timezone.now())
+
+        self._save_buyer(buyer, type="private")
+
+        record.refresh_from_db()
+        assert (record.buyer_tax_id, record.buyer_is_business) == ("", False)
+        assert (record.xml, record.xml_sha256, record.frozen_at) == (None, "", None)
+        correction.refresh_from_db()
+        assert (correction.buyer_tax_id, correction.xml_sha256) == ("CHE-123.456.788", "digest")
+
     def test_an_invoice_sent_or_settled_keeps_its_copy(self) -> None:
         """In flight, accepted or rejected, KSeF was given what the copy says."""
         seller = make_seller(self.user)

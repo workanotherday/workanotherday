@@ -340,8 +340,9 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
 
     A draft whose FA(3) bytes are frozen keeps its copy, as does everything past a draft. Its
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
-    draft again is what discards them and copies the parties afresh. A correction keeps the
-    parties of the document it corrects, which is what it restates.
+    draft again is what discards them and copies the parties afresh. A buyer said to be a private
+    person does the same, as the bytes name the business it was, and nothing can be issued to it here.
+    A correction keeps the parties of the document it corrects, which is what it restates.
 
     Whether a buyer without a tax number is a business reaches all of these drafts, as it decides
     whether one can be sent and its bytes don't state it: only a correction of a document that says
@@ -359,6 +360,10 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
 
     if isinstance(party, BuyerRecord):
         drafts.filter(buyer=party).update(**_buyer_snapshot(party))
+        if party.business is False:
+            waiting.filter(buyer=party, corrects__isnull=True).exclude(buyer_tax_id="").update(
+                **_buyer_snapshot(party), xml=None, xml_sha256="", frozen_at=None
+            )
         waiting.filter(buyer=party, buyer_tax_id="", corrects__buyer_is_business__isnull=True).update(
             buyer_is_business=party.business
         )
