@@ -299,8 +299,9 @@ VAT_FIELDS = (
 # How a ryczalt no payment is recorded for reads once the return covers it (`Obligation.settled_in_return`).
 SETTLED_IN_RETURN = (
     "A month's ryczalt not recorded as paid is no longer due once the year's PIT-28 is filed and the "
-    "month's due_on has passed: the PIT-28 payment covers it, its settled_in_return is true, and the "
-    "month's is_settled does not wait for it."
+    "month's due_on has passed, or the PIT-28 payment is recorded in full: the PIT-28 payment covers it, "
+    "its settled_in_return is true, and the month's is_settled does not wait for it. "
+    "Where the month changed after the filing, a correction of the PIT-28 covers the change (list_deadlines)."
 )
 # The most days one call of a calendar tool changes: a year's. Each is written in the call's
 # transaction, which holds the database's one write lock until the last is.
@@ -2226,7 +2227,9 @@ TOOLS: tuple[Tool, ...] = (
         summary="A year's payment and filing dates, and what is done.",
         description=(
             "The dates a taxpayer's year carries and what became of each: PIT-28 and JPK_EWP "
-            "by 30 April, the annual health settlement by 20 May, the wakacje skladkowe "
+            "by 30 April (a filed PIT-28 whose year changed since is open again as its correction, due "
+            "now, with an amount of how much its balance rises or, negative, falls, a refund being a "
+            "negative balance), the annual health settlement by 20 May, the wakacje skladkowe "
             "application where one can still be made, the ZUS ZWUA and the ZUA or ZZA a change of "
             "contribution regime asks for, the day each month's two transfers and its ZUS DRA "
             "fall due, and for a month with services to EU businesses the day its VAT-UE is due "
