@@ -32,7 +32,7 @@ from wad.invoicing import (
     valid_iban,
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
-from wad.models import Buyer, Invoice, InvoiceLine, Seller
+from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, Seller
 from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
@@ -65,6 +65,7 @@ class DraftLine(NamedTuple):
     description: str
     quantity: decimal.Decimal
     unit_net_price: decimal.Decimal
+    unit: str
 
 
 def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, object], list[DraftLine]]:
@@ -80,9 +81,9 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     last month's standing.
 
     The rate reaches the first line, which is the month's own work: its description names the
-    month and its quantity is what the calendar counts. A line added beside it bills something
-    else at a price of its own, and the contract's rate stamped onto an expense would read as an
-    ordinary carry-over while overcharging it.
+    month and its quantity is what the calendar counts, in the contract's unit. A line added beside
+    it bills something else in a unit and at a price of its own, and the contract's rate stamped
+    onto an expense would read as an ordinary carry-over while overcharging it.
 
     Figures carry over only while the currency does. A contract billing in something other than
     what the last invoice was raised in leaves last month's prices at nothing rather than
@@ -97,15 +98,18 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     restated = last is not None and currency != last.currency
 
     lines = [
-        DraftLine(line.description, line.quantity, decimal.Decimal(0) if restated else line.unit_net_price)
+        DraftLine(line.description, line.quantity, decimal.Decimal(0) if restated else line.unit_net_price, line.unit)
         for line in (last.lines.all() if last is not None else [])
-    ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0))]
+    ] or [DraftLine("", decimal.Decimal(0), decimal.Decimal(0), contract.unit)]
 
+    # Without a rate on the contract, last month's price stands, but only one of the same unit.
+    last_price = lines[0].unit_net_price if lines[0].unit == contract.unit else decimal.Decimal(0)
     worked = decimal.Decimal(str(worked_in(contract, month_start.year, month_start.month)))
     lines[0] = DraftLine(
         f"Software development services - {month_start:%B %Y}",
         worked.quantize(QUANTITY_STEP, rounding=decimal.ROUND_HALF_UP),
-        contract.rate if contract.rate is not None else lines[0].unit_net_price,
+        contract.rate if contract.rate is not None else last_price,
+        contract.unit,
     )
 
     # The terms a due date was given, as the gap between it and the issue date.
@@ -160,7 +164,7 @@ def draw_up(
     contract: Contract,
     month: datetime.date,
     fields: dict[str, object],
-    lines: Sequence[tuple[str, decimal.Decimal, decimal.Decimal]],
+    lines: Sequence[DraftLine],
     *,
     reopen_draft: bool = False,
 ) -> Invoice:
@@ -318,31 +322,31 @@ def _submitted_lines(payload: QueryDict, errors: dict[str, str]) -> list[DraftLi
     price multiply back into a positive total, so a line nobody meant reads as an ordinary one on
     the finished invoice.
     """
-    columns = [payload.getlist(name) for name in ("description", "quantity", "price")]
+    columns = [payload.getlist(name) for name in ("description", "quantity", "unit", "price")]
     if any(len(column) > MAX_LINES for column in columns):
         errors["lines"] = TOO_MANY_LINES
         return []
 
     # A line missing a field cannot be told from its neighbours, so none is guessed at.
     if len({len(column) for column in columns}) > 1:
-        errors["lines"] = "Each line needs a description, quantity and price."
+        errors["lines"] = "Each line needs a description, quantity, unit and price."
         return []
 
     lines = []
-    for position, (typed, quantity, price) in enumerate(zip(*columns, strict=True), start=1):
+    for position, (typed, quantity, unit, price) in enumerate(zip(*columns, strict=True), start=1):
         description = typed.strip()
         if not description:
             errors[f"line-{position}-description"] = "Enter a description."
         elif refusal := lengths.refusals(InvoiceLine, {"description": description}):
             errors[f"line-{position}-description"] = refusal["description"]
 
-        lines.append(
-            DraftLine(
-                description,
-                submitted_amount(quantity, f"line-{position}-quantity", QUANTITY, errors),
-                submitted_amount(price, f"line-{position}-price", PRICE, errors),
-            )
-        )
+        # In the order the fields stand on the form, as the errors are listed.
+        counted = submitted_amount(quantity, f"line-{position}-quantity", QUANTITY, errors)
+        if unit not in LineUnit:
+            errors[f"line-{position}-unit"] = "Choose a unit."
+        net_price = submitted_amount(price, f"line-{position}-price", PRICE, errors)
+
+        lines.append(DraftLine(description, counted, net_price, unit))
 
     if not lines:
         errors["lines"] = "Add a line."
@@ -451,7 +455,7 @@ def save(record: Invoice, fields: dict[str, object], lines: list[DraftLine]) -> 
         # An IBAN stored with its spaces is the same account.
         stored = {name: getattr(record, name) for name in fields} | {"iban": compact_iban(record.iban)}
         changed = any(stored[name] != value for name, value in fields.items()) or lines != [
-            (line.description, line.quantity, line.unit_net_price) for line in record.lines.all()
+            (line.description, line.quantity, line.unit_net_price, line.unit) for line in record.lines.all()
         ]
         # Saving a rejected invoice makes it a draft to send again, changed or not: KSeF may have
         # rejected it over a failure of its own or the token, with nothing on it to change. Unchanged,
@@ -531,6 +535,7 @@ def stored_form(record: Invoice) -> QueryDict:
     form["due_date"] = due_date.isoformat() if due_date else ""
     form.setlist("description", [line.description for line in lines])
     form.setlist("quantity", [str(line.quantity) for line in lines])
+    form.setlist("unit", [line.unit for line in lines])
     form.setlist("price", [str(line.unit_net_price) for line in lines])
     form["vat_rate"] = "0"
     form["vat_note"] = record.vat_note
@@ -590,22 +595,19 @@ def _parties_now(seller: Seller, buyer: Buyer) -> dict[str, object]:
     return party_snapshot(Seller.objects.get(pk=seller.pk), Buyer.objects.get(pk=buyer.pk))
 
 
-def _replace_lines(record: Invoice, lines: Sequence[tuple[str, decimal.Decimal, decimal.Decimal]]) -> None:
-    """Store an invoice's lines, each in the unit its contract is billed in.
-
-    Every line carries the contract's unit, a day or an hour: it is not chosen line by line.
-    """
+def _replace_lines(record: Invoice, lines: Sequence[DraftLine]) -> None:
+    """Store an invoice's lines in place of the ones it has."""
     record.lines.all().delete()
     InvoiceLine.objects.bulk_create(
         InvoiceLine(
             invoice=record,
             position=position,
-            description=description,
-            quantity=quantity,
-            unit=record.contract.unit,
-            unit_net_price=unit_net_price,
+            description=line.description,
+            quantity=line.quantity,
+            unit=line.unit,
+            unit_net_price=line.unit_net_price,
         )
-        for position, (description, quantity, unit_net_price) in enumerate(lines, start=1)
+        for position, line in enumerate(lines, start=1)
     )
 
 

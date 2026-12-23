@@ -10,7 +10,7 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad.tests.browser.conftest import choose
+from wad.tests.browser.conftest import choose, dropdown
 from wad.tests.factories import make_contract, store_invoice
 
 if TYPE_CHECKING:
@@ -69,6 +69,28 @@ def test_lines_added_and_removed_and_the_total_following_them(form: Page) -> Non
     choose(form, "currency", "EUR")
 
     expect(_total(form)).to_have_text("EUR 50.00")
+
+
+def test_an_added_line_starts_as_an_item_and_is_saved_in_the_unit_chosen(form: Page) -> None:
+    """Its unit is chosen from the list drawn over the select, as the first line's is."""
+    expect(dropdown(form, "line-1-unit")).to_have_text("Day")
+
+    for _ in range(2):
+        form.get_by_role("button", name="Add line").click()
+    expect(dropdown(form, "line-2-unit")).to_have_text("Item")
+
+    choose(form, "line-3-unit", "Month")
+    for position, description in ((1, "Travel"), (2, "Support")):
+        added = _lines(form).nth(position)
+        added.get_by_label("Description").fill(description)
+        added.get_by_label("Quantity").fill("2")
+        added.get_by_label("Price").fill("50")
+    form.get_by_role("button", name="Save").click()
+
+    rows = form.get_by_role("row")
+    expect(rows.filter(has_text="Software development services")).to_contain_text("18\u00a0days")
+    expect(rows.filter(has_text="Travel")).to_contain_text("2\u00a0items")
+    expect(rows.filter(has_text="Support")).to_contain_text("2\u00a0months")
 
 
 def test_the_due_date_follows_the_issue_date_and_the_terms(form: Page) -> None:

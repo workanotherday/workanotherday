@@ -17,6 +17,9 @@ rate. The note, the bank account and the payment terms are copied from the contr
 The first line is always described as "Software development services" and the month. If you supply something else, edit
 it on each draft: your przychód register repeats it.
 
+Each line has its own unit: day, hour, month or item. The first line starts in the contract's unit. A line you add
+starts as an item.
+
 A draft is updated when you change its seller's or buyer's details.
 
 ![A draft's page: the NOT ISSUED document and the steps beside it](screenshot:invoice-draft)

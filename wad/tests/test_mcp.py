@@ -1865,6 +1865,32 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
         assert self.draft.due_date == TODAY + datetime.timedelta(days=14)
         assert result["structuredContent"]["net_total"] == "14920.25"
 
+    def test_a_line_is_in_the_unit_given_or_the_contracts(self) -> None:
+        listed = {tool["name"]: tool for tool in self.ask(*modern(protocol.LIST_TOOLS))["result"]["tools"]}
+        line = listed["update_invoice_draft"]["inputSchema"]["properties"]["lines"]["items"]
+        assert line["properties"]["unit"]["enum"] == ["day", "hour", "month", "item"]
+        assert "unit" not in line["required"]
+
+        development = {"description": "Development", "quantity": 18, "price": 800}
+        travel = {"description": "Travel", "quantity": 1, "price": 120, "unit": "item"}
+        result = self._update(lines=[development, travel])
+
+        assert result["isError"] is False, result
+        assert [line.unit for line in self._lines()] == ["day", "item"]
+        assert [line["unit"] for line in result["structuredContent"]["lines"]] == ["day", "item"]
+
+        # Given again without a unit, as every line is replaced.
+        del travel["unit"]
+        self._update(lines=[development, travel])
+
+        assert [line.unit for line in self._lines()] == ["day", "day"]
+
+    def test_the_units_are_kept_where_the_lines_are_not_given(self) -> None:
+        InvoiceLine.objects.filter(invoice=self.draft).update(unit="item")
+
+        assert self._update(vat_note="Reverse charge")["isError"] is False
+        assert [line.unit for line in self._lines()] == ["item"]
+
     def test_an_invoice_is_saved_with_the_most_lines(self) -> None:
         """As many as the tool's schema states."""
         listed = {tool["name"]: tool for tool in self.ask(*modern(protocol.LIST_TOOLS))["result"]["tools"]}
@@ -1903,13 +1929,16 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
     def test_fields_the_form_would_not_take_are_each_named_and_nothing_is_saved(self) -> None:
         """In the order the form has them, a line's under its number."""
         result = self._update(
-            iban="DE00 0000", account_holder="", lines=[{"description": "", "quantity": -1, "price": "12.345"}]
+            iban="DE00 0000",
+            account_holder="",
+            lines=[{"description": "", "quantity": -1, "unit": "week", "price": "12.345"}],
         )
 
         assert result["isError"] is True
         assert result["content"][0]["text"] == (
             "line-1-description: Enter a description.\n"
             "line-1-quantity: Enter a quantity of 0 or more.\n"
+            "line-1-unit: Choose a unit.\n"
             "line-1-price: Price can have at most 2 decimal places.\n"
             "account_holder: Enter the account holder.\n"
             "iban: Enter a valid IBAN.\n"
@@ -1957,13 +1986,17 @@ class UpdateInvoiceDraftTests(InvoiceWriteTestCase):
             ({"lines": [{"description": "Development", "quantity": True, "price": 1}]}, "must be a number."),
             ({"lines": [{"description": None, "quantity": 1, "price": 1}]}, "must be a string."),
             (
+                {"lines": [{"description": "Development", "quantity": 1, "unit": None, "price": 1}]},
+                "Each line's unit must be a string.",
+            ),
+            (
                 {
                     "lines": [
-                        {"description": "Development", "quantity": 1, "price": 1, "unit": "hour"},
+                        {"description": "Development", "quantity": 1, "price": 1, "discount": 5},
                         {"description": "Travel", "quantity": 1, "price": 1, "vat_rate": 0, "currency": "EUR"},
                     ]
                 },
-                "These cannot be set: line 1 unit, line 2 currency and line 2 vat_rate. A line takes description,",
+                "These cannot be set: line 1 discount, line 2 currency and line 2 vat_rate. A line takes description,",
             ),
         ]
         for changes, text in cases:

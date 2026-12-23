@@ -76,6 +76,7 @@ from wad.models import (
     Contract,
     ContributionPayment,
     Invoice,
+    LineUnit,
     Purchase,
     Seller,
     TaxPayment,
@@ -1283,7 +1284,8 @@ def update_invoice_draft(user: User, arguments: dict) -> dict:
         if name in arguments:
             form[name] = _text(arguments[name], name)
     if "lines" in arguments:
-        for column, typed in zip(("description", "quantity", "price"), _typed_lines(arguments["lines"]), strict=True):
+        typed_lines = _typed_lines(arguments["lines"], record.contract)
+        for column, typed in zip(("description", "quantity", "unit", "price"), typed_lines, strict=True):
             form.setlist(column, typed)
 
     fields, lines, errors = drafting.submitted(form)
@@ -1307,15 +1309,16 @@ def _text(value: object, name: str) -> str:
     return value
 
 
-def _typed_lines(asked: object) -> tuple[list[str], list[str], list[str]]:
-    """The lines given, as the form's three columns: descriptions, quantities and prices.
+def _typed_lines(asked: object, contract: Contract) -> tuple[list[str], list[str], list[str], list[str]]:
+    """The lines given, as the form's four columns: descriptions, quantities, units and prices.
 
-    A figure may be given as a number or as text, which the form's rules then read as typed. Too
-    many lines are passed on as blank ones, which those rules refuse with what else is wrong.
+    A line without a unit is in the contract's. A figure may be given as a number or as text, which
+    the form's rules then read as typed. Too many lines are passed on as blank ones, which those
+    rules refuse with what else is wrong.
     """
     if isinstance(asked, list) and len(asked) > drafting.MAX_LINES:
         blank = [""] * (drafting.MAX_LINES + 1)
-        return blank, blank, blank
+        return blank, blank, blank, blank
 
     malformed = "lines must be a list of objects, each with a description, quantity and price."
     if not isinstance(asked, list) or not all(isinstance(line, dict) for line in asked):
@@ -1324,17 +1327,18 @@ def _typed_lines(asked: object) -> tuple[list[str], list[str], list[str]]:
     unknown = [
         f"line {position} {key}"
         for position, line in enumerate(asked, start=1)
-        for key in sorted(line.keys() - {"description", "quantity", "price"})
+        for key in sorted(line.keys() - {"description", "quantity", "unit", "price"})
     ]
     if unknown:
-        named = f"These cannot be set: {feedback.listed(unknown)}. A line takes description, quantity and price."
+        named = f"These cannot be set: {feedback.listed(unknown)}. A line takes description, quantity, unit and price."
         raise ToolError(named)
 
     descriptions = [_text(line.get("description", ""), "Each line's description") for line in asked]
     quantities = [_figure(line.get("quantity", ""), "Each line's quantity") for line in asked]
+    units = [_text(line.get("unit", contract.unit), "Each line's unit") for line in asked]
     prices = [_figure(line.get("price", ""), "Each line's price") for line in asked]
 
-    return descriptions, quantities, prices
+    return descriptions, quantities, units, prices
 
 
 def _figure(value: object, name: str) -> str:
@@ -2052,7 +2056,7 @@ TOOLS: tuple[Tool, ...] = (
             "dates it today, and moves the due date with it by its payment terms unless due_date "
             "is given; lines replaces every line. A correction is refused. A field the form would "
             "not take is answered with each such field and what to enter in it, a line's as "
-            "line-N-description, line-N-quantity or line-N-price counting from 1, and nothing "
+            "line-N-description, line-N-quantity, line-N-unit or line-N-price counting from 1, and nothing "
             "saved. Answers with get_invoice for the draft and the url of its page, where it is "
             "issued."
         ),
@@ -2082,6 +2086,11 @@ TOOLS: tuple[Tool, ...] = (
                             "quantity": {
                                 "type": ["number", "string"],
                                 "description": "How many units, from 0, to 6 decimal places.",
+                            },
+                            "unit": {
+                                "type": "string",
+                                "enum": list(LineUnit.values),
+                                "description": "What the quantity counts. Left out, the contract's unit.",
                             },
                             "price": {
                                 "type": ["number", "string"],

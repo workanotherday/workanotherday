@@ -723,6 +723,14 @@ class FootTests(DashboardTestCase):
         assert (card.worked, card.estimate) == (7.5, D("712.50"))
         assert "7.5 hours worked in October" in self._page()
 
+    def test_an_invoice_whose_first_line_is_in_another_unit_states_no_days_worked(self) -> None:
+        """Three items are not three days."""
+        record = self._invoice(self._contract())
+        record.lines.update(quantity=3, unit="item")
+
+        assert self._card().worked == 0
+        assert "3 days" not in self._page()
+
     def test_the_estimate_rounds_as_the_invoice_does(self) -> None:
         """Half an hour at 100.01 is 50.005, which the invoice's line rounds half up."""
         contract = self._contract(unit="hour", max_working_days=None, rate=D("100.01"))

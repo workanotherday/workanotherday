@@ -193,7 +193,7 @@ def _stage(env: dict[str, str], today: datetime.date) -> dict[str, str]:
     from django.contrib.auth.models import User
 
     from wad import keys
-    from wad.drafting import draw_up
+    from wad.drafting import DraftLine, draw_up
     from wad.fakes.clock import real_today
     from wad.management.commands import seed_dev
     from wad.models import Buyer, Contract, Filing, Invoice, Seller, TimeOff
@@ -233,7 +233,7 @@ def _stage(env: dict[str, str], today: datetime.date) -> dict[str, str]:
             "iban": seed_dev.IBAN,
             "bic": seed_dev.BIC,
         },
-        [(seed_dev.DESCRIPTION, seed_dev.D("21.5"), relief_contract.rate)],  # ty: ignore[invalid-argument-type]
+        [DraftLine(seed_dev.DESCRIPTION, seed_dev.D("21.5"), relief_contract.rate, relief_contract.unit)],  # ty: ignore[invalid-argument-type]
     )
     issued = accepted.period_end + datetime.timedelta(days=2)
     Invoice.objects.filter(pk=accepted.pk).update(

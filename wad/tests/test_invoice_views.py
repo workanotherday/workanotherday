@@ -26,10 +26,15 @@ PERIOD = (LAST_MONTH, TODAY.replace(day=1) - datetime.timedelta(days=1))
 
 
 # The month's own work, which every invoice here bills.
-BILLED: dict[str, str] = {"description": "Software development services", "days": "18", "rate": "800.00"}
+BILLED: dict[str, str] = {
+    "description": "Software development services",
+    "days": "18",
+    "unit": "day",
+    "rate": "800.00",
+}
 
 # A line billing something other than a day of the work, which the form takes as readily.
-EXPENSE: dict[str, str] = {"description": "Travel", "days": "1", "rate": "320.00"}
+EXPENSE: dict[str, str] = {"description": "Travel", "days": "1", "unit": "item", "rate": "320.00"}
 
 
 def _form(lines: list[dict[str, str]] | None = None, **overrides: str) -> dict[str, object]:
@@ -50,6 +55,7 @@ def _form(lines: list[dict[str, str]] | None = None, **overrides: str) -> dict[s
     billed = lines if lines is not None else [BILLED]
     form["description"] = [line["description"] for line in billed]
     form["quantity"] = [line["days"] for line in billed]
+    form["unit"] = [line["unit"] for line in billed]
     form["price"] = [line["rate"] for line in billed]
     form.update(overrides)
 
@@ -148,6 +154,27 @@ class SaveTests(InvoiceViewTestCase):
 
         record.refresh_from_db()
         assert not record.xml
+
+    def test_a_line_is_saved_and_printed_in_its_own_unit(self) -> None:
+        self._save(lines=[BILLED, EXPENSE | {"days": "2"}])
+
+        record = Invoice.objects.get()
+        assert [line.unit for line in record.lines.all()] == ["day", "item"]
+        page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk}))
+        self.assertContains(page, '<span class="money">18</span>&nbsp;days')
+        self.assertContains(page, '<span class="money">2</span>&nbsp;items')
+
+    def test_a_change_of_a_unit_alone_is_an_edit(self) -> None:
+        """Saved, and the bytes frozen in the other unit discarded."""
+        self._save(lines=[BILLED, EXPENSE])
+        record = Invoice.objects.get()
+        Invoice.objects.filter(pk=record.pk).update(xml=b"<stale/>", xml_sha256="a" * 64)
+
+        self._save(lines=[BILLED, EXPENSE | {"unit": "month"}])
+
+        record.refresh_from_db()
+        assert not record.xml
+        assert [line.unit for line in record.lines.all()] == ["day", "month"]
 
     def test_resaving_identical_details_keeps_the_frozen_bytes(self) -> None:
         """Rewriting them per attempt would let one invoice become two."""
@@ -518,6 +545,9 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
     def _lines(self, record: Invoice) -> list[tuple[str, decimal.Decimal, decimal.Decimal]]:
         return [(line.description, line.quantity, line.unit_net_price) for line in record.lines.all()]
 
+    def _units(self, record: Invoice) -> list[str]:
+        return [line.unit for line in record.lines.all()]
+
     def _state_terms(self, *, rate: str, currency: str) -> None:
         """Say what the contract bills a day at, as its form would."""
         self.contract.rate = decimal.Decimal(rate) if rate else None
@@ -607,6 +637,22 @@ class PrefillFromLastInvoiceTests(InvoiceViewTestCase):
             self._month_line("900.00"),
             ("Travel", decimal.Decimal(1), decimal.Decimal("320.00")),
         ]
+
+    def test_each_line_keeps_its_unit(self) -> None:
+        self._save(lines=[BILLED, EXPENSE, EXPENSE | {"unit": "hour"}])
+
+        assert self._units(self._created()) == ["day", "item", "hour"]
+
+    def test_the_months_own_line_is_in_the_contracts_unit(self) -> None:
+        """Whatever last month's first line was in. Its price was not a day's then, so without a rate
+        on the contract it does not stand."""
+        self._save(lines=[EXPENSE])
+        self._state_terms(rate="", currency="")
+
+        record = self._created()
+
+        assert self._units(record) == ["day"]
+        assert self._lines(record) == [self._month_line("0")]
 
     def test_a_currency_change_leaves_last_months_figures_behind(self) -> None:
         """Prices agreed in one currency do not mean the same thing restated in another."""
@@ -881,6 +927,20 @@ class EditStoredInvoiceTests(InvoiceViewTestCase):
         assert f'<option value="{self.record.currency}" selected>' in body
         assert 'value="PL61 1090 1014 0000 0712 1981 2874"' in body
         assert 'id="line-1-description" name="description" class="field w-full" value="Software development' in body
+
+    def test_each_line_opens_on_its_unit_and_an_added_one_on_item(self) -> None:
+        """The last of the selects is the empty line's that Add line copies."""
+        self._save(lines=[BILLED, EXPENSE | {"unit": "month"}])
+
+        chosen = re.findall(r'<option value="(day|hour|month|item)" selected>', self._form().content.decode())
+
+        assert chosen == ["day", "month", "item"]
+
+    def test_a_refused_form_keeps_the_units_chosen(self) -> None:
+        response = self._save(lines=[BILLED | {"unit": "hour"}, EXPENSE | {"rate": ""}])
+
+        assert response.context["errors"] == {"line-2-price": "Enter the price."}
+        assert [line["unit"] for line in response.context["lines"]] == ["hour", "item"]
 
     def test_the_issue_date_opens_on_today_and_the_due_date_moves_with_it(self) -> None:
         """An invoice is dated the day it is sent; the due date keeps the terms it was given."""
@@ -1176,7 +1236,7 @@ class RevenueInPlnTests(InvoiceViewTestCase):
         self._publish()
         self._save()
 
-        self._save(lines=[{"description": "Software development services", "days": "9", "rate": "800.00"}])
+        self._save(lines=[BILLED | {"days": "9"}])
 
         record = Invoice.objects.get()
         assert record.revenue_pln == self.REVENUE_PLN / 2
@@ -1200,7 +1260,7 @@ class RevenueInPlnTests(InvoiceViewTestCase):
             return convert(*args, **kwargs)
 
         with mock.patch("wad.nbp.convert", side_effect=converting):
-            self._save(lines=[{"description": "Software development services", "days": "9", "rate": "800.00"}])
+            self._save(lines=[BILLED | {"days": "9"}])
 
         record = Invoice.objects.get()
         assert record.net_total == self.NET_TOTAL

@@ -490,7 +490,7 @@ def _estimate(contract: Contract, worked: float) -> decimal.Decimal | None:
 
 def _invoiced(base: Card, invoice: Invoice, today: datetime.date) -> Card:
     page = reverse("invoice_detail", kwargs={"pk": invoice.pk})
-    base = replace(base, invoice=invoice, worked=_first_line(invoice), total=invoice.net_total)
+    base = replace(base, invoice=invoice, worked=_first_line(invoice, base.contract), total=invoice.net_total)
 
     if invoice.state == Invoice.State.DRAFT:
         missing = tuple(draft_missing(invoice))
@@ -578,11 +578,12 @@ def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "")
     return Action("Edit", edit, primary=True)
 
 
-def _first_line(invoice: Invoice) -> float:
-    """What the invoice bills of the contract's unit: its first line, the month's own work."""
+def _first_line(invoice: Invoice, contract: Contract) -> float:
+    """What the invoice bills of the contract's unit: its first line, the month's own work. 0
+    without one, or where it is in another unit."""
     lines = sorted(invoice.lines.all(), key=lambda line: line.position)
 
-    return float(lines[0].quantity) if lines else 0
+    return float(lines[0].quantity) if lines and lines[0].unit == contract.unit else 0
 
 
 def _open_calendar(contract: Contract) -> Action:

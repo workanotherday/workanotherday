@@ -32,6 +32,7 @@ What the application does not do, where that is not obvious. The README lists th
 - **A correction's number can't be changed.** If KSeF already holds another correction with it, issued in another tool,
   this one is rejected, and one drawn up again gets the same number. One accepted in KSeF demo and then edited can't be
   tested there again.
+- **A correction can't change a line's unit.** It keeps the unit of the line it corrects.
 - **FX differences on your own currency** (art. 24c ust. 2 pkt 3), when it is sold or spent, are not computed. They need
   the bank's records.
 - **A price cut larger than the whole year's revenue** is not carried into the next year. Within the year, the rest of
@@ -40,7 +41,6 @@ What the application does not do, where that is not obvious. The README lists th
   for another.
 - **A payment that arrives before the end of the period billed** can't be recorded on its own date, only from the
   period's last day. An invoice issued on the month's last working day can be paid that early.
-- **Every line of an invoice is in the contract's unit.** An expense is stated, and sent to KSeF, as days or hours.
 - **An API token reaches the whole account.** It can't be limited to a contract or a seller, and nothing records which
   token made a change.
 - **Each month takes one ryczałt and one składki payment.** A payment made in parts, or the extra from a corrected DRA,
