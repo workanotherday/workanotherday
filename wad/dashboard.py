@@ -579,8 +579,8 @@ def fix_draft(invoice: Invoice, missing: tuple[Missing, ...], at_zero: str = "")
 
 
 def _first_line(invoice: Invoice, contract: Contract) -> float:
-    """What the invoice bills of the contract's unit: its first line, the month's own work. None
-    where that line is in another unit."""
+    """What the invoice bills of the contract's unit: its first line, the month's own work. 0
+    without one, or where it is in another unit."""
     lines = sorted(invoice.lines.all(), key=lambda line: line.position)
 
     return float(lines[0].quantity) if lines and lines[0].unit == contract.unit else 0
