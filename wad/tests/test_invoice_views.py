@@ -12,11 +12,11 @@ from django.urls import resolve, reverse
 
 from wad import nbp
 from wad.calendar_utils import today_in_poland, worked_in
-from wad.invoicing import record_revenue
+from wad.invoicing import record_revenue, refresh_drafts
 from wad.ksef.submission import claim_for_sending, freeze, record_acceptance, record_rejection
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, InvoiceLine, Seller
 from wad.templatetags.money import money
-from wad.tests.factories import make_contract, seal_token, store_invoice
+from wad.tests.factories import issue_outside_ksef, make_contract, seal_token, store_invoice
 from wad.tests.http import NBP_API, Publisher
 from wad.tests.pages import refused, said
 
@@ -290,6 +290,27 @@ class ReverseChargeAnnotationTests(InvoiceViewTestCase):
         content = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
 
         assert "VAT reverse charge" not in content
+
+    def test_a_private_person_is_left_no_tax_to_settle(self) -> None:
+        self.buyer.tax_id = ""
+        self.buyer.is_business = False
+        self.buyer.save()
+
+        assert "VAT reverse charge" not in self._detail(self._draft())
+
+    def test_an_invoice_issued_before_the_buyer_was_asked_about_keeps_it(self) -> None:
+        self.buyer.tax_id = ""
+        self.buyer.save()
+        record = self._draft()
+        issue_outside_ksef(record)
+        self.buyer.is_business = False
+        self.buyer.save()
+        refresh_drafts(self.buyer)
+
+        assert "VAT reverse charge" in self._detail(record)
+
+    def _detail(self, record: Invoice) -> str:
+        return self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
 
 
 class VatPresentationTests(InvoiceViewTestCase):
@@ -706,9 +727,9 @@ class IssuedStateTests(InvoiceViewTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        # Outside KSeF, the buyer having no tax number: nothing external decides this invoice's fate.
-        self.buyer.tax_id = ""
-        self.buyer.save()
+        # Outside KSeF, the seller being outside Poland: nothing external decides this invoice's fate.
+        self.seller.country = "DE"
+        self.seller.save()
         self._save()
         self.record = Invoice.objects.get()
 
@@ -795,16 +816,7 @@ class IssuedStateTests(InvoiceViewTestCase):
         """It cannot be undone, edited or deleted, so a misclick has to be caught here."""
         response = self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk}))
 
-        self.assertContains(response, "You can&#x27;t change or delete it afterwards. To fix it, issue a correction.")
-
-    def test_the_confirmation_promises_no_correction_outside_poland(self) -> None:
-        """An invoice issued from anywhere else is not corrected here, so the dialog does not offer it."""
-        Invoice.objects.filter(pk=self.record.pk).update(seller_country="DE")
-
-        response = self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk}))
-
-        self.assertContains(response, "You can&#x27;t change or delete it afterwards.")
-        self.assertNotContains(response, "issue a correction")
+        self.assertContains(response, "You can't change or delete it afterwards.")
 
     def test_the_detail_page_offers_it(self) -> None:
         response = self.client.get(reverse("invoice_detail", kwargs={"pk": self.record.pk}))
@@ -840,8 +852,8 @@ class KsefInvoiceIsNotIssuedByHandTests(InvoiceViewTestCase):
 
     def test_an_invoice_outside_ksef_can_still_be_discarded(self) -> None:
         """Its first step is issuing by hand, and Delete is the page's, beside Edit."""
-        self.buyer.tax_id = ""
-        self.buyer.save()
+        self.seller.country = "DE"
+        self.seller.save()
         self._save()
         record = Invoice.objects.get()
 
@@ -954,8 +966,7 @@ class UnissuedMarkTests(InvoiceViewTestCase):
         self.buyer.tax_id = ""
         self.buyer.save()
         record = self._draft()
-        self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
-        record.refresh_from_db()
+        issue_outside_ksef(record)
 
         return record
 
@@ -1246,11 +1257,11 @@ class RevenueInPlnTests(InvoiceViewTestCase):
         assert record.ryczalt_rate == RYCZALT_RATE
 
     def _issued(self) -> Invoice:
-        """Issued by hand, the buyer having no tax number: the card is about an issued invoice."""
+        """Issued outside KSeF: the card is about an issued invoice."""
         self.buyer.tax_id = ""
         self.buyer.save()
         record = self._draft()
-        self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
+        issue_outside_ksef(record)
 
         return record
 
@@ -1307,8 +1318,7 @@ class PaymentDateTests(InvoiceViewTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        # Outside KSeF, the buyer having no tax number, so the invoice can be issued here
-        # without sending anything.
+        # As a buyer invoiced outside KSeF before it was asked about has.
         self.buyer.tax_id = ""
         self.buyer.save()
 
@@ -1323,8 +1333,7 @@ class PaymentDateTests(InvoiceViewTestCase):
         self.record = Invoice.objects.get()
 
     def _issue(self) -> None:
-        self.client.post(reverse("invoice_mark_issued", kwargs={"pk": self.record.pk}))
-        self.record.refresh_from_db()
+        issue_outside_ksef(self.record)
 
     def _pay(self, paid_on: str):  # noqa: ANN202
         return self.client.post(reverse("invoice_payment", kwargs={"pk": self.record.pk}), {"paid_on": paid_on})

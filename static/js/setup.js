@@ -177,6 +177,8 @@
         return field.value.trim();
     };
     const inHours = () => shown('unit') === 'hour';
+    // Whose tax number, typed before that was chosen, is hidden and not kept.
+    const privateBuyer = () => shown('buyer-type') === 'private';
     const ticked = id => !byId(id).disabled && byId(id).checked;
     // The parts given, parted by sep: a part holding nothing is left out.
     const joined = (sep, ...parts) => parts.filter(Boolean).join(sep);
@@ -211,6 +213,8 @@
             return by && joined('\n', by, last ? term(first, last) : `From ${date(first)}`);
         },
         ksef_token: () => (byId('ksef_token').disabled ? '' : shown('ksef_token') ? 'Added' : 'Not added'),
+        'buyer-type': () => (privateBuyer() ? 'Private person' : 'Business'),
+        'buyer-tax_id': () => (privateBuyer() ? '' : shown('buyer-tax_id')),
         term: () => term(shown('start_date'), shown('end_date')),
         cap: () => {
             const cap = shown(inHours() ? 'max_hours_per_month' : 'max_working_days');
@@ -417,7 +421,7 @@
     // address's building and unit are not; one drawn as refused, as the line under it says.
     const FOLLOWS = {
         end_date: ['start_date'],
-        'buyer-tax_id': ['buyer-country'],
+        'buyer-tax_id': ['buyer-country', 'buyer-type-value'],
         currency: ['rate'],
         first_month_month: ['first_month_year', 'business_started_on'],
         date_of_birth: ['pesel'],

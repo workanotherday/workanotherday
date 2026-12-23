@@ -272,10 +272,16 @@ class QuickAddTests(TestCase):
 
     def test_the_dialog_is_answered_with_each_field_in_error_by_its_name(self) -> None:
         """The dialog's script puts each under its field (static/js/feedback.js)."""
-        response = self.client.post(reverse("buyer_quick_add"), {"name": "", "country": "XX"})
+        response = self.client.post(reverse("buyer_quick_add"), {"name": "", "country": "XX", "type": ""})
 
         assert response.status_code == 200
-        assert response.json() == {"errors": {"name": "Enter a name.", "country": "Choose a country."}}
+        assert response.json() == {
+            "errors": {
+                "name": "Enter a name.",
+                "country": "Choose a country.",
+                "type": "Choose Business or Private person.",
+            }
+        }
 
 
 class DoneTests(TestCase):
@@ -311,7 +317,7 @@ class DoneTests(TestCase):
 
     def test_a_buyer_deleted_goes_to_the_list_with_a_toast_naming_it(self) -> None:
         response = self.client.post(
-            reverse("buyer_create"), {"name": "Muster AG", "country": "CH"}, follow=True
+            reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "type": "business"}, follow=True
         ).redirect_chain[-1][0]
         buyer_url = response
 
@@ -324,7 +330,7 @@ class DoneTests(TestCase):
         """As a contract is: the dialog asks for the name, and a post without it, or with another,
         is refused on the party's page, the party kept. Any case does."""
         buyer_url = self.client.post(
-            reverse("buyer_create"), {"name": "Muster AG", "country": "CH"}, follow=True
+            reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "type": "business"}, follow=True
         ).redirect_chain[-1][0]
         page = self.client.get(buyer_url).content.decode()
 

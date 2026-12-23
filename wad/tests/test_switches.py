@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import html
 import re
 
 from django.conf import settings
@@ -22,7 +23,7 @@ from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
 from wad.invoicing import refresh_drafts
-from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller, TimeOff
 from wad.notifications import Kind
 from wad.tests.factories import (
     chosen_parties,
@@ -306,7 +307,7 @@ class SellerInvoicingOffTests(TestCase):
 
     def test_a_buyers_address_is_optional(self) -> None:
         """Only an invoice needs it, and one is not issued without it."""
-        response = self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH"})
+        response = self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "type": "business"})
 
         assert response.status_code == 302
         assert Buyer.objects.get().address == ""
@@ -485,15 +486,77 @@ class IssueRefusalTests(TestCase):
         assert record.state == Invoice.State.ISSUED
 
     def test_a_polish_seller_without_a_nip_is_refused(self) -> None:
-        """A consumer's invoice, outside KSeF, still states the seller's NIP."""
-        record = self._draft(make_seller(self.user, "PL"), make_buyer(self.user))
+        seller = make_seller(self.user, "PL")
+        seal_token(seller, "tok")
+        buyer = make_buyer(self.user)
+        buyer.is_business = True
+        buyer.save()
+        record = self._draft(seller, buyer)
 
-        response = self._issue(record)
+        response = self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
 
         assert (
             refused(response, to=reverse("invoice_detail", kwargs={"pk": record.pk}), field="issue")
-            == "Not issued: the seller has no NIP."
+            == "Not sent: the seller has no NIP."
         )
+
+    def _without_a_number(self, country: str, *, business: bool | None) -> Invoice:
+        """A Polish seller's draft to a buyer without a tax number, nothing else missing."""
+        seller = make_seller(self.user, "PL")
+        seller.nip = "5206611611"
+        seal_token(seller, "tok")
+        buyer = make_buyer(self.user, country)
+        buyer.is_business = business
+        buyer.save()
+
+        return self._draft(seller, buyer)
+
+    def _held_up(self, record: Invoice, reason: str) -> None:
+        """Assert a draft can be neither sent nor marked as issued, its page saying why and where to fix it."""
+        page = reverse("invoice_detail", kwargs={"pk": record.pk})
+        body = self._detail(record)
+        sent = self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+        issued = self._issue(record)
+
+        assert f'<p class="notice">{reason}</p>' in body
+        assert reverse("buyer_edit", kwargs={"pk": record.buyer_id}) in body
+        assert 'data-opens="send-dialog"' not in body
+        assert 'data-opens="issue-dialog"' not in body
+        assert refused(sent, to=page, field="issue") == f"Not sent: {reason[0].lower()}{reason[1:]}"
+        assert refused(issued, to=page, field="issue") == "Not issued: this invoice is issued by sending it to KSeF."
+        record.refresh_from_db()
+        assert record.state == Invoice.State.DRAFT
+
+    def test_a_buyer_nothing_says_is_a_business_is_never_issued_outside_ksef(self) -> None:
+        """Stored without a tax number before it was asked: it may be a company, whose invoice has to
+        go to KSeF, so the draft waits for the answer."""
+        for country in ("US", "DE"):
+            with self.subTest(country):
+                self._held_up(
+                    self._without_a_number(country, business=None),
+                    "Choose whether the buyer is a business or a private person.",
+                )
+
+    def test_a_token_is_asked_for_only_once_the_buyer_is_a_business(self) -> None:
+        """A private person's invoice needs none, so the type comes first."""
+        record = self._without_a_number("US", business=None)
+        Seller.objects.update(ksef_token_sealed=b"")
+        unanswered = self._detail(record)
+
+        Buyer.objects.update(is_business=True)
+        refresh_drafts(Buyer.objects.get(pk=record.buyer_id))
+
+        assert '<p class="notice">Choose whether the buyer is a business or a private person.</p>' in unanswered
+        assert '<p class="notice">The seller has no KSeF token.</p>' in self._detail(record)
+
+    def test_a_business_in_the_eu_needs_its_vat_number(self) -> None:
+        self._held_up(self._without_a_number("DE", business=True), "The buyer has no VAT number.")
+
+    def test_a_business_outside_the_eu_goes_to_ksef_without_a_number(self) -> None:
+        body = self._detail(self._without_a_number("US", business=True))
+
+        assert 'data-opens="send-dialog"' in body
+        assert '<p class="notice">' not in body
 
     def test_a_polish_seller_without_a_token_is_refused_by_ksef_sending(self) -> None:
         """An invoice to a business goes to KSeF, which takes the seller's token."""
@@ -694,7 +757,7 @@ class PolishBuyerTests(TestCase):
         summary = self.client.get(reverse("monthly_summary", kwargs={"pk": contract.pk})).content.decode()
         listed = self.client.get(reverse("invoices")).content.decode()
 
-        assert [card.state for card in response.context["cards"]] == ["domestic"]
+        assert [card.state for card in response.context["cards"]] == ["unissuable"]
         assert ">Open calendar</a>" in dashboard
         assert "Handled elsewhere" not in dashboard
         for page in (dashboard, summary, listed):
@@ -825,7 +888,7 @@ class PolishBuyerTests(TestCase):
                 )
                 issued = self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
 
-                assert f'<p class="notice">{self.REASON.replace("'", "&#x27;")}</p>' in body
+                assert f'<p class="notice">{html.escape(self.REASON)} Issue this one elsewhere.</p>' in body
                 for dialog in ('data-opens="send-dialog"', "data-rehearsal=", 'data-opens="issue-dialog"'):
                     assert dialog not in body
                 assert refused(sent, to=page, field="issue") == f"Not sent: {reason}"
@@ -844,7 +907,7 @@ class PolishBuyerTests(TestCase):
         dashboard = response.content.decode()
         listed = self.client.get(reverse("invoice_list", kwargs={"pk": contract.pk})).content.decode()
 
-        assert [card.state for card in response.context["cards"]] == ["domestic"]
+        assert [card.state for card in response.context["cards"]] == ["unissuable"]
         assert ">Open calendar</a>" in dashboard
         assert "Review and send" not in dashboard
         assert reverse("invoice_detail", kwargs={"pk": record.pk}) in listed
@@ -911,6 +974,212 @@ class PolishBuyerTests(TestCase):
         )
 
         assert response.context["errors"] == {"vat_rate": f"VAT rate must be 0. {self.REASON}"}
+
+
+class PrivateBuyerTests(TestCase):
+    """An invoice from a seller in Poland to a private person anywhere is refused as one to a buyer
+    in Poland is (`PolishBuyerTests`): the sale is usually taxed in Poland."""
+
+    REASON = "Invoices to private persons can't be issued here."
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="owner")
+        self.client.force_login(self.user)
+        self.seller = make_seller(self.user, "PL")
+        self.seller.nip = "5206611611"
+        seal_token(self.seller, "tok")
+        self.buyer = make_buyer(self.user, "US")
+        self.buyer.is_business = False
+        self.buyer.save()
+        self.contract = make_contract(
+            self.user,
+            seller=self.seller,
+            buyer=self.buyer,
+            name="Work",
+            max_working_days=200,
+            start_date=START,
+            end_date=END,
+        )
+
+    def test_saving_the_contract_says_so(self) -> None:
+        saved = self.client.post(
+            reverse("contract_settings", kwargs={"pk": self.contract.pk}), _contract_form(self.contract)
+        )
+
+        assert said(saved) == ["Contract saved.", self.REASON]
+
+    def test_no_month_is_drawn_up(self) -> None:
+        response = self.client.post(
+            reverse(
+                "invoice_create",
+                kwargs={"pk": self.contract.pk, "year": LAST_MONTH.year, "month": LAST_MONTH.month},
+            )
+        )
+
+        assert refused(response, to=reverse("invoice_list", kwargs={"pk": self.contract.pk})) == (
+            "Not created: invoices to private persons can't be issued here."
+        )
+        assert not Invoice.objects.exists()
+
+    def test_a_draft_says_so_and_is_neither_sent_rehearsed_nor_issued(self) -> None:
+        """One drawn up before its buyer was said to be a private person."""
+        record = store_invoice(self.contract, month=LAST_MONTH)
+        page = reverse("invoice_detail", kwargs={"pk": record.pk})
+        reason = "invoices to private persons can't be issued here."
+
+        body = self.client.get(page).content.decode()
+        sent = self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+        rehearsed = self.client.post(
+            reverse("invoice_rehearse_stored", kwargs={"pk": record.pk}),
+            '{"ksef_token": "demo"}',
+            content_type="application/json",
+        )
+        issued = self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
+        form = self.client.post(reverse("invoice_edit", kwargs={"pk": record.pk}), draft_form(record, vat_rate="23"))
+
+        assert f'<p class="notice">{html.escape(self.REASON)} Issue this one elsewhere.</p>' in body
+        for dialog in ('data-opens="send-dialog"', "data-rehearsal=", 'data-opens="issue-dialog"'):
+            assert dialog not in body
+        assert refused(sent, to=page, field="issue") == f"Not sent: {reason}"
+        assert rehearsed.json() == {"error": f"Not sent to demo: {reason}"}
+        assert refused(issued, to=page, field="issue") == f"Not issued: {reason}"
+        assert form.context["errors"] == {"vat_rate": f"VAT rate must be 0. {self.REASON}"}
+        record.refresh_from_db()
+        assert record.state == Invoice.State.DRAFT
+
+    def test_a_draft_goes_to_the_register_where_taxes_are_kept_here(self) -> None:
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        record = store_invoice(self.contract, month=LAST_MONTH)
+
+        body = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+        assert "Issue this one elsewhere, then add it on the Register tab." in body
+
+    def test_the_dashboard_leaves_its_months_to_be_invoiced_elsewhere(self) -> None:
+        store_invoice(self.contract, month=LAST_MONTH)
+
+        response = self.client.get(reverse("index"))
+
+        assert [card.state for card in response.context["cards"]] == ["unissuable"]
+        assert "Create invoice" not in response.content.decode()
+
+    def test_the_dashboard_asks_for_the_month_in_the_register_where_taxes_are_kept_here(self) -> None:
+        """Until an entry dated in the month names nobody else, in the buyer's own country."""
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        add = reverse("register_entry_create", kwargs={"pk": self.seller.pk})
+        asked = self.client.get(reverse("index")).content.decode()
+
+        day = LAST_MONTH.replace(day=28)
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            issued_elsewhere=True,
+            entered_on=day,
+            revenue_date=day,
+            document="12/2026",
+            buyer_country="US",
+            amount=decimal.Decimal("6800.00"),
+            rate=decimal.Decimal("12.00"),
+        )
+        entered = self.client.get(reverse("index")).content.decode()
+
+        assert f'{add}?year={LAST_MONTH.year}&amp;buyer_country=US&amp;buyer_tax_id="' in asked
+        assert '<span class="chip chip-paid">In register</span>' in entered
+
+    def test_an_entry_naming_no_buyer_does_not_stand_for_two_private_persons(self) -> None:
+        """Nor does one naming no country: neither says whose invoice it is."""
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        self._other_private_contract()
+
+        states = [self._states()]
+        for document, country in (("12/2026", "US"), ("13/2026", ""), ("14/2026", "US")):
+            self._register(document, country)
+            states.append(self._states())
+
+        assert states == [["elsewhere"] * 2, ["elsewhere"] * 2, ["elsewhere"] * 2, ["registered"] * 2]
+
+    def test_a_private_person_invoiced_here_that_month_needs_no_entry(self) -> None:
+        """One whose invoice was issued before the buyer was said to be a private person."""
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        issued = store_invoice(self._other_private_contract(), month=LAST_MONTH)
+        Invoice.objects.filter(pk=issued.pk).update(state=Invoice.State.ISSUED, buyer_is_business=None)
+
+        asked = self._states()
+        self._register("12/2026", "US")
+
+        assert "elsewhere" in asked
+        assert "registered" in self._states()
+        assert "elsewhere" not in self._states()
+
+    def test_a_private_person_not_worked_for_that_month_does_not_hold_up_another(self) -> None:
+        self.seller.business_started_on = datetime.date(2024, 1, 1)
+        self.seller.taxes_enabled = True
+        self.seller.save()
+        idle = self._other_private_contract()
+        for day in range(month_end(LAST_MONTH.year, LAST_MONTH.month).day):
+            date = LAST_MONTH + datetime.timedelta(days=day)
+            if date.weekday() < 5:
+                TimeOff.objects.create(contract=idle, date=date, hours=idle.working_hours_per_day)
+
+        self._register("12/2026", "US")
+
+        cards = self.client.get(reverse("index")).context["cards"]
+        assert {card.contract.name: card.state for card in cards} == {"Work": "registered", "Other": "elsewhere"}
+
+    def _other_private_contract(self) -> Contract:
+        """The seller's contract with another private person in the same country."""
+        other = make_buyer(self.user, "US")
+        other.is_business = False
+        other.save()
+
+        return make_contract(
+            self.user,
+            seller=self.seller,
+            buyer=other,
+            name="Other",
+            max_working_days=200,
+            start_date=START,
+            end_date=END,
+        )
+
+    def _register(self, document: str, country: str) -> None:
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            issued_elsewhere=True,
+            entered_on=LAST_MONTH,
+            revenue_date=LAST_MONTH,
+            document=document,
+            buyer_country=country,
+            amount=decimal.Decimal("6800.00"),
+            rate=decimal.Decimal("12.00"),
+        )
+
+    def _states(self) -> list[str]:
+        return [card.state for card in self.client.get(reverse("index")).context["cards"]]
+
+    def test_a_tax_number_makes_the_buyer_a_business(self) -> None:
+        self.buyer.tax_id = "12-3456789"
+        self.buyer.save()
+
+        assert self.contract.issues_through_ksef
+        assert not self.contract.unissuable
+
+    def test_a_seller_elsewhere_invoices_a_private_person(self) -> None:
+        self.seller.country = "NL"
+        self.seller.save()
+        self.contract.refresh_from_db()
+        record = store_invoice(self.contract, month=LAST_MONTH)
+
+        self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
+
+        record.refresh_from_db()
+        assert record.state == Invoice.State.ISSUED
 
 
 class QuickAddTests(TestCase):
@@ -988,9 +1257,12 @@ class QuickAddTests(TestCase):
         seller = Seller.objects.get(user=self.user)
         assert (seller.invoicing_enabled, seller.taxes_enabled) == (False, False)
 
-    def test_a_buyer_needs_only_a_name_and_a_country(self) -> None:
-        response = self.client.post(reverse("buyer_quick_add"), {"name": "Muster AG", "country": "CH"})
+    def test_a_buyer_needs_only_a_name_a_country_and_a_type(self) -> None:
+        response = self.client.post(
+            reverse("buyer_quick_add"), {"name": "Muster AG", "country": "CH", "type": "business"}
+        )
 
         buyer = Buyer.objects.get(user=self.user)
         assert f'value="{buyer.pk}"' in response.json()["option"]
         assert buyer.address == ""
+        assert buyer.is_business is True

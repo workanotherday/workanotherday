@@ -107,6 +107,7 @@ from wad.invoicing import (
     NumberTakenError,
     PaymentDateError,
     convert_payment,
+    correction_refusal,
     draft_missing,
     fill_gaps,
     lines_at_zero,
@@ -117,6 +118,8 @@ from wad.invoicing import (
     refresh_draft_rates,
     refresh_drafts,
     restate_payment,
+    restated_business,
+    sale_refusal,
     settle,
     unsettleable_reason,
 )
@@ -124,7 +127,7 @@ from wad.jpk_gateway import sending as gateway
 from wad.jpk_gateway.payload import PackagingError
 from wad.ksef import reading, sending, submission
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH, MAX_REASON_LENGTH
-from wad.ksef.invoice import POLISH_BUYER_REFUSAL, UnsupportedSaleError
+from wad.ksef.invoice import UnsupportedSaleError
 from wad.mail import (
     DEFAULT_SUBJECT,
     PLACEHOLDERS,
@@ -948,19 +951,20 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
     """Open a contract just made on its calendar, which says what to do there first."""
     feedback.notice(request, "Contract created.")
-    _warn_if_domestic(request, contract)
+    _warn_if_unissuable(request, contract)
 
     return redirect("calendar", pk=contract.pk)
 
 
-def _warn_if_domestic(request: AuthenticatedHttpRequest, contract: Contract) -> None:
+def _warn_if_unissuable(request: AuthenticatedHttpRequest, contract: Contract) -> None:
     """Say, as a contract invoiced here is saved, that its invoices can't be issued here where it
-    bills a buyer in Poland: before its first month is over, rather than when it is invoiced. A
-    seller whose taxes are kept here is told to add the invoices issued elsewhere to the register,
-    where its taxes read them (`entries.typed_in`)."""
-    if contract.invoicing_enabled and contract.domestic:
+    bills a buyer in Poland or a private person: before its first month is over, rather than when it
+    is invoiced. A seller whose taxes are kept here is told to add the invoices issued elsewhere to
+    the register, where its taxes read them (`entries.typed_in`)."""
+    refusal = sale_refusal(contract)
+    if contract.invoicing_enabled and refusal:
         add = " Issue them elsewhere, then add each on the Register tab." if contract.seller.keeps_taxes else ""
-        feedback.warn(request, f"{POLISH_BUYER_REFUSAL}{add}")
+        feedback.warn(request, f"{refusal}{add}")
 
 
 # The setup wizard's steps in order, by the name its pages give as their step (wad/setup.html).
@@ -1028,6 +1032,7 @@ SETUP_SUMMARY = (
             ("buyer-name", "Name"),
             ("buyer-country", "Country"),
             ("buyer-address", "Address"),
+            ("buyer-type", "Type"),
             ("buyer-tax_id", "Tax number"),
             ("buyer-email", "Email for invoices"),
         ),
@@ -1342,7 +1347,7 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
             )
 
         feedback.toast(request, "Contract saved.")
-        _warn_if_domestic(request, contract)
+        _warn_if_unissuable(request, contract)
 
         return redirect("calendar", pk=contract.pk)
 
@@ -1922,9 +1927,10 @@ def invoice_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _invoice_form(request, record)
 
     fields, lines, errors = drafting.submitted(request.POST)
-    # A rate other than 0 is what a buyer in Poland would need, so the refusal says why there is none.
-    if "vat_rate" in errors and record.domestic:
-        errors["vat_rate"] = f"{errors['vat_rate']} {POLISH_BUYER_REFUSAL}"
+    # A rate other than 0 is what a buyer in Poland or a private person would need, so the refusal
+    # says why there is none.
+    if "vat_rate" in errors and (refusal := sale_refusal(record)):
+        errors["vat_rate"] = f"{errors['vat_rate']} {refusal}"
     if not errors:
         try:
             drafting.save(record, fields, lines)
@@ -2009,14 +2015,13 @@ def _invoice_ksef_refusal(record: Invoice) -> str:
     is the taxpayer whose NIP the frozen XML names and whose credential the send will
     authenticate with. Re-pointing the contract afterwards does not change either.
 
-    A draft to a buyer in Poland is refused for that first, as Mark as issued refuses it.
+    A draft to a buyer in Poland or a private person is refused for that first, as Mark as issued
+    refuses it.
     """
-    if record.domestic:
-        return POLISH_BUYER_REFUSAL
+    if refusal := sale_refusal(record):
+        return refusal
     if record.seller_country != POLAND:
         return "Only sellers in Poland send to KSeF."
-    if not record.buyer_tax_id:
-        return "The buyer has no tax number."
     if record.seller is None:
         return f"Invoice {record.number} has no seller."
 
@@ -2096,6 +2101,14 @@ def _corrections_apply(record: Invoice) -> bool:
     return record.seller_country == POLAND
 
 
+def _elsewhere(record: Invoice) -> str:
+    """Where a document that can't be issued here goes: another tool, and then the register where
+    the seller's taxes are kept here and read it (`entries.typed_in`)."""
+    keeps_taxes = record.seller is not None and record.seller.keeps_taxes
+
+    return "elsewhere, then add it on the Register tab" if keeps_taxes else "elsewhere"
+
+
 class NotCorrectableError(Exception):
     """Raised when an invoice can't be corrected, saying why (`_correctable`)."""
 
@@ -2112,6 +2125,9 @@ def _correctable(record: Invoice) -> str:
     And only the last document in a chain. A correction states the state it found and the state
     it leaves, so two drawn up against the same state would each undo the other's arithmetic
     and the second one issued would restate a figure that had already moved.
+
+    Nor one whose correction can't be issued here (`correction_refusal`), which is said before it is
+    drawn up, with what to do instead.
     """
     if not record.is_issued:
         return f"Invoice {record.number} {record.state_phrase}."
@@ -2120,7 +2136,8 @@ def _correctable(record: Invoice) -> str:
 
     existing = record.corrections.first()
     if existing is None:
-        return ""
+        refusal = correction_refusal(record)
+        return f"{refusal} To correct this one, issue the correction {_elsewhere(record)}." if refusal else ""
 
     if existing.is_issued:
         return f"{record.number} is already corrected by {existing.number}. Correct that correction instead."
@@ -2391,7 +2408,7 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
     the invoice uncorrected or read the same number as the next.
 
     Raises InvoiceInputError for anything a correction cannot mean, and NotCorrectableError where
-    the invoice was corrected meanwhile.
+    the invoice was corrected meanwhile, or its buyer said to be a private person.
     """
     reason, cause = _correction_reason(payload), _correction_cause(payload)
     # An invoice stored with more lines than one is saved with can still be corrected.
@@ -2406,10 +2423,13 @@ def _store_correction(corrected: Invoice, payload: QueryDict, *, editing: Invoic
         raise InvoiceInputError(message)
 
     with transaction.atomic():
-        if editing is None and (refusal := _correctable(corrected)):
+        # Read under the write lock, as `drafting.save` reads the parties: a buyer saved meanwhile
+        # is copied as saved, or reaches the draft this writes (`refresh_drafts`).
+        stored = Invoice.objects.select_related("buyer").get(pk=corrected.pk)
+        if editing is None and (refusal := _correctable(stored)):
             raise NotCorrectableError(refusal)
 
-        fields = _correction_fields(corrected, reason, cause)
+        fields = _correction_fields(corrected, reason, cause) | {"buyer_is_business": restated_business(stored)}
         if editing is not None:
             # Checked again here, under the write lock the transaction takes as it begins, so
             # a send cannot claim the correction between the caller's check and this write.
@@ -9419,9 +9439,6 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     remind_reason = undeliverable_reason(record) if reminding else ""
 
     corrections_apply = _corrections_apply(record)
-    issue_confirm_text = "You can't change or delete it afterwards."
-    if corrections_apply:
-        issue_confirm_text += " To fix it, issue a correction."
 
     return render(
         request,
@@ -9451,9 +9468,6 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "corrections_apply": corrections_apply,
             "uncorrectable_reason": _correctable(record) if record.is_issued else "",
             "corrections": list(record.corrections.all()),
-            # What the Mark as issued dialog warns of: a correction is offered as the fix only
-            # where one is the document an issued invoice is put right by.
-            "issue_confirm_text": issue_confirm_text,
         },
     )
 
@@ -9502,13 +9516,13 @@ def _issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
 def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
-    A draft to a buyer in Poland is held up by that alone, as nothing added to it would get it
-    issued. Any other is held up by a detail it lacks or a line at 0, each named with where to put it
-    right; by whatever else stops it being issued; or by an issue date that has passed, an invoice
-    being dated the day it is issued.
+    A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
+    it would get it issued, and says where to issue it instead. Any other is held up by a detail it
+    lacks or a line at 0, each named with where to put it right; by whatever else stops it being
+    issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """
-    if record.domestic:
-        return InvoiceStep("current", blocked=POLISH_BUYER_REFUSAL)
+    if refusal := sale_refusal(record):
+        return InvoiceStep("current", blocked=f"{refusal} Issue this one {_elsewhere(record)}.")
 
     missing = tuple(draft_missing(record))
     at_zero = lines_at_zero(record)
@@ -9788,10 +9802,11 @@ def invoice_mark_issued(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     with transaction.atomic():
         record.refresh_from_db()
         # Before the route, as Send refuses it: no route issues it.
-        if record.state == Invoice.State.DRAFT and record.domestic:
+        refusal = sale_refusal(record)
+        if record.state == Invoice.State.DRAFT and refusal:
             return feedback.refuse(
                 request,
-                feedback.not_done("issued", POLISH_BUYER_REFUSAL),
+                feedback.not_done("issued", refusal),
                 "invoice_detail",
                 pk=record.pk,
                 field="issue",
