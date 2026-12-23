@@ -2027,8 +2027,8 @@ TOOLS: tuple[Tool, ...] = (
             "for a contract with invoicing off, a Polish seller's contract with a buyer in Poland or a "
             "private person, a month invoiced elsewhere before the seller's first month here, a "
             "month the contract was not running in, and a month with working days still to come: one "
-            "can be invoiced from its last working day, or from its last day for an active VAT payer or "
-            "a Polish taxpayer's buyer in the EU. Answers with "
+            "can be invoiced from its last working day, or for an active VAT payer or a Polish "
+            "taxpayer's buyer in the EU from the last day it bills. Answers with "
             "get_invoice for the draft and the url of its page, where it is checked and issued; "
             "nothing is issued or sent."
         ),

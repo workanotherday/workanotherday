@@ -130,8 +130,10 @@ class InvoiceableMonthTests(TestCase):
         assert self._first_day(contract) == december(19)
 
     def test_a_contract_starting_on_the_months_last_weekend_waits_for_its_last_day(self) -> None:
-        """From Saturday 30 January 2027: with no weekday in the term, no earlier day will do."""
+        """From Saturday 30 January 2027: with no weekday in the term, no earlier day will do, nor
+        hours left on the 29th from a longer term."""
         contract = self._contract(unit="hour", start_date=datetime.date(2027, 1, 30))
+        LoggedHours.objects.create(contract=contract, date=datetime.date(2027, 1, 29), hours=8)
 
         for day, invoiceable in ((29, False), (30, False), (31, True)):
             with self.subTest(day=day), today_is(datetime.date(2027, 1, day)):
@@ -155,6 +157,13 @@ class InvoiceableMonthTests(TestCase):
         self._keep_taxes(contract)
 
         assert self._first_day(contract) == december(31)
+
+    def test_a_buyer_in_the_eu_waits_no_longer_than_the_contract(self) -> None:
+        """Its term ends on Sunday the 13th, which is where the invoice's period ends."""
+        contract = self._contract(buyer_country="DE", end_date=december(13))
+        self._keep_taxes(contract)
+
+        assert self._first_day(contract) == december(13)
 
     def test_an_active_vat_payer_waits_whoever_the_buyer_is(self) -> None:
         """The month's JPK_V7M can't include one either, and lists a buyer in Switzerland too."""

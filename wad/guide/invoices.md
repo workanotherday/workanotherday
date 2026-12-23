@@ -5,8 +5,8 @@
 A month can be invoiced from its last working day: the last weekday not booked off or, on a contract in hours, the last
 weekday or a later day with hours logged.
 
-If your taxes are kept in Work Another Day, these invoices wait for the month's last day, as their VAT-UE or JPK_V7M
-can't include one issued earlier:
+If your taxes are kept in Work Another Day, these invoices wait for the last day of the month, or of the contract if
+it ends first, as their VAT-UE or JPK_V7M can't include one issued earlier:
 
 - to a buyer in another EU country;
 - any invoice, if you are an active VAT payer.

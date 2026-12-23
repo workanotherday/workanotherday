@@ -631,18 +631,18 @@ def work_is_done(contract: Contract, year: int, month: int, today: datetime.date
 
     In days, that is the last one not booked off in full; in hours, the last weekday, or a later
     day with hours logged ahead. A month without one, and one whose VAT `_needs_whole_month`, wait
-    for the month's last day.
+    for the last day the invoice bills: the month's, or the contract's where it ends first.
     """
-    first, last = datetime.date(year, month, 1), month_end(year, month)
-    if last <= today:
+    first = datetime.date(year, month, 1)
+    starts, ends = max(first, contract.start_date), min(month_end(year, month), contract.end_date)
+    if ends <= today:
         return True
     if first > today or _needs_whole_month(contract.seller, contract.buyer.country, first):
         return False
 
     if contract.tracked_in_hours:
-        ends = min(last, contract.end_date)
         days = [day.date for day in worked_days(contract, [], year, month)]
-        days += [entry.date for entry in contract.logged_hours.all() if first <= entry.date <= ends]
+        days += [entry.date for entry in contract.logged_hours.all() if starts <= entry.date <= ends]
     else:
         days = [day.date for day in worked_days(contract, contract.time_off.all(), year, month)]
 
