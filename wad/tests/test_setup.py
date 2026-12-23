@@ -168,11 +168,11 @@ class FormTests(SetupTestCase):
         )
         self.assertNotContains(response, 'name="ran_business"')
 
-    def test_the_zus_step_says_a_job_or_a_pension_is_not_covered(self) -> None:
+    def test_the_zus_step_offers_a_job_or_a_pension_unticked(self) -> None:
         response = self.client.get(reverse("setup"))
 
-        self.assertContains(response, "Also have a job or a pension?")
-        self.assertContains(response, f"{reverse('guide_chapter', args=('taxes',))}#not-covered")
+        self.assertContains(response, '<input type="checkbox" id="insured" class="check">', html=True)
+        self.assertContains(response, f"{reverse('guide_chapter', args=('taxes',))}#insured-elsewhere")
 
     def test_every_step_is_listed_and_only_the_first_page_shows(self) -> None:
         page = self.client.get(reverse("setup")).content.decode()
@@ -557,6 +557,22 @@ class TaxStepsTests(SetupTestCase):
         self._create(**{**TAXES, "chorobowe": "0"})
 
         assert not Seller.objects.get(user=self.user).chorobowe
+
+    def test_a_job_beside_the_business_is_kept(self) -> None:
+        self._create(**TAXES, insured_elsewhere="job", insured_elsewhere_from="2025-03-01", insured_elsewhere_until="")
+
+        seller = Seller.objects.get(user=self.user)
+        assert (seller.insured_elsewhere, seller.insured_elsewhere_from, seller.insured_elsewhere_until) == (
+            "job",
+            datetime.date(2025, 3, 1),
+            None,
+        )
+
+    def test_a_job_with_no_first_day_is_refused(self) -> None:
+        response = self._create(**TAXES, insured_elsewhere="job", insured_elsewhere_from="")
+
+        assert response.context["errors"] == {"insured_elsewhere_from": "Enter the first day."}
+        self.assertContains(response, '<input type="checkbox" id="insured" class="check" checked>', html=True)
 
     def test_about_you_set_up_later_leaves_its_fields_empty(self) -> None:
         self._create(**TAXES, later=["about-you"])

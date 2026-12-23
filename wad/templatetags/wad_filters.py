@@ -10,12 +10,15 @@ from wad.calendar_utils import today_in_poland
 from wad.countries import country_name
 from wad.ewidencja import EntryKind
 from wad.invoicing import formatted_iban
+from wad.models import TimeUnit
 
 if TYPE_CHECKING:
     import datetime
     import decimal
 
     from django.forms import BoundField
+
+    from wad.models import InvoiceLine
 
 register = template.Library()
 
@@ -43,6 +46,12 @@ def quantity(value: decimal.Decimal) -> str:
     whole, _, fraction = f"{value.normalize():f}".partition(".")
 
     return f"{whole}.{fraction.ljust(2, '0')}" if fraction else whole
+
+
+@register.filter
+def unit(line: InvoiceLine) -> str:
+    """The unit of a line, as a document prints it after the quantity: 18 days, 1 day, 7.50 hours."""
+    return f"{line.unit}s" if line.unit in TimeUnit and line.quantity != 1 else line.unit
 
 
 @register.filter

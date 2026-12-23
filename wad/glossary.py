@@ -700,8 +700,8 @@ SECTIONS: Final = (
             Term(
                 "ZZA",
                 "Zgłoszenie do ubezpieczenia zdrowotnego, zgłoszenie zmiany danych",
-                "Registers for health insurance alone - what ulga na start files, there being no "
-                "social contributions to register for.",
+                "Registers for health insurance alone, where no social contributions are owed: "
+                "under ulga na start, or beside a job or a pension that insures you.",
                 english="Health insurance registration",
                 forms=("ZUS ZZA",),
             ),
@@ -709,7 +709,7 @@ SECTIONS: Final = (
                 "ZWUA",
                 "Wyrejestrowanie z ubezpieczeń",
                 "Deregisters. A change of kod tytułu ubezpieczenia is a ZWUA off the old code and "
-                "a ZUA onto the new, both bearing the same date so that no day of cover is lost.",
+                "a ZUA or ZZA onto the new, both bearing the same date so that no day of cover is lost.",
                 english="Insurance deregistration",
                 forms=("ZUS ZWUA",),
             ),
@@ -750,7 +750,8 @@ SECTIONS: Final = (
                 "",
                 "Six digits saying on what footing a person is insured. A sole trader's are "
                 "05 40 00 under ulga na start, 05 70 00 on preferencyjne składki and 05 10 00 on "
-                "full contributions. A month of wakacje składkowe is 05 74 00 on preferencyjne "
+                "full contributions. The fifth digit is 1 with an emerytura and 2 with a renta. A month of "
+                "wakacje składkowe is 05 74 00 on preferencyjne "
                 "składki and 05 14 00 on full contributions.",
                 english="Insurance title code",
                 forms=("kod tytułu",),
@@ -896,7 +897,7 @@ SECTIONS: Final = (
                 "",
                 "One month a calendar year in which the state pays the four social contributions "
                 "and FP and FS. Applied for on the RWS in the month before; the health contribution "
-                "is not covered, and a month under ulga na start does not qualify.",
+                "is not covered, and a month that owes no social contributions does not qualify.",
                 english="Contribution holiday",
                 forms=("wakacji składkowych",),
             ),

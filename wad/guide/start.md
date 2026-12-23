@@ -48,6 +48,8 @@ If you don't have a JDG yet, see [Starting a JDG](/guide/starting-a-jdg/).
    seller's page and fill in **Taxpayer**, **Home address** and **Składki**.
    - The business start date sets when ulga na start and preferencyjne składki end. If you set up **ZUS** later, no
      month shows its składki until you choose your reliefs on the seller's page.
+   - If you also have [a job or a pension](/guide/taxes/#insured-elsewhere), your business may owe only the składka
+     zdrowotna.
    - Months before your **First month in Work Another Day** are not listed as due. Pay and file their składki and
      ryczałt as you did before. If your business ran before your first month, bring over what you kept elsewhere in
      [Joining mid-year](/guide/taxes/#joining), which the dashboard links to.

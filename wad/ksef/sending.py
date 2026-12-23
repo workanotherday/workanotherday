@@ -417,7 +417,8 @@ def rehearse(record: Invoice, environment: str, ksef_token: str) -> Rehearsal:
     JPK_EWP can ever see a rehearsal, and the send that follows is the invoice's first.
 
     The bytes are frozen here, and the send that follows reuses them, so what production
-    receives is what was rehearsed rather than a second rendering of the same invoice.
+    receives is what was rehearsed rather than a second rendering of the same invoice (unless the
+    application has since changed what a file states: `submission.freeze`).
 
     The token is handed in rather than read off the seller, because the KSeF a rehearsal
     goes to clears its credentials along with its data: one kept beside the seller's own
