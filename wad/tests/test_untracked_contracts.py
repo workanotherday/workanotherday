@@ -226,12 +226,16 @@ class DraftTests(UntrackedTestCase):
     def test_a_full_date_keeps_its_month(self) -> None:
         """Moved, it would name a day nobody worked, or one that does not exist."""
         dated = ["Retainer, 1-31 October 2026", "Workshop on 15th October 2026", "Audit, the 31st of October 2026"]
-        numbered = "Office 365 October 2026"
-        lines = [DraftLine(each, D(1), D(500), "item") for each in (*dated, numbered)]
+        numbered = ["Office 365 October 2026", "Support, week 1 of October 2026"]
+        lines = [DraftLine(each, D(1), D(500), "item") for each in (*dated, *numbered)]
         store_invoice(self.contract, month=OCTOBER, lines=lines)
 
         with today_is(datetime.date(2026, 12, 1)):
-            assert [line[0] for line in self._lines(self.contract, 11)] == [*dated, "Office 365 November 2026"]
+            assert [line[0] for line in self._lines(self.contract, 11)] == [
+                *dated,
+                "Office 365 November 2026",
+                "Support, week 1 of November 2026",
+            ]
 
     def test_of_two_invoices_of_a_day_the_later_is_copied(self) -> None:
         for description in ("Retainer", "Workshop", "Audit"):

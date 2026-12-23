@@ -149,7 +149,7 @@ def _moved_on(description: str, last: datetime.date, month: datetime.date) -> st
     """A line's description with the last invoice's month made this one, where it is written as "November
     2026". A day before it ("1-30 November 2026", "15th of November 2026") makes it a date, which is left as
     it is: moved, it would name a day nobody worked, or one that does not exist."""
-    dated = rf"\b((?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+(?:of\s+)?)?{last:%B %Y}\b"
+    dated = rf"\b((?:0?[1-9]|[12]\d|3[01])(?:(?:st|nd|rd|th)(?:\s+of)?)?\s+)?{last:%B %Y}\b"
 
     return re.sub(dated, lambda found: found[0] if found[1] else f"{month:%B %Y}", description)
 
