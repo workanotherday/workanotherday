@@ -74,13 +74,14 @@ figures to state, and the card says why, as the Overview does.
                         {% url 'tax_return_record' pk=seller.pk year=year as settle_url %}
                         {% include "wad/_long_wait.html" with document=tax_return action=settle_url names="tax_return" %}
                         {% endif %}
-                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand %}
+                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand or tax_return.is_filed and produce_reason %}
                         {% comment %}
                         Recorded against the return the tab shows where it is one produced and not
                         filed: that is the file that was sent. Otherwise a return filed elsewhere,
                         the year's first or, after one recorded by hand, a correction, of which only
                         the date and the UPO are kept. A return filed from here is corrected by
-                        producing a correction. `after` names the return the form was drawn beside.
+                        producing a correction, or elsewhere where none can be produced here. `after` names the
+                        return the form was drawn beside.
                         {% endcomment %}
                         <details class="fold-line">
                             <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
@@ -205,7 +206,7 @@ figures to state, and the card says why, as the Overview does.
 {% url 'tax_return_delete' pk=tax_return.pk as delete_return_url %}
 {% with year_text=year|stringformat:"s" %}
 {% with delete_title="Delete PIT-28 for "|add:year_text|add:"?" %}
-{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text="You can produce it again." tick=tax_return.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," ticked_after=tax_return.sends action=delete_return_url confirm="Delete" %}
+{% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title=delete_title content_template="wad/_confirm.html" text=produce_reason|yesno:"You can't produce it again now.,You can produce it again." tick=tax_return.may_have_arrived|yesno:"e-Urząd Skarbowy doesn't show this return," ticked_after=tax_return.sends action=delete_return_url confirm="Delete" %}
 {% endwith %}
 {% endwith %}
 {% endif %}

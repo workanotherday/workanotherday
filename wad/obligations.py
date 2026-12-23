@@ -1185,7 +1185,9 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     """Whether a year the seller keeps here owes a JPK_EWP: every one from `JPK_EWP_FROM`, and 2026
     for a seller who was an active VAT payer the day its 2026 books were opened, 1 January or the
     day a business started during the year. One registered later in 2026 owes none for it, as the
-    duty is settled the day the books are opened."""
+    duty is settled the day the books are opened. Nor does one who settles VAT every quarter
+    (JPK_V7K), who starts with 2027 (https://eureka.mf.gov.pl/informacje/podglad/668277): nothing
+    here records that, so it is counted as owing one, and the guide tells it so."""
     if year != JPK_EWP_FROM_FOR_VAT:
         return year >= JPK_EWP_FROM
 
@@ -1196,11 +1198,28 @@ def owes_jpk_ewp(seller: Seller, year: int) -> bool:
     return seller.vat_registered_from is not None and seller.vat_registered_from <= opened
 
 
+def lists_jpk_ewp(seller: Seller, year: int, today: datetime.date, *, register: ewidencja.Year | None = None) -> bool:
+    """Whether a year lists the JPK_EWP it owes (`owes_jpk_ewp`) among its dates: not once it is over
+    with nothing in its register. The file takes at least one entry, so none could be produced, sent or
+    recorded as filed, and the date would stay open for good; whether such a year owes one is not
+    settled. A file already filed for the year keeps its date, and an invoice still without its PLN
+    figure is one the register is short, not nothing. `register` is the year's where it is already built."""
+    if not owes_jpk_ewp(seller, year):
+        return False
+
+    return (
+        today.year <= year
+        or seller.filings.filter(year=year, filed_on__isnull=False).exists()
+        or bool((register or ewidencja.register(seller, year)).entries)
+        or bool(ewidencja.unconverted(ewidencja.incomplete(seller), year))
+    )
+
+
 def _deadlines(
     built: Schedule, holidays: Container[datetime.date], tax_return: TaxReturn | None
 ) -> tuple[Deadline, ...]:
     """The three dates the year itself carries, all of them in the spring after it, the JPK_EWP
-    only for a year that owes one (`owes_jpk_ewp`), and the payment the filed PIT-28 leaves to make
+    only for a year that lists one (`lists_jpk_ewp`), and the payment the filed PIT-28 leaves to make
     (`_return_payment`). None for a year with no months: one the business did not run in, or
     one before the seller's first month in Work Another Day, whose return and settlement went
     elsewhere.
@@ -1249,7 +1268,7 @@ def _deadlines(
             amount=_return_balance(built, tax_return),
         ),
         *_return_payment(built, due, tax_return),
-        *((filing,) if owes_jpk_ewp(seller, year) else ()),
+        *((filing,) if lists_jpk_ewp(seller, year, built.today, register=built.register) else ()),
         Deadline(
             kind=DeadlineKind.SETTLEMENT,
             settled_as="paid" if settlement else "",

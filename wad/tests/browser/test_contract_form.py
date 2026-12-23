@@ -53,6 +53,21 @@ def test_the_unit_decides_the_cap_and_the_rate_asked_for(form: Page) -> None:
     expect(form.locator("#unit-value")).to_have_value("hour")
 
 
+def test_the_85_rate_says_what_it_leaves_out(form: Page) -> None:
+    """Only beside that rate: it is no concern of a contract at another."""
+    Seller.objects.update(country="PL", taxes_enabled=True)
+    form.reload()
+    choose(form, "seller", "Modrzewiak IT")
+    choose(form, "buyer", "Alderpine Systems")
+    note = form.get_by_text("Research and development")
+    expect(form.get_by_role("heading", name="Taxes")).to_be_visible()
+    expect(note).to_be_hidden()
+
+    choose(form, "ryczalt_rate", "8.5% · Other services")
+
+    expect(note).to_be_visible()
+
+
 def test_the_choices_made_before_leaving_are_the_ones_shown_after_back(form: Page) -> None:
     """The browser loads the page again and puts back what its fields held."""
     choose(form, "currency", "EUR")

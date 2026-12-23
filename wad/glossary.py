@@ -363,7 +363,7 @@ SECTIONS: Final = (
             Term(
                 "JPK_ST",
                 "Jednolity Plik Kontrolny - Środki Trwałe",
-                "The wykaz środków trwałych as XML, filed alongside JPK_EWP.",
+                "The wykaz środków trwałych as XML, filed alongside JPK_EWP. Not required for 2026-2028.",
                 english="Fixed-asset register file",
             ),
             Term(

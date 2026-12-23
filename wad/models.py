@@ -43,8 +43,10 @@ POLAND = "PL"
 RYCZALT_RATE: Final = decimal.Decimal("12.00")
 
 # The statutory rates a contract can be taxed at, highest first, as the form offers them: those
-# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py), and the 12.5% that only
-# rental income over 100,000 zł is taxed at, which no contract billed by the day is.
+# of art. 12 ust. 1 but the 2% JPK_EWP has no column for (wad/jpk.py), and the 12.5% of pkt 4. That
+# one taxes the part over 100,000 zł a year of rental income and of a few services, research and
+# development (PKWiU 72) the one of them likeliest billed by the day. A contract for one of them
+# takes 8.5%, which is right up to that amount only: the form and the guide say so.
 #
 # Each with the kind of service it is for, as the form names it, from art. 12 ust. 1 of the
 # consolidated text (Dz.U. 2025 poz. 843, https://eli.gov.pl/eli/DU/2025/843), which no amendment
@@ -59,7 +61,7 @@ RYCZALT_RATE: Final = decimal.Decimal("12.00")
 # - 12%, pkt 2b: software, IT consulting and the management of IT systems (parts of PKWiU 58.2
 #   and 62).
 # - 10%, pkt 3: buying and selling property on one's own account (PKWiU 68.10.1).
-# - 8.5%, pkt 5 lit. a: any service no other rate covers.
+# - 8.5%, pkt 5 lit. a: any service no other rate covers. Also pkt 4, up to 100,000 zł a year.
 # - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and road haulage.
 # - 3%, pkt 7 lit. b: trade, beside catering.
 RYCZALT_RATES: Final = {

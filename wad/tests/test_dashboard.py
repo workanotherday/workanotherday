@@ -30,7 +30,7 @@ from wad.models import (
     TimeOff,
 )
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, seal_token, store_invoice
+from wad.tests.factories import enter_revenue, make_contract, seal_token, store_invoice
 from wad.tests.taxpayer import YEAR, TaxpayerTestCase
 from wad.tests.test_obligations import enter_bases
 
@@ -886,6 +886,8 @@ class TaxesDueTests(TaxpayerTestCase):
     def test_each_years_return_and_file_are_one_line_late_once_past(self) -> None:
         """A year before JPK_EWP applies owes the return alone."""
         today = datetime.date(YEAR + 1, 6, 1)
+        for year in (YEAR - 1, YEAR):
+            enter_revenue(self.seller, datetime.date(year, 3, 31))
 
         taxes = self._taxes(today)
 
@@ -972,6 +974,21 @@ class TaxesDueTests(TaxpayerTestCase):
         (due,) = taxes.months
         assert (due.month.year, due.month.month) == (2024, 1)
         assert "PIT-28 for 2023" not in [each.what for each in taxes.dates]
+
+    def test_a_settled_year_with_nothing_billed_is_done_without_a_file_until_revenue_is_entered(self) -> None:
+        """No JPK_EWP can be produced for it. Revenue entered later brings its date back."""
+        year = obligations.JPK_EWP_FROM
+        today = datetime.date(year + 1, 2, 10)
+        self.seller.business_started_on = datetime.date(year, 1, 1)
+        self.seller.save()
+        self._settle(year)
+        TaxReturn.objects.update(balance=D(0))
+
+        assert sorted(dashboard.taxed_sellers(self.user, today)[0].open_years) == [year + 1]
+
+        enter_revenue(self.seller, datetime.date(year, 12, 31))
+
+        assert sorted(dashboard.taxed_sellers(self.user, today)[0].open_years) == [year, year + 1]
 
     def test_a_year_whose_return_is_only_produced_is_still_open(self) -> None:
         """A return produced and never filed closes nothing."""
