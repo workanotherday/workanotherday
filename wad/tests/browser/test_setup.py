@@ -259,6 +259,43 @@ def test_a_private_client_leaves_the_sellers_other_tax_numbers(setup: Page) -> N
     expect(numbers).to_be_visible()
 
 
+@pytest.mark.usefixtures("lookup")
+def test_a_job_beside_the_business_is_asked_for_once_its_box_is_ticked(setup: Page) -> None:
+    """Its kind and first day are then required, and Check names it; unticked, it is left out."""
+    _find_my_business(setup, NIP)
+    _press(setup, "Continue")
+    setup.locator("#email").fill("tomasz@example.com")
+    _press(setup, "Continue")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+    expect(_heading(setup, "ZUS")).to_be_focused()
+    setup.locator("[data-answers=reliefs_excluded] [data-value=yes]").click()
+    box = setup.get_by_label("Also insured through a job or a pension")
+    first = setup.locator("#insured_elsewhere_from")
+    expect(first).to_be_hidden()
+
+    box.check()
+    _press(setup, "Continue")
+
+    expect(setup.locator("#insured_elsewhere-error")).to_be_visible()
+    expect(first).to_have_attribute("aria-invalid", "true")
+
+    choose(setup, "insured_elsewhere", "A job (umowa o pracę) paying at least the minimum wage")
+    first.fill("2025-03-01")
+    _press(setup, "Continue")
+    _press(setup, "Set up later")
+
+    shown = setup.locator("[data-shows=insured_elsewhere]")
+    expect(shown).to_have_text("A job (umowa o pracę) paying at least the minimum wage\nFrom 1 Mar 2025")
+
+    setup.locator("[data-summary=zus] [data-edits]").click()
+    box.uncheck()
+    expect(first).to_be_disabled()
+    _press(setup, "Continue")
+
+    expect(shown).to_be_hidden()
+
+
 def test_a_page_come_back_to_asks_what_the_country_put_back_decides(setup: Page) -> None:
     """The browser puts the country back once the page has opened as Poland's: a business abroad is
     asked no NIP, and goes on to Invoicing."""

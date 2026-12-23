@@ -251,8 +251,8 @@ month kept here does.
                                 {% if month.social %}
                                 {% comment %}
                                 The base heads the card because that is where its arithmetic starts:
-                                every social component below is that percentage of it. Ulga na start
-                                has no base at all, and so has no row here.
+                                every social component below is that percentage of it. A month under
+                                ulga na start or insured elsewhere has no base, and so no row here.
                                 {% endcomment %}
                                 {% if month.social.base %}
                                 <tr class="border-b border-edge">
@@ -300,7 +300,7 @@ month kept here does.
 
             {% comment %}
             Wakacje składkowe, recorded against the month claimed once ZUS has granted it: one month
-            a calendar year, never one under ulga na start.
+            a calendar year, never one that owes no składki społeczne, unless recorded before it owed none.
             {% endcomment %}
             {% if holiday_offered %}
             <section>

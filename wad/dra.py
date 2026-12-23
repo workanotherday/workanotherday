@@ -64,6 +64,10 @@ ZERO: Final = decimal.Decimal(0)
 # themselves fills the sums and the share the insured finances.
 SOCIAL_FIELDS: Final = 37
 
+# Why a month has no file in which a pension began or ended: blok X.01 takes one kod tytułu
+# ubezpieczenia, whose fifth digit is the right to a pension.
+TWO_TITLES: Final = "The kod tytułu ubezpieczenia changes during the month. Fill in the DRA with ePłatnik's wizard."
+
 # Why April's DRA has no file where the year before has no przychód recorded to settle it from.
 UNSETTLED: Final = "April's DRA includes the rozliczenie składki zdrowotnej. Fill it in with ePłatnik's wizard."
 
@@ -230,6 +234,9 @@ def _uncovered(month: Month, seller: Seller, settlement: Settlement | str) -> st
 
     if month.social.exempt:
         return "This month needs two ZUS RCA. Fill in the DRA with ePłatnik's wizard."
+
+    if not month.social.code:
+        return TWO_TITLES
 
     if settles(month, seller) and not isinstance(settlement, Settlement):
         return settlement or UNSETTLED
@@ -506,7 +513,7 @@ def _income(document: etree._Element, declared: Declared) -> None:
     social = declared.social
 
     block = _element(document, "X")
-    code, pension, disability = _insurance_title(social.regime.insurance_code)
+    code, pension, disability = _insurance_title(social.code)
     _fields(_element(block, "p1"), ("p1", code), ("p2", pension), ("p3", disability))
 
     _fields(
@@ -569,7 +576,7 @@ def _statement(document: etree._Element, produced_on: datetime.date) -> None:
 
 def _insurance_title(code: str) -> tuple[str, str, str]:
     """A kod tytułu ubezpieczenia as blok X takes it: the four-digit title, then the digit for a
-    right to a pension and the digit for a disability, both 0 for a sole trader."""
+    right to a pension and the digit for a disability."""
     digits = code.replace(" ", "")
 
     return digits[:4], digits[4], digits[5]

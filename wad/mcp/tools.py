@@ -2135,7 +2135,8 @@ TOOLS: tuple[Tool, ...] = (
         summary="Your sellers, with their tax and ZUS details and what is missing.",
         description=(
             "Every taxpayer the account issues invoices as, with its PKD codes as CEIDG holds them, "
-            "the reliefs elected, the contribution regime each month falls under, where contributions "
+            "the reliefs elected, the contribution regime each month falls under and any job or pension "
+            "that leaves only the health contribution due, where contributions "
             "and ryczalt are paid, and what each seller still needs before a register, a DRA file or "
             "a contribution can be worked out. The ids it returns are what the tax tools take."
         ),
@@ -2215,7 +2216,7 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "The dates a taxpayer's year carries and what became of each: PIT-28 and JPK_EWP "
             "by 30 April, the annual health settlement by 20 May, the wakacje skladkowe "
-            "application where one can still be made, the ZUS ZWUA and ZUA a change of "
+            "application where one can still be made, the ZUS ZWUA and the ZUA or ZZA a change of "
             "contribution regime asks for, the day each month's two transfers and its ZUS DRA "
             "fall due, and for a month with services to EU businesses the day its VAT-UE is due "
             "(the 25th of the next month), when it was filed, and whether a VAT-UEK is needed. " + VAT_FIELDS + " "

@@ -11,6 +11,7 @@ from django.db.models import prefetch_related_objects
 from wad import addons, nbp
 from wad.calendar_utils import today_in_poland
 from wad.countries import EU_COUNTRY_CODES
+from wad.ksef import fa3
 from wad.ksef.invoice import (
     POLISH_BUYER_REFUSAL,
     PRIVATE_BUYER_REFUSAL,
@@ -842,6 +843,7 @@ def _correction(record: InvoiceRecord) -> Correction | None:
         number=original.number,
         issue_date=original.issue_date,
         ksef_number=original.ksef_number,
+        seller_prefixed=bool(original.xml) and fa3.states_seller_prefix(bytes(original.xml)),
         before=_lines(record.corrects),
     )
 

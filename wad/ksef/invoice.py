@@ -142,12 +142,16 @@ class Correction:
     `ksef_number` is empty for an invoice issued outside KSeF, which the correction has to say
     rather than leave unstated: the schema keeps a flag for each case and exactly one of them
     has to be given.
+
+    `seller_prefixed` is whether that invoice states PL before the seller's NIP, which one to a
+    business in another member state may lack. The correction then states the seller as it was.
     """
 
     reason: str
     number: str
     issue_date: datetime.date
     ksef_number: str = ""
+    seller_prefixed: bool = False
     before: tuple[InvoiceLine, ...] = ()
 
     def __post_init__(self) -> None:

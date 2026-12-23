@@ -416,6 +416,9 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
         "pesel": seller.pesel,
         "regon": seller.regon,
         "short_name": seller.short_name,
+        "insured_elsewhere": seller.insured_elsewhere,
+        "insured_elsewhere_from": seller.insured_elsewhere_from,
+        "insured_elsewhere_until": seller.insured_elsewhere_until,
         "joining_first_month_confirmed": seller.joining_first_month_confirmed,
         "joining_year_before_saved": seller.joining_year_before_saved,
         "joining_no_december_payment": seller.joining_no_december_payment,
@@ -446,6 +449,8 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
                 "effective_on": registration.effective_on,
                 "leaves": registration.leaves,
                 "joins": registration.joins,
+                "leaves_code": registration.leaves_code,
+                "joins_code": registration.joins_code,
                 "filed_on": registration.filed_on,
             }
             for registration in seller.zus_registrations.all()
