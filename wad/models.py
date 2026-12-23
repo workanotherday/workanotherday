@@ -2467,7 +2467,7 @@ class Invoice(models.Model):
     def exchange_difference(self) -> decimal.Decimal | None:
         """What art. 24c PIT adds to or takes off revenue once the money has landed.
 
-        Nothing until both values are known, nor before the day it arises (`difference_date`): an
+        Nothing until both values are known, nor before the revenue arises (`difference_date`): an
         invoice in PLN paid early has both values sooner. Positive where the revenue as booked was
         worth less than what arrived, which increases revenue; negative the other way, which
         reduces it in the year it arises, ryczalt having no cost category for it to become
@@ -2476,11 +2476,8 @@ class Invoice(models.Model):
         Measured against the revenue as corrected, because what was booked for this invoice is
         what its corrections left standing, and what arrived is a payment of that.
         """
-        if self.difference_date is None or self.difference_date > today_in_poland():
-            return None
-
         booked = self.revenue_after_corrections
-        if booked is None or self.payment_pln is None:
+        if booked is None or self.payment_pln is None or self.revenue_date > today_in_poland():
             return None
 
         return self.payment_pln - booked

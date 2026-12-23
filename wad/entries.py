@@ -267,10 +267,18 @@ def conversion(seller: Seller, post_data: QueryDict, entry: RegisterEntry | None
     ):
         try:
             payment = nbp.rate_before(currency, paid_on)
-        except nbp.RateUnavailableError:
-            refusals["paid_on"] = NBP_UNREACHABLE
+        except nbp.RateUnavailableError as error:
+            refusals["paid_on"] = _no_payment_rate(error)
 
     return Conversion(rate=rate, payment=payment, refusals=refusals)
+
+
+def _no_payment_rate(error: nbp.RateUnavailableError) -> str:
+    """What to say of a payment's day NBP gave no rate for: whether asking again later can help."""
+    if isinstance(error, nbp.NoTablePublishedError):
+        return "NBP has no exchange rate for this date."
+
+    return NBP_UNREACHABLE
 
 
 def _sent_date(post_data: QueryDict, field: str) -> datetime.date | None:
@@ -1605,12 +1613,12 @@ def payment_rate(entry: RegisterEntry, paid_on: datetime.date) -> nbp.Rate:
     """NBP's rate the entry's invoice paid on `paid_on` is converted at: the working day before's
     (art. 24c ust. 4 PIT).
 
-    Raises PaymentRefusedError where NBP could not be asked.
+    Raises PaymentRefusedError where NBP could not be asked or has no rate for it.
     """
     try:
         return nbp.rate_before(entry.currency, paid_on)
     except nbp.RateUnavailableError as error:
-        message = NBP_UNREACHABLE
+        message = _no_payment_rate(error)
         raise PaymentRefusedError(message) from error
 
 

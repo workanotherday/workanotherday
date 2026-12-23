@@ -1584,7 +1584,7 @@ class CurrencyEntryTests(EntriesTestCase):
 
         response = self._in_eur(entered_on="0001-01-01", paid_on="0001-01-01")
 
-        self.assertContains(response, "exchange rate could not be fetched. Try again later.")
+        assert response.context["errors"] == {"paid_on": "NBP has no exchange rate for this date."}
         assert not RegisterEntry.objects.exists()
 
     def test_a_payment_date_is_refused_for_an_amount_in_pln_or_a_negative_one(self) -> None:
@@ -1607,7 +1607,7 @@ class CurrencyEntryTests(EntriesTestCase):
     def test_a_payment_day_nbp_has_no_rate_for_adds_nothing(self) -> None:
         response = self._in_eur(paid_on=f"{YEAR}-04-10")
 
-        self.assertContains(response, "exchange rate could not be fetched. Try again later.")
+        self.assertContains(response, "NBP has no exchange rate for this date.")
         assert not RegisterEntry.objects.exists()
 
     def test_a_typed_fx_difference_on_it_is_refused_once_its_payment_is_recorded(self) -> None:

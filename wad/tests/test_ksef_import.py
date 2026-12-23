@@ -1160,6 +1160,15 @@ class PaymentTests(ImportTestCase):
                 entry.refresh_from_db()
                 assert entry.paid_on is None
 
+    def test_a_day_nbp_has_no_rate_for_records_nothing(self) -> None:
+        entry = self._imported()
+
+        response = self._pay(entry, PAID_ON.isoformat())
+
+        self.assertContains(response, "NBP has no exchange rate for this date.")
+        entry.refresh_from_db()
+        assert entry.paid_on is None
+
     def test_nbp_unreachable_records_nothing(self) -> None:
         entry = self._imported()
         self.publisher.unreachable(NBP_API)
