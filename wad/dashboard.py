@@ -774,9 +774,10 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
     with a month whose DRA or składki are not recorded, with a month's VAT-UE or JPK_V7M, or the
     correction of one, left to file, or its VAT left to pay, with a filed return that needs a
     correction or leaves something to pay not recorded as paid, or with a change of regime whose ZUS
-    ZWUA and ZUS ZUA or ZZA are not recorded as filed; the filed return settles the year's ryczałt. A
-    year with all of them recorded is done, so the years settled before the first still open are not
-    read again on every visit. `returned` are the years whose PIT-28 is filed.
+    ZWUA and ZUS ZUA or ZZA are not recorded as filed; the filed return settles the year's ryczałt,
+    but December's only once its own date has passed, until when last year is open. A year with all of
+    them recorded is done, so the years settled before the first still open are not read again on every
+    visit. `returned` are the years whose PIT-28 is filed.
     """
     kept_from = seller.taxes_from
     if kept_from is None:
@@ -788,6 +789,7 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
         filings_done = year in returned and (year in filed or not obligations.lists_jpk_ewp(seller, year, today))
         return (
             filings_done
+            and today > obligations.december_due(year, set())
             and _months_recorded(seller, year, kept_from)
             and not vatue.owes(seller, year, today)
             and not vat_payments.owes(seller, year, today)

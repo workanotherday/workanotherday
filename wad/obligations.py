@@ -1239,6 +1239,11 @@ def _payment_date(year: int, month: int) -> datetime.date:
     return datetime.date(year, month + 1, PAYMENT_DAY)
 
 
+def december_due(year: int, holidays: Container[datetime.date]) -> datetime.date:
+    """The day a year's last month is due, 20 January, however early its PIT-28 is filed (`Month.returned`)."""
+    return working_day(_payment_date(year, DECEMBER), holidays)
+
+
 def return_due(year: int, holidays: Container[datetime.date]) -> datetime.date:
     """The day a year's PIT-28, and its JPK_EWP with it, falls due."""
     return working_day(datetime.date(year + 1, *RETURN_DUE), holidays)

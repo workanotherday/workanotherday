@@ -19,6 +19,7 @@ from django.utils import timezone
 from wad import dashboard, ical, notifications, obligations, pit28, views
 from wad.calendar_utils import POLAND_TZ
 from wad.models import (
+    POLAND,
     ContributionDeclaration,
     ContributionHoliday,
     ContributionPayment,
@@ -1271,6 +1272,51 @@ class EarlyReturnTests(TabTestCase):
         TaxReturn.objects.update(balance=D(-100))
 
         assert self._december(self.PAID).is_payable
+
+    def test_a_refund_leaves_december_listed_until_its_date_with_all_else_done(self) -> None:
+        """On the dashboard and the bell, as its own page asks for it."""
+        for year in range(FORM_YEAR, FORM_YEAR + 3):
+            self.publisher.add_country_year(POLAND, year)
+        self.seller.first_month = datetime.date(FORM_YEAR, 1, 1)
+        self.seller.save()
+        TaxReturn.objects.all().delete()
+        for month in self._on(self.FILED).months:
+            assert month.social is not None
+            ContributionDeclaration.objects.create(seller=self.seller, month=month.date, filed_on=self.FILED)
+            ContributionPayment.objects.create(
+                seller=self.seller,
+                covers=month.date,
+                paid_on=self.FILED,
+                social=month.social.total,
+                health=month.health,
+            )
+        self._paid_ryczalt(11, "9700.00")
+        self._produce(on=self.FILED)
+        refund = TaxReturn.objects.get()
+        self._record({"tax_return": str(refund.pk), "filed_on": self.FILED.isoformat()}, on=self.FILED)
+        assert refund.balance is not None
+        assert refund.balance < 0
+
+        def listed(day: datetime.date) -> tuple[bool, bool]:
+            taxes = dashboard.taxes_due(self.user, day)
+            assert taxes is not None
+            return (
+                (FORM_YEAR, 12) in [(due.month.year, due.month.month) for due in taxes.months],
+                any(
+                    line.key.startswith(f"month:{self.seller.pk}:{FORM_YEAR}-12:")
+                    for line in notifications.current(self.user, day)
+                ),
+            )
+
+        due_on = datetime.date(FORM_YEAR + 1, 1, 20)
+        for day in (self.PAID, due_on):
+            assert self._december(day).is_payable
+            assert listed(day) == (True, True), day
+        assert listed(due_on + datetime.timedelta(days=1)) == (False, False)
+
+        self._pay_december(self.PAID)
+
+        assert listed(self.PAID) == (False, False)
 
     def test_december_changed_before_its_date_states_what_is_due(self) -> None:
         """It is still paid on its own, so Next due gives its new amount and not the correction alone."""
