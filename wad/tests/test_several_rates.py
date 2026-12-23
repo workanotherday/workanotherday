@@ -71,8 +71,8 @@ class TestYear:
     def test_the_deductions_are_split_by_revenue(self) -> None:
         """120 000 at 12% and 60 000 at 8.5% are 66.67% and 33.33% of the year, in the two places
         PIT-28 states. Social of 19 000 splits into 12 667.30 and 6 332.70, and half the health
-        contribution, 5 000, by the revenue itself into 3 333.33 and 1 666.67. That leaves
-        103 999.37 and 52 000.63, so bases of 103 999 and 52 001, and 12 479.88 + 4 420.09."""
+        contribution, 5 000, into 3 333.50 and 1 666.50. That leaves 103 999.20 and 52 000.80, so
+        bases of 103 999 and 52 001, and 12 479.88 + 4 420.09."""
         built = year(
             entry("120000.00", RYCZALT_12), entry("60000.00", RYCZALT_8_5), social="19000.00", health="10000.00"
         )
@@ -82,13 +82,13 @@ class TestYear:
         assert (twelve.rate, twelve.revenue, twelve.deducted, twelve.base) == (
             RYCZALT_12,
             D("120000.00"),
-            D("16000.63"),
+            D("16000.80"),
             D(103999),
         )
         assert (eight.rate, eight.revenue, eight.deducted, eight.base) == (
             RYCZALT_8_5,
             D("60000.00"),
-            D("7999.37"),
+            D("7999.20"),
             D(52001),
         )
         assert (built.taxable, built.base, built.tax) == (D("156000.00"), D(156000), D(16900))
@@ -102,9 +102,9 @@ class TestYear:
     def test_the_limit_is_on_revenue_before_the_deductions(self) -> None:
         """130 000 of research and 50 000 at 12%, with 12 000 of social and 6 000 of health paid.
         30 000 is over the limit, though the deductions would bring the research under 130 000. The
-        shares are 16.67% (12.5%), 27.78% (12%) and 55.55% (8.5%), the hundredth left going to those
-        that lost the most by rounding: 2 000.40, 3 333.60 and 6 666.00 of social, 500.00, 833.33
-        and 1 666.67 of health. Bases of 27 500, 45 833 and 91 667: 3 437.50, 5 499.96, 7 791.70."""
+        shares are 16.67% (12.5%), 27.78% (12%) and 55.56% (8.5%), each rounded on its own: 2 000.40,
+        3 333.60 and 6 667.20 of social, 500.10, 833.40 and 1 666.80 of health. Bases of 27 500,
+        45 833 and 91 666: 3 437.50, 5 499.96, 7 791.61."""
         built = year(
             *ewidencja.over_limit([entry("130000.00", RYCZALT_8_5, rises=True), entry("50000.00", RYCZALT_12)]),
             social="12000.00",
@@ -114,7 +114,7 @@ class TestYear:
         assert [(share.rate, share.base) for share in built.by_rate] == [
             (RYCZALT_12_5, D(27500)),
             (RYCZALT_12, D(45833)),
-            (RYCZALT_8_5, D(91667)),
+            (RYCZALT_8_5, D(91666)),
         ]
         assert built.tax == D(16729)
 

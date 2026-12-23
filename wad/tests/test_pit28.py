@@ -369,7 +369,6 @@ class SeveralRatesTests(ReturnTestCase):
             ("P_224", [each.tax for each in at]),
         ):
             assert D(stated[total]) == _sum(stated, *parts), total
-        assert _sum(stated, *(each.share for each in at)) == 100
         assert _sum(stated, "P_237") - _sum(stated, "P_238") == ewidencja.whole_zlote(self._schedule().balance)
         assert D(stated["P_232"]) == self._schedule().annual_tax
 
@@ -381,9 +380,8 @@ class SeveralRatesTests(ReturnTestCase):
 
     def test_two_rates_state_exactly_the_form(self) -> None:
         """120 000 zł at 12% and 60 000 zł at 8.5% are 66.67% and 33.33% of the year. The 19 000 zł of
-        social contributions split by those shares (F.1), and half the 10 000 zł of health by the
-        revenue itself (F.2). Each base is rounded on its own (K), and only the sum of the ryczałt
-        is (N)."""
+        social contributions split by those shares (F.1), and so does half the 10 000 zł of health
+        (F.2). Each base is rounded on its own (K), and only the sum of the ryczałt is (N)."""
         self._issued_at("12.00", 3, days="30")
         self._issued_at("8.50", 4, days="15")
         self._contributed(datetime.date(FORM_YEAR, 5, 20), social="19000.00", health="10000.00")
@@ -406,13 +404,13 @@ class SeveralRatesTests(ReturnTestCase):
             "P_107": "5000.00",
             "P_112": "6332.70",
             "P_114": "12667.30",
-            "P_123": "1666.67",
-            "P_125": "3333.33",
-            "P_135": "52000.63",
-            "P_137": "103999.37",
+            "P_123": "1666.50",
+            "P_125": "3333.50",
+            "P_135": "52000.80",
+            "P_137": "103999.20",
             "P_144": "156000.00",
-            "P_175": "52000.63",
-            "P_177": "103999.37",
+            "P_175": "52000.80",
+            "P_177": "103999.20",
             "P_183": "156000.00",
             "P_200": "52001",
             "P_202": "103999",
@@ -428,17 +426,58 @@ class SeveralRatesTests(ReturnTestCase):
             **months,
         }
 
-    def test_three_rates_that_split_evenly_still_come_to_the_whole(self) -> None:
-        """A third is 33.33%, which leaves a hundredth of a percent for one of them to take."""
+    def test_shares_rounded_down_are_stated_so(self) -> None:
+        """A third is 33.33% for each, 99.99% together. The figures are those the Ministry's interactive
+        PIT-28(27) works out of the same year."""
         for rate, number in (("17.00", 2), ("15.00", 3), ("12.00", 4)):
             self._issued_at(rate, number, days="9.37", price="1033.33", mid="4.3219")
         self._contributed(datetime.date(FORM_YEAR, 5, 20), social="1773.45", health="831.13")
 
         stated = self._stated()
 
-        assert sorted(stated[name] for name in ("P_81", "P_85", "P_86")) == ["33.33", "33.33", "33.34"]
-        assert _sum(stated, "P_114", "P_118", "P_119") == D(stated["P_104"]) == D("1773.45")
-        assert _sum(stated, "P_125", "P_128", "P_129") == D(stated["P_107"]) == D("415.57")
+        assert (stated["P_104"], stated["P_107"]) == ("1773.45", "415.57")
+        assert {stated[name] for name in ("P_81", "P_85", "P_86")} == {"33.33"}
+        assert {stated[name] for name in ("P_114", "P_118", "P_119")} == {"591.09"}
+        assert {stated[name] for name in ("P_125", "P_128", "P_129")} == {"138.51"}
+        assert {stated[name] for name in ("P_137", "P_141", "P_142")} == {"41116.33"}
+        assert (stated["P_144"], stated["P_224"], stated["P_232"]) == ("123348.99", "18091.04", "18091")
+
+    def test_shares_rounded_up_are_stated_so(self) -> None:
+        """100 000 zł, 50 000 zł and 30 000 zł are 55.56%, 27.78% and 16.67%, 100.01% together. As the
+        Ministry's interactive PIT-28(27) works out the same year."""
+        self._issued_at("8.50", 3, days="25")
+        self._issued_at("12.00", 4, days="12.5")
+        self._issued_at("17.00", 5, days="7.5")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="19000.00", health="10000.00")
+
+        stated = self._stated()
+
+        assert (stated["P_79"], stated["P_81"], stated["P_86"]) == ("55.56", "27.78", "16.67")
+        assert (stated["P_112"], stated["P_114"], stated["P_119"]) == ("10556.40", "5278.20", "3167.30")
+        assert (stated["P_123"], stated["P_125"], stated["P_129"]) == ("2778.00", "1389.00", "833.50")
+        assert (stated["P_200"], stated["P_202"], stated["P_207"]) == ("86666", "43333", "25999")
+        assert (stated["P_144"], stated["P_224"], stated["P_232"]) == ("155997.60", "16986.40", "16986")
+
+    def test_odd_amounts_at_three_rates_state_what_the_ministrys_form_does(self) -> None:
+        """Research over 100 000 zł beside programming, in PLN converted from invoices in another
+        currency, as the interactive PIT-28(27) works it out."""
+        self._issued_at("8.50", 3, rises=True, days="20.5", price="1033.33", mid="4.3219")
+        self._issued_at("8.50", 4, rises=True, days="12.5", price="987.65", mid="4.2371")
+        self._issued_at("12.00", 5, days="17.25", price="1011.11", mid="4.2893")
+        self._contributed(datetime.date(FORM_YEAR, 5, 20), social="17831.47", health="9843.21")
+        self._paid_ryczalt(3, "6000.00")
+        self._paid_ryczalt(5, "7000.00")
+
+        stated = self._stated()
+
+        assert (stated["P_55"], stated["P_57"], stated["P_59"]) == ("100000.00", "74812.47", "43861.64")
+        assert (stated["P_79"], stated["P_81"], stated["P_83"]) == ("45.73", "34.21", "20.06")
+        assert (stated["P_112"], stated["P_114"], stated["P_116"]) == ("8154.33", "6100.15", "3576.99")
+        assert (stated["P_123"], stated["P_125"], stated["P_126"]) == ("2250.65", "1683.68", "987.27")
+        assert (stated["P_135"], stated["P_137"], stated["P_139"]) == ("89595.02", "67028.64", "39297.38")
+        assert (stated["P_200"], stated["P_202"], stated["P_204"]) == ("89595", "67029", "39297")
+        assert (stated["P_215"], stated["P_217"], stated["P_219"]) == ("7615.58", "8043.48", "4912.13")
+        assert (stated["P_224"], stated["P_232"], stated["P_237"]) == ("20571.19", "20571", "7571")
 
     def test_the_part_over_100_000_is_in_the_column_of_the_business_and_not_of_private_rental(self) -> None:
         """130 000 zł of research: 100 000 zł at 8.5% and 30 000 zł at 12.5%, beside 50 000 zł at 12%.
@@ -452,9 +491,9 @@ class SeveralRatesTests(ReturnTestCase):
 
         assert (stated["P_28"], stated["P_30"], stated["P_31"]) == ("100000.00", "50000.00", "30000.00")
         assert (stated["P_55"], stated["P_57"], stated["P_59"]) == ("100000.00", "50000.00", "30000.00")
-        assert (stated["P_79"], stated["P_81"], stated["P_83"]) == ("55.55", "27.78", "16.67")
-        assert (stated["P_200"], stated["P_202"], stated["P_204"]) == ("91667", "45833", "27500")
-        assert (stated["P_215"], stated["P_217"], stated["P_219"]) == ("7791.70", "5499.96", "3437.50")
+        assert (stated["P_79"], stated["P_81"], stated["P_83"]) == ("55.56", "27.78", "16.67")
+        assert (stated["P_200"], stated["P_202"], stated["P_204"]) == ("91666", "45833", "27500")
+        assert (stated["P_215"], stated["P_217"], stated["P_219"]) == ("7791.61", "5499.96", "3437.50")
         assert stated["P_232"] == "16729"
         rental = {
             "P_54",
@@ -481,8 +520,8 @@ class SeveralRatesTests(ReturnTestCase):
         stated = self._stated()
 
         assert not {"P_98", "P_104", "P_112", "P_114"} & set(stated)
-        assert (stated["P_123"], stated["P_125"]) == ("1666.67", "3333.33")
-        assert (stated["P_200"], stated["P_202"]) == ("58333", "116667")
+        assert (stated["P_123"], stated["P_125"]) == ("1666.50", "3333.50")
+        assert (stated["P_200"], stated["P_202"]) == ("58334", "116667")
 
     def test_deductions_larger_than_the_year_leave_every_rate_with_nothing_to_tax(self) -> None:
         self._issued_at("12.00", 3, days="1")
