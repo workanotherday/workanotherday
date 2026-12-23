@@ -170,8 +170,9 @@ class UnfilableError(Exception):
     """Raised when a year cannot be stated as a PIT-28 this application produces."""
 
 
-class ReasonsNeededError(UnfilableError):
-    """Raised for a correction that needs written reasons (`REASONS_ABOVE`), which is filed elsewhere."""
+class ElsewhereError(UnfilableError):
+    """Raised for a return to file in e-Urząd Skarbowy instead: one of a year below nothing at one
+    rate, or a correction that needs written reasons (`REASONS_ABOVE`)."""
 
 
 class Figures(NamedTuple):
@@ -341,7 +342,7 @@ def _refuse_unfilable(schedule: Schedule, purpose: str) -> Form:
 
     if purpose == Purpose.CORRECTION and _overpaid(schedule) > REASONS_ABOVE:
         message = "A correction claiming back more than 10 000 zł needs written reasons. File it in e-Urząd Skarbowy."
-        raise ReasonsNeededError(message)
+        raise ElsewhereError(message)
 
     return form
 
@@ -373,7 +374,7 @@ def _refuse_figures(schedule: Schedule, purpose: str = Purpose.FIRST) -> None:
             f"Przychód at {below.normalize()}% for {year} is negative. Check it in the Register. If it is right, "
             f"file {what} in e-Urząd Skarbowy."
         )
-        raise UnfilableError(message)
+        raise ElsewhereError(message)
 
 
 def _overpaid(schedule: Schedule) -> decimal.Decimal:

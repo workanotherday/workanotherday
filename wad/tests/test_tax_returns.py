@@ -69,6 +69,13 @@ class TabTestCase(ReturnTestCase):
             seller=self.seller, year=FORM_YEAR, state=TaxReturn.State.FILED, filed_on=filed_on, upo="<Potwierdzenie/>"
         )
 
+    def _below_nothing(self) -> None:
+        """An invoice at 17% of the year before, paid in this one at a loss: the form takes no minus."""
+        before = self._issued_in(12, year=FORM_YEAR - 1)
+        Invoice.objects.filter(pk=before.pk).update(ryczalt_rate=D("17.00"))
+        before.refresh_from_db()
+        self._paid(before, datetime.date(FORM_YEAR, 1, 15), "3.9000")
+
 
 class ProduceTests(TabTestCase):
     def test_producing_keeps_the_bytes_and_what_the_return_states(self) -> None:
@@ -282,6 +289,25 @@ class SeveralRatesTests(TabTestCase):
         Invoice.objects.filter(pk=self.april.pk).update(ryczalt_rate=D("12.00"))
 
         self.assertContains(self._page(), views.OUTDATED_RETURN.replace("'", "&#x27;"))
+
+    def test_one_to_file_elsewhere_instead_is_deleted_first(self) -> None:
+        """The one filed, recorded against it, would be taken to state its figures."""
+        self._produce()
+        self._below_nothing()
+
+        page = self._page()
+
+        self.assertContains(page, "Delete this return. Przychód at 17% for 2026 is negative.")
+        self.assertContains(page, "file your PIT-28 in e-Urząd Skarbowy.")
+
+    def test_a_filed_year_is_not_told_to_file_its_return_again(self) -> None:
+        self._below_nothing()
+        self._hand_record()
+
+        page = self._page()
+
+        self.assertContains(page, "file any correction in e-Urząd Skarbowy.")
+        self.assertNotContains(page, "file your PIT-28")
 
     def _produced_before(self, **fields: object) -> None:
         """A return produced before the year held what it now does."""
@@ -1177,16 +1203,13 @@ class CorrectionDueTests(TabTestCase):
         assert self._deadline(obligations.DeadlineKind.RETURN_PAYMENT).is_settled
 
     def test_a_year_that_cannot_be_stated_any_longer_is_corrected_elsewhere(self) -> None:
-        """An invoice at 8.5% of the year before, paid in this one at a loss: the form takes no minus."""
-        before = self._issued_in(12, year=FORM_YEAR - 1)
-        Invoice.objects.filter(pk=before.pk).update(ryczalt_rate=D("8.50"))
-        before.refresh_from_db()
-        self._paid(before, datetime.date(FORM_YEAR, 1, 15), "3.9000")
+        self._below_nothing()
 
         deadline = self._deadline()
         assert (deadline.corrects, deadline.amount) == (str(self.filed.pk), 0)
         tab = self._page().content.decode()
-        assert "Przychód at 8.5% for 2026 is negative." in tab
+        assert "Przychód at 17% for 2026 is negative." in tab
+        assert "file any correction in e-Urząd Skarbowy." in tab
         assert 'data-opens="correction-dialog" disabled>' in tab
         assert "Filed elsewhere</summary>" in tab
 

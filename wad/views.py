@@ -3860,7 +3860,7 @@ def _outdated(tax_return: TaxReturn, schedule: obligations.Schedule, unconverted
     stored = bytes(tax_return.xml)
     try:
         current = pit28.render(schedule, purpose=pit28.purpose_of(stored), opp=pit28.opp_of(stored))
-    except pit28.ReasonsNeededError as error:
+    except pit28.ElsewhereError as error:
         return f"Delete this return. {error}"
     except pit28.UnfilableError as error:
         return str(error)
