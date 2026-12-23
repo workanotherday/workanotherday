@@ -2006,7 +2006,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), lines_at_zero(record))
+    return missing_sentence(draft_missing(record), lines_at_zero(record)) or drafting.early_refusal(record)
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:
@@ -9167,7 +9167,7 @@ def _owned[M: Model](request: AuthenticatedHttpRequest, model: type[M], pk: str 
 
 @require_GET
 def invoice_list(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """A contract's second tab: its invoices by year, with every month over that has none yet."""
+    """A contract's second tab: its invoices by year, with every month to invoice that has none yet."""
     contract = _owned(request, Contract, pk)
 
     return render(
@@ -9175,9 +9175,7 @@ def invoice_list(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         "wad/invoices.html",
         {
             **_contract_tabs(contract, "invoices"),
-            "years": contract_page.invoice_years(
-                contract_page.invoice_rows([contract], today_in_poland(), _latest_month_over())
-            ),
+            "years": contract_page.invoice_years(contract_page.invoice_rows([contract], today_in_poland())),
             **_records_choices(contract),
         },
     )
@@ -9185,7 +9183,7 @@ def invoice_list(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
 @require_GET
 def invoices(request: AuthenticatedHttpRequest) -> HttpResponse:
-    """Every invoice of every contract, by year, with each month over that has none yet.
+    """Every invoice of every contract, by year, with each month to invoice that has none yet.
 
     Narrowed by contract, state and year, each chosen from what the list holds; the sums under each
     year follow what is shown. A value the lists do not offer is taken as all.
@@ -9196,7 +9194,7 @@ def invoices(request: AuthenticatedHttpRequest) -> HttpResponse:
         .prefetch_related("time_off", "logged_hours")
         .order_by("name")
     )
-    listed = contract_page.invoice_rows(contracts, today_in_poland(), _latest_month_over())
+    listed = contract_page.invoice_rows(contracts, today_in_poland())
     rows = listed.rows
 
     offered = {
@@ -9280,8 +9278,8 @@ def _invoice_filter(
 def _latest_month_over() -> datetime.date:
     """The latest month whose last day has come, which is the latest a record is kept of.
 
-    The same day a month becomes invoiceable on. A month still under way has days in it
-    nobody has worked yet, and a work record listing them would claim they were.
+    A month still under way has days in it nobody has worked yet, and a work record listing them
+    would claim they were. Its invoice can come earlier (`drafting.work_is_done`).
     """
     today = today_in_poland()
     if today == drafting.month_end(today.year, today.month):
@@ -10065,7 +10063,7 @@ def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "month": month_info["month"],
             "summary": month_info,
             "can_invoice": contract.invoicing_enabled
-            and drafting.can_invoice_month(month_info["year"], month_info["month"])
+            and drafting.can_invoice_month(contract, month_info["year"], month_info["month"])
             and not contract.invoiced_elsewhere(datetime.date(month_info["year"], month_info["month"], 1)),
         }
         for month_info in _month_summaries(contract)

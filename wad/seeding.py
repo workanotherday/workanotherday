@@ -196,9 +196,9 @@ def history(today: datetime.date) -> list[Billed]:
     """The months a demo account is seeded with today, each issued two days after it ends and paid
     a few days inside its terms, where those days have come.
 
-    Every month that is over but the latest. A month can be invoiced only from its last day, so
-    the latest month over is the only one a visitor can invoice for most of this one, and it is
-    left for them. In January that is December, of last year.
+    Every month that is over but the latest. A month can be invoiced only from its last working
+    day, so the latest month over is the only one a visitor can invoice for most of this one, and it
+    is left for them. In January that is December, of last year.
     """
     billed = []
     for month in settled_months(today)[:-1]:

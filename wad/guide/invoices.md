@@ -2,9 +2,17 @@
 
 ## Creating an invoice {#creating}
 
-A month can be invoiced from its last day. Its invoice bills the part of the month inside the contract, for the days
-worked or the hours logged, at the contract's rate. The note, the bank account and the payment terms are copied from the
-contract's last invoice.
+A month can be invoiced from its last working day: the last weekday not booked off or, on a contract in hours, the last
+weekday or a later day with hours logged.
+
+If your taxes are kept in Work Another Day, these invoices wait for the last day of the month, or of the contract if
+it ends first, as their VAT-UE or JPK_V7M can't include one issued earlier:
+
+- to a buyer in another EU country;
+- any invoice, if you are an active VAT payer.
+
+The invoice bills the part of the month inside the contract, for the days worked or the hours logged, at the contract's
+rate. The note, the bank account and the payment terms are copied from the contract's last invoice.
 
 The first line is always described as "Software development services" and the month. If you supply something else, edit
 it on each draft: your przychód register repeats it.

@@ -152,7 +152,7 @@ class InvoicesTabTests(TestCase):
         assert (row.chip, row.chip_class, row.paid) == ("10 days late", "chip-overdue", "was due 9 Nov")
 
     def test_each_month_over_and_not_invoiced_is_a_row_to_create_one_from(self) -> None:
-        """Its work and what it would come to; November is not over yet."""
+        """Its work and what it would come to; November can't be invoiced yet."""
         TimeOff.objects.create(contract=self.contract, date=datetime.date(2026, 8, 3), hours=8)
 
         page, years = self._get()
@@ -164,6 +164,20 @@ class InvoicesTabTests(TestCase):
         url = reverse("invoice_create", kwargs={"pk": self.contract.pk, "year": 2026, "month": 8})
         assert f'<form method="post" action="{url}" novalidate>' in page
         assert '<button type="submit" class="btn btn-primary btn-row">Create invoice</button>' in page
+
+    def test_a_month_is_offered_from_its_last_working_day(self) -> None:
+        """30 November is booked off, so November can be invoiced from Friday the 27th, in the list
+        and in New invoice's months, and not the day before."""
+        TimeOff.objects.create(contract=self.contract, date=datetime.date(2026, 11, 30), hours=8)
+        november = reverse("invoice_create", kwargs={"pk": self.contract.pk, "year": 2026, "month": 11})
+
+        for day, offered in ((26, False), (27, True)):
+            with self.subTest(day=day), today_is(datetime.date(2026, 11, day)):
+                tab = self.client.get(reverse("invoice_list", kwargs={"pk": self.contract.pk})).content.decode()
+                index = self.client.get(reverse("invoices")).content.decode()
+                months = self.client.get(reverse("monthly_summary", kwargs={"pk": self.contract.pk})).content.decode()
+
+                assert [f'action="{november}"' in page for page in (tab, index, months)] == [offered] * 3
 
     def test_months_before_the_first_month_are_not_offered(self) -> None:
         """A seller who joined in August invoiced January to July elsewhere: only August is a row."""

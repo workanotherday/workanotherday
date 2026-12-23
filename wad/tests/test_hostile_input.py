@@ -13,10 +13,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from wad import keys
-from wad.drafting import MAX_LINES, can_invoice_month, month_end
+from wad.drafting import MAX_LINES
 from wad.ical import MAX_LINE_OCTETS, _fold, escape, export_time_off
 from wad.models import ApiToken, Buyer, Contract, Invoice, InvoiceLine, Seller, TimeOff, hash_token
-from wad.tests.clock import today_is
 from wad.tests.factories import chosen_parties, draft_form, log_in, make_contract, seal_token, store_invoice, today
 from wad.tests.pages import refused
 
@@ -461,21 +460,7 @@ class InvoiceMonthTests(HostileInputTestCase):
         """The days it would bill have not been worked yet."""
         response = self._create(self.next_month.year, self.next_month.month)
 
-        assert "is not over yet" in self._refused(response)
-
-    def test_a_month_is_invoiceable_on_its_last_day(self) -> None:
-        """The last day is the last day worked, so the month can be billed without waiting.
-
-        Frozen to a last day rather than run against the real one, which is a last day on
-        one day in thirty.
-        """
-        with today_is(month_end(self.this_month.year, self.this_month.month)):
-            assert can_invoice_month(self.this_month.year, self.this_month.month)
-
-    def test_a_month_is_not_invoiceable_the_day_before_it_ends(self) -> None:
-        """The other side of the boundary, which is still a day of work short."""
-        with today_is(month_end(self.this_month.year, self.this_month.month) - datetime.timedelta(days=1)):
-            assert not can_invoice_month(self.this_month.year, self.this_month.month)
+        assert "can't be invoiced yet" in self._refused(response)
 
     def test_a_month_that_does_not_exist_is_refused(self) -> None:
         """Said in a sentence, rather than as whatever the calendar module raises."""

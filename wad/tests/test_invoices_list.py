@@ -53,7 +53,7 @@ class InvoicesListTests(TestCase):
 
         page = self._get().content.decode()
 
-        assert "No invoices yet. You can invoice a month once it is over." in page
+        assert "No invoices yet. You can invoice a month from its last working day." in page
         assert "data-navigates" not in page
 
     def test_every_contracts_invoices_are_listed_with_their_contract(self) -> None:

@@ -1364,12 +1364,12 @@ class InvoiceViewTests(TestCase):
         """A month with days still to be worked has nothing to bill yet.
 
         Frozen to the middle of the month rather than run against the real date. A month is
-        invoiceable from its last day, so on that one day in thirty the current month is over.
+        invoiceable from its last working day, so on its last days the current month can be.
         """
         with today_is(datetime.date(self.past_year, 6, 15)):
             response = self.client.post(self._url(year=self.past_year, month=6))
 
-        assert self._refused(response) == (f"Not created: June {self.past_year} is not over yet.")
+        assert self._refused(response) == (f"Not created: June {self.past_year} can't be invoiced yet.")
 
     def test_a_future_month_is_refused(self) -> None:
         assert self._refused(self.client.post(self._url(year=self.future_year, month=1))).startswith("Not created")

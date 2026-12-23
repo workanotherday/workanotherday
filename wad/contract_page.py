@@ -5,7 +5,7 @@ the term worked unless booked off, under a card saying what is left of the year'
 it draws one month, each day a box its hours are typed into, with each week's and the month's
 total, a strip of the year's months above it, and the card saying what is left of the month's
 cap. The Invoices tab lists the contract's invoices by the year of the month each bills, with
-every month that is over and not invoiced yet as a row of its own to create one from.
+every month that can be invoiced and is not yet as a row of its own to create one from.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from wad.calendar_utils import (
     year_stats,
 )
 from wad.countries import country_name
+from wad.drafting import work_is_done
 from wad.models import POLAND, Invoice, InvoiceLine
 from wad.templatetags.money import GAP
 from wad.templatetags.wad_filters import short_date
@@ -598,8 +599,8 @@ def _invoice_row(invoice: Invoice, corrected: set, today: datetime.date) -> Row:
     )
 
 
-def months_to_invoice(contract: Contract, invoices: list[Invoice], latest_over: datetime.date) -> list[Row]:
-    """Each month of the term that is over, has work in it and no invoice yet: a row to create one from.
+def months_to_invoice(contract: Contract, invoices: list[Invoice], today: datetime.date) -> list[Row]:
+    """Each month of the term whose work is done, has work in it and no invoice yet: a row to create one from.
 
     A month invoiced elsewhere (`Contract.invoiced_elsewhere`) has none: one before the seller's first
     month in Work Another Day, and every month of a contract whose invoices can't be issued here.
@@ -622,7 +623,9 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], latest_over: 
     unit = "h" if contract.tracked_in_hours else "days"
     rows = []
     for month, worked in months:
-        if month > latest_over or month in billed or not worked or contract.invoiced_elsewhere(month):
+        if month in billed or not worked or contract.invoiced_elsewhere(month):
+            continue
+        if not work_is_done(contract, month.year, month.month, today):
             continue
 
         shown = f"{figure(worked)} h" if unit == "h" else f"{figure(worked)} {_plural(worked, 'day', 'days')}"
@@ -682,8 +685,8 @@ class InvoiceRows(NamedTuple):
     corrections: dict
 
 
-def invoice_rows(contracts: Iterable[Contract], today: datetime.date, latest_over: datetime.date) -> InvoiceRows:
-    """The contracts' invoices, with each month over that has none yet, the latest month first.
+def invoice_rows(contracts: Iterable[Contract], today: datetime.date) -> InvoiceRows:
+    """The contracts' invoices, with each month to invoice that has none yet, the latest month first.
 
     Within a month by contract, and a correction above the invoice it corrects.
     """
@@ -699,7 +702,7 @@ def invoice_rows(contracts: Iterable[Contract], today: datetime.date, latest_ove
 
     rows = [_invoice_row(invoice, corrected, today) for invoice in invoices]
     for contract in contracts:
-        rows += months_to_invoice(contract, [each for each in invoices if each.contract == contract], latest_over)
+        rows += months_to_invoice(contract, [each for each in invoices if each.contract == contract], today)
 
     # The latest month first, within a month each contract by name, and within a contract each
     # invoice with its corrections above it, the latest correction first: a month can hold more
