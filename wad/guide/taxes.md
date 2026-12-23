@@ -633,7 +633,7 @@ The KSeF import finds only invoices issued in KSeF: from April 2026, or from Feb
 then. Type in or upload the others:
 
 - invoices issued before then;
-- invoices you issued outside KSeF, such as to consumers or under the 10&nbsp;000&nbsp;zł monthly limit;
+- invoices you issued outside KSeF, such as to private persons or under the 10&nbsp;000&nbsp;zł monthly limit;
 - invoices the import tells you to add yourself, such as korekty and advance invoices.
 
 To change or delete an entry, select its number in the register. An imported entry you change stays when you import

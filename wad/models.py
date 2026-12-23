@@ -1895,7 +1895,8 @@ class Contract(models.Model):
     @property
     def to_private_person(self) -> bool:
         """Whether a seller in Poland bills a private person. Such a sale is usually taxed in Poland
-        wherever the person lives (art. 28c of the VAT act), and no invoice here states Polish VAT."""
+        (art. 28c of the VAT act), and no invoice here states Polish VAT. Some, such as consulting for a
+        person living outside the EU, are not (art. 28l), which nothing here tells apart."""
         return self.seller.country == POLAND and self.buyer.business is False
 
     @property
