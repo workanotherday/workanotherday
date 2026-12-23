@@ -3794,6 +3794,7 @@ def tax_return_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Ht
             and return_deadline.corrects == str(tax_return.pk),
             "refused_as_filed": tax_return is not None and edeklaracje.refused_as_filed(tax_return),
             "purpose": _return_purpose(tax_return) if tax_return else "",
+            "files_elsewhere": obligations.files_elsewhere(schedule),
             # The gateway's acceptance is the one a return cannot be taken back from here; one
             # recorded by hand can be, the date and the UPO being only what was typed.
             "filed_elsewhere": tax_return is not None and tax_return.is_filed and not tax_return.is_accepted,
@@ -5690,11 +5691,9 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_overpaid": _return_overpaid(schedule, filed),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
-            # Whether the year's return is still to file elsewhere. One produced before the year came to
-            # what it now does no longer states it, and is to be deleted first (`_outdated`).
-            "files_elsewhere": schedule.files_elsewhere
-            and (tax_return is None or not tax_return.is_filed)
-            and not obligations.return_unsettled(seller, year),
+            # One produced before the year came to what it now does no longer states it, and is to be
+            # deleted first (`_outdated`).
+            "files_elsewhere": obligations.files_elsewhere(schedule),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": filed is not None and obligations.return_paid(seller, year, filed).corrected,
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),

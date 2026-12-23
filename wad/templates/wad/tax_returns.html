@@ -25,7 +25,7 @@ figures to state, and the card says why, as the Overview does.
 
         <aside class="lg:order-2">
             <ol class="card p-5 steps">
-                <li class="step{% if tax_return %} step-done{% else %} step-current{% endif %}">
+                <li class="step{% if tax_return %} step-done{% elif not files_elsewhere %} step-current{% endif %}">
                     <span class="step-mark" aria-hidden="true"></span>
                     <div class="flex flex-col gap-3 min-w-0">
                         <div>
@@ -37,12 +37,12 @@ figures to state, and the card says why, as the Overview does.
                         {% endif %}
                     </div>
                 </li>
-                <li class="step{% if tax_return.is_filed %} step-done{% elif tax_return %} step-current{% endif %}"{% if tax_return.is_sendable or tax_return.is_in_flight %} data-sends="{% url 'tax_return_status' pk=tax_return.pk %}" data-csrf="{{ csrf_token }}" data-noun="return"{% if tax_return.is_in_flight %} data-in-flight{% endif %}{% endif %}>
+                <li class="step{% if tax_return.is_filed %} step-done{% elif tax_return or files_elsewhere %} step-current{% endif %}"{% if tax_return.is_sendable or tax_return.is_in_flight %} data-sends="{% url 'tax_return_status' pk=tax_return.pk %}" data-csrf="{{ csrf_token }}" data-noun="return"{% if tax_return.is_in_flight %} data-in-flight{% endif %}{% endif %}>
                     <span class="step-mark" aria-hidden="true"></span>
                     <div class="flex flex-col gap-3 min-w-0">
                         <div>
                             <h2 class="font-semibold leading-7">File</h2>
-                            {% if not tax_return and not schedule.files_elsewhere %}
+                            {% if not tax_return and not files_elsewhere %}
                             <p class="text-sm text-subtle">Produce it first.</p>
                             {% elif tax_return.is_in_flight %}
                             {% include "wad/_awaiting_upo.html" with document=tax_return %}
