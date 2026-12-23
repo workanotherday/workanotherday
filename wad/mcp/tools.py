@@ -2012,10 +2012,11 @@ TOOLS: tuple[Tool, ...] = (
             "numbered next in the month's series, dated today, its first line the month's work as "
             "the calendar counts it at the contract's rate, and the rest carried over from the "
             "contract's last invoice. A month that already has a draft returns that draft. Refused "
-            "for a contract with invoicing off or a buyer in Poland, a month invoiced elsewhere "
-            "before the seller's first month here, a month the contract was not running in, and a "
-            "month not over yet. Answers with get_invoice for the draft and the "
-            "url of its page, where it is checked and issued; nothing is issued or sent."
+            "for a contract with invoicing off, a Polish seller's contract with a buyer in Poland or a "
+            "private person, a month invoiced elsewhere before the seller's first month here, a "
+            "month the contract was not running in, and a month not over yet. Answers with "
+            "get_invoice for the draft and the url of its page, where it is checked and issued; "
+            "nothing is issued or sent."
         ),
         schema=input_schema(
             {"contract_id": CONTRACT_ID, "year": {**YEAR, "description": "The year of the month."}, "month": MONTH},

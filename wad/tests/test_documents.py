@@ -33,6 +33,7 @@ from wad.documents import (
     service_period,
     verification_url,
 )
+from wad.ksef import fa3
 from wad.ksef.submission import freeze
 from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
 from wad.templatetags.wad_filters import quantity, unit
@@ -182,7 +183,7 @@ class TaxNumberTests(DocumentTestCase):
     file a download gives, and off the invoice's page, which draws the same document.
     """
 
-    def _stated(self, **fields: str | bytes | datetime.datetime) -> Invoice:
+    def _stated(self, **fields: str | bytes | bool | datetime.datetime) -> Invoice:
         """The invoice with its copy of the parties changed, as a draft takes a party's save."""
         Invoice.objects.filter(pk=self.invoice.pk).update(**fields)
 
@@ -245,6 +246,23 @@ class TaxNumberTests(DocumentTestCase):
         assert "VAT ID PL5206611611" in self._printed(self._stated(**german))
         assert "VAT ID PL5206611611" in self._printed(self._stated(**german, seller_tax_ids="NIP: 5206611611"))
         assert "VAT ID PL" not in self._printed(self._stated(**german, seller_tax_ids="VAT UE: PL5206611611"))
+
+    def test_a_business_in_a_member_state_without_a_number_is_given_the_nip_as_its_file_states_it(self) -> None:
+        """Only a correction of an invoice issued without the buyer's number goes out like this."""
+        record = self._stated(buyer_country="DE", buyer_tax_id="", buyer_is_business=True)
+        freeze(record)
+
+        assert record.xml is not None
+        assert fa3.states_seller_prefix(bytes(record.xml))
+        assert "VAT ID PL5206611611" in self._printed(record)
+
+    def test_a_private_person_in_a_member_state_is_given_the_nip_without_a_prefix(self) -> None:
+        """Nor does the draft say that the buyer settles the tax."""
+        printed = self._printed(self._stated(buyer_country="DE", buyer_tax_id="", buyer_is_business=False))
+
+        assert "NIP 5206611611" in printed
+        assert "VAT ID PL" not in printed
+        assert "odwrotne" not in printed
 
     def test_an_invoice_sent_prints_the_seller_s_number_its_file_states(self) -> None:
         """An invoice sent before the file stated the prefix keeps its NIP without one."""

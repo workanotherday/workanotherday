@@ -263,6 +263,20 @@ class RefusalTests(VatUeTestCase):
             "File this month's VAT-UE in e-Urząd Skarbowy."
         )
 
+    def test_a_business_without_a_vat_number_sends_the_month_elsewhere(self) -> None:
+        """A correction restating one, say. An invoice from before its buyer was asked about says
+        nothing of it, so it is left out."""
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        invoice = self._sale(self._contract("DE", ""), NOVEMBER, "100.00")
+        unanswered = self._refusal()
+
+        Invoice.objects.filter(pk=invoice.pk).update(buyer_is_business=True)
+
+        assert unanswered == ""
+        assert self._refusal() == (
+            f"The buyer on invoice {invoice.number} has no tax number. File this month's VAT-UE in e-Urząd Skarbowy."
+        )
+
     def test_a_seller_missing_a_detail_the_form_names_it_by_is_refused(self) -> None:
         self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
         self.seller.date_of_birth = None
@@ -279,7 +293,8 @@ class RefusalTests(VatUeTestCase):
 
 
 class SaleOutsideTheRowsTests(VatUeTestCase):
-    """A sale the month's rows never hold: an invoice issued elsewhere, or one to a buyer in Monaco."""
+    """A sale the month's rows never hold: an invoice issued elsewhere, or one to a buyer in Monaco or
+    without a VAT number."""
 
     def _entry(self, country: str, tax_id: str, **fields: object) -> RegisterEntry:
         day = last_day(NOVEMBER)
@@ -396,6 +411,14 @@ class SaleOutsideTheRowsTests(VatUeTestCase):
         assert read.rows == (Row("DE", "253821484", 100),)
         assert self._status() is vatue.Status.CORRECTION
 
+    def test_a_business_without_a_vat_number_leaves_a_filed_month_to_correct(self) -> None:
+        self._sale(self._contract(*GERMAN), NOVEMBER, "100.00")
+        self._file()
+
+        self._sale(self._contract("DE", ""), NOVEMBER, "100.00", buyer_is_business=True)
+
+        assert self._status() is vatue.Status.CORRECTION
+
 
 class UninvoicedTests(VatUeTestCase):
     def test_a_contract_with_an_eu_business_and_no_invoice_for_the_month_is_named(self) -> None:
@@ -404,10 +427,19 @@ class UninvoicedTests(VatUeTestCase):
 
         assert vatue.uninvoiced(self.seller, vatue.Month(YEAR, NOVEMBER)) == [silent]
 
+    def test_one_with_a_business_still_to_give_its_vat_number_is_named(self) -> None:
+        silent = self._contract("DE", "")
+        Buyer.objects.filter(contracts=silent).update(is_business=True)
+
+        assert vatue.uninvoiced(self.seller, vatue.Month(YEAR, NOVEMBER)) == [silent]
+
     def test_a_contract_not_running_or_not_invoiced_here_or_outside_the_eu_is_not(self) -> None:
         self._contract(*GERMAN, end_date=datetime.date(YEAR, NOVEMBER - 1, 31))
         self._contract(*GERMAN, invoicing_enabled=False)
         self._contract("DE", "")
+
+        private = self._contract("DE", "")
+        Buyer.objects.filter(contracts=private).update(is_business=False)
 
         # The taxpayer's Swiss contract has no invoice for November either.
         assert vatue.uninvoiced(self.seller, vatue.Month(YEAR, NOVEMBER)) == []

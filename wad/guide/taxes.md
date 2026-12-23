@@ -371,7 +371,8 @@ File a JPK_V7M for every month from the one your registration took effect in, ev
 invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
 amount is left out of it.
 
-If a client has its seat in Poland, you issue its invoices elsewhere. Add them to the register before you file.
+If a client has its seat in Poland or is a private person, you issue its invoices elsewhere. Add them to the register
+before you file.
 
 If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
@@ -671,7 +672,7 @@ The KSeF import finds only invoices issued in KSeF: from April 2026, or from Feb
 then. Type in or upload the others:
 
 - invoices issued before then;
-- invoices you issued outside KSeF, such as to consumers or under the 10&nbsp;000&nbsp;zł monthly limit;
+- invoices you issued outside KSeF, such as to private persons or under the 10&nbsp;000&nbsp;zł monthly limit;
 - invoices the import tells you to add yourself, such as korekty and advance invoices.
 
 To change or delete an entry, select its number in the register. An imported entry you change stays when you import
@@ -794,7 +795,7 @@ page.
   - a service exempt in the buyer's country;
   - a service supplied where it takes place rather than where the buyer is: property, passenger transport, events,
     restaurants and short-term vehicle hire;
-  - a buyer whose VAT number is not valid in VIES;
+  - a buyer without a VAT number, or whose VAT number is not valid in VIES;
   - a buyer outside its country's VAT territory, such as the Canary Islands, or in Monaco, which is reported with a
     French VAT number.
 - The VAT-9M of a seller exempt from VAT, for services bought from abroad.

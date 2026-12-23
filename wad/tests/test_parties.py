@@ -810,3 +810,54 @@ class BuyerTaxNumberTests(TestCase):
         self.client.post(reverse("buyer_create"), {"name": "Muster AG", "country": "CH", "tax_id": "CHE-123.456.788"})
 
         assert Buyer.objects.get().tax_id == "CHE-123.456.788"
+
+
+class BuyerTypeTests(TestCase):
+    """A buyer is a business or a private person, which decides whether its invoices go to KSeF."""
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="owner")
+        self.client.force_login(self.user)
+
+    def _create(self, **fields: str):  # noqa: ANN202
+        return self.client.post(reverse("buyer_create"), {"name": "Acme", "country": "US", **fields})
+
+    def _chosen(self, page: str) -> list[str]:
+        return re.findall(r'data-value="(business|private)" aria-current="true"', page)
+
+    def test_a_buyer_without_a_type_or_a_tax_number_is_refused(self) -> None:
+        response = self._create()
+
+        assert response.context["errors"] == {"type": "Choose Business or Private person."}
+        assert not Buyer.objects.exists()
+
+    def test_the_type_chosen_is_kept(self) -> None:
+        for chosen, business in (("business", True), ("private", False)):
+            with self.subTest(chosen):
+                Buyer.objects.all().delete()
+                self._create(type=chosen)
+
+                assert Buyer.objects.get().is_business is business
+
+    def test_a_tax_number_says_it_is_a_business(self) -> None:
+        self._create(tax_id="12-3456789")
+
+        assert Buyer.objects.get().is_business is True
+
+    def test_a_private_persons_tax_number_is_dropped_unchecked(self) -> None:
+        """Its other tax numbers too, which an invoice prints."""
+        self._create(type="private", country="DE", tax_id="not a VAT number", tax_ids="Registry no: 123")
+
+        buyer = Buyer.objects.get()
+        assert (buyer.is_business, buyer.tax_id, buyer.tax_ids) == (False, "", "")
+
+    def test_the_form_starts_on_what_is_known(self) -> None:
+        """A new buyer on Business, and one stored without a number before this was asked on neither."""
+        stored = Buyer.objects.create(user=self.user, name="Acme", country="US")
+        edit = reverse("buyer_edit", kwargs={"pk": stored.pk})
+
+        assert self._chosen(self.client.get(reverse("buyer_create")).content.decode()) == ["business"]
+        assert self._chosen(self.client.get(edit).content.decode()) == []
+        for business, chosen in ((True, "business"), (False, "private")):
+            Buyer.objects.update(is_business=business)
+            assert self._chosen(self.client.get(edit).content.decode()) == [chosen]

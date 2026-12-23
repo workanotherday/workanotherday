@@ -51,8 +51,11 @@ def reverse_charge(record: Invoice) -> bool:
     was rendered from. Asking the contract would let editing it afterwards redraw a
     document that has already been issued - dropping the annotation art. 106e requires,
     on a record whose party snapshots and XML have not changed at all.
+
+    None for a private person, who settles no tax for the seller. An invoice issued before buyers
+    were asked about keeps the annotation it was issued with.
     """
-    return record.seller_country == POLAND and record.buyer_country != POLAND
+    return record.seller_country == POLAND and not record.unissuable
 
 
 def verification_url(record: Invoice) -> str:
