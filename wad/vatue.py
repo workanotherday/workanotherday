@@ -7,10 +7,11 @@ month's net value in whole złote. A month with nothing to report is not filed.
 
 What goes on it is read from the invoices themselves, not from the register: every issued
 invoice and correction of the month whose own copy of the parties names a Polish seller and a
-buyer in another member state with a VAT number, which is what makes that buyer a business. The
-register leaves out an invoice whose contract has no ryczałt rate, and one with no PLN figure yet,
-so a return built from it would miss them without a word. An invoice issued elsewhere is only in the
-register, and one to such a buyer sends its month to be filed elsewhere.
+business in another member state: a buyer with a VAT number, or one said to be a business without
+it, whose invoice sends the month to e-Urząd Skarbowy. The register leaves out an invoice whose
+contract has no ryczałt rate, and one with no PLN figure yet, so a return built from it would miss
+them without a word. An invoice issued elsewhere is only in the register, and one to a buyer with a
+VAT number sends its month to be filed elsewhere.
 
 The month is the invoice's `revenue_date` and the amount its `revenue_pln`. For every invoice this
 application issues, those are the VAT tax point (art. 19a ust. 3, the end of the settlement
@@ -174,7 +175,7 @@ class Month:
     What stands in the way is a sentence naming the invoice or the buyer, of three kinds. `waits`
     go once the invoice is issued, deleted or converted to PLN. `elsewhere` stay: the VAT act dates
     or values the invoice apart from its przychód, its buyer's VAT number is not built as its
-    state's, its buyer is in Monaco, or it was issued elsewhere, and the month is filed in
+    state's or is missing, its buyer is in Monaco, or it was issued elsewhere, and the month is filed in
     e-Urząd Skarbowy. A row is stated from the invoices that can
     be stated, so the rows of a month with either are short of them. `unconfirmed` are rows whose
     VAT number VIES does not confirm - it last said the number is not valid, or no buyer has the
@@ -183,7 +184,7 @@ class Month:
     filed as it stands. `sold` is whether any invoice of the month is issued to an EU business,
     whatever stands in its way, and `incomplete` whether the month has a sale that never was in its
     rows: an invoice for a later month paid in this one, one issued elsewhere, or one to a buyer in
-    Monaco. It leaves the rows as they are and still makes wrong what was filed for them.
+    Monaco or without a VAT number. It leaves the rows as they are and still makes wrong what was filed for them.
     """
 
     year: int
@@ -559,7 +560,9 @@ def owes(seller: Seller, year: int, today: datetime.date) -> bool:
 def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
     """The contracts with an EU business that ran in the month, invoice here, and have no invoice
     for it: a return produced before they are issued would leave a buyer out."""
-    contracts = Contract.objects.filter(seller=seller, buyer__country__in=REPORTED).exclude(buyer__tax_id="")
+    contracts = Contract.objects.filter(
+        ~Q(buyer__tax_id="") | Q(buyer__is_business=True), seller=seller, buyer__country__in=REPORTED
+    )
 
     return without_invoice(contracts, read.date, read.ends)
 
@@ -626,10 +629,14 @@ def _taxed_in(invoices: QuerySet[Invoice], start: datetime.date, end: datetime.d
 
 
 def _sold(seller: Seller) -> QuerySet[Invoice]:
-    """The seller's invoices and corrections to businesses in the EU, whatever their state."""
-    sold = Invoice.objects.filter(seller=seller, seller_country=POLAND, buyer_country__in=REPORTED)
-
-    return sold.exclude(buyer_tax_id="")
+    """The seller's invoices and corrections to businesses in the EU, whatever their state: to a buyer
+    with a tax number, or one said to be a business without it, which a VAT-UE can't state."""
+    return Invoice.objects.filter(
+        ~Q(buyer_tax_id="") | Q(buyer_is_business=True),
+        seller=seller,
+        seller_country=POLAND,
+        buyer_country__in=REPORTED,
+    )
 
 
 def _entries_to_eu_businesses(seller: Seller) -> list[RegisterEntry]:
@@ -668,7 +675,7 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
     """A month read off its invoices to EU businesses: the rows, and each invoice standing in the way.
 
     What stands in the way, by invoice: one not issued yet, one whose VAT number is not one of its
-    member state's, one to a buyer in Monaco, and the three whose date or amount the VAT act would
+    member state's or is missing, one to a buyer in Monaco, and the three whose date or amount the VAT act would
     put elsewhere - issued or paid before its period ended, or a price raised for a later event.
     Then every issued one still without a PLN figure, together, and each issued elsewhere
     (`entered`). Then, by row, a VAT number VIES last said is not valid,
@@ -701,7 +708,9 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
     paid_in_advance = any(
         (invoice.revenue_date.year, invoice.revenue_date.month) != (year, number) for invoice in invoices
     )
-    to_monaco = any(invoice.buyer_country == MONACO and invoice.is_issued for invoice in invoices)
+    unstatable = any(
+        invoice.is_issued and (invoice.buyer_country == MONACO or not invoice.buyer_tax_id) for invoice in invoices
+    )
 
     return Month(
         year=year,
@@ -711,7 +720,7 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
         elsewhere=tuple(elsewhere),
         unconfirmed=unconfirmed(rows, FILE_ELSEWHERE),
         sold=bool(entered) or any(invoice.is_issued for invoice in invoices),
-        incomplete=bool(entered) or paid_in_advance or to_monaco,
+        incomplete=bool(entered) or paid_in_advance or unstatable,
     )
 
 
@@ -778,6 +787,10 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
     original = not invoice.is_correction
     reasons = (
         (invoice.buyer_country == MONACO, f"Invoice {invoice.number} is to a buyer in Monaco. {instruction}"),
+        (
+            invoice.buyer_country in MEMBER_STATES and not invoice.buyer_tax_id,
+            f"The buyer on invoice {invoice.number} has no tax number. {instruction}",
+        ),
         (
             invoice.buyer_country in MEMBER_STATES
             and bool(vat_number_refusal(invoice.buyer_country, invoice.buyer_tax_id)),

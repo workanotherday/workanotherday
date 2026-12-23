@@ -107,7 +107,8 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
 
     Only the bytes this record holds can be claimed. An edit landing between the freeze and
     the claim discards them, and what would go to KSeF then is not what was validated, or
-    nothing at all.
+    nothing at all. Nor can an invoice whose buyer has been said to be a private person since it was
+    checked, which its bytes don't show.
 
     The references of an earlier send are cleared with the claim, such as those of a refused
     invoice edited back to a draft. This send is resolved by its own references alone, and
@@ -131,8 +132,10 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
         "session_state": "",
         "demo_real_ksef": demo_real_ksef,
     }
-    claimed = Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256).update(
-        **claim
+    claimed = (
+        Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256)
+        .exclude(buyer_tax_id="", buyer_is_business=False)
+        .update(**claim)
     )
 
     if not claimed:

@@ -24,7 +24,7 @@ from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
 from wad.countries import bare_vat_number
-from wad.invoicing import Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
+from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, lines_at_zero, missing_sentence
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
     POLAND,
@@ -101,9 +101,10 @@ class Card:
 
     `state` is one of: `calendar` (invoicing off), `starts` (not started yet), `started` (started
     after the month), `elsewhere` (invoiced elsewhere: before the seller's first month in Work Another
-    Day, or billing a buyer in Poland, `Contract.invoiced_elsewhere`), `domestic` (invoiced elsewhere
-    for good: billing a buyer in Poland from a seller whose taxes are kept elsewhere), `registered` (billing a buyer in
-    Poland, its invoice issued elsewhere in the register, `_registered`), `not_started` (worked and not
+    Day, or its invoices can't be issued here, `Contract.invoiced_elsewhere`), `unissuable` (invoiced
+    elsewhere for good: its invoices can't be issued here, and its seller's taxes are kept elsewhere),
+    `registered` (its invoices can't be issued here, and the month's is in the register,
+    `_registered`), `not_started` (worked and not
     invoiced), `no_work`, `draft`, `sending`, `rejected`, `issued`, `late` and `paid`. `blocked` is
     said apart, because a month blocked for a missing detail is still not started or a draft
     underneath.
@@ -293,15 +294,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     if not contract.invoicing_enabled:
         return _worked(base, "calendar")
 
-    invoices = contract.invoices.filter(
-        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
-    )
-    # A contract billing a buyer in Poland is invoiced elsewhere, so its card passes over the drafts
-    # that bill one too, which can't be issued here (`Invoice.domestic`), for an invoice issued before
-    # the buyer moved, if any. The drafts stay on the Invoices list.
-    if contract.domestic:
-        invoices = invoices.exclude(state=Invoice.State.DRAFT, seller_country=POLAND, buyer_country=POLAND)
-    invoice = invoices.prefetch_related("lines", "deliveries").order_by("-created_at").first()
+    invoice = _month_invoice(contract, month)
     closing = ended and month == last
     if invoice:
         card = _invoiced(base, invoice, today)
@@ -310,13 +303,13 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     elif closing:
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
         card = None
-    elif contract.domestic and not contract.seller.keeps_taxes:
-        card = _worked(base, "domestic")
+    elif contract.unissuable and not contract.seller.keeps_taxes:
+        card = _worked(base, "unissuable")
     else:
         card = _worked(base, "elsewhere")
-        # A month billing a buyer in Poland from a seller whose taxes are kept here is invoiced
-        # elsewhere and added to the register, where its taxes read it (`entries.typed_in`).
-        if contract.domestic and not contract.seller.handled_elsewhere(month):
+        # A month whose invoice can't be issued here, from a seller whose taxes are kept here, is
+        # invoiced elsewhere and added to the register, where its taxes read it (`entries.typed_in`).
+        if contract.unissuable and not contract.seller.handled_elsewhere(month):
             card = replace(card, state="registered") if _registered(contract, month) else _add_to_register(card)
 
     # An ended contract also leaves once there is nothing more to do about its last month: paid,
@@ -326,6 +319,27 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         return None
 
     return _with_corrections(card, card.invoice) if card.invoice else card
+
+
+def _month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
+    """The latest invoice of the contract's month, if any.
+
+    A contract billing a buyer in Poland or a private person is invoiced elsewhere, so the drafts that
+    bill one too, which can't be issued here (`Invoice.unissuable`), are passed over for an invoice
+    issued before the buyer changed. They stay on the Invoices list.
+    """
+    invoices = contract.invoices.filter(
+        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
+    )
+
+    return next(
+        (
+            each
+            for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
+            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
+        ),
+        None,
+    )
 
 
 def _settled(card: Card) -> bool:
@@ -352,27 +366,49 @@ def _worked(base: Card, state: str) -> Card:
 
 def _registered(contract: Contract, month: datetime.date) -> bool:
     """Whether the month's invoice to the contract's buyer is in the register: a document dated in
-    the month, for more than nothing, naming the buyer's NIP however it was typed. An entry names
-    no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer for each of its contracts billing a buyer in Poland."""
+    the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
+    names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
+    and one naming no buyer for each of its contracts invoiced elsewhere.
+
+    A buyer without a tax number can't be told from another in its country, so its invoice counts as
+    entered once the month has as many entries naming that country and no number as such buyers are to
+    be invoiced elsewhere for it: this one, and each other with work in it and no invoice here."""
+    country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
         amount__gt=0,
-        buyer_country__in=("", POLAND),
+        buyer_country__in=("", country),
         revenue_date__year=month.year,
         revenue_date__month=month.month,
     ).values_list("buyer_tax_id", flat=True)
 
-    nip = bare_vat_number(POLAND, contract.buyer.tax_id)
+    if not contract.buyer.tax_id:
+        ran = contract.seller.contracts.filter(
+            invoicing_enabled=True,
+            start_date__lte=_month_end(month),
+            end_date__gte=month,
+            buyer__country=country,
+            buyer__tax_id="",
+        )
+        others = {
+            each.buyer_id
+            for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
+            if each.unissuable and _month_invoice(each, month) is None and worked_in(each, month.year, month.month)
+        }
 
-    return any(not tax_id or (nip and bare_vat_number(POLAND, tax_id) == nip) for tax_id in entered)
+        return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
+
+    number = bare_vat_number(country, contract.buyer.tax_id)
+
+    return any(not tax_id or (number and bare_vat_number(country, tax_id) == number) for tax_id in entered)
 
 
 def _add_to_register(card: Card) -> Card:
     """The card asking for the month's invoice issued elsewhere, its form naming the contract's buyer
     and going back to the register of the month's year."""
     contract = card.contract
-    query = urlencode({"year": card.month.year, "buyer_country": POLAND, "buyer_tax_id": contract.buyer.tax_id})
+    buyer = contract.buyer
+    query = urlencode({"year": card.month.year, "buyer_country": buyer.country, "buyer_tax_id": buyer.tax_id})
     url = f"{reverse('register_entry_create', kwargs={'pk': contract.seller.pk})}?{query}"
 
     return replace(card, action=Action("Add invoice to register", url))
@@ -520,7 +556,8 @@ def fix(missing: tuple[Missing, ...], seller: Seller, buyer: Buyer) -> Action:
     url = reverse(f"{party}_edit", kwargs={"pk": seller.pk if party == "seller" else buyer.pk})
 
     if len(missing) == 1:
-        return Action(f"Add {missing[0].detail}", url, primary=True)
+        verb = "Choose" if missing[0] == BUYER_TYPE else "Add"
+        return Action(f"{verb} {missing[0].detail}", url, primary=True)
 
     return Action(f"Open {party}", url, primary=True)
 
