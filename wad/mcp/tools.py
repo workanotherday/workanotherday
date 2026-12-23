@@ -2235,8 +2235,11 @@ TOOLS: tuple[Tool, ...] = (
             "that may count revenue of its month again, as the Register tab in the app does. Its repeats are "
             "the same invoice under its number written another way (FV 3/2026 and FV/03/2026), one to an "
             "item, or, for a month's total, the month's other documents in one item with what they come to. "
-            "Tell the user which entry repeats which. The user deletes any that repeats the revenue of "
-            "others on the Register tab, as no tool does. If none does, nothing needs doing and it stays listed."
+            "These are only possible duplicates: tell the user which entry may repeat which, and to check them "
+            "against the documents. The user deletes any that does repeat the revenue of others on the Register "
+            "tab, as no tool does. If none does, nothing needs doing and it stays listed. An invoice in "
+            "missing_rows for its revenue is not compared. Opening the Register tab fills in what it can, which "
+            "may change counted_twice."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=get_register,
