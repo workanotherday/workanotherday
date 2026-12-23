@@ -38,8 +38,9 @@ A seller in Poland must issue an invoice by the 15th of the month after the one 
 
 Work Another Day cannot add Polish VAT yet. A seller in Poland can use Work Another Day only for services to businesses
 abroad, which are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says **odwrotne
-obciążenie** (art. 106e ust. 1 pkt 18). A service to a private person is usually taxed in Poland (art. 28c). To invoice a
-buyer in Poland or a private person, use another tool, then [add the invoice to your register](/guide/taxes/#register).
+obciążenie** (art. 106e ust. 1 pkt 18). A service to a private person is usually taxed in Poland (art. 28c). To invoice
+a buyer in Poland or a private person, use another tool, then
+[add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
   [register as a VAT-UE taxpayer](https://www.biznes.gov.pl/pl/portal/ou305) and file a
