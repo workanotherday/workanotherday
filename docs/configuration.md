@@ -163,6 +163,9 @@ docker exec workanotherday python manage.py health_contribution --year 2027 --wa
 - GUS announces two fourth-quarter wages on the same day, a few grosze apart. Take the one with profit payouts
   (włącznie z wypłatami z zysku).
 - Compare the contributions shown with the ones ZUS publishes. A wrong wage shows only there.
+- `wad/guide/starting-a-jdg.md` quotes two of them under "The three periods". In January, update its year, both amounts,
+  the links to the two wages and "more than four times higher". Each amount is the sum of what `social_contribution`
+  prints for the base: the preferential one, and the full one with FP and FS.
 
 ## Backing up
 

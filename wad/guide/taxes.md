@@ -30,7 +30,7 @@ record. Check its figures before you file or pay.
 | [VAT-UE](#vat-ue) for a month with services to EU businesses | 25th of the next month                    |
 | JPK_V7M and the VAT, for an active VAT payer                 | 25th of the next month                    |
 | RWS, for wakacje składkowe                                   | During the month before the month claimed |
-| ZUS ZWUA and ZUS ZUA, when a period of składki ends          | Within 7 days of the change               |
+| ZUS ZWUA, and ZUS ZUA or ZUS ZZA, when your składki change  | Within 7 days of the change               |
 | PIT-28 and JPK_EWP, and the PIT-28 payment                   | 30 April                                  |
 | The difference from the rozliczenie składki zdrowotnej       | 20 May                                    |
 | Correcting a month's składka zdrowotna                       | 30 June of the next year                  |
@@ -91,6 +91,34 @@ differ from the monthly ryczałt added up.
   proportion to the days insured (art. 18 ust. 9 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)).
   The składka zdrowotna is due in full.
 
+### A job or a pension beside the business {#insured-elsewhere}
+
+Your business owes only the składka zdrowotna while you have one of these (art. 9 of the social insurance act):
+
+- a job (umowa o pracę) paying at least the minimum wage. The pay of two part-time jobs counts together. If a job pays
+  less, your business owes składki społeczne too: leave the box below unticked (ust. 1 and 1a).
+- a right to an emerytura or a renta (ust. 5). A renta z tytułu niezdolności do pracy from ZUS
+  [doesn't count](https://www.zus.pl/pl/pracujacy/system-ubezpieczen-spolecznych-w-polsce/zbieg-tytulow-do-ubezpieczen-spolecznych)
+  until you are entitled to an emerytura (ust. 4c). A renta socjalna doesn't count.
+
+On the seller's page, tick **Also insured through a job or a pension**. Choose which it is, and enter its first day, and
+its last once you know it. If you have both a job and a pension, choose the pension.
+
+- In a month it starts or ends in, the podstawa is reduced to the days it doesn't cover (art. 18 ust. 9).
+- Ulga na start and preferencyjne składki run on meanwhile.
+- When it starts, file ZUS ZWUA and then ZUS ZZA. When it ends, file ZUS ZWUA and then ZUS ZUA. The year's Overview shows
+  the dates and codes.
+- During ulga na start, a job needs no forms. A pension needs ZUS ZWUA and then ZUS ZZA, both when it starts and when it
+  ends.
+- With a job, your kod tytułu stays the same. Its fifth digit is 1 with an emerytura and 2 with a renta.
+- An umowa zlecenia frees your business only in some cases, which can change from month to month (ust. 2a and 2c). Ask
+  ZUS.
+- If you change jobs without a break, keep the first job's first day.
+- If it covers months you have already filed, correct their DRAs in ePłatnik's wizard within 7 days (art. 47 ust. 3 and
+  3b). The składki społeczne you overpaid go towards later składki, unless you claim a refund (art. 24 ust. 6a). Work
+  Another Day keeps the payments as you recorded them. If ZUS refunds any, see the PIT-28 under
+  [Not covered](#not-covered).
+
 ## Składka zdrowotna {#health}
 
 9% of a podstawa set by your przychód since January, less the składki społeczne paid (art. 81 ust. 2f of the
@@ -131,7 +159,8 @@ the social insurance act). The składka zdrowotna is still due.
 - Apply on RWS in eZUS during the month before the one you want. An application made at any other time is not
   considered.
 - In the month before you apply, you must have been covered by the social insurances for at least a day (art. 17a
-  ust. 1 pkt 4). A month on ulga na start does not count, and the month you claim cannot be on ulga na start either.
+  ust. 1 pkt 4). A month on ulga na start does not count, nor does one that
+  [a job or a pension](#insured-elsewhere) covers in full. The month you claim cannot be one of these either.
   So if ulga na start ends in February, the first month you can claim is May.
 - You can't apply if, this year or last year, your business has worked for a client that employed you to do the same
   work in the year the business started or the year before (art. 17a ust. 1 pkt 3).
@@ -174,6 +203,7 @@ These DRAs cannot be imported:
 
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
+- a month in which [a pension](#insured-elsewhere) starts or ends part way through, because the kod tytułu changes;
 - a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
@@ -303,8 +333,8 @@ taxes then have a **VAT** tab and a **Purchases** tab.
 ### Purchases {#vat-purchases}
 
 If you are not registered as a VAT-UE taxpayer, register on [VAT-R](https://www.biznes.gov.pl/pl/portal/ou305), part
-C.3, before your first purchase from a supplier in the EU. Give the supplier your VAT number, starting with PL, and ask
-for invoices without VAT.
+C.3, before your first purchase of a service such as software from a supplier abroad. Give the supplier your VAT number,
+starting with PL, and ask for invoices without VAT.
 
 Select **Add purchase** on the Purchases tab for each service from a supplier abroad. Choose the invoice's PDF first, if
 you have it: some PDFs fill in the form. Check the details and enter what is missing. Don't add a service you bought
@@ -751,14 +781,16 @@ page.
   are przychód all the same.
 - FX differences on money you return to a client in another currency.
 - A correction for a later event larger than the whole year's przychód. The rest does not come off the next year's.
-- A job or a pension beside the business. With a job paying at least the minimum wage, or with a pension, you may owe only
-  the składka zdrowotna (art. 9 of the social insurance act). Work Another Day still counts składki społeczne, so the
-  składki come out too high, and the ryczałt too low if you record them as paid. A renta z tytułu niezdolności do pracy
-  from ZUS
-  [doesn't free you](https://www.zus.pl/pl/pracujacy/system-ubezpieczen-spolecznych-w-polsce/zbieg-tytulow-do-ubezpieczen-spolecznych)
-  from składki społeczne until you are entitled to an emerytura.
 - Ulga na start given up before its 6 months end. The remaining months show no składki społeczne, though you owe them.
 - Mały ZUS Plus.
+- Beside [a job or a pension](#insured-elsewhere):
+  - not owing the składka zdrowotna when your pay or pension and your przychód are both low (art. 82 ust. 8 and 9b of the
+    health act);
+  - paying składki społeczne by choice;
+  - a renta z tytułu niezdolności do pracy, which has another kod tytułu, so don't import the DRA file;
+  - a second job or pension after a break, or a pension that starts while you have a job. Its dates replace the first's,
+    whose months are then worked out with składki społeczne.
+- Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
   [the years 2026-2028 are exempt](https://eli.gov.pl/eli/DU/2026/1697). You must still keep the wykaz itself.

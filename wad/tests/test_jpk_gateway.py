@@ -15,6 +15,7 @@ import base64
 import datetime
 import decimal
 import hashlib
+import re
 import time
 import zoneinfo
 from unittest import mock
@@ -161,7 +162,8 @@ class PayloadTests(GatewayTestCase):
         stored = Filing.objects.values().first() or {}
         kept = " ".join(str(value) for value in stored.values())
 
-        assert "480000" not in kept
+        # As a number of its own: the digits can turn up inside a random reference.
+        assert not re.search(r"\b480000\b", kept)
 
     def test_the_session_is_closed_with_the_blob_that_was_uploaded(self) -> None:
         """A session left open is treated as abandoned, so closing it is what files anything."""

@@ -84,8 +84,8 @@ To change a token's access, remove it and create another.
 
 - **Days off**: from all your contracts.
 - **Tax dates**: each month's ryczałt, składki and DRA with their amounts, its VAT-UE, JPK_V7M and VAT, the PIT-28 and
-  what it leaves to pay, JPK_EWP, the rozliczenie składki zdrowotnej, ZUS ZWUA and ZUS ZUA, and the time to apply for
-  wakacje składkowe.
+  what it leaves to pay, JPK_EWP, the rozliczenie składki zdrowotnej, the ZUS forms to file when your składki change, and
+  the time to apply for wakacje składkowe.
 {{ addons account-calendar }}
 
 The calendar has no reminders. Set them up in your calendar app. The bell lists what is due: see
@@ -113,7 +113,8 @@ The bell at the top of every page lists what to do next:
 - the PIT-28 and the JPK_EWP (from tax year 2027, or 2026 for [some VAT payers](/guide/taxes/#jpk-ewp)), from 5 days before 30 April;
 - what the PIT-28 you filed leaves to pay, from 5 days before it is due;
 - last year's rozliczenie składki zdrowotnej, if you have to pay, from 5 days before 20 May until the end of the year;
-- ZUS ZWUA and ZUS ZUA when ulga na start or preferencyjne składki end, from the next day;
+- the ZUS forms to file when ulga na start or preferencyjne składki end, or a job or a pension starts or ends, from the
+  day your składki change;
 - an overdue invoice;
 - last month's invoice, or an ended contract's last one, until you issue it;
 {{ addons account-bell }}
@@ -134,7 +135,7 @@ Quarterly ryczałt and a suspended business are not supported: the bell still li
 You get an email reminder for:
 
 - tax dates, 5 days before, with the amounts to pay;
-- ZUS ZWUA and ZUS ZUA, the day after your ulga na start or preferencyjne składki end;
+- the ZUS forms to file when your składki change, on the day they change;
 {{ addons account-emails }}
 - overdue invoices, the day after the due date.
 

@@ -55,9 +55,6 @@ NEAR = datetime.timedelta(days=61)
 
 PERCENT = 100
 
-# What a change of regime asks to be filed, as a line of its own.
-REGISTRATION = "ZUS ZWUA and ZUS ZUA"
-
 # How long before its date a month's transfers and DRA, or a year's date, are listed as coming:
 # five days before the 20th leaves at least three working days, the due day counted, whatever
 # holidays fall in them.
@@ -777,9 +774,9 @@ def _open_years(seller: Seller, today: datetime.date, returned: frozenset[int]) 
     with a month whose DRA or składki are not recorded, with a month's VAT-UE or JPK_V7M, or the
     correction of one, left to file, or its VAT left to pay, with a filed return that needs a
     correction or leaves something to pay not recorded as paid, or with a change of regime whose ZUS
-    ZWUA and ZUS ZUA are not recorded as filed; the filed return settles the year's ryczałt. A year
-    with all of them recorded is done, so the years settled before the first still open are not read
-    again on every visit. `returned` are the years whose PIT-28 is filed.
+    ZWUA and ZUS ZUA or ZZA are not recorded as filed; the filed return settles the year's ryczałt. A
+    year with all of them recorded is done, so the years settled before the first still open are not
+    read again on every visit. `returned` are the years whose PIT-28 is filed.
     """
     kept_from = seller.taxes_from
     if kept_from is None:
@@ -848,7 +845,7 @@ def _months_recorded(seller: Seller, year: int, kept_from: datetime.date) -> boo
 
 
 def _registrations_recorded(seller: Seller, year: int) -> bool:
-    """Whether every change of regime a year carries has its ZUS ZWUA and ZUS ZUA recorded as filed."""
+    """Whether every change of regime a year carries has its forms recorded as filed."""
     changes = obligations.registration_changes(seller, year)
 
     return len(obligations.filed_registrations(seller, changes)) == len(changes)
@@ -857,6 +854,11 @@ def _registrations_recorded(seller: Seller, year: int) -> bool:
 def _months_of(records: QuerySet, field: str) -> set[int]:
     """The months a year's records name in `field`."""
     return {day.month for day in records.values_list(field, flat=True)}
+
+
+def registration_forms(registration: obligations.Deadline) -> str:
+    """The forms a change of regime asks for, as a line of its own."""
+    return f"ZUS ZWUA and {registration.joins.form}" if registration.joins is not None else registration.what
 
 
 def days_late(day: datetime.date, today: datetime.date) -> int:
@@ -905,7 +907,12 @@ def year_dates(schedule: obligations.Schedule, today: datetime.date) -> list[Dat
         )
 
     found.extend(
-        DateDue(what=REGISTRATION, on=registration.on, sellers=(), late_days=days_late(registration.on, today))
+        DateDue(
+            what=registration_forms(registration),
+            on=registration.on,
+            sellers=(),
+            late_days=days_late(registration.on, today),
+        )
         for registration in schedule.registrations
         if not registration.is_settled
     )
