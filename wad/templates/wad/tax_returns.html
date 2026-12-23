@@ -9,7 +9,7 @@ states and the file to download; on the right its two steps, producing it, with 
 and filing it, sent to the Ministry from here, authorised with the przychód from the PIT return for
 the year two years before the one it is sent in, or filed elsewhere and recorded with its UPO. Once
 filed, a correction is another return, produced from the return's card in a dialog that restates its
-1.5%; the earlier returns of the year are listed under it. A return recorded by hand holds no file
+1.5%, and asked for once the year changes; the earlier returns of the year are listed under it. A return recorded by hand holds no file
 and states no figures, so the card then states the Overview's. A year that lists nothing has no
 figures to state, and the card says why, as the Overview does.
 {% endcomment %}
@@ -74,14 +74,15 @@ figures to state, and the card says why, as the Overview does.
                         {% url 'tax_return_record' pk=seller.pk year=year as settle_url %}
                         {% include "wad/_long_wait.html" with document=tax_return action=settle_url names="tax_return" %}
                         {% endif %}
-                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand or tax_return.is_filed and produce_reason %}
+                        {% if year_is_over and not tax_return or tax_return.is_sendable or tax_return.is_recorded_by_hand or tax_return.is_filed and produce_reason or needs_correction %}
                         {% comment %}
                         Recorded against the return the tab shows where it is one produced and not
                         filed: that is the file that was sent. Otherwise a return filed elsewhere,
                         the year's first or, after one recorded by hand, a correction, of which only
                         the date and the UPO are kept. A return filed from here is corrected by
-                        producing a correction, or elsewhere where none can be produced here. `after` names the
-                        return the form was drawn beside.
+                        producing a correction, or, where none can be produced here or once the year has
+                        changed (`needs_correction`), by one filed elsewhere. `after` names the return the
+                        form was drawn beside.
                         {% endcomment %}
                         <details class="fold-line">
                             <summary>{% icon "chevron-right" class="fold-chevron" %}Filed elsewhere</summary>
@@ -114,6 +115,9 @@ figures to state, and the card says why, as the Overview does.
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>PIT-28 for {{ year }}</h2>
                     {% hint "hint-pit28" about="About PIT-28" guide=guide_taxes|add:"#pit-28" %}To change a filed return, produce a correction.{% endhint %}</div></div>
                     <div class="px-5 py-4">
+                        {% if needs_correction %}
+                        {% include "wad/_return_correction.html" with class="mb-4" %}
+                        {% endif %}
                         {% if tax_return and not tax_return.is_recorded_by_hand %}
                         <table class="w-full border-collapse text-sm">
                             <tr class="border-b border-line"><td class="py-2 text-muted">Produced</td><td class="py-2 text-right">{{ tax_return.produced_at|timezone:"Europe/Warsaw"|date:"j M Y, H:i" }}</td></tr>
@@ -148,7 +152,7 @@ figures to state, and the card says why, as the Overview does.
                             {% if tax_return.is_sendable %}
                             <button type="button" class="btn btn-danger" data-opens="delete-dialog">Delete</button>
                             {% elif tax_return.is_filed %}
-                            <span class="flex flex-col items-start"><button type="button" class="btn btn-secondary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% include "wad/_produce_reason.html" %}</span>
+                            <span class="flex flex-col items-start">{% if needs_correction %}<button type="button" class="btn btn-primary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% else %}<button type="button" class="btn btn-secondary" data-opens="correction-dialog"{% if produce_reason %} disabled{% endif %}>Produce a correction</button>{% endif %}{% include "wad/_produce_reason.html" %}</span>
                             {% endif %}
                         </div>
                         {% endif %}

@@ -335,6 +335,18 @@ class ClosedYearTests(NotificationsTestCase):
         assert sorted(dashboard.taxed_sellers(self.user, datetime.date(2026, 6, 1))[0].open_years) == [2026]
         assert not [key for key in self._keys(datetime.date(2026, 6, 1)) if ":2025-" in key]
 
+    def test_a_done_year_that_changed_since_is_open_again(self) -> None:
+        """Two years on, when a done year is no longer read: revenue added since asks for a correction."""
+        self._file_2025()
+        TaxReturn.objects.update(xml=b"<Deklaracja/>", revenue=0, ryczalt=0, balance=0)
+        today = datetime.date(2027, 6, 1)
+
+        assert 2025 not in dashboard.taxed_sellers(self.user, today)[0].open_years
+
+        self._issued(datetime.date(2025, 3, 1))
+
+        assert 2025 in dashboard.taxed_sellers(self.user, today)[0].open_years
+
     def test_unpaid_advances_in_a_filed_year_are_no_longer_offered(self) -> None:
         """March owed ryczałt and none was recorded, which the filed return settled: the month is
         no longer offered, and what the return leaves to pay is, late, until it is recorded as

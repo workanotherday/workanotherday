@@ -174,14 +174,15 @@ class DashboardTests(VatDeadlineTestCase):
 
     def test_a_year_with_either_left_stays_open(self) -> None:
         """Otherwise a year whose return is filed and months recorded is not read again, and they
-        would vanish."""
+        would vanish. The day after December's ryczałt is due, until when the year is open anyway."""
+        today = datetime.date(2027, 1, 21)
         self._seller(vat_registered_from=datetime.date(2026, 12, 1))
         self.seller.purchases.all().delete()
         self._purchase("1000.00", 12, deduct=False)
 
         def is_open() -> bool:
             with mock.patch.object(dashboard, "_months_recorded", return_value=True):
-                return 2026 in dashboard._open_years(self.seller, LATE, frozenset({2026}))
+                return 2026 in dashboard._open_years(self.seller, today, frozenset({2026}))
 
         with mock.patch.object(obligations, "owes_jpk_ewp", return_value=False):
             assert is_open()
@@ -189,8 +190,9 @@ class DashboardTests(VatDeadlineTestCase):
             self._filed(12)
             assert is_open()
 
-            owing = vat_payments.year_owed(self.seller, 2026, set(), LATE)[12]
-            vat_payments.record(self.seller, owing, LATE.isoformat())
+            owing = vat_payments.year_owed(self.seller, 2026, set(), today)[12]
+            with today_is(today):
+                vat_payments.record(self.seller, owing, today.isoformat())
             assert not is_open()
 
 

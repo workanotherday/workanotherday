@@ -538,10 +538,18 @@ or corrected since, enter the amount you paid too. It stays due until you do. If
 the rest the same way.
 
 This payment covers any month's ryczałt still unpaid when you filed, so those months no longer ask for it. December's is
-still due by 20 January. You may owe
+still due by 20 January, unless you have paid the PIT-28 in full. You may owe
 [interest](https://podatki.gov.pl/narzedzia/kalkulator-odsetek-za-zwloke-od-zaleglosci-podatkowych-oraz-oplaty-prolongacyjnej)
 on a month's ryczałt from the day after its due date. If you paid one before filing but did not record it, open the
 month and use **Paid before the PIT-28 was filed**.
+
+If the year changes after you file, for example because you add an invoice, or a payment you made before filing, the
+PIT-28 tab and the Overview ask for a correction and say how much more or less it leaves to pay or gives back. Select
+**Produce a correction** and send it. If it can't be produced here, file it in e-Urząd Skarbowy and record it under
+**Filed elsewhere**. Until you file it, pay what the filed return states. If the correction leaves more to pay, you may
+owe interest on the difference. After a return filed elsewhere, changes are not noticed.
+
+If you filed a JPK_EWP for the year too, check whether it needs a correction. Nothing asks you for one.
 
 ### Pouczenia {#pouczenia}
 
