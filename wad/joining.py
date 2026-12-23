@@ -1169,7 +1169,9 @@ class Difference:
 
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
-SOCIAL_DIFFERS = "Check the PESEL, ZUS reliefs and chorobowe on the seller's page, and wakacje on {where}."
+SOCIAL_DIFFERS = (
+    "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, and wakacje on {where}."
+)
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 SETTLEMENT_DIFFERS = "The amount paid differs from the DRA's rozliczenie. Check Paid for {year}."
