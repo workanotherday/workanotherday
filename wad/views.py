@@ -5690,6 +5690,11 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             "return_overpaid": _return_overpaid(schedule, filed),
             # Whether any of it is recorded as paid, which Mark as unpaid takes off.
             "return_paid": seller.tax_payments.filter(settles_year=year).exists(),
+            # Whether the year's return is still to file elsewhere. One produced before the year came to
+            # what it now does no longer states it, and is to be deleted first (`_outdated`).
+            "files_elsewhere": schedule.files_elsewhere
+            and (tax_return is None or not tax_return.is_filed)
+            and not obligations.return_unsettled(seller, year),
             # A correction recorded by hand since, which a further payment is offered for.
             "return_corrected": filed is not None and obligations.return_paid(seller, year, filed).corrected,
             "filing_deadline": deadlines.get(obligations.DeadlineKind.FILING),

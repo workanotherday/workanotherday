@@ -579,8 +579,15 @@ class SeveralRatesTests(ReturnTestCase):
             f"Przychód at 8.5% for {FORM_YEAR} is negative. Check it in the Register. If it is right, file your PIT-28 "
             "in e-Urząd Skarbowy."
         )
-        with pytest.raises(pit28.UnfilableError, match="is negative"):
+        with pytest.raises(pit28.ElsewhereError, match="is negative"):
             self._render()
+
+    def test_a_rate_of_10_percent_is_named_so(self) -> None:
+        """And not 1E+1%."""
+        before = self._issued_at("10.00", 12, year=FORM_YEAR - 1)  # ty: ignore[invalid-argument-type]
+        self._paid(before, datetime.date(FORM_YEAR, 1, 15), "3.9000")
+
+        assert pit28.refusal(self._schedule()).startswith(f"Przychód at 10% for {FORM_YEAR} is negative.")
 
     def test_a_correction_claiming_back_over_10_000_is_refused_at_several_rates_too(self) -> None:
         """4 800 zł and 3 400 zł of ryczałt."""
@@ -693,7 +700,8 @@ class RefusalTests(ReturnTestCase):
 
         assert (
             self._refused(below)
-            == f"Przychód for {FORM_YEAR} is negative. Check the year's invoices and corrections in the Register."
+            == f"Przychód at 12% for {FORM_YEAR} is negative. Check it in the Register. If it is right, file your "
+            "PIT-28 in e-Urząd Skarbowy."
         )
 
     def test_a_correction_claiming_back_over_10_000_is_refused(self) -> None:

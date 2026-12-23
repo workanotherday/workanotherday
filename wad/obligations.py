@@ -794,6 +794,13 @@ class Schedule:
         return self.annual_tax - self.paid
 
     @property
+    def files_elsewhere(self) -> bool:
+        """Whether the year's PIT-28 is one to file in e-Urząd Skarbowy, as its form can't state a rate
+        below nothing (`pit28.ElsewhereError`). Not said before the year is over: what it still
+        bills can make up for the loss."""
+        return self.today.year > self.year and self.register.rate_below_nothing is not None
+
+    @property
     def bracket(self) -> Bracket | None:
         """The band the year's months have ended up in, which never steps back down (`bracket_at`)."""
         return self.months[-1].bracket if self.months else None
@@ -1342,6 +1349,12 @@ def _how_to_file(built: Schedule) -> str:
     if return_unsettled(built.seller, built.year):
         return "One sent from Work Another Day may be filed already: check the year's PIT-28 tab before filing another."
 
+    if built.files_elsewhere:
+        return (
+            "File it in e-Urząd Skarbowy: Work Another Day doesn't produce it for a year with przychód below zero "
+            "at one rate."
+        )
+
     return (
         "Produce it on the year's PIT-28 tab and send it from there, or file it in Twój e-PIT, where the przychód "
         "from the business is entered by hand."
@@ -1408,13 +1421,22 @@ def _return_correction(built: Schedule, due: datetime.date, tax_return: TaxRetur
         return None
 
     balance = pit28.figures_of(now).balance
+    how = (
+        "Produce a correction on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and "
+        "record it there."
+    )
+    if built.files_elsewhere:
+        how = (
+            "File a correction in e-Urząd Skarbowy and record it on the year's PIT-28 tab: Work Another Day doesn't "
+            "produce it for a year with przychód below zero at one rate."
+        )
+
     return Deadline(
         kind=DeadlineKind.RETURN,
         on=due,
         what=f"PIT-28 correction for {built.year}",
         note=(
-            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. Produce a correction "
-            "on the year's PIT-28 tab and send it from there, or file it in e-Urząd Skarbowy and record it there. "
+            f"The year changed after its PIT-28 was filed on {tax_return.filed_on:%-d %B %Y}. {how} "
             "The amount is how much higher the correction's balance is, or, negative, how much lower. A refund is a "
             "negative balance."
         ),

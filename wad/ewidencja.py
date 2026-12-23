@@ -244,6 +244,12 @@ class Year:
         return sum((entry.amount for entry in self.entries if entry.rate == rate), decimal.Decimal(0))
 
     @property
+    def rate_below_nothing(self) -> decimal.Decimal | None:
+        """A rate the year's revenue is below nothing at, which the PIT-28 can't state, or nothing
+        where there is none. A year below nothing in all has one."""
+        return next((rate for rate in self.rates if self.revenue_at(rate) < 0), None)
+
+    @property
     def by_rate(self) -> tuple[YearShare, ...]:
         """The year's revenue at each rate, and its part of the deductions (art. 11 ust. 3), worked out
         as PIT-28 does: each rate's share of the revenue in percent to two places (part D), and the
@@ -252,8 +258,12 @@ class Year:
 
         The shares are rounded one by one, so they can come to 99.99% or 100.01%, and the parts to
         slightly less or more than was paid. The form asks for no adjustment, and the Ministry's own
-        interactive PIT-28(27) makes none: it puts 33.33% over a 33.34% it is given, and takes both
-        contributions times the rounded share (e-formularze.mf.gov.pl, 23 December 2026).
+        interactive PIT-28(27) makes none: it puts 33.33% over a 33.34% it is given
+        (e-formularze.mf.gov.pl, 23 December 2026).
+
+        For F.1 the form names part D's rounded share. For F.2 it names the rate's revenue over the
+        year's, which could be read as unrounded, but the interactive form takes the rounded share
+        there too. So does this, to come to the figures the Ministry's form does.
 
         A rate whose corrections outweigh its invoices has no revenue to tax or to deduct from, and
         takes nothing off the others.

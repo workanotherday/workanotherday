@@ -15,10 +15,11 @@ The form follows the tax year rather than the day it is filed on: a return or a 
 2026 is a PIT-28(28) whenever it goes. So the forms are kept by the year they are for, and a year
 with none is refused.
 
-Every position is written from the form's own rules rather than copied from the Overview, and the
-ryczałt the form arrives at is then checked against the Overview's, so the two cannot drift
-apart unnoticed. Unlike JPK_EWP's, this schema defines the taxpayer's elements itself, so every
-element is in the form's own namespace.
+What the year comes to at each rate, less its part of the deductions, is the register's
+(`ewidencja.Year.by_rate`), as the Overview's ryczałt is. Parts K to N are worked out here from the
+form's own rules, and the ryczałt they arrive at is checked against the Overview's, which checks no
+more than those parts. Unlike JPK_EWP's, this schema defines the taxpayer's elements itself, so
+every element is in the form's own namespace.
 """
 
 from __future__ import annotations
@@ -189,9 +190,9 @@ class Figures(NamedTuple):
 def render(schedule: Schedule, *, purpose: str = Purpose.FIRST, opp: Opp | None = None) -> bytes:
     """Render a year as its PIT-28.
 
-    Raises UnfilableError when the year cannot be stated: no form for it, revenue below nothing, in
-    all or at one rate, no months of business, a taxpayer the form cannot be filled in for, or a
-    correction that needs written reasons.
+    Raises UnfilableError when the year cannot be stated: no form for it, revenue below nothing at
+    a rate, no months of business, a taxpayer the form cannot be filled in for, or a correction that
+    needs written reasons.
     """
     form = _refuse_unfilable(schedule, purpose)
 
@@ -355,23 +356,19 @@ def _refuse_figures(schedule: Schedule, purpose: str = Purpose.FIRST) -> None:
     unknown = next((rate for rate in register.rates if rate not in RATES), None)
     if unknown is not None:
         message = (
-            f"PIT-28 has no column for przychód at {unknown.normalize()}%. Check the ryczałt rate on the contract."
+            f"PIT-28 has no column for przychód at {unknown.normalize():f}%. Check the ryczałt rate on the contract."
         )
         raise UnfilableError(message)
 
-    # Every amount the form takes is at least nothing.
-    if register.revenue < 0:
-        message = f"Przychód for {year} is negative. Check the year's invoices and corrections in the Register."
-        raise UnfilableError(message)
-
-    # An FX loss on an invoice of the year before, say, at a rate the year bills nothing at. Art. 12
-    # ust. 3 taxes each activity at its own rate, and nothing found says whether the loss may lower
-    # the revenue at another, so the year is refused rather than stated without it.
-    below = next((rate for rate in register.rates if register.revenue_at(rate) < 0), None)
+    # Every amount the form takes is at least nothing. An FX loss on an invoice of the year before,
+    # say, can leave a rate the year bills nothing at below it. Art. 12 ust. 3 taxes each activity at
+    # its own rate, and nothing found says whether the loss may lower the revenue at another, so the
+    # year is refused rather than stated without it.
+    below = register.rate_below_nothing
     if below is not None:
         what = "any correction" if purpose == Purpose.CORRECTION else "your PIT-28"
         message = (
-            f"Przychód at {below.normalize()}% for {year} is negative. Check it in the Register. If it is right, "
+            f"Przychód at {below.normalize():f}% for {year} is negative. Check it in the Register. If it is right, "
             f"file {what} in e-Urząd Skarbowy."
         )
         raise ElsewhereError(message)
