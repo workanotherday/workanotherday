@@ -271,9 +271,15 @@ def is_filed_for(contract: Contract) -> bool:
     return any((invoice.vat_date.year, invoice.vat_date.month) in months_filed for invoice in issued)
 
 
+def _is_filed(seller: Seller, day: datetime.date) -> bool:
+    """Whether the JPK_V7M of the month `day` is in was filed, from here or elsewhere."""
+    return seller.vat_returns.filter(year=day.year, month=day.month, state=VatReturn.State.FILED).exists()
+
+
 def unstated(seller: Seller) -> str:
     """What the seller's page says of invoices with VAT whose period ended before its registration, dated
-    later or taken off since: no month kept here states them. Empty where there is none."""
+    later or taken off since: no month kept here states them, unless it was filed before that. Empty
+    where there is none."""
     if not seller.keeps_taxes:
         return ""
 
@@ -281,7 +287,7 @@ def unstated(seller: Seller) -> str:
         seller=seller, corrects__isnull=True, vat_treatment=VatTreatment.STANDARD, state__in=Invoice.SENT_STATES
     )
     periods = charged.order_by("period_end", "number").values_list("number", "period_end")
-    numbers = [number for number, ended in periods if not seller.charges_vat_on(ended)]
+    numbers = [number for number, ended in periods if not seller.charges_vat_on(ended) and not _is_filed(seller, ended)]
     if not numbers:
         return ""
 
@@ -666,8 +672,10 @@ def _refused(seller: Seller, invoice: Invoice) -> str:
     if invoice.vat_treatment == VatTreatment.EXEMPT and seller.charges_vat_on(invoice.period_end):
         return f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. {FILE_ELSEWHERE}"
 
-    # Its own month is not kept here, so a correction of it in a later one would take off VAT no month stated.
-    if invoice.vat_rate and not seller.charges_vat_on(invoice.period_end):
+    # Its own month is not kept here, so a correction of it in a later one would take off VAT no month
+    # stated, unless it was filed before the registration moved.
+    ended = invoice.period_end
+    if invoice.vat_rate and not seller.charges_vat_on(ended) and not _is_filed(seller, ended):
         return f"Invoice {invoice.number} charges VAT, but you weren't an active VAT payer by then. {FILE_ELSEWHERE}"
 
     if not invoice.buyer_tax_id:

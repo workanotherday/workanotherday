@@ -643,7 +643,7 @@ class FiledElsewhereRefusalTests(VatTestCase):
         )
 
     def test_a_correction_of_an_invoice_with_vat_the_registration_was_dated_past(self) -> None:
-        """November is not kept here any more, so its VAT was stated in no month December could take it off."""
+        """November is not kept here any more and was not filed, so no month stated the VAT December would take off."""
         invoice = self._sale(POLISH, "100.00")
         self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
         lowered = PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
@@ -652,6 +652,31 @@ class FiledElsewhereRefusalTests(VatTestCase):
             f"Invoice {lowered.number} charges VAT, but you weren't an active VAT payer by then. "
             "File this month's JPK_V7M elsewhere."
         )
+
+    def _dated_past_november(self, invoice: Invoice) -> None:
+        """Move the registration past the filed November, and check nothing is left to file or say of its
+        VAT, which December takes off."""
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
+
+        assert self._status() is vatue.Status.FILED
+        assert vat.unstated(self.seller) == ""
+        assert self._month(DECEMBER).elsewhere == ()
+        assert [row.amounts for row in self._month(DECEMBER).sales_rows] == [
+            (("K_19", D("-50.00")), ("K_20", D("-11.50")))
+        ]
+
+    def test_a_registration_dated_past_a_month_filed_here(self) -> None:
+        invoice = self._sale(POLISH, "100.00")
+        self._filed()
+
+        self._dated_past_november(invoice)
+
+    def test_a_registration_dated_past_a_month_recorded_as_filed_elsewhere(self) -> None:
+        invoice = self._sale(POLISH, "100.00")
+        assert self._elsewhere() == ""
+
+        self._dated_past_november(invoice)
 
     def test_a_price_raised_with_vat_for_a_later_event(self) -> None:
         """Its month is the one the event arose in, which nothing here records."""
