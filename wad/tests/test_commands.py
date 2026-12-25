@@ -32,6 +32,7 @@ from wad import (
     obligations,
     purchases,
     schema,
+    vat_exemption,
     vat_payments,
 )
 from wad.accounts import local_address
@@ -41,12 +42,14 @@ from wad.fakes import elsewhere as fake_elsewhere
 from wad.fakes import gateway as fake_gateway
 from wad.fakes import ksef as fake_ksef
 from wad.jpk_gateway import sending as gateway_sending
+from wad.ksef.invoice import VatTreatment
 from wad.management.commands import seed_dev
 from wad.management.commands.seed_dev import (
     ABROAD_EMAIL,
     ABROAD_MCP_TOKEN,
     CHF_CONTRACT_NAME,
     CONTRACT_NAME,
+    DOMESTIC_FEE,
     EMAIL,
     EMPTY_EMAIL,
     ENDED_CONTRACT_NAME,
@@ -59,6 +62,7 @@ from wad.management.commands.seed_dev import (
     MCP_TOKEN,
     PASSWORD,
     RELIEF_CONTRACT_NAME,
+    RELIEF_DOMESTIC_BUYER,
     RELIEF_SELLER_NAME,
     RUNNING_CONTRACT_NAME,
     SATURDAY,
@@ -70,6 +74,7 @@ from wad.management.commands.seed_dev import (
     Command,
 )
 from wad.models import (
+    RYCZALT_RATE,
     ApiToken,
     Buyer,
     CalendarToken,
@@ -205,8 +210,8 @@ class SeededDevTests(TestCase):
 
     def test_seeds_the_shapes_a_contract_comes_in(self) -> None:
         """One with no seller at all, one routed through KSeF, one issued outside it, one with
-        nothing billed on it yet, one in hours, and one whose time is not tracked. Each behaves
-        differently, and a seed with only one of them leaves the rest untested."""
+        nothing billed on it yet, one in hours, one whose time is not tracked, and one with a client
+        in Poland. Each behaves differently, and a seed with only one of them leaves the rest untested."""
         names = set(Contract.objects.filter(user__username=USERNAME).values_list("name", flat=True))
 
         assert names == {
@@ -216,6 +221,7 @@ class SeededDevTests(TestCase):
             RELIEF_CONTRACT_NAME,
             HOURLY_CONTRACT_NAME,
             UNTRACKED_CONTRACT_NAME,
+            RELIEF_DOMESTIC_BUYER["name"],
         }
 
     def test_the_contract_in_hours_has_hours_logged_and_no_days_off(self) -> None:
@@ -332,14 +338,22 @@ class SeededDevTests(TestCase):
         assert nrb.valid_zus_account(seller.zus_account, nip=seller.nip)
 
     def test_the_relief_taxpayer_has_a_contract_to_bill_from(self) -> None:
-        """Its own, running from the day the business started, with nothing billed on it yet:
-        a year of contributions owed by a business that has invoiced nothing yet."""
+        """Its own, running from the day the business started, with nothing billed on it yet."""
         contract = Contract.objects.get(name=RELIEF_CONTRACT_NAME)
 
         assert contract.seller is not None
         assert contract.seller.name == RELIEF_SELLER_NAME
         assert contract.start_date == contract.seller.business_started_on
         assert not Invoice.objects.filter(contract=contract).exists()
+
+    def test_the_relief_taxpayer_has_an_exempt_sale_in_poland_under_the_limit(self) -> None:
+        seller = Seller.objects.get(name=RELIEF_SELLER_NAME)
+        record = Invoice.objects.get(seller=seller)
+
+        assert (record.state, record.vat_treatment) == (Invoice.State.ISSUED, VatTreatment.EXEMPT)
+        assert record.buyer_tax_id == RELIEF_DOMESTIC_BUYER["tax_id"]
+        assert vat_exemption.year(seller, SEEDED_ON.year).sold == DOMESTIC_FEE
+        assert not vat_exemption.refusal(record)
 
     def test_seeding_again_leaves_the_history_as_it_was(self) -> None:
         """A second year's worth of invoices on every run would only make the register wrong."""
@@ -405,6 +419,7 @@ class SeedDevTests(TestCase):
             declared = next(month for month in months if month.month == 12)
 
             assert seller.business_started_on == datetime.date(2026, 12, 1)
+            assert not vat_exemption.year(seller, 2026).is_near
             assert dra.refusal(declared, seller, today=january) == ""
             dra.validate(dra.render(declared, seller, produced_on=january))
 
@@ -572,7 +587,8 @@ class SeededSubmissionsTests(SubmissionsTestCase):
 
     def test_the_active_vat_payer_has_one_month_filed_and_paid_and_one_open(self) -> None:
         """Registered in September, with two purchases a month: the German supplier's VAT is deducted,
-        with the invoice's PDF kept, and the American's is to pay, 23% of USD 24 at 3.60. The
+        with the invoice's PDF kept, and the American's is to pay, 23% of USD 24 at 3.60, beside the
+        PLN 3450 on each month's invoice to a client in Poland. The
         American's latest, billed ahead, misses its payment date. Seeded again, it is as it was."""
         call_command("seed_dev", stdout=StringIO())
 
@@ -593,11 +609,17 @@ class SeededSubmissionsTests(SubmissionsTestCase):
         ]
         assert [each.invoice_number for each in purchases.missing_payment_date(seller)] == ["US-20261116"]
         assert owed[9].standing.is_settled
-        assert (owed[9].to_pay, owed[9].paid_on, owed[9].rest) == (20, datetime.date(2026, 10, 20), 0)
+        assert (owed[9].to_pay, owed[9].paid_on, owed[9].rest) == (3470, datetime.date(2026, 10, 20), 0)
         filed = seller.vat_returns.get()
         assert filed.filed_on == datetime.date(2026, 10, 20)
         assert b"<DataWytworzeniaJPK>2026-10-20T" in bytes(filed.xml)
-        assert (owed[10].to_pay, owed[10].rest, owed[10].standing.filed) == (20, 20, None)
+        assert (owed[10].to_pay, owed[10].rest, owed[10].standing.filed) == (3470, 3470, None)
+        invoices = Invoice.objects.filter(seller=seller).order_by("period_start")
+        assert [(each.vat_treatment, each.gross_total, each.paid_on) for each in invoices] == [
+            (VatTreatment.STANDARD, 18450, datetime.date(2026, 10, 29)),
+            (VatTreatment.STANDARD, 18450, None),
+        ]
+        assert [payment.amount for payment in seller.tax_payments.all()] == [DOMESTIC_FEE * RYCZALT_RATE / 100]
 
     def test_the_invoice_in_flight_is_issued_once_the_fake_accepts_it(self) -> None:
         """Settled from /fake/, then asked about from its page, as the explorer would."""

@@ -15,7 +15,7 @@ Every account has the password `dev`:
 
 | Account | What it is for |
 | --- | --- |
-| `dev@example.com` | Staff, with two years of history. Its MCP token is `dev` |
+| `dev@example.com` | Staff, with two years of history, and two more sellers with a client in Poland: one exempt from VAT, one an active VAT payer. Its MCP token is `dev` |
 | `nl@example.com` | A business in the Netherlands, so no taxes. Its MCP token is `nl` |
 | `new@example.com` | Nothing in it |
 | `twofactor@example.com` | Two-factor login. Get a code with `oathtool --totp -b WADSEEDTWOFACTORWADSEEDTWOFACTOR` |
