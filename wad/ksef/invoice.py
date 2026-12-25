@@ -13,13 +13,12 @@ if TYPE_CHECKING:
 SELLER_COUNTRY = "PL"
 CURRENCY_PRECISION = decimal.Decimal("0.01")
 
-# Why an invoice from a seller in Poland to a buyer there is refused, at every step that refuses
-# one (`Contract.domestic`): the sale is taxed in Poland and needs a VAT rate these invoices do
-# not state.
-POLISH_BUYER_REFUSAL = "Invoices to buyers in Poland can't be issued here."
+# Why an invoice from an active VAT payer to a buyer in Poland is refused, at every step that refuses
+# one (`Contract.unissuable`).
+POLISH_VAT_REFUSAL = "Invoices with Polish VAT can't be issued here."
 
 # The same for a private person anywhere (`Contract.to_private_person`), whose sale is usually taxed
-# in Poland too (art. 28c of the VAT act).
+# in Poland (art. 28c of the VAT act).
 PRIVATE_BUYER_REFUSAL = "Invoices to private persons can't be issued here."
 
 
@@ -66,7 +65,7 @@ def tax_treatment(buyer_country: str) -> VatTreatment:
     seller's VAT registration decides (`invoicing.vat_treatment`).
     """
     if buyer_country == SELLER_COUNTRY:
-        raise UnsupportedSaleError(POLISH_BUYER_REFUSAL)
+        raise UnsupportedSaleError("A sale in Poland is not taxed abroad.")
 
     if buyer_country in EU_COUNTRY_CODES:
         return VatTreatment.EU_SERVICES

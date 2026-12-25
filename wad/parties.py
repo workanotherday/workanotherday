@@ -64,7 +64,7 @@ def validate(post_data: QueryDict, *, is_seller: bool, address_and_nip: bool = F
     The taxpayer and contributions fields are checked only while taxes are enabled, which is
     when they are asked for, and taxes are enabled only on a seller that invoices. REGON and the
     start date are checked whenever they are sent, as the setup wizard sends a JDG's with its taxes
-    off too (`seller_fields` keeps them), though only taxes need a start date.
+    off too, and the seller form the start date (`seller_fields` keeps them). Only taxes need one.
 
     Every text kept is held to its column's length.
     """
@@ -118,12 +118,16 @@ def validate(post_data: QueryDict, *, is_seller: bool, address_and_nip: bool = F
         elif written and not valid_nip(nip):
             errors["nip"] = nip_refusal(nip)
 
-        if invoicing and _checked(post_data.get("taxes_enabled")):
-            errors.update(_taxpayer_errors(post_data, nip=nip))
-        else:
-            # Who runs the business and since when, which the setup wizard sends a JDG's with its
-            # taxes off and `seller_fields` keeps: wrong is refused, missing is not.
-            errors.update(_start_date_errors(post_data, required=False) | _regon_errors(post_data))
+        # Required with taxes, unlike the identity fields, because what it decides is arithmetic
+        # rather than a field on a document. Absent, the insured months of a year can only be
+        # guessed at from the revenue, and a guess that comes out low understates the health
+        # settlement without anything looking wrong. Refused here so there is nothing to guess.
+        taxes = invoicing and _checked(post_data.get("taxes_enabled"))
+        errors.update(_start_date_errors(post_data, required=taxes))
+
+        # The REGON is one the setup wizard sends a JDG's with its taxes off too, and `seller_fields`
+        # keeps: wrong is refused, missing is not.
+        errors.update(_taxpayer_errors(post_data, nip=nip) if taxes else _regon_errors(post_data))
 
     # Asked of every buyer, and answered by a tax number too, which only a business gives. Without
     # either, nothing says whether its invoices go to KSeF.
@@ -164,12 +168,6 @@ def _taxpayer_errors(post_data: QueryDict, *, nip: str) -> dict[str, str]:
     registered = str(post_data.get("vat_ue_registered_from", "")).strip()
     if registered and _date(registered) is None:
         errors["vat_ue_registered_from"] = "Enter a valid date."
-
-    # Required, unlike the identity fields around it, because what it decides is arithmetic
-    # rather than a field on a document. Absent, the insured months of a year can only be
-    # guessed at from the revenue, and a guess that comes out low understates the health
-    # settlement without anything looking wrong. Refused here so there is nothing to guess.
-    errors.update(_start_date_errors(post_data, required=True))
 
     started = str(post_data.get("business_started_on", "")).strip()
     first_month_error = _first_month_error(post_data, started=_date(started))
@@ -484,8 +482,8 @@ def seller_fields(post_data: QueryDict) -> dict[str, object]:
         fields |= {"nip": "", "vat_registered_from": None}
 
     # Who runs a Polish sole trader's business and since when, which the seller form asks under
-    # its taxes and the setup wizard asks of a JDG on its first step, before taxes are chosen: read
-    # with the taxes, and where the wizard sends them without, so they are there once taxes are on.
+    # its taxes, the start date under invoicing, and the setup wizard asks of a JDG on its first step,
+    # before taxes are chosen: read with the taxes, and where they are sent without.
     owner_fields = {
         # Who the taxpayer is as a person, which JPK_EWP asks for and an invoice does not.
         "first_name": str(post_data.get("first_name", "")).strip(),

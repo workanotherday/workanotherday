@@ -58,8 +58,22 @@ def test_the_taxes_fields_follow_the_box_put_back(form: Page) -> None:
     leave_and_come_back(form)
 
     expect(form.get_by_label("Enable taxes")).not_to_be_checked()
-    expect(form.locator("#business_started_on")).to_be_hidden()
-    expect(form.locator("#business_started_on")).to_be_disabled()
+    expect(form.locator("#first_month_year")).to_be_hidden()
+    expect(form.locator("#first_month_year")).to_be_disabled()
+
+
+def test_the_start_date_is_asked_for_without_taxes_and_required_only_with_them(form: Page) -> None:
+    started = form.locator("#business_started_on")
+    star = form.locator("label[for=business_started_on] span")
+    expect(started).to_have_js_property("required", value=True)
+    expect(star).to_be_visible()
+
+    form.get_by_label("Enable taxes").uncheck()
+
+    expect(started).to_be_visible()
+    expect(started).to_be_enabled()
+    expect(started).to_have_js_property("required", value=False)
+    expect(star).to_be_hidden()
 
 
 def test_the_vat_answer_shown_is_the_one_put_back(form: Page) -> None:
@@ -70,7 +84,7 @@ def test_the_vat_answer_shown_is_the_one_put_back(form: Page) -> None:
     }""")
 
     expect(form.get_by_role("button", name="Active VAT payer")).to_have_attribute("aria-current", "true")
-    expect(form.get_by_role("button", name="Not registered")).to_have_attribute("aria-current", "false")
+    expect(form.get_by_role("button", name="VAT-exempt")).to_have_attribute("aria-current", "false")
     expect(form.locator("#vat_registered_from")).to_be_visible()
 
 

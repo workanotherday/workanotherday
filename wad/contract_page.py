@@ -28,7 +28,7 @@ from wad.calendar_utils import (
     year_stats,
 )
 from wad.countries import country_name
-from wad.drafting import work_is_done
+from wad.drafting import invoiced_elsewhere, work_is_done
 from wad.models import POLAND, Invoice, InvoiceLine
 from wad.templatetags.money import GAP
 from wad.templatetags.wad_filters import short_date
@@ -603,8 +603,9 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
     """Each month of the term whose work is done, has work in it and no invoice yet: a row to create one from.
     Where its time is not tracked, each month without an invoice.
 
-    A month invoiced elsewhere (`Contract.invoiced_elsewhere`) has none: one before the seller's first
-    month in Work Another Day, and every month of a contract whose invoices can't be issued here.
+    A month invoiced elsewhere (`drafting.invoiced_elsewhere`) has none: one before the seller's first
+    month in Work Another Day, one whose invoice to a buyer in Poland is in the register, and every month
+    of a contract whose invoices can't be issued here.
     """
     if not contract.invoicing_enabled:
         return []
@@ -628,9 +629,9 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
     unit = "h" if contract.tracked_in_hours else "days"
     rows = []
     for month, worked in months:
-        if month in billed or (contract.tracks_time and not worked) or contract.invoiced_elsewhere(month):
+        if month in billed or (contract.tracks_time and not worked):
             continue
-        if not work_is_done(contract, month.year, month.month, today):
+        if not work_is_done(contract, month.year, month.month, today) or invoiced_elsewhere(contract, month):
             continue
 
         if worked is None:

@@ -9,7 +9,8 @@ Every line is something this application tracks, records as settled, or lets the
 record: a month's ryczałt, DRA and składki, a month's VAT-UE and the VAT-UEK a filed one needs,
 the PIT-28, the JPK_EWP of a year that owes one (`obligations.lists_jpk_ewp`), last year's
 rozliczenie składki zdrowotnej, the ZUS forms a change of regime asks for, an invoice unpaid
-past its due date, the month's invoice not issued yet, and an invoice KSeF rejected. Staff are also
+past its due date, the month's invoice not issued yet, an invoice KSeF rejected, and the limit on
+sales exempt from VAT nearly used up or passed (`_exemption`). Staff are also
 told of a year's contribution bases not entered once they can be (`_bases`). The add-ons list lines
 of their own (`addons.Addon.dated_notifications`, `addons.Addon.notifications`). A tax date is
 listed from `dashboard.LEAD` before it, and stays, late, until it is settled; a VAT-UEK, which is due
@@ -47,6 +48,7 @@ from wad import (
     dashboard,
     ical,
     obligations,
+    vat_exemption,
 )
 from wad.calendar_utils import now_in_poland
 from wad.contributions import Regime
@@ -61,6 +63,7 @@ from wad.models import (
     SocialContributionYear,
 )
 from wad.services import get_holidays_for_years
+from wad.templatetags.money import money
 
 if TYPE_CHECKING:
     import threading
@@ -101,6 +104,7 @@ class Kind(enum.StrEnum):
     INVOICES = "invoices"
     UNISSUED = "unissued"
     REJECTED = "rejected"
+    VAT_EXEMPTION = "vat-exemption"
     BASES = "bases"
 
 
@@ -135,11 +139,11 @@ class Notification:
     """One thing to do, and the page it is done from.
 
     `key` names the obligation and its stage, so one that turns late is a notification of its
-    own. `about` is what an invoice line names beside its title: the buyer of an overdue or a
-    rejected one, the contract of one not issued. `seller` is named only where the account has
-    several it could be. `covers` are the keys of what one line stands for, the overdue invoices
-    of the line for several, which are seen along with it, and decide whether it
-    is new.
+    own. `about` is what a line names beside its title: the buyer of an overdue or a rejected
+    invoice, the contract of one not issued, how much of the VAT exemption's limit is used.
+    `seller` is named only where the account has several it could be. `covers` are the keys of
+    what one line stands for, the overdue invoices of the line for several, which are seen along
+    with it, and decide whether it is new.
     """
 
     key: str
@@ -177,8 +181,8 @@ class Notification:
 
 def current(user: User, today: datetime.date) -> list[Notification]:
     """Everything the account has to do now: tax dates and the add-ons' first, the late ones and then
-    by date, those with no date last, then invoices, the late ones first, and last the add-ons' other
-    lines."""
+    by date, those with no date last, then the VAT exemption's limit, then invoices, the late ones first,
+    and last the add-ons' other lines."""
     installed = addons.installed()
     of_addons = [line for addon in installed for line in addon.dated_notifications(user, today)]
     dates = in_order([*_taxes(user, today), *of_addons])
@@ -186,6 +190,7 @@ def current(user: User, today: datetime.date) -> list[Notification]:
 
     return [
         *dates,
+        *_exemption(user, today, several=several),
         *_overdue(user, today, several=several),
         *_rejected(user, several=several),
         *_unissued(user, today),
@@ -427,6 +432,37 @@ def _registration_note(registration: obligations.Deadline, opens_on: datetime.da
     return f"{changed} To file in eZUS. {obligations.FAMILY_AGAIN}"
 
 
+def _exemption(user: User, today: datetime.date, *, several: bool) -> list[Notification]:
+    """How much of the limit on sales exempt from VAT an exempt seller has used this year, from
+    `vat_exemption.NEAR` of it, and again once it is over. Last year's too while it is over, as that
+    takes this year's exemption (`vat_exemption.refusal`). The first leads to the year's Overview where
+    there is one, the second to the seller's page, where the VAT registration is entered."""
+    exempt = user.sellers.filter(country=POLAND, vat_registered_from__isnull=True).order_by("name")  # ty: ignore[missing-attribute]
+
+    found = []
+    for seller in exempt:
+        for year in (today.year - 1, today.year):
+            used = vat_exemption.year(seller, year, judged_in=today.year)
+            if not used.is_over and (year != today.year or not used.is_near):
+                continue
+
+            overview = seller.keeps_taxes and not used.is_over
+            found.append(
+                Notification(
+                    key=f"{Kind.VAT_EXEMPTION}:{seller.pk}:{year}:{'over' if used.is_over else 'near'}",
+                    kind=Kind.VAT_EXEMPTION,
+                    title=f"VAT exemption limit {'exceeded' if used.is_over else 'nearly reached'}",
+                    url=reverse("obligations", kwargs={"pk": seller.pk, "year": year})
+                    if overview
+                    else reverse("seller_edit", kwargs={"pk": seller.pk}),
+                    about=f"PLN {money(used.sold)} of {money(used.limit)} in {year}",
+                    seller=seller.name if several else "",
+                )
+            )
+
+    return found
+
+
 def _overdue(user: User, today: datetime.date, *, several: bool) -> list[Notification]:
     """Every invoice unpaid past its due date, the longest late first; more than `OVERDUE_LINES`
     are one line, so an account that records no payments does not get a line for every invoice
@@ -603,7 +639,8 @@ def reminders(user: User, today: datetime.date, choice: EmailReminders, address:
     A tax date from `dashboard.LEAD` before it until its date: the line's soon stage. With the tax
     dates, a staff account's contribution bases not entered, by the first
     run that finds them listed: their lines have no stage, so each is emailed once. A late tax date is
-    left to the bell and the dashboard, as is an invoice not issued or rejected. An overdue invoice
+    left to the bell and the dashboard, as is an invoice not issued or rejected, and the VAT
+    exemption's limit to the bell. An overdue invoice
     for `dashboard.LEAD` days from the day after its due date, so a payment made but not recorded,
     or an address that refuses mail, is not emailed about for good, and turning the emails back on
     does not bring every invoice ever left unrecorded. Each invoice on its own line, however many

@@ -73,6 +73,7 @@ from wad import (
     timekeeping,
     uploads,
     vat,
+    vat_exemption,
     vat_payments,
     vatue,
     vies,
@@ -961,20 +962,54 @@ def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
 def _created(request: AuthenticatedHttpRequest, contract: Contract) -> HttpResponse:
     """Open a contract just made on its first tab, which says what to do there first."""
     feedback.notice(request, "Contract created.")
-    _warn_if_unissuable(request, contract)
+    _warn_of_buyer(request, contract)
 
     return redirect("calendar", pk=contract.pk)
 
 
-def _warn_if_unissuable(request: AuthenticatedHttpRequest, contract: Contract) -> None:
-    """Say, as a contract invoiced here is saved, that its invoices can't be issued here where it
-    bills a buyer in Poland or a private person: before its first month is over, rather than when it
-    is invoiced. A seller whose taxes are kept here is told to add the invoices issued elsewhere to
-    the register, where its taxes read them (`entries.typed_in`)."""
-    refusal = sale_refusal(contract)
-    if contract.invoicing_enabled and refusal:
-        add = " Issue them elsewhere, then add each on the Register tab." if contract.seller.keeps_taxes else ""
+def _warn_of_buyer(request: AuthenticatedHttpRequest, contract: Contract) -> None:
+    """Say, as a contract invoiced here is saved, what its buyer means for its invoices: before its first
+    month is over, rather than when it is invoiced.
+
+    Where they can't be issued here, as those to a private person, that. A seller whose taxes are kept
+    here is told to add the invoices issued elsewhere to the register, where its taxes read them
+    (`entries.typed_in`).
+
+    Where the buyer is in Poland, what no form asks: whether the services are ones the VAT exemption leaves
+    out (art. 113 ust. 13 pkt 2 of the VAT act), and whether the seller worked for the buyer as an employee,
+    which can cost ryczałt (art. 8 ust. 2 of the ryczałt act) and the ZUS reliefs (art. 18 ust. 1 of the Prawo
+    przedsiębiorców, art. 18a of the social insurance act)."""
+    if not contract.invoicing_enabled:
+        return
+
+    seller = contract.seller
+    if refusal := sale_refusal(contract):
+        add = " Issue them elsewhere, then add each on the Register tab." if seller.keeps_taxes else ""
         feedback.warn(request, f"{refusal}{add}")
+
+    if not contract.domestic or contract.to_private_person:
+        return
+
+    guide = reverse("guide_chapter", args=["starting-a-jdg"])
+    link = '<a href="{}" class="link">More in the guide</a>'
+    if seller.vat_registered_from is None:
+        feedback.warn(
+            request,
+            format_html(
+                "The VAT exemption doesn't cover legal or advisory services (doradztwo). " + link,
+                f"{guide}#vat-exempt",
+            ),
+        )
+
+    if seller.on_ryczalt:
+        feedback.warn(
+            request,
+            format_html(
+                "If you worked for this client as an employee this year or last, you may not be able to use "
+                "ryczałt or the ZUS reliefs. " + link,
+                f"{guide}#ryczalt",
+            ),
+        )
 
 
 # The setup wizard's steps in order, by the name its pages give as their step (wad/setup.html).
@@ -1364,7 +1399,7 @@ def contract_settings(request: AuthenticatedHttpRequest, pk: str) -> HttpRespons
             )
 
         feedback.toast(request, "Contract saved.")
-        _warn_if_unissuable(request, contract)
+        _warn_of_buyer(request, contract)
 
         return redirect("calendar", pk=contract.pk)
 
@@ -2056,7 +2091,11 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), unfinished_lines(record)) or drafting.early_refusal(record)
+    return (
+        missing_sentence(draft_missing(record), unfinished_lines(record))
+        or drafting.early_refusal(record)
+        or vat_exemption.refusal(record)
+    )
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:
@@ -5733,6 +5772,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
         {
             "seller": seller,
             "schedule": schedule,
+            "exemption": vat_exemption.year(seller, year),
             "holidays_stale": stale,
             # None of them for a year with no months, which the page says instead of listing them.
             "return_deadline": deadlines.get(obligations.DeadlineKind.RETURN),
@@ -8920,18 +8960,20 @@ DATE_MOVED = "Changed since you opened this page. Check it and save again."
 def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
     """The seller form's errors where its start date or first month changed since it was drawn, in
     another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
-    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
-    for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
-    if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
+    form to show again: what was sent, but for those dates, shown as they are stored now. Neither
+    is asked about where the form keeps it as stored, as the first month with taxes off. Nothing for
+    a seller moved abroad, which has neither, or for a buyer."""
+    if not isinstance(party, Seller) or party.country != POLAND:
         return {}, post_data
 
     stored = Seller.objects.get(pk=party.pk)
+    sent = parties.seller_fields(post_data)
     errors: dict[str, str] = {}
     shown = post_data.copy()
     for field, shown_under in (("business_started_on", "business_started_on"), ("first_month", "first_month_month")):
         now = getattr(stored, field)
         now_drawn = now.isoformat() if now else ""
-        if post_data.get(f"{field}_drawn", now_drawn) == now_drawn or getattr(party, field) == now:
+        if field not in sent or post_data.get(f"{field}_drawn", now_drawn) == now_drawn or sent[field] == now:
             continue
 
         errors[shown_under] = DATE_MOVED
@@ -10203,7 +10245,7 @@ def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "summary": month_info,
             "can_invoice": contract.invoicing_enabled
             and drafting.can_invoice_month(contract, month_info["year"], month_info["month"])
-            and not contract.invoiced_elsewhere(datetime.date(month_info["year"], month_info["month"], 1)),
+            and not drafting.invoiced_elsewhere(contract, datetime.date(month_info["year"], month_info["month"], 1)),
         }
         for month_info in _month_summaries(contract)
     ]

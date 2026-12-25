@@ -51,10 +51,13 @@ A seller in Poland must issue an invoice by the 15th of the month after the one 
 
 ## VAT {#vat}
 
-Work Another Day cannot add Polish VAT yet. A seller in Poland can use Work Another Day only for services to businesses
-abroad, which are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says **odwrotne
-obciążenie** (art. 106e ust. 1 pkt 18). A service to a private person is usually taxed in Poland (art. 28c). To invoice
-a buyer in Poland or a private person, use another tool, then
+Services to businesses abroad are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says
+**odwrotne obciążenie** (art. 106e ust. 1 pkt 18). If you are
+[exempt from VAT](/guide/starting-a-jdg/#vat-exempt), an invoice to a business in Poland says **zwolnienie z VAT** and
+the provision (pkt 19).
+
+Work Another Day cannot add Polish VAT yet. A service to a private person is usually taxed in Poland (art. 28c). To
+invoice a private person, or a buyer in Poland as an active VAT payer, use another tool, then
 [add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
@@ -155,7 +158,7 @@ A seller in Poland fixes an issued invoice with a correction.
 
 - A correction shows each line before and after. To cancel the invoice, withdraw every line.
 - If an invoice already has a correction, correct that correction instead.
-- A correction to a buyer in Poland or a private person can't be issued here. Issue it elsewhere, then
+- A correction to a private person, or one with Polish VAT, can't be issued here. Issue it elsewhere, then
   [add it to your register](/guide/taxes/#register).
 
 The month a correction counts in depends on its cause (art. 14 ust. 1m of the PIT act):

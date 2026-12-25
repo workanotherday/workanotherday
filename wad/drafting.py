@@ -19,6 +19,7 @@ from django.http import QueryDict
 
 from wad import figures, lengths, vat
 from wad.calendar_utils import today_in_poland, worked_days, worked_in
+from wad.countries import bare_vat_number
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import (
     InvoiceInputError,
@@ -33,7 +34,8 @@ from wad.invoicing import (
     vat_treatment,
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
-from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, Seller
+from wad.ksef.invoice import VatTreatment
+from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
 from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
@@ -54,8 +56,10 @@ TOO_MANY_LINES = f"An invoice can have up to {MAX_LINES} lines."
 
 # The days a first invoice gives to pay, there being no invoice before it to take its terms from.
 DEFAULT_PAYMENT_TERMS = 30
-# What a first invoice is raised in for a contract that states no currency.
+# What a first invoice is raised in for a contract that states no currency: to a buyer abroad, and to one
+# in Poland from a seller there.
 DEFAULT_CURRENCY = "EUR"
+DOMESTIC_CURRENCY = "PLN"
 # A line's quantity as a month's first line takes it from the calendar: to the hundredth.
 QUANTITY_STEP = decimal.Decimal("0.01")
 
@@ -102,7 +106,8 @@ def drafted(contract: Contract, month_start: datetime.date) -> tuple[dict[str, o
     last = (
         contract.invoices.filter(corrects__isnull=True).order_by("-period_start", "-issue_date", "-created_at").first()
     )
-    currency = contract.currency or (last.currency if last is not None else DEFAULT_CURRENCY)
+    first_currency = DOMESTIC_CURRENCY if contract.domestic else DEFAULT_CURRENCY
+    currency = contract.currency or (last.currency if last is not None else first_currency)
     restated = last is not None and currency != last.currency
 
     carried = (
@@ -175,12 +180,14 @@ def create(contract: Contract, year: int, month: int) -> Invoice:
 
     Raises InvoiceInputError for a month the contract has nothing to invoice for, each reason
     beginning with a name, a month or the contract's. A month before the seller's first month here
-    was invoiced elsewhere (`Seller.handled_elsewhere`), and invoicing it again would bill it twice;
-    a draft drawn up for it before the first month moved past it still opens.
+    was invoiced elsewhere (`Seller.handled_elsewhere`), as was one whose invoice is in the register
+    (`invoiced_elsewhere`), and invoicing it again would bill it twice; a draft drawn up for it before
+    the first month moved past it, or the entry was added, still opens.
     """
     month_start = _month_start(year, month)
-    if contract.seller.handled_elsewhere(month_start) and _months_draft(contract, month_start) is None:
-        message = f"{month_start:%B %Y} was invoiced elsewhere."
+    if invoiced_elsewhere(contract, month_start) and _months_draft(contract, month_start) is None:
+        earlier = contract.seller.handled_elsewhere(month_start)
+        message = f"{month_start:%B %Y} {'was invoiced elsewhere' if earlier else 'is already in the register'}."
         raise InvoiceInputError(message)
 
     fields, lines = drafted(contract, month_start)
@@ -253,6 +260,88 @@ def _months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
         .order_by("-created_at")
         .first()
     )
+
+
+def invoiced_elsewhere(contract: Contract, month: datetime.date) -> bool:
+    """Whether `month`, its first day, is invoiced elsewhere: always (`Contract.invoiced_elsewhere`), or as
+    the register has its invoice to a buyer in Poland, added while none could be issued here."""
+    if contract.invoiced_elsewhere(month):
+        return True
+
+    return contract.domestic and contract.seller.keeps_taxes and in_register(contract, month)
+
+
+def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
+    """The latest invoice of the contract's month, if any.
+
+    A contract billing a buyer in Poland or a private person is invoiced elsewhere, so the drafts that
+    bill one too, which can't be issued here (`Invoice.unissuable`), are passed over for an invoice
+    issued before the buyer changed. They stay on the Invoices list.
+    """
+    invoices = contract.invoices.filter(
+        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
+    )
+
+    return next(
+        (
+            each
+            for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
+            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
+        ),
+        None,
+    )
+
+
+def in_register(contract: Contract, month: datetime.date) -> bool:
+    """Whether the month's invoice to the contract's buyer is in the register: a document dated in
+    the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
+    names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
+    and one naming no buyer, by number or country, for each with a buyer that has a tax number.
+
+    An entry naming a country and no number may be any buyer's there: a private person's, or a
+    business's entered before its number was. For a buyer that has a number since, it counts unless
+    another buyer there without one had a contract that month, invoiced here or not. A buyer without
+    one can't be told from the others, so its invoice counts as entered once the month has as many such
+    entries as such buyers are to be invoiced elsewhere for it: this one, and each other with work in
+    it, or whose time is not tracked, and no invoice here."""
+    country = contract.buyer.country
+    entered = contract.seller.register_entries.filter(
+        kind=RegisterEntry.Kind.DOCUMENT,
+        amount__gt=0,
+        buyer_country__in=("", country),
+        revenue_date__year=month.year,
+        revenue_date__month=month.month,
+    ).values_list("buyer_country", "buyer_tax_id")
+    unnumbered = [named for named, tax_id in entered if named and not tax_id]
+    unnumbered_buyers = contract.seller.contracts.filter(
+        start_date__lte=month_end(month.year, month.month),
+        end_date__gte=month,
+        buyer__country=country,
+        buyer__tax_id="",
+    ).exclude(buyer=contract.buyer)
+
+    if contract.buyer.tax_id:
+        number = bare_vat_number(country, contract.buyer.tax_id)
+        if any(
+            (number and bare_vat_number(country, tax_id) == number) or not (named or tax_id)
+            for named, tax_id in entered
+        ):
+            return True
+
+        return bool(unnumbered) and not unnumbered_buyers.exists()
+
+    if not unnumbered:
+        return False
+
+    others = {
+        each.buyer_id
+        for each in unnumbered_buyers.filter(invoicing_enabled=True).select_related("seller", "buyer")
+        if (each.unissuable or each.domestic)
+        and month_invoice(each, month) is None
+        and (not each.tracks_time or worked_in(each, month.year, month.month))
+    }
+
+    return len(unnumbered) > len(others)
 
 
 def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], dict[str, str]]:
@@ -681,11 +770,15 @@ def early_refusal(record: Invoice) -> str:
     """Why a draft cannot be issued before its period ends. Empty when it can, or the period has ended.
 
     Create invoice holds a month to the same rule (`work_is_done`), but the buyer's country and the
-    seller's taxes and VAT can change on a draft drawn up since.
+    seller's taxes and VAT can change on a draft drawn up since. An exempt sale in another currency waits
+    too: its amount in PLN counts into a limit (`vat_exemption.refusal`), at a rate known from that day.
     """
     if settings.DEBUG or record.is_correction or record.seller is None or record.period_end <= today_in_poland():
         return ""
-    if not _needs_whole_month(record.seller, record.buyer_country, record.period_end.replace(day=1)):
+    unconverted = record.vat_treatment == VatTreatment.EXEMPT and record.currency != DOMESTIC_CURRENCY
+    if not unconverted and not _needs_whole_month(
+        record.seller, record.buyer_country, record.period_end.replace(day=1)
+    ):
         return ""
 
     return f"This invoice can be issued from {record.period_end:%-d %B %Y}."

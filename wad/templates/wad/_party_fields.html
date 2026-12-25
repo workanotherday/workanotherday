@@ -166,8 +166,8 @@ a field, a gutter, the NIP's field, the gap before the button and the button
 {% endpartialdef %}
 
 {% comment %}
-The taxpayer's fields, which the seller form asks for under Enable taxes and the wizard over its
-Business, Taxes, About you and ZUS steps. None of them is required to save but the start date and
+The taxpayer's fields, which the seller form asks for under Enable taxes, but for the start date
+under Invoicing, and the wizard over its Business, Taxes, About you and ZUS steps. None of them is required to save but the start date and
 the first month: a seller exists long before it files anything, and what a document still misses
 is said where it is produced.
 {% endcomment %}
@@ -201,11 +201,12 @@ is said where it is produced.
 
 {% comment %}
 Required: contributions are owed from the month the business started, whether or not anything was
-billed in them, and the reliefs count from it.
+billed in them, and the reliefs count from it. On the seller's own form (`required_with_taxes`), only
+while its taxes are kept here.
 {% endcomment %}
 {% partialdef business-started-on %}
 <div>
-    <div class="field-head"><label for="business_started_on">Business start date <span class="text-red-600" aria-hidden="true">*</span></label></div>
+    <div class="field-head"><label for="business_started_on">Business start date <span class="text-red-600" aria-hidden="true"{% if required_with_taxes %} data-taxes{% endif %}>*</span></label>{% if required_with_taxes %}{% hint "hint-business_started_on" about="About the business start date" %}Needed for VAT-exempt invoices to clients in Poland.{% endhint %}{% endif %}</div>
     <input type="date" id="business_started_on" name="business_started_on" required
            value="{% kept "business_started_on" party.business_started_on|date:'Y-m-d' %}"
            class="field w-full"{% if party %} autocomplete="off"{% endif %} {% invalid "business_started_on" %}>

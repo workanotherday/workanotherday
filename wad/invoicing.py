@@ -13,7 +13,7 @@ from wad.calendar_utils import today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ksef import fa3
 from wad.ksef.invoice import (
-    POLISH_BUYER_REFUSAL,
+    POLISH_VAT_REFUSAL,
     PRIVATE_BUYER_REFUSAL,
     Buyer,
     Correction,
@@ -124,10 +124,10 @@ def number_taken(user: User, number: str, *, invoice: InvoiceRecord | None = Non
 def sale_refusal(sale: Contract | InvoiceRecord) -> str:
     """Why no invoice of this contract, or this one, can be issued here whatever is added to it.
     Empty when it can be."""
-    if sale.domestic:
-        return POLISH_BUYER_REFUSAL
+    if sale.to_private_person:
+        return PRIVATE_BUYER_REFUSAL
 
-    return PRIVATE_BUYER_REFUSAL if sale.to_private_person else ""
+    return POLISH_VAT_REFUSAL if sale.unissuable else ""
 
 
 def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, object]:
@@ -218,29 +218,37 @@ def _either(details: Sequence[str]) -> str:
     return f"{', '.join(details[:-1])} or {details[-1]}" if len(details) > 1 else details[0]
 
 
-def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: bool = False) -> list[Missing]:
+def missing_for_issue(
+    parties: dict[str, object], token: bytes, *, correction: bool = False, start_date_missing: bool = False
+) -> list[Missing]:
     """What an invoice still needs before it can be issued. Empty when it needs nothing.
 
     Asked of the parties as `party_snapshot` copies them onto an invoice. An invoice states both
     parties' addresses, and a Polish seller's NIP. A Polish seller's goes to KSeF with the seller's
     token, unless its buyer is a private person, so a buyer abroad without a tax number has to be
     said to be one or a business. The token waits for that answer, as an invoice to a private person
-    needs none. A business in the EU is identified by its VAT number, and one elsewhere may have
-    none. Each is named, being something its owner can go and add.
+    needs none. A business in Poland is identified by its NIP, one elsewhere in the EU by its VAT
+    number, and one outside it may have none. Each is named, being something its owner can go and add.
+
+    `start_date_missing` is whether an exempt sale lacks the day the business started, which the
+    provision it states follows from (`exemption_basis`), and its limit (`vat_exemption.year`).
 
     A correction is not held to the VAT number: it restates the buyer of the invoice it corrects,
     which may have been issued without one.
     """
     polish = parties["seller_country"] == POLAND
     business = parties["buyer_is_business"]
-    unidentified = polish and parties["buyer_country"] != POLAND and not parties["buyer_tax_id"]
+    domestic = polish and parties["buyer_country"] == POLAND
+    unidentified = polish and not domestic and not parties["buyer_tax_id"]
     in_eu = parties["buyer_country"] in EU_COUNTRY_CODES
     to_ksef = polish and (bool(parties["buyer_tax_id"]) or business is True)
     needed = (
         (Missing("seller", "address"), not parties["seller_address"]),
         (Missing("buyer", "address"), not parties["buyer_address"]),
         (Missing("seller", "NIP"), polish and not parties["seller_nip"]),
+        (Missing("seller", "business start date"), start_date_missing),
         (Missing("seller", "KSeF token"), to_ksef and not token),
+        (Missing("buyer", "NIP"), domestic and business is not False and not parties["buyer_tax_id"]),
         (BUYER_TYPE, unidentified and business is None),
         (Missing("buyer", "VAT number"), unidentified and business is True and in_eu and not correction),
     )
@@ -250,9 +258,12 @@ def missing_for_issue(parties: dict[str, object], token: bytes, *, correction: b
 
 def contract_missing(contract: Contract) -> list[Missing]:
     """What an invoice for this contract would lack, its parties standing as they are now."""
+    exempt = contract.domestic and contract.seller.vat_registered_from is None
+
     return missing_for_issue(
         party_snapshot(contract.seller, contract.buyer),
         bytes(contract.seller.ksef_token_sealed),
+        start_date_missing=exempt and contract.seller.business_started_on is None,
     )
 
 
@@ -278,6 +289,7 @@ def invoice_missing(record: InvoiceRecord) -> list[Missing]:
         {field: getattr(record, field) for field in copied},
         bytes(record.seller.ksef_token_sealed) if record.seller else b"",
         correction=record.is_correction,
+        start_date_missing=record.vat_treatment == VatTreatment.EXEMPT and not exemption_basis(record),
     )
 
 
@@ -387,10 +399,10 @@ def restated_business(corrected: InvoiceRecord) -> bool | None:
 def correction_refusal(corrected: InvoiceRecord) -> str:
     """Why no correction of `corrected`, issued by a seller in Poland, can be issued here: it bills
     the same buyer. Empty when one can be."""
-    if corrected.domestic:
-        return POLISH_BUYER_REFUSAL
+    if restated_business(corrected) is False:
+        return PRIVATE_BUYER_REFUSAL
 
-    return PRIVATE_BUYER_REFUSAL if restated_business(corrected) is False else ""
+    return POLISH_VAT_REFUSAL if corrected.domestic and corrected.vat_treatment != VatTreatment.EXEMPT else ""
 
 
 def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
@@ -405,7 +417,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
     draft again is what discards them and copies the parties afresh. A buyer said to be a private
     person does the same, as the bytes name the business it was, and nothing can be issued to it here.
-    So does a change of its VAT treatment, which the bytes state (`_refresh_treatments`).
+    So does a change of its VAT treatment, or of the provision it is exempt under, which the bytes state
+    (`_refresh_treatments`).
     A correction keeps the parties of the document it corrects, which is what it restates.
 
     Whether a buyer without a tax number is a business reaches all of these drafts, as it decides
@@ -446,8 +459,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
 
 def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     """Work out these drafts' VAT treatment again, and discard the frozen bytes of each it changes on,
-    as they state the old one. The copies of the parties it kept for them are taken afresh, as saving it
-    does.
+    as they state the old one, and of each whose provision the seller's start date changed. The copies of
+    the parties it kept for them are taken afresh, as saving it does.
 
     Gives back those whose VAT came or went, or whose seller is abroad by that fresh copy. Their PLN
     figures are cleared, so that one NBP can't be asked for now is converted when its page is opened, as
@@ -456,7 +469,12 @@ def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     taxed = []
     for record in drafts.select_related("seller", "buyer"):
         before = record.vat_treatment
-        if vat_treatment(record) == before:
+        restated = (
+            before == VatTreatment.EXEMPT
+            and bool(record.xml)
+            and fa3.exemption_basis(bytes(record.xml)) != exemption_basis(record)
+        )
+        if vat_treatment(record) == before and not restated:
             continue
 
         parties = party_snapshot(record.seller, record.buyer)  # ty: ignore[invalid-argument-type]

@@ -622,9 +622,6 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     LoggedHours: {"id": INTERNAL_KEY},
     TimeOff: {"id": INTERNAL_KEY},
     Invoice: {
-        # To be exported once an invoice to a buyer in Poland can be issued here.
-        "vat_treatment": "Follows from the parties' countries on every invoice that can be issued here.",
-        "vat_pln": "Empty on every invoice that can be issued here, none charging VAT.",
         "xml_sha256": DIGEST,
         "session_state": (
             "What resumes an interrupted send to KSeF, the session's encryption key among it, which "

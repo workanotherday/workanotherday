@@ -178,14 +178,14 @@ class SellerInvoicingOffTests(TestCase):
 
     def test_the_form_disables_what_a_switch_hides(self) -> None:
         """A field out of sight is disabled rather than only hidden, so its constraints cannot stop
-        the form; the computed mikrorachunek is no field at all, and the VAT exemption and the tax
-        forms not built are choices tagged Soon that cannot be made."""
+        the form; the computed mikrorachunek is no field at all, and the tax forms not built are
+        choices tagged Soon that cannot be made."""
         body = self.client.get(reverse("seller_create")).content.decode()
 
         assert "field.disabled = field.closest('[hidden]') !== null;" in body
         assert 'name="mikrorachunek"' not in body
-        assert body.count('aria-disabled="true">') == 3
-        assert body.count('<span class="soon">Soon</span>') == 3
+        assert body.count('aria-disabled="true">') == 2
+        assert body.count('<span class="soon">Soon</span>') == 2
 
     def test_a_refused_save_shows_the_elections_it_did_not_send_as_stored(self) -> None:
         """With taxes off the form sends no elections, so a refused save must not show them unticked."""
@@ -685,17 +685,18 @@ class IssueRefusalTests(TestCase):
 
 
 class PolishBuyerTests(TestCase):
-    """An invoice from a seller in Poland to a buyer there needs Polish VAT, which no invoice here
-    states. The contract is kept for its calendar, its months invoiced elsewhere, and every step
+    """An invoice from an active VAT payer to a buyer in Poland needs Polish VAT, which no invoice issued
+    here states. The contract is kept for its calendar, its months invoiced elsewhere, and every step
     that meets one says so in the same words, saving the contract first."""
 
-    REASON = "Invoices to buyers in Poland can't be issued here."
+    REASON = "Invoices with Polish VAT can't be issued here."
 
     def setUp(self) -> None:
         self.user = User.objects.create_user(username="owner")
         self.client.force_login(self.user)
         self.seller = make_seller(self.user, "PL")
         self.seller.nip = "5206611611"
+        self.seller.vat_registered_from = START
         seal_token(self.seller, "tok")
         self.buyer = make_buyer(self.user, "PL")
         self.buyer.tax_id = "7783142084"
@@ -793,10 +794,31 @@ class PolishBuyerTests(TestCase):
 
         response = self._new_contract(ryczalt_rate="12.00")
 
-        assert said(response) == [
-            "Contract created.",
-            f"{self.REASON} Issue them elsewhere, then add each on the Register tab.",
-        ]
+        created, elsewhere, employee = said(response)
+        assert created == "Contract created."
+        assert elsewhere == f"{self.REASON} Issue them elsewhere, then add each on the Register tab."
+        assert employee.startswith("If you worked for this client as an employee")
+
+    def test_an_exempt_seller_is_told_what_the_exemption_and_ryczalt_leave_out(self) -> None:
+        """Each links to its part of the guide. What concerns ryczałt only where it is worked out here."""
+        self.seller.vat_registered_from = None
+        self.seller.save()
+        exempt, employee = (
+            f'<a href="/guide/starting-a-jdg/#{part}" class="link">More in the guide</a>'
+            for part in ("vat-exempt", "ryczalt")
+        )
+
+        response = self._new_contract()
+        created = self.client.get(response["Location"]).content.decode()
+        self._keep_taxes()
+        contract = Contract.objects.get()
+        settings = reverse("contract_settings", kwargs={"pk": contract.pk})
+        response = self.client.post(settings, _contract_form(contract, ryczalt_rate="12.00"))
+        saved = self.client.get(response["Location"]).content.decode()
+
+        assert self.REASON not in created + saved
+        assert (exempt in created, employee in created) == (True, False)
+        assert (exempt in saved, employee in saved) == (True, True)
 
     def test_the_dashboard_offers_to_add_the_month_to_the_register_where_taxes_are_kept_here(self) -> None:
         """Its link opens the form naming the contract's buyer, and Cancel goes to the month's year."""
