@@ -73,6 +73,7 @@ from wad import (
     timekeeping,
     uploads,
     vat,
+    vat_exemption,
     vat_payments,
     vatue,
     vies,
@@ -2055,7 +2056,11 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
     if not record.contract.invoicing_enabled:
         return "Invoicing is off for this contract."
 
-    return missing_sentence(draft_missing(record), unfinished_lines(record)) or drafting.early_refusal(record)
+    return (
+        missing_sentence(draft_missing(record), unfinished_lines(record))
+        or drafting.early_refusal(record)
+        or vat_exemption.refusal(record)
+    )
 
 
 def _invoice_ksef_refusal(record: Invoice) -> str:
@@ -10124,7 +10129,7 @@ def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "summary": month_info,
             "can_invoice": contract.invoicing_enabled
             and drafting.can_invoice_month(contract, month_info["year"], month_info["month"])
-            and not contract.invoiced_elsewhere(datetime.date(month_info["year"], month_info["month"], 1)),
+            and not drafting.invoiced_elsewhere(contract, datetime.date(month_info["year"], month_info["month"], 1)),
         }
         for month_info in _month_summaries(contract)
     ]

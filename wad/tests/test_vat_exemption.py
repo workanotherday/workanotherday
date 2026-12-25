@@ -1,0 +1,186 @@
+"""The limit on exempt sales in Poland (art. 113 of the VAT act), and issuing an exempt invoice."""
+
+from __future__ import annotations
+
+import datetime
+import decimal
+
+import pytest
+from django.test import SimpleTestCase
+from django.urls import reverse
+
+from wad import drafting, vat_exemption
+from wad.invoicing import contract_missing, draft_missing, missing_sentence, sale_refusal
+from wad.ksef import submission
+from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.tests.taxpayer import YEAR, last_day, month
+from wad.tests.test_vat_treatment import PolishSaleTestCase
+
+D = decimal.Decimal
+MARCH = 3
+NIP = "5261040828"
+LIMIT = vat_exemption.LIMIT if YEAR >= 2026 else vat_exemption.LIMIT_BEFORE_2026
+
+
+class ProportionTests(SimpleTestCase):
+    def test_a_business_started_during_the_year_has_the_part_of_the_limit_left_of_it(self) -> None:
+        """Art. 113 ust. 9. The days counted from the start on, that day included."""
+        for started, expected in (
+            (None, D(240000)),
+            (datetime.date(2025, 6, 1), D(240000)),
+            (datetime.date(2026, 1, 1), D(240000)),
+            (datetime.date(2026, 7, 2), D("120328.76")),
+            (datetime.date(2026, 12, 31), D("657.53")),
+        ):
+            with self.subTest(started=started):
+                assert vat_exemption._in_proportion(D(240000), started, 2026) == expected
+
+
+class ExemptSaleTestCase(PolishSaleTestCase):
+    """An exempt seller, in business since before the year, with a client in Poland."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._registered(None)
+        self._started(datetime.date(YEAR - 3, 1, 1))
+        self._buyer_in("PL", NIP, business=True)
+
+    def _entry(self, amount: object, day: datetime.date, *, country: str = "PL", tax_id: str = NIP) -> None:
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=day,
+            revenue_date=day,
+            document=f"E/{RegisterEntry.objects.count()}",
+            buyer_country=country,
+            buyer_tax_id=tax_id,
+            amount=D(str(amount)),
+            rate=D(12),
+            issued_elsewhere=True,
+        )
+
+    def _refused(self, record: Invoice) -> str:
+        return vat_exemption.refusal(Invoice.objects.get(pk=record.pk))
+
+
+class LimitTests(ExemptSaleTestCase):
+    def test_the_limit_itself_can_be_reached_and_not_a_grosz_more(self) -> None:
+        self._entry(LIMIT - 10000, month(1))
+        record = self._draft()
+        assert self._refused(record) == ""
+
+        self._entry("0.01", month(1))
+        assert self._refused(record) == vat_exemption.OVER
+
+    def test_only_sales_in_poland_of_the_year_count(self) -> None:
+        self._entry(LIMIT, month(1), country="DE")
+        self._entry(LIMIT, month(1), country="")
+        self._entry(LIMIT, datetime.date(YEAR - 1, 12, 31))
+        self._entry(LIMIT, datetime.date(YEAR + 1, 1, 1))
+        self._buyer_in("US", "12-3456789")
+        self._issue(self._draft(("1", str(LIMIT)), number=1))
+        self._buyer_in("PL", NIP)
+
+        assert self._refused(self._draft()) == ""
+
+    def test_the_first_year_has_its_part_of_the_limit(self) -> None:
+        """From 1 July there are 184 days of the year left, 1 July included."""
+        self._started(datetime.date(YEAR, 7, 1))
+        days = datetime.date(YEAR, 12, 31).timetuple().tm_yday
+        most = (LIMIT * 184 / days).quantize(D("0.01"), rounding=decimal.ROUND_DOWN)
+
+        assert self._refused(self._draft(("1", str(most)), number=7)) == ""
+        assert self._refused(self._draft(("1", str(most + D("0.01"))), number=7)) == vat_exemption.OVER
+
+    def test_a_year_over_the_limit_takes_the_next_one_too(self) -> None:
+        """Sales of 2025 are held to the limit of 2026 there."""
+        most = LIMIT
+        self._entry(most, datetime.date(YEAR - 1, 5, 31))
+        record = self._draft()
+        assert self._refused(record) == ""
+
+        self._entry("0.01", datetime.date(YEAR - 1, 5, 31))
+        assert self._refused(record).startswith(f"Your sales in Poland in {YEAR - 1} went over")
+
+    def test_a_correction_that_raises_nothing_is_not_held_to_it(self) -> None:
+        issued = self._issue(self._draft())
+        self._entry(LIMIT, month(1))
+
+        assert self._refused(self._corrected(issued, "9", "1000.00")) == ""
+        assert self._refused(self._draft()) == vat_exemption.OVER
+
+    def test_a_correction_gives_its_part_of_the_limit_back(self) -> None:
+        self._entry(LIMIT - 10000, month(1))
+        issued = self._issue(self._draft())
+        assert self._refused(self._draft()) == vat_exemption.OVER
+
+        self._corrected(issued, "0", "1000.00")
+        assert self._refused(self._draft()) == ""
+
+    def test_an_invoice_being_sent_counts_so_two_cant_pass_together(self) -> None:
+        """Both were checked while there was room for either."""
+        self._entry(LIMIT - 10000, month(1))
+        first, second = self._draft(), self._draft()
+        assert (self._refused(first), self._refused(second)) == ("", "")
+        submission.claim_for_sending(first)
+
+        with pytest.raises(submission.InvoiceStateError, match="over the VAT exemption limit"):
+            submission.claim_for_sending(second)
+
+        second.refresh_from_db()
+        assert second.state == Invoice.State.DRAFT
+
+    def test_an_amount_not_converted_yet_waits(self) -> None:
+        record = self._draft(currency="EUR")
+        Invoice.objects.filter(pk=record.pk).update(revenue_pln=None)
+
+        assert self._refused(record) == vat_exemption.NO_RATE
+
+
+class DraftTests(ExemptSaleTestCase):
+    def test_an_exempt_invoice_can_be_issued_here(self) -> None:
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        assert (sale_refusal(contract), sale_refusal(self._draft())) == ("", "")
+        assert not contract.unissuable
+
+    def test_a_first_invoice_is_in_pln(self) -> None:
+        Contract.objects.filter(pk=self.contract.pk).update(currency="")
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        assert drafting.create(contract, YEAR, MARCH).currency == "PLN"
+
+    def test_the_nip_and_the_start_date_are_missing_from_the_contract_and_the_draft(self) -> None:
+        Buyer.objects.filter(pk=self.buyer.pk).update(tax_id="", is_business=True)
+        self._started(None)
+        record = Invoice.objects.get(pk=self._draft().pk)
+        Invoice.objects.filter(pk=record.pk).update(buyer_tax_id="", buyer_is_business=True)
+        record = Invoice.objects.get(pk=record.pk)
+
+        for missing in (contract_missing(Contract.objects.get(pk=self.contract.pk)), draft_missing(record)):
+            sentence = missing_sentence(missing)
+            assert "business start date" in sentence
+            assert "The buyer has no NIP." in sentence
+
+    def test_a_month_in_the_register_is_not_invoiced_again(self) -> None:
+        self._entry(5000, last_day(MARCH))
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        assert drafting.invoiced_elsewhere(contract, month(MARCH))
+        assert not drafting.invoiced_elsewhere(contract, month(MARCH + 1))
+        with pytest.raises(drafting.InvoiceInputError, match="is already in the register"):
+            drafting.create(contract, YEAR, MARCH)
+
+    def test_the_send_refuses_one_over_the_limit(self) -> None:
+        self._entry(LIMIT, month(1))
+        record = self._draft()
+        Invoice.objects.filter(pk=record.pk).update(account_holder="X", iban="PL61109010140000071219812874")
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+        self.client.force_login(self.user)
+
+        self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+        page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+        record.refresh_from_db()
+        assert record.state == Invoice.State.DRAFT
+        assert "over the VAT exemption limit" in page

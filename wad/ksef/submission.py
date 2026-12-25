@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from ksef2 import KSeFValidationError
 
+from wad import vat_exemption
 from wad.calendar_utils import now_in_poland
 from wad.invoicing import restate_payment, to_domain, unfinished_lines
 from wad.ksef import fa3
@@ -115,14 +116,17 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
     invoice edited back to a draft. This send is resolved by its own references alone, and
     one it failed to get must not be stood in for by an earlier send's.
 
+    An exempt invoice's limit is asked about again under the write lock the claim is made under, counting
+    those being sent, so of two sent at the same time only one can take the last of it.
+
     Which KSeF it goes to, on the demo (`Invoice.demo_real_ksef`), is written with the claim, so
     no send is in flight without the KSeF it is in flight to.
 
     Only what the claim wrote is set on the record, so it stays a record of this send
     (_this_send) whatever happens to the invoice once the UPDATE has committed.
 
-    Raises InvoiceStateError when the invoice is not waiting to be sent, or no longer holds
-    the bytes this record was frozen with.
+    Raises InvoiceStateError when the invoice is not waiting to be sent, no longer holds
+    the bytes this record was frozen with, or is over that limit.
     """
     claim = {
         "state": Invoice.State.SENDING,
@@ -133,11 +137,15 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
         "session_state": "",
         "demo_real_ksef": demo_real_ksef,
     }
-    claimed = (
-        Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256)
-        .exclude(buyer_tax_id="", buyer_is_business=False)
-        .update(**claim)
-    )
+    with transaction.atomic():
+        if refusal := vat_exemption.refusal(Invoice.objects.get(pk=record.pk)):
+            raise InvoiceStateError(refusal)
+
+        claimed = (
+            Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256)
+            .exclude(buyer_tax_id="", buyer_is_business=False)
+            .update(**claim)
+        )
 
     if not claimed:
         record.refresh_from_db()

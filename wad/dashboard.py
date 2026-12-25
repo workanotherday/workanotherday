@@ -23,7 +23,7 @@ from django.urls import reverse
 from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
-from wad.countries import bare_vat_number
+from wad.drafting import in_register, invoiced_elsewhere, month_invoice
 from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, missing_sentence, unfinished_lines
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
@@ -36,7 +36,6 @@ from wad.models import (
     Holiday,
     Invoice,
     InvoiceLine,
-    RegisterEntry,
     Seller,
     TaxReturn,
 )
@@ -101,13 +100,12 @@ class Card:
 
     `state` is one of: `calendar` (invoicing off), `starts` (not started yet), `started` (started
     after the month), `elsewhere` (invoiced elsewhere: before the seller's first month in Work Another
-    Day, or its invoices can't be issued here, `Contract.invoiced_elsewhere`), `unissuable` (invoiced
+    Day, or its invoices can't be issued here, `drafting.invoiced_elsewhere`), `unissuable` (invoiced
     elsewhere for good: its invoices can't be issued here, and its seller's taxes are kept elsewhere),
-    `registered` (its invoices can't be issued here, and the month's is in the register,
-    `_registered`), `not_started` (worked, or its time not tracked, and not
-    invoiced), `no_work`, `draft`, `sending`, `rejected`, `issued`, `late` and `paid`. `blocked` is
-    said apart, because a month blocked for a missing detail is still not started or a draft
-    underneath.
+    `registered` (issued elsewhere, and in the register, `drafting.in_register`), `not_started` (worked,
+    or its time not tracked, and not invoiced), `no_work`, `draft`, `sending`, `rejected`, `issued`,
+    `late` and `paid`. `blocked` is said apart, because a month blocked for a missing detail is still not
+    started or a draft underneath.
     """
 
     contract: Contract
@@ -294,7 +292,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     if not contract.invoicing_enabled:
         return _worked(base, "calendar")
 
-    invoice = _month_invoice(contract, month)
+    invoice = month_invoice(contract, month)
     closing = ended and month == last
     if invoice:
         card = _invoiced(base, invoice, today)
@@ -302,7 +300,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         # Nothing says whether an untracked month is to be invoiced, so an ended contract's last one is
         # offered only until the month after it is over.
         card = None
-    elif not contract.invoiced_elsewhere(month):
+    elif not invoiced_elsewhere(contract, month):
         card = _not_invoiced(base)
     elif closing:
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
@@ -313,8 +311,8 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         card = _worked(base, "elsewhere")
         # A month whose invoice can't be issued here, from a seller whose taxes are kept here, is
         # invoiced elsewhere and added to the register, where its taxes read it (`entries.typed_in`).
-        if contract.unissuable and not contract.seller.handled_elsewhere(month):
-            card = replace(card, state="registered") if _registered(contract, month) else _add_to_register(card)
+        if not contract.seller.handled_elsewhere(month):
+            card = replace(card, state="registered") if in_register(contract, month) else _add_to_register(card)
 
     # An ended contract also leaves once there is nothing more to do about its last month: paid,
     # or issued by a seller whose payments are not recorded here. Until that month is over the
@@ -337,27 +335,6 @@ def _nothing_to_show(contract: Contract, month: datetime.date, *, ended: bool) -
     return elsewhere and not contract.tracks_time and contract.start_date > _month_end(month)
 
 
-def _month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
-    """The latest invoice of the contract's month, if any.
-
-    A contract billing a buyer in Poland or a private person is invoiced elsewhere, so the drafts that
-    bill one too, which can't be issued here (`Invoice.unissuable`), are passed over for an invoice
-    issued before the buyer changed. They stay on the Invoices list.
-    """
-    invoices = contract.invoices.filter(
-        corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
-    )
-
-    return next(
-        (
-            each
-            for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
-            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
-        ),
-        None,
-    )
-
-
 def _settled(card: Card) -> bool:
     """Whether nothing more is to be done about the card's month: paid, without work, or issued by a
     seller whose payments are not recorded here."""
@@ -378,48 +355,6 @@ def _worked(base: Card, state: str) -> Card:
         off=_days_off(contract, month),
         action=_open_calendar(contract),
     )
-
-
-def _registered(contract: Contract, month: datetime.date) -> bool:
-    """Whether the month's invoice to the contract's buyer is in the register: a document dated in
-    the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
-    names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer for each of its contracts invoiced elsewhere.
-
-    A buyer without a tax number can't be told from another in its country, so its invoice counts as
-    entered once the month has as many entries naming that country and no number as such buyers are to
-    be invoiced elsewhere for it: this one, and each other with work in it, or whose time is not tracked,
-    and no invoice here."""
-    country = contract.buyer.country
-    entered = contract.seller.register_entries.filter(
-        kind=RegisterEntry.Kind.DOCUMENT,
-        amount__gt=0,
-        buyer_country__in=("", country),
-        revenue_date__year=month.year,
-        revenue_date__month=month.month,
-    ).values_list("buyer_tax_id", flat=True)
-
-    if not contract.buyer.tax_id:
-        ran = contract.seller.contracts.filter(
-            invoicing_enabled=True,
-            start_date__lte=_month_end(month),
-            end_date__gte=month,
-            buyer__country=country,
-            buyer__tax_id="",
-        )
-        others = {
-            each.buyer_id
-            for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
-            if each.unissuable
-            and _month_invoice(each, month) is None
-            and (not each.tracks_time or worked_in(each, month.year, month.month))
-        }
-
-        return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
-
-    number = bare_vat_number(country, contract.buyer.tax_id)
-
-    return any(not tax_id or (number and bare_vat_number(country, tax_id) == number) for tax_id in entered)
 
 
 def _add_to_register(card: Card) -> Card:

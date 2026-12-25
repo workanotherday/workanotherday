@@ -361,12 +361,12 @@ class CreateTests(SetupTestCase):
         assert contract.invoicing_enabled
         assert contract.email_invoices
 
-    def test_a_client_in_poland_is_made_saying_its_invoices_cant_be_issued_here(self) -> None:
-        """As the contract form says it (test_switches.PolishBuyerTests)."""
+    def test_a_client_in_poland_is_made_and_invoiced_here(self) -> None:
+        """The wizard asks for no VAT registration, so its seller is exempt."""
         response = self._create(**{"buyer-country": "PL", "buyer-tax_id": "7783142084", "currency": "PLN"})
 
         assert Contract.objects.get(user=self.user).domestic
-        assert said(response) == ["Contract created.", "Invoices to buyers in Poland can't be issued here."]
+        assert said(response) == ["Contract created."]
 
     def test_a_business_that_does_not_invoice_keeps_what_it_typed(self) -> None:
         """Its address and NIP are asked for before invoicing is, and kept for when it is turned on.

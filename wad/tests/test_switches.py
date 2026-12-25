@@ -685,17 +685,18 @@ class IssueRefusalTests(TestCase):
 
 
 class PolishBuyerTests(TestCase):
-    """An invoice from a seller in Poland to a buyer there needs Polish VAT, which no invoice here
-    states. The contract is kept for its calendar, its months invoiced elsewhere, and every step
+    """An invoice from an active VAT payer to a buyer in Poland needs Polish VAT, which no invoice issued
+    here states. The contract is kept for its calendar, its months invoiced elsewhere, and every step
     that meets one says so in the same words, saving the contract first."""
 
-    REASON = "Invoices to buyers in Poland can't be issued here."
+    REASON = "Invoices with Polish VAT can't be issued here."
 
     def setUp(self) -> None:
         self.user = User.objects.create_user(username="owner")
         self.client.force_login(self.user)
         self.seller = make_seller(self.user, "PL")
         self.seller.nip = "5206611611"
+        self.seller.vat_registered_from = START
         seal_token(self.seller, "tok")
         self.buyer = make_buyer(self.user, "PL")
         self.buyer.tax_id = "7783142084"

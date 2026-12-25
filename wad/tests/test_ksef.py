@@ -133,7 +133,7 @@ class TaxTreatmentTests(TestCase):
 
     def test_polish_buyer_is_rejected(self) -> None:
         """A sale in Poland is taxed there, as its seller's VAT registration decides."""
-        with pytest.raises(UnsupportedSaleError, match="Invoices to buyers in Poland can't be issued here"):
+        with pytest.raises(UnsupportedSaleError, match="not taxed abroad"):
             tax_treatment("PL")
 
 

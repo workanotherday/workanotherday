@@ -1986,8 +1986,7 @@ class Contract(models.Model):
 
     @property
     def domestic(self) -> bool:
-        """Whether a seller in Poland bills a buyer there. The sale is taxed in Poland, and no
-        invoice here states Polish VAT."""
+        """Whether a seller in Poland bills a buyer there: the sale is exempt from VAT, or charged it."""
         return self.seller.country == POLAND == self.buyer.country
 
     @property
@@ -1999,8 +1998,9 @@ class Contract(models.Model):
 
     @property
     def unissuable(self) -> bool:
-        """Whether its invoices can't be issued here, so that its months are invoiced elsewhere."""
-        return self.domestic or self.to_private_person
+        """Whether its invoices can't be issued here, so that its months are invoiced elsewhere: to a
+        private person, or to a buyer in Poland by an active VAT payer."""
+        return self.to_private_person or (self.domestic and self.seller.vat_registered_from is not None)
 
     def invoiced_elsewhere(self, month: datetime.date) -> bool:
         """Whether `month`, its first day, is invoiced elsewhere: the contract is `unissuable`, or its
@@ -2490,8 +2490,8 @@ class Invoice(models.Model):
     @property
     def unissuable(self) -> bool:
         """Whether it is an invoice that can't be issued here, as `Contract.unissuable` says of the
-        contract."""
-        return self.domestic or self.to_private_person
+        contract: to a private person, or with Polish VAT."""
+        return self.to_private_person or (self.domestic and self.vat_treatment != VatTreatment.EXEMPT)
 
     @property
     def converts_to_pln(self) -> bool:

@@ -1,7 +1,7 @@
 """How a sale is treated for VAT, and the amounts that follow: the net an invoice's revenue is counted
 from, and the gross its buyer owes.
 
-No invoice to a buyer in Poland can be issued here, so these store the ones they need as issued.
+No invoice with Polish VAT can be issued here, so these store the ones they need as issued.
 """
 
 from __future__ import annotations
@@ -249,7 +249,7 @@ class AmountTests(PolishSaleTestCase):
             assert stated == "art. 113 ust. 9 ustawy o VAT"
 
     def test_no_file_is_made_while_a_sale_in_poland_is_refused(self) -> None:
-        with pytest.raises(UnsupportedSaleError, match="buyers in Poland"):
+        with pytest.raises(UnsupportedSaleError, match="Polish VAT"):
             to_domain(self._draft())
 
     def test_a_correction_takes_the_treatment_of_the_invoice_it_corrects(self) -> None:
