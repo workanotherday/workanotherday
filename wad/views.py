@@ -5509,6 +5509,9 @@ VAT_FIGURES = {
     "P_48": "Total VAT deducted",
     "P_51": "VAT to pay",
     "P_53": "Excess VAT",
+    "P_54": "Refund to your bank account",
+    "P_560": "Refund due within 40 days",
+    "P_58": "Refund due within 180 days",
     "P_62": "Excess carried over to {after}",
 }
 
@@ -5571,6 +5574,9 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
     standing = vat.standing(read, documents, due_on=vatue.due_on(year, month, holidays), today=today)
     filed = standing.filed
     produce_reason = vat.refusal(seller, read, documents)
+    # A file not filed yet states the refund chosen for it, until the month moves on from it.
+    if document and not document.is_filed and not any(vat.changed(read, document)):
+        read = dataclasses.replace(read, refund=document.refund)
     # A month recorded by hand is not read here again, but for the VAT it takes over.
     carry_moved = filed is not None and filed.is_recorded_by_hand and standing.status is vatue.Status.CORRECTION
     owing = vat_payments.owed(read, standing, seller.vat_payments.filter(covers=read.date))
@@ -5594,6 +5600,8 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             # without.
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
+            # What the month's first file can carry over or ask back.
+            "excess": read.excess if not produce_reason and filed is None else 0,
             "lines": vatue.lines(read.invoices),
             "charges_vat": any(invoice.vat_rate for invoice in read.invoices),
             "vies_url": VIES_URL,
@@ -5653,12 +5661,21 @@ def _vat_form(document: VatReturn) -> str:
     return "JPK_V7M correction" if is_correction(document) else "JPK_V7M"
 
 
-def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, str, int]]:
-    """The declaration's fields, each with its words and its amount: as recorded for a month filed
-    elsewhere, otherwise as the month stands, and none while something stands in the way. What VIES
-    says of a buyer since does not take a filed month's away."""
+# The declaration's fields that are a choice, stated as 1 and not as an amount.
+VAT_CHOICES = ("P_560", "P_58")
+
+
+def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, str, int | None]]:
+    """The declaration's fields, each with its words and its amount, or none for a choice: as recorded
+    for a month filed elsewhere, otherwise as the month stands, and none while something stands in the
+    way. What VIES says of a buyer since does not take a filed month's away."""
     if filed is not None and filed.is_recorded_by_hand:
-        recorded = {"P_39": filed.carried_in, "P_51": filed.to_pay, "P_62": filed.carried_over}
+        recorded = {
+            "P_39": filed.carried_in,
+            "P_51": filed.to_pay,
+            "P_54": filed.refund,
+            "P_62": filed.carried_over,
+        }
         stated = {field: amount for field, amount in recorded.items() if amount or field == "P_51"}
     else:
         in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
@@ -5666,7 +5683,10 @@ def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, st
 
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
-    return [(field, VAT_FIGURES[field].format(**named), amount) for field, amount in stated.items()]
+    return [
+        (field, VAT_FIGURES[field].format(**named), None if field in VAT_CHOICES else amount)
+        for field, amount in stated.items()
+    ]
 
 
 def _vat_outdated_notice(document: VatReturn, read: vat.Month, filed: VatReturn | None) -> str:
@@ -5697,6 +5717,14 @@ def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     _month_exists(month)
     page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
 
+    # Only what was sent: the hidden amount is not, and keeps what it holds.
+    fields = ("excess", "asked_back", "complete")
+    typed = {name: str(request.POST[name]).strip() for name in fields if name in request.POST}
+    asks_refund = typed.get("excess") == "refund"
+    refund = _whole_zlote(typed.get("asked_back", "")) if asks_refund else 0
+    if refund is None or (asks_refund and not refund):
+        return feedback.refuse(request, vat.REFUND_REFUSAL, "vat_month", **page, field="asked_back", typed=typed)
+
     release_lapsed_claims(VatReturn, seller.pk)
     documents = list(seller.vat_returns.filter(year=year, month=month))
     read = vat.month(seller, year, month)
@@ -5709,7 +5737,8 @@ def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             year,
             month,
             drawn_beside=str(request.POST.get("after", "")).strip(),
-            complete=request.POST.get("complete") is not None,
+            complete="complete" in typed,
+            refund=refund,
         )
     except SchemaValidationError as error:
         # The validator's message quotes what the file holds, the taxpayer's details among it, so
@@ -5718,8 +5747,8 @@ def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
         refusal = _schema_refusal()
 
     if refusal:
-        field = "complete" if refusal == vat.UNCONFIRMED_REFUSAL else ""
-        return feedback.refuse(request, refusal, "vat_month", **page, field=field)
+        field = {vat.UNCONFIRMED_REFUSAL: "complete", vat.REFUND_REFUSAL: "asked_back"}.get(refusal, "")
+        return feedback.refuse(request, refusal, "vat_month", **page, field=field, typed=typed)
 
     return redirect("vat_month", **page)
 
@@ -5752,8 +5781,8 @@ def vat_carry(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
 WHOLE_ZLOTE = "Enter an amount in whole złote."
 
 
-# The amounts a month filed elsewhere is recorded with, in the form's order: P_39, P_51 and P_62.
-VAT_AMOUNTS = ("carried_in", "to_pay", "carried_over")
+# The amounts a month filed elsewhere is recorded with, in the form's order: P_39, P_51, P_54 and P_62.
+VAT_AMOUNTS = ("carried_in", "to_pay", "refund", "carried_over")
 
 
 def _whole_zlote(typed: str) -> int | None:
@@ -5771,7 +5800,7 @@ def vat_record(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     Naming a file produced here (`vat_return`) records that one, or with `unrecord` takes the record
     off it, or marks as not sent one the gateway has held for longer than `submission.LONG_WAIT`, whose
     send the form names (`reference`). Naming none records a file filed elsewhere, the month's first
-    or a correction, with the VAT carried in, to pay and carried over it stated.
+    or a correction, with the VAT carried in, to pay, asked back and carried over it stated.
     """
     seller = _vat_payer(request, pk)
     _month_exists(month)

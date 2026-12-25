@@ -12,9 +12,12 @@ Invoices are read as `wad.vatue` reads them for the VAT-UE, for any buyer that i
 month of their `vat_date`. One whose tax point or rate this does not know sends its month to be filed
 elsewhere, as there.
 
-The months are a chain: VAT deducted beyond what is due is carried over (P_62) into the next month
-(P_39), so a month waits for the one before it to be filed, and asks for a correction when that one's
-correction changes what it carries over.
+VAT deducted beyond what is due is carried over, or asked back to the bank account in the month's
+first file (P_54), whose corrections keep the amount.
+
+The months are a chain: what is carried over (P_62) goes into the next month (P_39), so a month waits
+for the one before it to be filed, and asks for a correction when that one's correction changes what it
+carries over.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from wad.ksef.invoice import VatTreatment
 from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Container, Iterable, Sequence
 
     from wad.models import Purchase
@@ -56,6 +60,7 @@ SALE_COLUMNS: Final = {
 }
 
 UNCONFIRMED_REFUSAL: Final = "Tick the box to confirm there is nothing else to report."
+REFUND_REFUSAL: Final = "Enter an amount in whole złote, no more than the excess VAT."
 
 
 class SalesRow(NamedTuple):
@@ -96,7 +101,8 @@ class Month:
     too, for a VAT number of an EU buyer that VIES does not confirm, as the VAT-UE of the month goes
     (`vatue.Month`): K_12 states only what a VAT-UE does (art. 100 ust. 1 pkt 4 of the VAT act). They
     come from what VIES says now, so they do not unsettle a month filed as it stands. `carried_in` is
-    the VAT the month takes over, or nothing while it is not known.
+    the VAT the month takes over, or nothing while it is not known. `refund` is what is asked back of
+    the VAT deducted beyond what is due: for a month filed from here, what that file asked.
     """
 
     year: int
@@ -104,6 +110,7 @@ class Month:
     invoices: tuple[Invoice, ...] = ()
     purchases: tuple[Purchase, ...] = ()
     carried_in: int | None = None
+    refund: int = 0
     waits: tuple[str, ...] = ()
     elsewhere: tuple[str, ...] = ()
     unconfirmed: tuple[str, ...] = ()
@@ -175,11 +182,43 @@ class Month:
         if carried_in:
             fields["P_39"] = carried_in
         if over:
-            fields["P_53"] = fields["P_62"] = over
+            fields["P_53"] = over
+            if self.refund:
+                fields["P_54"] = self.refund
+                fields["P_560" if self.has_sale else "P_58"] = 1
+            if over > self.refund:
+                fields["P_62"] = over - self.refund
         fields["P_38"] = due
         fields["P_51"] = max(due - deducted, 0)
 
         return dict(sorted(fields.items()))
+
+    @property
+    def excess(self) -> int:
+        """The VAT deducted beyond what is due (P_53), to carry over or to ask back."""
+        return self.declaration.get("P_53", 0)
+
+    @property
+    def has_sale(self) -> bool:
+        """Whether the month has a sale taxed in Poland, or abroad, so that a refund is due within 40 days
+        of filing and not 180 (art. 87 ust. 2, 5 and 5a of the VAT act). An exempt sale gives no right to
+        deduct, so it is not one. Nor is a correction, whose sale was made in its own month, or a sale
+        corrected to nothing. A purchase from abroad is not a sale: 180 days is what the act is sure to
+        give for it."""
+        totals: defaultdict[uuid.UUID, decimal.Decimal] = defaultdict(decimal.Decimal)
+        for invoice in self.invoices:
+            totals[invoice.original.pk] += invoice.revenue_pln or 0
+
+        return any(
+            totals[invoice.pk] > 0
+            for invoice in self.invoices
+            if not invoice.is_correction and invoice.vat_treatment != VatTreatment.EXEMPT
+        )
+
+    @property
+    def refund_days(self) -> int:
+        """How many days from filing the tax office has to pay a refund."""
+        return 40 if self.has_sale else 180
 
     @property
     def to_pay(self) -> int | None:
@@ -239,7 +278,7 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     elsewhere: dict[int, list[str]] = defaultdict(list)
     for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
         elsewhere[entry.revenue_date.month].append(entry.document)
-    carried = _carried_over(seller, year)
+    filed = _latest_filed(seller, year)
 
     return {
         number: _month(
@@ -248,7 +287,7 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
             issued.get(number, []),
             bought[number],
             elsewhere=elsewhere[number],
-            carried=carried,
+            filed=filed,
         )
         for number in numbers
     }
@@ -332,10 +371,11 @@ def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissin
 
 
 def changed(read: Month, filed: VatReturn) -> Parts:
-    """Which parts of the file the month states otherwise now than when `filed` was made. While the
-    VAT the month takes over is not known, it is read as what it was then."""
+    """Which parts of the file the month states otherwise now than when `filed` was made, read with the
+    refund that file asks for. While the VAT the month takes over is not known, it is read as what it was
+    then."""
     carried_in = filed.carried_in if read.carried_in is None else read.carried_in
-    declaration = dataclasses.replace(read, carried_in=carried_in).declaration
+    declaration = dataclasses.replace(read, carried_in=carried_in, refund=filed.refund).declaration
 
     return Parts(
         records=_records_digest(read) != filed.records,
@@ -442,6 +482,7 @@ def produce(  # noqa: PLR0913
     *,
     drawn_beside: str,
     complete: bool,
+    refund: int = 0,
     produced_at: datetime.datetime | None = None,
 ) -> str:
     """Produce the month's next file and keep it, or say why not, the whole sentence: both parts where
@@ -450,7 +491,8 @@ def produce(  # noqa: PLR0913
     `drawn_beside` is the key of the month's newest file on the page it was asked from, so a second
     press or another tab makes no second file. `complete` is the tick that nothing else is to be
     reported, where a contract has no invoice for the month (`uninvoiced`) or a purchase that may belong
-    to it has no payment date (`payment_dates_missing`). `produced_at` is now but where the seed
+    to it has no payment date (`payment_dates_missing`). `refund` is what the month's first file asks
+    back: a correction keeps what the file it corrects asked. `produced_at` is now but where the seed
     produces a file of an earlier day.
 
     Read and written inside one transaction, which on this database takes the write lock first.
@@ -472,6 +514,12 @@ def produce(  # noqa: PLR0913
             return UNCONFIRMED_REFUSAL
 
         filed = latest_filed(documents)
+        if filed is None:
+            if refund > read.excess:
+                return REFUND_REFUSAL
+
+            read = dataclasses.replace(read, refund=refund)
+
         parts = Parts(records=True, declaration=True) if filed is None else changed(read, filed)
         produced_at = produced_at or now_in_poland()
         purpose = jpk_v7m.Purpose.FIRST if filed is None else jpk_v7m.Purpose.CORRECTION
@@ -490,6 +538,7 @@ def produce(  # noqa: PLR0913
             output_vat=figures["P_38"],
             input_vat=figures.get("P_48", 0),
             to_pay=figures["P_51"],
+            refund=read.refund,
             carried_over=figures.get("P_62", 0),
             carried_in=read.carried_in,
             records=_records_digest(read),
@@ -508,12 +557,13 @@ def record_elsewhere(  # noqa: PLR0913
     filed_on: datetime.date,
     carried_in: int,
     to_pay: int,
+    refund: int,
     carried_over: int,
     upo: str = "",
 ) -> str:
     """Record a JPK_V7M of the month filed elsewhere, its first or a correction, with the VAT carried
-    in, to pay and carried over it stated (P_39, P_51, P_62), or say why not, the whole sentence. The
-    month is no longer checked here after, but for the VAT carried over from the month before.
+    in, to pay, asked back and carried over it stated (P_39, P_51, P_54, P_62), or say why not, the whole
+    sentence. The month is no longer checked here after, but for the VAT carried over from the month before.
 
     Not while that is not known, nor beside a file produced here and not filed.
     """
@@ -542,6 +592,7 @@ def record_elsewhere(  # noqa: PLR0913
             upo=upo,
             based_on=filed,
             to_pay=to_pay,
+            refund=refund,
             carried_over=carried_over,
             carried_in=carried_in,
         )
@@ -624,7 +675,7 @@ def claim_refusal(document: VatReturn) -> str:
     if others.filter(state=VatReturn.State.SENDING).exists():
         return f"The Ministry is still processing JPK_V7M for {before:%B %Y}."
 
-    if _carry(seller, day, _carried_over(seller, day.year)) is None:
+    if _carry(seller, day, _latest_filed(seller, day.year)) is None:
         return _carry_wait(seller, day)
 
     return f"The VAT carried over from {before:%B %Y} changed. Delete this file and produce it again."
@@ -637,10 +688,10 @@ def _month(  # noqa: PLR0913
     bought: list[Purchase],
     *,
     elsewhere: list[str],
-    carried: dict[datetime.date, int],
+    filed: dict[datetime.date, VatReturn],
 ) -> Month:
-    """A month read off its invoices, its purchases, the invoices issued elsewhere in it and the VAT
-    carried over from the months before (`_carried_over`)."""
+    """A month read off its invoices, its purchases, the invoices issued elsewhere in it and the files its
+    seller's months stand at (`_latest_filed`)."""
     waits: list[str] = []
     refused: list[str] = []
     unconverted: list[str] = []
@@ -670,7 +721,7 @@ def _month(  # noqa: PLR0913
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
         waits.append(vatue.unconverted_wait("purchase", without_pln))
 
-    carried_in = _carry(seller, day, carried)
+    carried_in = _carry(seller, day, filed)
     if carried_in is None:
         waits.append(_carry_wait(seller, day))
 
@@ -678,16 +729,25 @@ def _month(  # noqa: PLR0913
     if split := _split(seller, day):
         refused.append(split)
 
-    return Month(
+    # One recorded by hand, which has no digests, is not checked here any more.
+    own = filed.get(day)
+    read = Month(
         year=day.year,
         month=day.month,
         invoices=tuple(stated),
         purchases=tuple(purchase for purchase in bought if purchase.amount_pln is not None),
         carried_in=carried_in,
+        refund=own.refund if own and own.records else 0,
         waits=tuple(waits),
         elsewhere=tuple(refused),
         unconfirmed=vatue.unconfirmed(vatue.lines(stated), FILE_ELSEWHERE),
     )
+    if read.refund > read.excess and not waits and not refused:
+        # The refund may have been paid, and the part not due is then paid back, which is not kept here.
+        too_much = f"The excess VAT is now less than the refund you asked for. {FILE_ELSEWHERE}"
+        return dataclasses.replace(read, elsewhere=(too_much,))
+
+    return read
 
 
 def _refused(seller: Seller, invoice: Invoice) -> str:
@@ -711,25 +771,24 @@ def _refused(seller: Seller, invoice: Invoice) -> str:
     return vatue.filed_elsewhere(invoice, FILE_ELSEWHERE)
 
 
-def _carried_over(seller: Seller, year: int) -> dict[datetime.date, int]:
-    """The VAT carried over from each month of the year and the one before it, by the month's first,
-    as its latest filed file states it."""
+def _latest_filed(seller: Seller, year: int) -> dict[datetime.date, VatReturn]:
+    """The latest filed file of each month of the year and the one before it, by the month's first."""
     filed = VatReturn.objects.filter(seller=seller, year__in=(year - 1, year), state=VatReturn.State.FILED)
-    stated = filed.order_by(*VatReturn.LATEST_FILED).values_list("year", "month", "carried_over")
 
-    carried: dict[datetime.date, int] = {}
-    for stated_year, number, amount in stated:
-        carried.setdefault(datetime.date(stated_year, number, 1), amount)
+    latest: dict[datetime.date, VatReturn] = {}
+    for document in filed.order_by(*VatReturn.LATEST_FILED).defer("xml", "upo"):
+        latest.setdefault(datetime.date(document.year, document.month, 1), document)
 
-    return carried
+    return latest
 
 
-def _carry(seller: Seller, day: datetime.date, carried: dict[datetime.date, int]) -> int | None:
+def _carry(seller: Seller, day: datetime.date, filed: dict[datetime.date, VatReturn]) -> int | None:
     """The VAT the month takes over, or nothing while it is not known: none in the month the
     registration took effect, what was typed for the first month kept here otherwise, and for a later
     one what the month before carries over as filed."""
     if day > first_month(seller):
-        return carried.get(_before(day))
+        before = filed.get(_before(day))
+        return before.carried_over if before else None
 
     return 0 if _registered_in(seller, day) else seller.vat_carried_in
 

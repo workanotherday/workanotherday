@@ -1728,8 +1728,8 @@ class VatReturn(MonthlyDocument, RecordableDocument):
 
     A month may hold several, a correction being a file of its own. The figures are the month's as
     it stands after the document, on a correction of its records alone too, whose file states none:
-    the VAT due (P_38), the VAT deducted (P_48), what is to pay (P_51) and what the next month takes
-    over (P_62). `carried_in` is what it took over itself (P_39).
+    the VAT due (P_38), the VAT deducted (P_48), what is to pay (P_51), what is asked back to the bank
+    account (P_54) and what the next month takes over (P_62). `carried_in` is what it took over itself (P_39).
 
     `records` and `declaration` are digests of the two parts of the file as the month stood, read
     by `wad.vat` to say whether it has changed since. One recorded by hand has neither, as the month
@@ -1745,6 +1745,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
     output_vat = models.BigIntegerField(null=True, blank=True)
     input_vat = models.BigIntegerField(null=True, blank=True)
     to_pay = models.PositiveBigIntegerField()
+    refund = models.PositiveBigIntegerField(default=0)
     carried_over = models.PositiveBigIntegerField()
     carried_in = models.PositiveBigIntegerField()
 

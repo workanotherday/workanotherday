@@ -156,27 +156,34 @@ class VatTestCase(TaxpayerTestCase):
     def _documents(self, number: int = NOVEMBER) -> list[VatReturn]:
         return list(self.seller.vat_returns.filter(year=2026, month=number))
 
-    def _try(self, number: int = NOVEMBER, *, complete: bool = False) -> str:
+    def _try(self, number: int = NOVEMBER, *, complete: bool = False, refund: int = 0) -> str:
         """Produce a month's next file from a page showing what is there, and return what it says."""
         newest = next(iter(self._documents(number)), None)
+        drawn_beside = str(newest.pk) if newest else ""
 
-        return vat.produce(self.seller, 2026, number, drawn_beside=str(newest.pk) if newest else "", complete=complete)
+        return vat.produce(self.seller, 2026, number, drawn_beside=drawn_beside, complete=complete, refund=refund)
 
-    def _produced(self, number: int = NOVEMBER) -> VatReturn:
-        assert self._try(number) == ""
+    def _produced(self, number: int = NOVEMBER, *, refund: int = 0) -> VatReturn:
+        assert self._try(number, refund=refund) == ""
 
         return self._documents(number)[0]
 
-    def _filed(self, number: int = NOVEMBER, filed_on: datetime.date = TODAY) -> VatReturn:
+    def _filed(self, number: int = NOVEMBER, filed_on: datetime.date = TODAY, *, refund: int = 0) -> VatReturn:
         """The month's next file, produced and filed."""
-        document = self._produced(number)
+        document = self._produced(number, refund=refund)
         VatReturn.objects.filter(pk=document.pk).update(state=VatReturn.State.FILED, filed_on=filed_on)
         document.refresh_from_db()
 
         return document
 
     def _elsewhere(
-        self, number: int = NOVEMBER, *, carried_in: int | None = None, to_pay: int = 0, carried_over: int = 0
+        self,
+        number: int = NOVEMBER,
+        *,
+        carried_in: int | None = None,
+        to_pay: int = 0,
+        refund: int = 0,
+        carried_over: int = 0,
     ) -> str:
         """Record a month as filed elsewhere, with what it takes over now unless told otherwise, and
         return what it says."""
@@ -192,6 +199,7 @@ class VatTestCase(TaxpayerTestCase):
             filed_on=TODAY,
             carried_in=carried_in,
             to_pay=to_pay,
+            refund=refund,
             carried_over=carried_over,
         )
 
@@ -210,6 +218,14 @@ def parts_of(document: VatReturn) -> tuple[str, bool, bool]:
         root.find("v7m:Ewidencja", NAMESPACES) is not None,
         root.find("v7m:Deklaracja", NAMESPACES) is not None,
     )
+
+
+def declared(document: VatReturn) -> dict[str, int]:
+    """The figures the declaration of a produced file states, by field."""
+    positions = etree.fromstring(bytes(document.xml)).find("v7m:Deklaracja/v7m:PozycjeSzczegolowe", NAMESPACES)
+    assert positions is not None
+
+    return {etree.QName(each).localname: int(each.text or "") for each in positions}
 
 
 FIRST = (jpk_v7m.Purpose.FIRST, True, True)
@@ -619,6 +635,187 @@ class PolishPurchaseTests(VatTestCase):
         Purchase.objects.filter(pk=purchase.pk).update(ksef_number="5261040828-20261130-010080DD2B5E-26")
 
         assert parts_of(self._produced()) == CORRECTS_RECORDS
+
+
+class RefundTests(VatTestCase):
+    """VAT to deduct beyond what is due, asked back to the bank account. Every file produced is checked
+    against the schema."""
+
+    TOO_LITTLE = "The excess VAT is now less than the refund you asked for. File this month's JPK_V7M elsewhere."
+
+    def test_all_of_it_after_a_sale_abroad(self) -> None:
+        """23% of 10 000. A sale abroad gives the right to 40 days (art. 87 ust. 5 of the VAT act)."""
+        self._sale(AMERICAN, "4000.00")
+        self._polish_purchase("10000.00")
+
+        document = self._produced(refund=2300)
+
+        assert declared(document) == {
+            "P_11": 4000,
+            "P_37": 4000,
+            "P_38": 0,
+            "P_42": 10000,
+            "P_43": 2300,
+            "P_48": 2300,
+            "P_51": 0,
+            "P_53": 2300,
+            "P_54": 2300,
+            "P_560": 1,
+        }
+        assert (document.refund, document.carried_over) == (2300, 0)
+
+    def test_part_of_it_in_a_month_without_a_sale(self) -> None:
+        """180 days (art. 87 ust. 5a of the VAT act), and the rest carried over."""
+        self._polish_purchase("10000.00", fixed_asset=True)
+
+        document = self._produced(refund=1000)
+
+        assert declared(document) == {
+            "P_38": 0,
+            "P_40": 10000,
+            "P_41": 2300,
+            "P_48": 2300,
+            "P_51": 0,
+            "P_53": 2300,
+            "P_54": 1000,
+            "P_58": 1,
+            "P_62": 1300,
+        }
+        assert (document.refund, document.carried_over) == (1000, 1300)
+
+    def test_the_months_that_have_a_sale(self) -> None:
+        def price_cut() -> None:
+            """December's correction of a sale of November."""
+            sale = self._sale(AMERICAN, "4000.00")
+            store_correction(
+                sale, "-10.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(2026, DECEMBER, 10)
+            )
+
+        def taken_back() -> None:
+            """A sale of December corrected to nothing."""
+            sale = self._sale(AMERICAN, "4000.00", DECEMBER)
+            store_correction(
+                sale, "-4000.00", cause=Invoice.CorrectionCause.MISTAKE, issued_on=datetime.date(2027, 1, 5)
+            )
+
+        self._elsewhere()
+        for name, sold, term in (
+            ("in Poland", lambda: self._sale(POLISH, "100.00", DECEMBER), "P_560"),
+            ("in the EU", lambda: self._sale(GERMAN, "100.00", DECEMBER), "P_560"),
+            ("outside the EU", lambda: self._sale(AMERICAN, "100.00", DECEMBER), "P_560"),
+            ("a purchase from abroad", lambda: self._purchase("100.00", DECEMBER), "P_58"),
+            ("a correction of an earlier sale", price_cut, "P_58"),
+            ("a sale corrected to nothing", taken_back, "P_58"),
+        ):
+            with self.subTest(name):
+                Invoice.objects.filter(corrects__isnull=False).delete()
+                Invoice.objects.all().delete()
+                Contract.objects.all().delete()
+                Purchase.objects.all().delete()
+                self.seller.vat_returns.filter(month=DECEMBER).delete()
+                self._polish_purchase("10000.00", DECEMBER)
+                sold()
+
+                figures = declared(self._produced(DECEMBER, refund=100))
+
+                assert [field for field in ("P_560", "P_58") if field in figures] == [term]
+
+    def test_an_exempt_sale_is_not_one(self) -> None:
+        """It gives no right to deduct (art. 86 ust. 1 of the VAT act). It is in a month kept here only
+        through a correction."""
+        exempt = self._sale(POLISH, "1000.00", OCTOBER)
+        assert exempt.vat_treatment == "zw"
+
+        assert not vat.Month(2026, OCTOBER, invoices=(exempt,)).has_sale
+
+    def test_three_months_carry_what_was_not_asked_back(self) -> None:
+        """October 2300 - 1000 = 1300. November 1300 + 230 - 1530 = 0. December starts from nothing."""
+        self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
+        self._polish_purchase("10000.00", OCTOBER)
+        self._polish_purchase("1000.00")
+        self._polish_purchase("100.00", DECEMBER)
+
+        assert self._filed(OCTOBER, refund=1000).carried_over == 1300
+        november = self._month().declaration
+        assert (november["P_39"], november["P_53"]) == (1300, 1530)
+        assert self._filed(refund=1530).carried_over == 0
+        december = self._month(DECEMBER).declaration
+        assert "P_39" not in december
+        assert december["P_62"] == 23
+
+    def test_an_amount_the_month_does_not_have_is_refused(self) -> None:
+        self._polish_purchase("100.00")
+
+        assert self._try(refund=24) == vat.REFUND_REFUSAL
+        assert self._documents() == []
+        assert self._produced(refund=23).refund == 23
+
+    def test_a_filed_month_is_compared_with_the_refund_it_was_filed_with(self) -> None:
+        self._polish_purchase("10000.00")
+        self._filed(refund=1000)
+
+        assert self._month().declaration["P_54"] == 1000
+        assert self._status() is vatue.Status.FILED
+        assert self._try() == "Not produced: already filed, and nothing has changed since."
+
+    def test_a_correction_keeps_the_refund(self) -> None:
+        self._polish_purchase("10000.00")
+        self._filed(refund=1000)
+        self._polish_purchase("-5000.00")
+
+        assert self._status() is vatue.Status.CORRECTION
+        correction = self._filed()
+
+        assert parts_of(correction) == CORRECTS_BOTH
+        assert (correction.refund, correction.carried_over) == (1000, 150)
+        figures = declared(correction)
+        assert (figures["P_53"], figures["P_54"], figures["P_62"]) == (1150, 1000, 150)
+        assert self._status() is vatue.Status.FILED
+        assert self._month(DECEMBER).carried_in == 150
+
+    def test_a_month_left_with_less_than_the_refund_goes_elsewhere(self) -> None:
+        """Where a correction leaves 805, and then 805 less than nothing."""
+        self._polish_purchase("10000.00")
+        self._filed(refund=1000)
+
+        for taken_off in ("-6500.00", "-7000.00"):
+            with self.subTest(taken_off):
+                self._polish_purchase(taken_off)
+
+                assert self._month().elsewhere == (self.TOO_LITTLE,)
+                assert self._status() is vatue.Status.CORRECTION
+                assert self._try() == f"Not produced: {self.TOO_LITTLE[0].lower()}{self.TOO_LITTLE[1:]}"
+
+        assert self._elsewhere(to_pay=805) == ""
+        assert self._status() is vatue.Status.FILED
+        assert self._month().elsewhere == ()
+
+    def test_less_carried_in_can_leave_less_than_the_refund(self) -> None:
+        self._elsewhere(carried_over=100)
+        self._polish_purchase("100.00", DECEMBER)
+        self._filed(DECEMBER, refund=120)
+        self._elsewhere(carried_over=90)
+
+        assert self._month(DECEMBER).elsewhere == (self.TOO_LITTLE,)
+
+    def test_a_month_that_waits_is_not_sent_elsewhere_yet(self) -> None:
+        """What it waits for may bring the refund back."""
+        purchase = self._polish_purchase("10000.00")
+        self._filed(refund=1000)
+        Purchase.objects.filter(pk=purchase.pk).update(deduct=None)
+
+        read = self._month()
+
+        assert read.waits
+        assert read.elsewhere == ()
+
+    def test_a_month_filed_elsewhere_with_a_refund(self) -> None:
+        assert self._elsewhere(refund=2000, carried_over=300) == ""
+
+        (record,) = self._documents()
+        assert (record.refund, record.carried_over) == (2000, 300)
+        assert self._month().elsewhere == ()
+        assert self._month(DECEMBER).carried_in == 300
 
 
 class RowTests(VatTestCase):

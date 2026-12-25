@@ -225,7 +225,11 @@ class ExportTests(IsolationTestCase):
             produced_at=timezone.now() + datetime.timedelta(days=1),
         )
         self.recorded_vat = self._vat_return(
-            self.filed_vat.month - 1, state=VatReturn.State.FILED, filed_on=self.filed_vat.filed_on, upo=JPK_V7M_UPO
+            self.filed_vat.month - 1,
+            refund=1840,
+            state=VatReturn.State.FILED,
+            filed_on=self.filed_vat.filed_on,
+            upo=JPK_V7M_UPO,
         )
 
     def _vat_return(self, month: int, **fields: object) -> VatReturn:
@@ -387,6 +391,8 @@ class ExportTests(IsolationTestCase):
         records = self._records()
 
         (seller,) = records["sellers"]
+        refunds = {each["id"]: each["refund"] for each in seller["vat_returns"]}
+        assert (refunds[str(self.filed_vat.pk)], refunds[str(self.recorded_vat.pk)]) == (0, 1840)
         assert seller["address"] == self.stranger.seller.address
         assert seller["email"] == self.stranger.seller.email
         assert seller["date_of_birth"] == self.stranger.seller.date_of_birth.isoformat()  # ty: ignore[missing-union-attribute]

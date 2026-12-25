@@ -32,6 +32,7 @@ from wad.tests.test_vat import (
     GERMAN,
     NOVEMBER,
     OCTOBER,
+    POLISH,
     TODAY,
     VatTestCase,
     parts_of,
@@ -82,7 +83,7 @@ class PageTestCase(VatTestCase):
         """Post a form recording a filing as the page draws it."""
         return self.client.post(
             self._url("vat_record", month),
-            {"after": self._newest(month), "filed_on": TODAY.isoformat(), **data},
+            {"after": self._newest(month), "filed_on": TODAY.isoformat(), "refund": "0", **data},
         )
 
     def _done(self, response, month: int = NOVEMBER) -> None:  # noqa: ANN001
@@ -107,6 +108,22 @@ def offers(page: str, label: str) -> bool:
     tag = re.search(rf"<button([^>]*)>{label}</button>", page)
 
     return tag is not None and " disabled" not in tag.group(1)
+
+
+def selected(page: str, name: str) -> str | None:
+    """The value chosen in the select of that name, or None for a page without it."""
+    found = re.search(rf'<select[^>]*name="{name}".*?</select>', page, re.DOTALL)
+    if found is None:
+        return None
+
+    chosen = re.search(r'<option value="([^"]*)" selected', found.group())
+
+    return chosen.group(1) if chosen else ""
+
+
+def is_ticked(page: str, name: str) -> bool:
+    """Whether the checkbox of that id is ticked."""
+    return re.search(rf'<input[^>]*id="{name}"[^>]* checked', page) is not None
 
 
 def field(page: str, name: str) -> str | None:
@@ -530,6 +547,128 @@ class ProduceTests(PageTestCase):
         return f"Don't file this yet. {wait} If you already filed it elsewhere, record it under Filed elsewhere."
 
 
+class RefundTests(PageTestCase):
+    """November 2026, with 2300 to deduct, no sale, and nothing due."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._polish_purchase("10000.00")
+
+    def test_a_month_with_excess_vat_offers_to_carry_it_over_or_ask_it_back(self) -> None:
+        page = self._page()
+
+        assert selected(page, "excess") == "carry"
+        assert field(page, "asked_back") == "2300"
+        assert "Due within 180 days of filing" in page
+
+        self._sale(AMERICAN, "4000.00")
+
+        assert "Due within 40 days of filing" in self._page()
+
+    def test_a_month_without_excess_vat_offers_nothing(self) -> None:
+        self._sale(POLISH, "10000.00")
+
+        page = self._page()
+
+        assert offers(page, "Produce JPK_V7M")
+        assert 'name="excess"' not in page
+
+    def test_the_excess_is_carried_over_unless_asked_back(self) -> None:
+        self._done(self._press(excess="carry", asked_back="2300"))
+
+        (document,) = self._documents()
+        assert (document.refund, document.carried_over) == (0, 2300)
+
+    def test_a_part_asked_back_is_stated_by_the_file_and_the_page(self) -> None:
+        self._done(self._press(excess="refund", asked_back="1 000"))
+
+        (document,) = self._documents()
+        assert (document.refund, document.carried_over) == (1000, 1300)
+        page = self._page()
+        figures = self._figures(page)
+        assert figures["P_54"] == ("Refund to your bank account", "1 000.00")
+        assert figures["P_58"] == ("Refund due within 180 days", "")
+        assert figures["P_62"] == ("Excess carried over to December", "1 300.00")
+        assert "Delete this file" not in page
+
+        self._done(self._record_filing(vat_return=str(document.pk)))
+
+        page = self._page()
+        assert self._figures(page) == figures
+        assert self._chip(page) == "Filed 12 Jan"
+
+    def test_a_correction_doesnt_ask_again(self) -> None:
+        self._filed(refund=1000)
+        self._polish_purchase("100.00")
+
+        page = self._page()
+
+        assert offers(page, "Produce correction")
+        assert 'name="excess"' not in page
+        assert self._figures(page)["P_54"] == ("Refund to your bank account", "1 000.00")
+
+        self._done(self._press())
+
+        assert self._documents()[0].refund == 1000
+
+    def test_an_amount_the_month_does_not_have_is_refused_at_the_field_and_kept(self) -> None:
+        """With the tick, which would have to be given again."""
+        self._contract(*AMERICAN)
+        for typed in ("", "0", "2301", "10.50", "some"):
+            with self.subTest(typed=typed):
+                response = self._press(excess="refund", asked_back=typed, complete="on")
+
+                said = "Enter an amount in whole złote, no more than the excess VAT."
+                assert refused(response, to=self._url(), field="asked_back") == said
+                page = self._page()
+                assert said in page
+                assert selected(page, "excess") == "refund"
+                assert field(page, "asked_back") == typed
+                assert is_ticked(page, "complete")
+
+        assert self._documents() == []
+
+    def test_the_refund_is_kept_where_the_tick_is_missing(self) -> None:
+        self._contract(*AMERICAN)
+
+        self._press(excess="refund", asked_back="1000")
+
+        page = self._page()
+        assert "Tick the box to confirm there is nothing else to report." in page
+        assert selected(page, "excess") == "refund"
+        assert field(page, "asked_back") == "1000"
+        assert not is_ticked(page, "complete")
+
+    def test_the_amount_is_still_all_of_it_after_a_refusal_with_carry_over_chosen(self) -> None:
+        """The browser doesn't send the hidden amount."""
+        self._contract(*AMERICAN)
+
+        self._press(excess="carry")
+
+        page = self._page()
+        assert "Tick the box to confirm there is nothing else to report." in page
+        assert selected(page, "excess") == "carry"
+        assert field(page, "asked_back") == "2300"
+
+    def test_a_month_left_with_less_than_the_refund_is_recorded_as_corrected_elsewhere(self) -> None:
+        self._filed(refund=1000)
+        self._polish_purchase("-6500.00")
+
+        page = self._page()
+
+        assert "The excess VAT is now less than the refund you asked for." in page
+        assert not offers(page, "Produce correction")
+        assert current_step(page) == "File"
+        assert self._chip(page) == "Correction needed"
+        assert [field(page, name) for name in ("to_pay", "refund", "carried_over")] == ["0", "1000", "1300"]
+
+        self._done(self._record_filing(carried_in="0", to_pay="0", refund="805", carried_over="0"))
+
+        page = self._page()
+        assert self._chip(page) == "Filed 12 Jan"
+        assert self._figures(page)["P_54"] == ("Refund to your bank account", "805.00")
+
+
 class DeleteTests(PageTestCase):
     def _delete(self, document: VatReturn):  # noqa: ANN202
         return self.client.post(reverse("vat_return_delete", kwargs={"pk": document.pk}))
@@ -574,14 +713,16 @@ class RecordTests(PageTestCase):
     def test_a_month_filed_elsewhere_states_the_figures_typed(self) -> None:
         self._sale(("MC", "FR24365542273"), "4000.00")
 
-        self._done(self._record_filing(to_pay="1 840", carried_over="99999999999999", carried_in="0"))
+        self._done(self._record_filing(to_pay="1 840", refund="60", carried_over="99999999999999", carried_in="0"))
 
         [document] = self._documents()
         assert document.is_recorded_by_hand
-        assert (document.to_pay, document.carried_over, document.carried_in) == (1840, 10**14 - 1, 0)
+        assert (document.to_pay, document.refund, document.carried_over) == (1840, 60, 10**14 - 1)
+        assert document.carried_in == 0
         page = self._page()
         assert self._figures(page) == {
             "P_51": ("VAT to pay", "1 840.00"),
+            "P_54": ("Refund to your bank account", "60.00"),
             "P_62": ("Excess carried over to December", "99 999 999 999 999.00"),
         }
         assert self._chip(page) == "Filed 12 Jan"
@@ -631,6 +772,7 @@ class RecordTests(PageTestCase):
             ("filed_on", "2027-01-13", too_early),
             ("to_pay", "", "Enter an amount in whole złote."),
             ("to_pay", "-5", "Enter an amount in whole złote."),
+            ("refund", "", "Enter an amount in whole złote."),
             ("carried_over", "1.50", "Enter an amount in whole złote."),
             ("carried_in", "some", "Enter an amount in whole złote."),
             ("to_pay", "1" * 15, "Enter an amount in whole złote."),
