@@ -642,6 +642,17 @@ class FiledElsewhereRefusalTests(VatTestCase):
             "File this month's JPK_V7M elsewhere."
         )
 
+    def test_a_correction_of_an_invoice_with_vat_the_registration_was_dated_past(self) -> None:
+        """November is not kept here any more, so its VAT was stated in no month December could take it off."""
+        invoice = self._sale(POLISH, "100.00")
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        lowered = PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
+
+        assert self._refusal(DECEMBER) == (
+            f"Invoice {lowered.number} charges VAT, but you weren't an active VAT payer by then. "
+            "File this month's JPK_V7M elsewhere."
+        )
+
     def test_a_price_raised_with_vat_for_a_later_event(self) -> None:
         """Its month is the one the event arose in, which nothing here records."""
         invoice = self._sale(POLISH, "100.00")

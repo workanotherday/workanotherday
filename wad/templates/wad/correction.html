@@ -27,8 +27,9 @@
     the two answers below rather than here.
     {% endcomment %}
     <div class="notice mt-4">
-        If the month this correction counts in already has its rycza&#322;t paid, or the year's
-        JPK_EWP is filed, you will need to correct them.
+        If the month this correction counts in already has its rycza&#322;t
+        paid{% if corrected.seller.keeps_vat %} or its JPK_V7M filed{% endif %}, or the year's JPK_EWP is filed, you
+        will need to correct them.
     </div>
 
     <div class="card-heading">
@@ -120,6 +121,7 @@
                             <span class="block text-xs text-subtle mt-0.5">
                                 For example a discount, or work returned or refused.
                                 Counts in the month of its issue date, which is the day you last saved it.
+                                {% if corrected.seller.keeps_vat %}If the price goes up, file that month's JPK_V7M elsewhere.{% endif %}
                             </span>
                         </span>
                     </label>

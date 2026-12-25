@@ -8889,8 +8889,10 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             party.refresh_from_db()
             return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
+        registered = None
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
+            registered = Seller.objects.values_list("vat_registered_from", flat=True).get(pk=party.pk)
         party.save()
         if isinstance(party, Seller):
             parties.follow_switches(party)
@@ -8910,6 +8912,8 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             break
 
     feedback.toast(request, done)
+    if isinstance(party, Seller) and party.vat_registered_from != registered and (unstated := vat.unstated(party)):
+        feedback.warn(request, unstated)
 
     return redirect(f"{kind.lower()}_edit", pk=party.pk)
 

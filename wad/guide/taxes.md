@@ -902,6 +902,8 @@ page.
   - an invoice to a buyer without a tax number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
+  - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
+    after it;
   - a VAT registration that took effect after the 1st of the month.
 - From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
   [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting

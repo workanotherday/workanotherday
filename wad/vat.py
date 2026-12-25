@@ -35,7 +35,7 @@ from wad import jpk_v7m, purchases, submission, vatue
 from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
-from wad.feedback import not_done
+from wad.feedback import listed, not_done
 from wad.ksef.invoice import VatTreatment
 from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
 
@@ -269,6 +269,25 @@ def is_filed_for(contract: Contract) -> bool:
     issued = contract.invoices.filter(state__in=Invoice.ISSUED_STATES).select_related("corrects__corrects")
 
     return any((invoice.vat_date.year, invoice.vat_date.month) in months_filed for invoice in issued)
+
+
+def unstated(seller: Seller) -> str:
+    """What the seller's page says of invoices with VAT whose period ended before its registration, dated
+    later or taken off since: no month kept here states them. Empty where there is none."""
+    if not seller.keeps_taxes:
+        return ""
+
+    charged = Invoice.objects.filter(
+        seller=seller, corrects__isnull=True, vat_treatment=VatTreatment.STANDARD, state__in=Invoice.SENT_STATES
+    )
+    periods = charged.order_by("period_end", "number").values_list("number", "period_end")
+    numbers = [number for number, ended in periods if not seller.charges_vat_on(ended)]
+    if not numbers:
+        return ""
+
+    documents = f"invoice{'s' if len(numbers) > 1 else ''} {listed(numbers)}"
+
+    return f"VAT on {documents} is in no JPK_V7M here, as you weren't an active VAT payer by then."
 
 
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
@@ -639,13 +658,17 @@ def _month(  # noqa: PLR0913
 
 def _refused(seller: Seller, invoice: Invoice) -> str:
     """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale in Poland that
-    states no VAT treatment, or an exemption the seller no longer had, its registration dated back
-    since, or one the VAT-UE's rules send elsewhere too."""
+    states no VAT treatment, an exemption or VAT that the seller's registration, moved since, doesn't bear
+    out, or one the VAT-UE's rules send elsewhere too."""
     if invoice.domestic and not invoice.vat_treatment:
         return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
 
     if invoice.vat_treatment == VatTreatment.EXEMPT and seller.charges_vat_on(invoice.period_end):
         return f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. {FILE_ELSEWHERE}"
+
+    # Its own month is not kept here, so a correction of it in a later one would take off VAT no month stated.
+    if invoice.vat_rate and not seller.charges_vat_on(invoice.period_end):
+        return f"Invoice {invoice.number} charges VAT, but you weren't an active VAT payer by then. {FILE_ELSEWHERE}"
 
     if not invoice.buyer_tax_id:
         return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"

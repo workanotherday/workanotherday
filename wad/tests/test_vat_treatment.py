@@ -30,6 +30,7 @@ from wad.mcp import tools
 from wad.models import Buyer, Contract, Invoice, InvoiceLine, Seller
 from wad.tests.clock import today_is
 from wad.tests.factories import draft_form, store_correction, store_invoice
+from wad.tests.pages import said
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
 
 D = decimal.Decimal
@@ -397,6 +398,17 @@ class TaxedSaleTests(PolishSaleTestCase):
         Invoice.objects.filter(pk=lowered.pk).update(issue_date=last_day(MARCH + 2))
         says(lowered, MARCH + 2)
 
+    def test_the_correction_form_names_the_jpk_v7m_where_it_is_kept_here(self) -> None:
+        issued = self._issue(self._draft())
+
+        for kept in (True, False):
+            Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=kept)
+            page = self.client.get(reverse("invoice_correct", kwargs={"pk": issued.pk})).content.decode()
+            page = " ".join(page.split())
+            with self.subTest(kept=kept):
+                assert ("ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page) is kept
+                assert ("If the price goes up, file that month's JPK_V7M elsewhere." in page) is kept
+
     def test_a_payment_in_pln_is_stated_without_its_vat(self) -> None:
         """It is what the exchange difference compares. The buyer paid the VAT on top."""
         self._rate(last_day(MARCH), "4.0000")
@@ -444,14 +456,9 @@ class TaxedSaleTests(PolishSaleTestCase):
             "issue the correction elsewhere, then add it on the Register tab."
         ) in self._page(issued)
 
-    def test_registering_for_vat_on_the_sellers_page_discards_the_file_of_a_tested_draft(self) -> None:
-        """It states the sale as exempt, and a send would go out with it."""
-        self._registered(None)
-        tested, before = self._ready(self._draft()), self._ready(self._draft(number=MARCH - 1))
-        for record in (tested, before):
-            freeze(record)
-
-        self.client.post(
+    def _save_seller(self, registered: datetime.date | None, **fields: str):  # noqa: ANN202
+        """The answer to the seller's form saved with a VAT registration, or without one."""
+        return self.client.post(
             reverse("seller_edit", kwargs={"pk": self.seller.pk}),
             {
                 "name": self.seller.name,
@@ -459,11 +466,44 @@ class TaxedSaleTests(PolishSaleTestCase):
                 "country": "PL",
                 "nip": self.seller.nip,
                 "invoicing_enabled": "1",
-                "vat_registered": "1",
-                "vat_registered_from": month(MARCH).isoformat(),
+                "vat_registered": "1" if registered else "",
+                "vat_registered_from": registered.isoformat() if registered else "",
                 "email": "me@example.com",
+                **fields,
             },
         )
+
+    def test_a_registration_moved_past_an_issued_invoice_says_its_vat_is_stated_nowhere(self) -> None:
+        """Said as it moves, for a seller whose JPK_V7M is kept here."""
+        issued = self._issue(self._draft())
+        taxes = {
+            "taxes_enabled": "1",
+            "first_name": "Tomasz",
+            "last_name": "Sarniecki",
+            "date_of_birth": "1985-03-14",
+            "kod_urzedu": "0225",
+            "business_started_on": f"{YEAR - 1}-01-01",
+            "first_month_month": "1",
+            "first_month_year": str(YEAR - 1),
+        }
+        stated_nowhere = (
+            f"VAT on invoice {issued.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+        )
+
+        assert said(self._save_seller(last_day(MARCH), **taxes)) == ["Seller saved."]
+        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved."]
+        assert said(self._save_seller(None, **taxes)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(month(MARCH + 1))) == ["Seller saved."]
+
+    def test_registering_for_vat_on_the_sellers_page_discards_the_file_of_a_tested_draft(self) -> None:
+        """It states the sale as exempt, and a send would go out with it."""
+        self._registered(None)
+        tested, before = self._ready(self._draft()), self._ready(self._draft(number=MARCH - 1))
+        for record in (tested, before):
+            freeze(record)
+
+        self._save_seller(month(MARCH))
 
         tested.refresh_from_db()
         before.refresh_from_db()
