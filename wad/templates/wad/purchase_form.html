@@ -129,7 +129,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                     {% field_error "received_on" %}
                 </div>
                 <div>
-                    <div class="field-head"><label for="service_end">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-service_end" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it.{% endhint %}</div>
+                    <div class="field-head"><label for="service_end">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-service_end" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-service_end-poland" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it. For phone, internet, energy, rent or leasing, the invoice date.{% endhint %}</span></div>
                     <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
                     {% field_error "service_end" %}
                 </div>

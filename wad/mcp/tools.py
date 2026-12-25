@@ -241,7 +241,10 @@ PURCHASE_FIELDS = {
     },
     "service_end": {
         "type": "string",
-        "description": "The last day of the period billed, or the day a one-off was delivered, as YYYY-MM-DD.",
+        "description": (
+            "The last day of the period billed, or the day a one-off was delivered, as YYYY-MM-DD. For phone, "
+            "internet, energy, rent or leasing from Poland, the invoice's date."
+        ),
     },
     "paid_on": {"type": "string", "description": "The day it was paid, as YYYY-MM-DD. Left out until it is paid."},
     "amount": {
@@ -2494,12 +2497,13 @@ TOOLS: tuple[Tool, ...] = (
             "and with deduct true the same VAT is deducted in the same month. A supplier in Poland charges the "
             "VAT: net, vat_charged and vat_charged_pln are what the invoice states, net_pln is net at NBP's rate, "
             "vat is null, and with deduct true vat_charged_pln is deducted in vat_month. That is the later of the "
-            "months of tax_point and received_on, or deducted_in where the user chose one. With car true half "
-            "the VAT is deducted. fixed_asset is stated apart in the JPK_V7M. Negative amounts are a supplier's "
-            "correction. The amounts in PLN are null until NBP's rate is known: once tax_point has come, the user "
-            "opens the year's Purchases tab in the app to convert the amount. payment_date_missing is true where "
-            "paid_on is null and paying before service_end may move the purchase to an earlier month. deduct "
-            "is null until the user answers it. pdf is the name of the invoice's PDF kept with it, or null. "
+            "months of tax_point and received_on, received_on's alone for a correction that lowers the VAT, or "
+            "deducted_in where the user chose one. With car true half the VAT is deducted. fixed_asset is stated "
+            "apart in the JPK_V7M. Negative amounts are a supplier's correction. The amounts in PLN are null until "
+            "NBP's rate is known: once tax_point has come, the user opens the year's Purchases tab in the app to "
+            "convert the amount. payment_date_missing is true where paid_on is null and paying before service_end "
+            "may move the purchase to an earlier month. deduct is null until the user answers it. pdf is the name "
+            "of the invoice's PDF kept with it, or null. "
             "Refused for a seller whose vat_registered_from is null."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
@@ -2538,7 +2542,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "Changes the fields given on a purchase list_purchases lists, as Save on its form in the app "
             "does, the fields not given staying as they are. An empty string clears an optional field. A "
-            "change to the amount, the net, the currency or the tax point converts it to PLN again. Refused as "
+            "change to the amount, the net, the currency or the tax point converts it to PLN again, but never the "
+            "VAT: give vat_charged_pln with a new vat_charged in a currency other than PLN. Refused as "
             "create_purchase is, with nothing saved. Answers as create_purchase does: same_invoice_ids lists "
             "every match, those the user knows of already included."
         ),
