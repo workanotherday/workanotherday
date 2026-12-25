@@ -5771,6 +5771,7 @@ def obligations_view(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
         {
             "seller": seller,
             "schedule": schedule,
+            "exemption": vat_exemption.year(seller, year),
             "holidays_stale": stale,
             # None of them for a year with no months, which the page says instead of listing them.
             "return_deadline": deadlines.get(obligations.DeadlineKind.RETURN),

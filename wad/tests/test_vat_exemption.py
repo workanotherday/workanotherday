@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import re
 
 import pytest
 from django.test import SimpleTestCase
 from django.urls import reverse
 
-from wad import drafting, vat_exemption
+from wad import drafting, notifications, vat_exemption
 from wad.invoicing import contract_missing, draft_missing, missing_sentence, refresh_drafts, sale_refusal
 from wad.ksef import submission
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.templatetags.money import money
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_vat_treatment import PolishSaleTestCase
 
@@ -197,3 +199,65 @@ class DraftTests(ExemptSaleTestCase):
         record.refresh_from_db()
         assert record.state == Invoice.State.DRAFT
         assert "over the VAT exemption limit" in page
+
+
+class ShownTests(ExemptSaleTestCase):
+    """How much of the limit is used, on the year's Overview and by the bell."""
+
+    def _overview(self) -> str:
+        page = self.client.get(reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR})).content.decode()
+
+        return " ".join(re.sub(r"<[^>]+>", "", page).split())
+
+    def _bell(self, year: int = YEAR) -> list[notifications.Notification]:
+        found = notifications.current(self.user, datetime.date(year, 7, 1))
+
+        return [each for each in found if each.kind == notifications.Kind.VAT_EXEMPTION]
+
+    def test_the_overview_says_so_only_where_there_are_such_sales(self) -> None:
+        self.client.force_login(self.user)
+        assert "Exempt sales in Poland" not in self._overview()
+
+        self._issue(self._draft())
+        used = f"{money(10000)} of {money(LIMIT)}".split()
+        assert f"Exempt sales in Poland: {' '.join(used)} zł" in self._overview()
+
+    def test_the_bell_says_so_from_80_per_cent_and_again_once_over(self) -> None:
+        self._entry(LIMIT * 8 / 10 - D("0.01"), month(1))
+        assert self._bell() == []
+
+        self._entry("0.01", month(1))
+        near = self._bell()
+        assert [each.title for each in near] == ["VAT exemption limit nearly reached"]
+        assert near[0].about == f"{money(LIMIT * 8 / 10)} of {money(LIMIT)} zł in {YEAR}"
+        assert near[0].url == reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR})
+
+        self._entry(LIMIT * 2 / 10, month(1))
+        assert [each.key for each in self._bell()] == [each.key for each in near]
+
+        self._entry("0.01", month(1))
+        over = self._bell()
+        assert [each.title for each in over] == ["VAT exemption limit exceeded"]
+        assert over[0].url == reverse("seller_edit", kwargs={"pk": self.seller.pk})
+        assert over[0].key != near[0].key
+
+    def test_a_year_over_the_limit_is_listed_the_next_year_and_one_near_it_is_not(self) -> None:
+        self._entry(vat_exemption.LIMIT, month(1))
+        assert self._bell(YEAR + 1) == []
+
+        self._entry("0.01", month(1))
+        assert [each.key.rsplit(":", 2)[1:] for each in self._bell(YEAR + 1)] == [[str(YEAR), "over"]]
+        assert self._bell(YEAR + 2) == []
+
+    def test_registering_for_vat_ends_it(self) -> None:
+        self._entry(LIMIT + 1, month(1))
+        self._registered(month(8))
+
+        assert self._bell() == []
+
+    def test_a_seller_whose_taxes_are_kept_elsewhere_has_the_bell_too(self) -> None:
+        """It has no Overview, so the bell leads to its own page."""
+        Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=False)
+        self._issue(self._draft(("1", str(LIMIT))))
+
+        assert [each.url for each in self._bell()] == [reverse("seller_edit", kwargs={"pk": self.seller.pk})]
