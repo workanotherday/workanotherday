@@ -503,7 +503,7 @@ def _too_early(seller: Seller, purchase: Purchase, first_month: datetime.date) -
     """What to do with an invoice from Poland whose usual month is before the first one kept here."""
     if purchase.lowers_vat:
         return (
-            f"If you deduct the invoice it corrects in {first_month:%B %Y} or later, choose that month. "
+            f"If the invoice it corrects is in Purchases, deducted in {first_month:%B %Y} or later, choose that month. "
             "If not, take the VAT off in a JPK_V7M filed elsewhere."
         )
 
@@ -513,9 +513,9 @@ def _too_early(seller: Seller, purchase: Purchase, first_month: datetime.date) -
 
     filed = months_filed(seller)
     month = next((month for month in kept if month not in filed), kept[0])
-    later = " or later" if month != kept[-1] else ""
+    choice = f"{month:%B %Y}" if month == kept[-1] else f"a month from {month:%B %Y} to {kept[-1]:%B %Y}"
 
-    return f"Choose {month:%B %Y}{later}, or deduct the VAT in a JPK_V7M filed elsewhere."
+    return f"Choose {choice}, or deduct the VAT in a JPK_V7M filed elsewhere."
 
 
 def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -> dict[str, str]:
@@ -529,17 +529,20 @@ def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -
     if purchase.lowers_vat:
         # Taken off in the month it was received in, or together with the invoice it corrects where that
         # is deducted later (art. 86 ust. 19a of the VAT act).
-        if chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored)):
-            return {}
-
-        return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
-
-    if chosen is None:
+        allowed = chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored))
+        message = f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."
+    elif chosen is None:
         return _filed_errors(seller, usual, after, stored)
-    if chosen in (usual, *after):
+    else:
+        allowed = chosen in (usual, *after)
+        message = f"Choose {usual:%B %Y} or one of the three months after it."
+
+    if allowed:
         return {}
 
-    return {"deducted_in": f"Choose {usual:%B %Y} or one of the three months after it."}
+    first_month = kept_from(seller).replace(day=1)
+
+    return {"deducted_in": _too_early(seller, purchase, first_month) if usual < first_month else message}
 
 
 def _filed_errors(

@@ -699,15 +699,18 @@ class PolishMonthTests(PolishTestCase):
         Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
 
         assert self._refused() == {
-            "deducted_in": "Choose December 2026 or later, or deduct the VAT in a JPK_V7M filed elsewhere."
+            "deducted_in": (
+                "Choose a month from December 2026 to February 2027, or deduct the VAT in a JPK_V7M filed elsewhere."
+            )
         }
+        assert self._refused(deducted_in="2027-03") == self._refused()
         assert self._added(received_on="2026-12-03").vat_month == self.DECEMBER
         assert self._added(deducted_in="2026-12").vat_month == self.DECEMBER
 
     def test_a_filed_first_month_is_passed_over(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
         self._file(12)
-        assert self._refused()["deducted_in"].startswith("Choose January 2027 or later, or deduct")
+        assert self._refused()["deducted_in"].startswith("Choose a month from January 2027 to February 2027, or deduct")
 
         self._file(1, year=2027)
         assert self._refused()["deducted_in"].startswith("Choose February 2027, or deduct")
@@ -787,12 +790,14 @@ class PolishCorrectionTests(PolishTestCase):
         """Which invoice it corrects isn't known, so no month is named for it."""
         Seller.objects.filter(pk=self.seller.pk).update(first_month=datetime.date(2026, 12, 1))
 
-        assert self._refused(**self.LOWER) == {
-            "deducted_in": (
-                "If you deduct the invoice it corrects in December 2026 or later, choose that month. "
-                "If not, take the VAT off in a JPK_V7M filed elsewhere."
-            )
-        }
+        for month in ("", "2026-12"):
+            with self.subTest(month):
+                assert self._refused(**self.LOWER, deducted_in=month) == {
+                    "deducted_in": (
+                        "If the invoice it corrects is in Purchases, deducted in December 2026 or later, choose that "
+                        "month. If not, take the VAT off in a JPK_V7M filed elsewhere."
+                    )
+                }
         assert self._refused(**self.LOWER, received_on="2026-12-03", deducted_in="2026-11") == {
             "deducted_in": "Choose December 2026, or the later month you deduct the invoice it corrects in."
         }
