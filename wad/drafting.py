@@ -35,7 +35,7 @@ from wad.invoicing import (
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
 from wad.ksef.invoice import VatTreatment
-from wad.models import POLAND, Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
+from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
 from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
@@ -296,13 +296,12 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
     """Whether the month's invoice to the contract's buyer is in the register: a document dated in
     the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
     names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer, by number or country, for each of its contracts. One naming Poland and no
-    number is a private person's, as a business there always has a NIP.
+    and one naming no buyer, by number or country, for each with a buyer that has a tax number.
 
-    A buyer without a tax number can't be told from another in its country, so its invoice counts as
-    entered once the month has as many entries naming that country and no number as such buyers are to
-    be invoiced elsewhere for it: this one, and each other with work in it, or whose time is not tracked,
-    and no invoice here."""
+    An entry naming a country and no number may be any buyer's there: a private person's, or a
+    business's entered before its number was. So such entries count for the contract once the month has
+    more of them than there are other buyers in the country without a number to be invoiced elsewhere
+    for it: each with work in it, or whose time is not tracked, and no invoice here."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
@@ -312,32 +311,28 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
         revenue_date__month=month.month,
     )
 
-    if not contract.buyer.tax_id:
-        ran = contract.seller.contracts.filter(
-            invoicing_enabled=True,
-            start_date__lte=month_end(month.year, month.month),
-            end_date__gte=month,
-            buyer__country=country,
-            buyer__tax_id="",
-        )
-        others = {
-            each.buyer_id
-            for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
-            if (each.unissuable or each.domestic)
-            and month_invoice(each, month) is None
-            and (not each.tracks_time or worked_in(each, month.year, month.month))
-        }
+    if contract.buyer.tax_id:
+        number = bare_vat_number(country, contract.buyer.tax_id)
+        for named, tax_id in entered.values_list("buyer_country", "buyer_tax_id"):
+            if (number and bare_vat_number(country, tax_id) == number) or not (named or tax_id):
+                return True
 
-        return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
-
-    number = bare_vat_number(country, contract.buyer.tax_id)
-    if country == POLAND:
-        entered = entered.exclude(buyer_country=POLAND, buyer_tax_id="")
-
-    return any(
-        not tax_id or (number and bare_vat_number(country, tax_id) == number)
-        for tax_id in entered.values_list("buyer_tax_id", flat=True)
+    ran = contract.seller.contracts.filter(
+        invoicing_enabled=True,
+        start_date__lte=month_end(month.year, month.month),
+        end_date__gte=month,
+        buyer__country=country,
+        buyer__tax_id="",
     )
+    others = {
+        each.buyer_id
+        for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
+        if (each.unissuable or each.domestic)
+        and month_invoice(each, month) is None
+        and (not each.tracks_time or worked_in(each, month.year, month.month))
+    }
+
+    return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
 
 
 def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], dict[str, str]]:

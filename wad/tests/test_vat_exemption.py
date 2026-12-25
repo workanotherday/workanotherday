@@ -16,7 +16,7 @@ from wad.ksef import submission
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
-from wad.tests.factories import store_correction
+from wad.tests.factories import make_buyer, make_contract, store_correction
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_vat_treatment import PolishSaleTestCase
 
@@ -196,16 +196,30 @@ class DraftTests(ExemptSaleTestCase):
         with pytest.raises(drafting.InvoiceInputError, match="is already in the register"):
             drafting.create(contract, YEAR, MARCH)
 
-    def test_a_private_person_s_invoice_in_the_register_leaves_the_month_to_a_business(self) -> None:
-        """It names Poland and no NIP, which a business there always has. One naming no country may be any
-        buyer's, until its country is entered."""
+    def test_entries_naming_poland_and_no_nip_are_shared_with_the_private_persons_there(self) -> None:
+        """One is this client's, entered before its NIP was, unless a private person is to be invoiced
+        elsewhere for the month: it is then theirs, and a second one is the client's."""
         contract = Contract.objects.get(pk=self.contract.pk)
+        self._entry(500, last_day(MARCH), tax_id="")
+        assert drafting.invoiced_elsewhere(contract, month(MARCH))
+
+        person = make_buyer(self.user, "PL")
+        Buyer.objects.filter(pk=person.pk).update(is_business=False)
+        private = make_contract(
+            self.user, seller=self.seller, buyer=person, start_date=month(MARCH), end_date=last_day(MARCH)
+        )
+        private = Contract.objects.get(pk=private.pk)
+        assert not drafting.invoiced_elsewhere(contract, month(MARCH))
+        assert drafting.in_register(private, month(MARCH))
+        assert drafting.create(contract, YEAR, MARCH).vat_treatment == "zw"
 
         self._entry(500, last_day(MARCH), tax_id="")
-        assert not drafting.invoiced_elsewhere(contract, month(MARCH))
-
-        self._entry(500, last_day(MARCH), country="", tax_id="")
         assert drafting.invoiced_elsewhere(contract, month(MARCH))
+
+    def test_an_entry_naming_no_buyer_may_be_the_client_s(self) -> None:
+        self._entry(500, last_day(MARCH), country="", tax_id="")
+
+        assert drafting.invoiced_elsewhere(Contract.objects.get(pk=self.contract.pk), month(MARCH))
 
     def test_the_send_refuses_one_over_the_limit(self) -> None:
         self._entry(LIMIT, month(1))
