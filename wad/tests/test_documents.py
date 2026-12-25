@@ -33,6 +33,7 @@ from wad.documents import (
     service_period,
     verification_url,
 )
+from wad.invoicing import vat_treatment
 from wad.ksef import fa3
 from wad.ksef.submission import freeze
 from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
@@ -185,9 +186,11 @@ class TaxNumberTests(DocumentTestCase):
 
     def _stated(self, **fields: str | bytes | bool | datetime.datetime) -> Invoice:
         """The invoice with its copy of the parties changed, as a draft takes a party's save."""
-        Invoice.objects.filter(pk=self.invoice.pk).update(**fields)
+        stated = Invoice.objects.filter(pk=self.invoice.pk)
+        stated.update(**fields)
+        stated.update(vat_treatment=vat_treatment(stated.get()))
 
-        return Invoice.objects.get(pk=self.invoice.pk)
+        return stated.get()
 
     def _printed(self, record: Invoice) -> str:
         """The text the renderer sets on the document's sheet, one piece of text a line."""

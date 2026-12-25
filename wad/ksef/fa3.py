@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import decimal
 import re
 from typing import TYPE_CHECKING
 
-from ksef2.fa3 import InvoiceBuilder, SaleCategory
+from ksef2.fa3 import InvoiceBuilder, InvoiceSummaryOverrides, SaleCategory
 from lxml import etree
 
 from wad import schema
@@ -61,6 +62,8 @@ MAX_REASON_LENGTH = 256
 SALE_CATEGORIES = {
     VatTreatment.OUTSIDE_EU: SaleCategory.OUT_OF_SCOPE_OUTSIDE_TERRITORY,
     VatTreatment.EU_SERVICES: SaleCategory.OUT_OF_SCOPE_ARTICLE_100,
+    VatTreatment.EXEMPT: SaleCategory.EXEMPT,
+    VatTreatment.STANDARD: SaleCategory.RATE_23,
 }
 
 
@@ -87,7 +90,7 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     created_at is passed in rather than read from the clock so that rendering the same
     invoice twice produces the same bytes.
     """
-    treatment = invoice.tax_treatment
+    treatment = invoice.vat_treatment
     seller_line_1, seller_line_2 = _address_lines(invoice.seller.address)
     builder = (
         InvoiceBuilder()
@@ -118,10 +121,16 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
         start, end = invoice.service_period
         body = body.billing_period(period_start=start, period_end=end)
 
-    # The buyer settles the tax in its own country, which art. 106e ust. 1 pkt 18
-    # requires the invoice to say. The obligation covers value added tax "or a tax of a
-    # similar nature", so it reaches buyers outside the EU too.
-    body = body.annotations().reverse_charge_annotation(enabled=True).done()
+    if treatment.reverse_charged:
+        # The buyer settles the tax in its own country, which art. 106e ust. 1 pkt 18
+        # requires the invoice to say. The obligation covers value added tax "or a tax of a
+        # similar nature", so it reaches buyers outside the EU too.
+        body = body.annotations().reverse_charge_annotation(enabled=True).done()
+    elif treatment is VatTreatment.EXEMPT:
+        body = body.annotations().tax_exemption(legal_basis_act=invoice.exemption_basis).done()
+
+    if invoice.states_vat_in_pln:
+        body = body.summary_overrides(_totals(invoice))
 
     if invoice.note:
         body = body.add_description(key=NOTE_LABEL, value=invoice.note)
@@ -133,9 +142,9 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     # FA(3) reads a flagged row as a value being withdrawn, so the summary fields come out as
     # the difference between the two without either being stated twice.
     if invoice.correction is not None:
-        rows = _lines(rows, invoice.correction.before, treatment, before_correction=True)
+        rows = _lines(rows, invoice.correction.before, invoice, before_correction=True)
 
-    rows = _lines(rows, invoice.lines, treatment)
+    rows = _lines(rows, invoice.lines, invoice)
 
     # Checked against the schema by the caller (`wad.ksef.validation`), which says which detail
     # the schema refuses without quoting what the invoice states.
@@ -149,22 +158,53 @@ def states_seller_prefix(xml: bytes) -> bool:
     return root.find(f"{{{NAMESPACE}}}Podmiot1/{{{NAMESPACE}}}PrefiksPodatnika") is not None
 
 
-def _lines(
-    rows: Rows, lines: Iterable[InvoiceLine], treatment: VatTreatment, *, before_correction: bool = False
-) -> Rows:
+def exemption_basis(xml: bytes) -> str:
+    """The provision an invoice's FA(3) XML states the sale is exempt under. Empty where it states none."""
+    root = etree.fromstring(xml, schema.parser())
+    return root.findtext(f".//{{{NAMESPACE}}}P_19A") or ""
+
+
+def _totals(invoice: Invoice) -> InvoiceSummaryOverrides:
+    """The totals of an invoice that states its VAT in PLN too, with the PLN figure the register of
+    sales has.
+
+    The library's own would convert a correction's difference by itself, which can be 0.01 PLN off what
+    the invoice and its corrections come to. The others are stated with it, as the library writes 0.00
+    for each one left out.
+    """
+    before = invoice.correction.before if invoice.correction is not None else ()
+    net = sum((line.net_value for line in invoice.lines), decimal.Decimal(0)) - sum(line.net_value for line in before)
+    vat = sum((line.vat for line in invoice.lines), decimal.Decimal(0)) - sum(line.vat for line in before)
+
+    return InvoiceSummaryOverrides(
+        base_rate_net_total=net,
+        base_rate_vat_total=vat,
+        base_rate_vat_total_pln=invoice.vat_pln,
+        total_gross=net + vat,
+    )
+
+
+def _lines(rows: Rows, lines: Iterable[InvoiceLine], invoice: Invoice, *, before_correction: bool = False) -> Rows:
     """Add billed items to the rows block, all designated the same way.
 
     A correction's own lines and the lines it corrects carry the same designation, because it
     is the same sale: what the correction changes is the amount, never whether Polish VAT
     arises on it.
     """
+    taxed = invoice.vat_treatment is VatTreatment.STANDARD
     for line in lines:
         rows = rows.add_line(
             name=line.description,
             quantity=line.quantity,
             unit_price_net=line.unit_net_price,
             unit_of_measure=line.unit,
-            sale_category=SALE_CATEGORIES[treatment],
+            sale_category=SALE_CATEGORIES[invoice.vat_treatment],
+            # The invoice's VAT is its lines' added up, which art. 106e ust. 10 allows where each line
+            # states its own.
+            vat_amount=line.vat if taxed else None,
+            # On the line, where the Ministry's FA(3) brochure has the rate (table 48, KursWaluty). The field for
+            # the whole invoice, KursWalutyZ, is for advance payments (table 28).
+            currency_exchange_rate=invoice.exchange_rate if invoice.states_vat_in_pln else None,
             before_correction=before_correction,
         )
 
@@ -234,9 +274,10 @@ def _settled_by(body: Body, payment: Payment | None) -> Body:
 def _identify_buyer(builder: InvoiceBuilder, invoice: Invoice) -> InvoiceBuilder:
     """Identify the buyer the way its country requires.
 
-    The EU VAT block is reserved for buyers in other member states; everyone else is
-    identified by whatever number their own country issues. A buyer without a number is given
-    none, and the builder then states BrakID, which says the invoice carries none.
+    A buyer in Poland is identified by its NIP. The EU VAT block is reserved for buyers in
+    other member states; everyone else is identified by whatever number their own country
+    issues. A buyer without a number is given none, and the builder then states BrakID, which
+    says the invoice carries none.
     """
     line_1, line_2 = _address_lines(invoice.buyer.address)
 
@@ -248,7 +289,16 @@ def _identify_buyer(builder: InvoiceBuilder, invoice: Invoice) -> InvoiceBuilder
             address_line_2=line_2,
         )
 
-    if invoice.tax_treatment.identifies_buyer_by_eu_vat_number:
+    if invoice.vat_treatment in (VatTreatment.EXEMPT, VatTreatment.STANDARD):
+        return builder.buyer(
+            name=invoice.buyer.name,
+            country_code=invoice.buyer.country,
+            tax_id=invoice.buyer.tax_id,
+            address_line_1=line_1,
+            address_line_2=line_2,
+        )
+
+    if invoice.vat_treatment.identifies_buyer_by_eu_vat_number:
         # An EU VAT number is supplied with its country prefix attached, which the
         # builder splits back out into the separate fields FA(3) keeps them in.
         return builder.buyer(

@@ -185,7 +185,7 @@ class FreezeTests(InvoiceTestCase):
     def _frozen_without_the_prefix(self) -> tuple[Invoice, bytes]:
         """A draft to an EU buyer whose file was made before files stated PL before the NIP."""
         record = self._draft()
-        Invoice.objects.filter(pk=record.pk).update(buyer_country="DE", buyer_tax_id="123456789")
+        Invoice.objects.filter(pk=record.pk).update(buyer_country="DE", buyer_tax_id="123456789", vat_treatment="np II")
         record.refresh_from_db()
         freeze(record)
         earlier = bytes(record.xml).replace(b"<PrefiksPodatnika>PL</PrefiksPodatnika>", b"")  # ty: ignore[invalid-argument-type]
@@ -268,7 +268,11 @@ class FreezeTests(InvoiceTestCase):
         original, _ = self._frozen_without_the_prefix()
         correction = store_invoice(self._contract("Other client"), month=PERIOD[0])
         Invoice.objects.filter(pk=correction.pk).update(
-            corrects=original, correction_reason="Days corrected", buyer_country="DE", buyer_tax_id="123456789"
+            corrects=original,
+            correction_reason="Days corrected",
+            buyer_country="DE",
+            buyer_tax_id="123456789",
+            vat_treatment="np II",
         )
         correction.refresh_from_db()
 
