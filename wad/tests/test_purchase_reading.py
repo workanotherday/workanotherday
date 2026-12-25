@@ -239,6 +239,12 @@ class LastPurchaseTests(PurchaseReadingTestCase):
 
         assert self._fields(supplier="HOSTING GMBH")["deduct"] == "no"
 
+    def test_deduct_vat_is_asked_again_after_a_car(self) -> None:
+        """Yes alone would deduct the whole VAT, not the half of the last one."""
+        self._added(invoice_number="R-1", deduct="yes", car="1")
+
+        assert "deduct" not in self._fields()
+
     def test_a_vat_number_the_invoice_lacks(self) -> None:
         self._added(supplier_vat_number="DE 822 222 222")
 

@@ -92,7 +92,8 @@ def read(seller: Seller, pdf: bytes) -> Reading:
 
 def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:
     """The supplier's fields, and from the last purchase from it Deduct VAT, which no invoice says,
-    and the VAT number where the invoice has none."""
+    and the VAT number where the invoice has none. Deduct VAT is left to the user where that one was
+    for a car: only the tick beside it, which nothing fills in, says that half is deducted."""
     country = invoice.supplier_country if invoice.supplier_country in COUNTRY_NAMES else ""
     number = invoice.supplier_vat_number
     if country in EU_COUNTRY_CODES:
@@ -107,7 +108,7 @@ def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:
     if not number and last.supplier_country == country:
         fields["supplier_vat_number"] = stored["supplier_vat_number"]
 
-    return {**fields, "deduct": stored["deduct"]}
+    return {**fields, "deduct": "" if last.car else stored["deduct"]}
 
 
 def _description(items: tuple[str, ...]) -> str:
