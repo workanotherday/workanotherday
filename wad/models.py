@@ -1203,11 +1203,13 @@ class RegisterEntry(models.Model):
 
 
 class Purchase(models.Model):
-    """A foreign supplier's invoice for services bought by an active VAT payer: import of services,
-    on which the buyer accounts for the VAT itself (art. 17 ust. 1 pkt 4 of the VAT act).
+    """A supplier's invoice to an active VAT payer, in one month's JPK_V7M (`vat_month`). Checked and
+    converted by `wad/purchases.py`.
 
-    It is taxed in the month of its tax point (`tax_point`), whatever the date of its invoice. The
-    VAT is worked out from `amount_pln` and not kept. Checked and converted by `wad/purchases.py`.
+    One from abroad is for services: import of services, on which the buyer accounts for the VAT itself
+    (art. 17 ust. 1 pkt 4 of the VAT act), worked out from `amount_pln` and not kept. One from Poland
+    (`domestic`) charges its VAT, which is only deducted. A supplier's correction is a purchase of its
+    own, negative where it lowers the invoice.
     """
 
     # The reverse relation Django adds at runtime, declared for the type checker.
@@ -1218,8 +1220,8 @@ class Purchase(models.Model):
 
     supplier_name = models.CharField(max_length=256)
     supplier_country = models.CharField(max_length=2)
-    # A member state's VAT number without its prefix, in capitals, or another country's tax number
-    # as typed. Always there for a supplier in another member state.
+    # A member state's VAT number without its prefix, in capitals, Poland's being the NIP, or another
+    # country's tax number as typed. Always there for a supplier in a member state.
     supplier_vat_number = models.CharField(max_length=30, blank=True, default="")
     description = models.CharField(max_length=256, blank=True, default="")
 
@@ -1232,21 +1234,40 @@ class Purchase(models.Model):
     service_end = models.DateField()
     paid_on = models.DateField(null=True, blank=True)
 
-    # The invoice's total, with any VAT of the supplier's own country on it and no Polish VAT: the base
-    # is all the supplier receives (art. 29a ust. 1 of the VAT act), and the tax ust. 6 pkt 1 leaves out
-    # is read as Polish VAT alone. No ruling on another country's VAT was found; this never understates
-    # it.
+    # The number KSeF gave an invoice from Poland, or nothing for one issued outside it.
+    ksef_number = models.CharField(max_length=50, blank=True, default="")
+
+    # The invoice's total to pay. From Poland, with its VAT and any line without VAT. From abroad, with
+    # any VAT of the supplier's own country on it and no Polish VAT: the base is all the supplier
+    # receives (art. 29a ust. 1 of the VAT act), and the tax ust. 6 pkt 1 leaves out is read as Polish
+    # VAT alone. No ruling on another country's VAT was found; this never understates it.
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     currency = models.CharField(max_length=3)
 
-    # Whether the purchase is used for the business alone, so its VAT is deducted in the month it
-    # is due.
-    deduct = models.BooleanField()
+    # What an invoice from Poland states: the net of its lines with VAT, and their VAT. Two totals, as
+    # JPK_V7M doesn't split either by rate. Empty for one from abroad.
+    net = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    vat_charged = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
 
-    # What the amount is worth in PLN at NBP's rate for the last working day before the tax point
-    # (art. 31a ust. 1 of the VAT act), frozen as an invoice's revenue is: all four or none, but
-    # that an invoice in PLN has no rate. Wide enough for the largest amount at any rate.
+    # Whether its VAT is deducted, as the purchase is used for the business alone, or for a car
+    # (`car`). Empty while it is not answered.
+    deduct = models.BooleanField(null=True, blank=True)
+    # Bought for a car used privately too: half the VAT is deducted (art. 86a ust. 1 of the VAT act).
+    car = models.BooleanField(default=False)
+    # A fixed asset (art. 22a ust. 1 of the PIT act), which JPK_V7M states apart from the rest.
+    fixed_asset = models.BooleanField(default=False)
+    # The first of the month chosen to deduct the VAT of an invoice from Poland in, or nothing for the
+    # usual one (`usual_vat_month`).
+    deducted_in = models.DateField(null=True, blank=True)
+
+    # What the amount, and the net of an invoice from Poland, are worth in PLN, frozen as an invoice's
+    # revenue is: at NBP's rate for the last working day before `converted_on`. All but that an invoice
+    # in PLN has no rate, or none. Wide enough for the largest amount at any rate.
     amount_pln = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    net_pln = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    # The VAT of an invoice from Poland in PLN, which it states in any currency (art. 106e ust. 11 of
+    # the VAT act), so it is never converted here.
+    vat_charged_pln = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     rate = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     rate_table = models.CharField(max_length=30, blank=True, default="")
     rate_date = models.DateField(null=True, blank=True)
@@ -1255,9 +1276,31 @@ class Purchase(models.Model):
 
     class Meta:
         ordering: ClassVar = ["invoice_date", "invoice_number"]
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["seller", "ksef_number"],
+                condition=~models.Q(ksef_number=""),
+                name="one_purchase_per_ksef_number",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.supplier_name} {self.invoice_number}"
+
+    @property
+    def domestic(self) -> bool:
+        """Whether the supplier is in Poland, and so charges the VAT itself."""
+        return self.supplier_country == POLAND
+
+    @property
+    def lowers_vat(self) -> bool:
+        """Whether this is a correction taking VAT off an invoice from Poland."""
+        return self.vat_charged is not None and self.vat_charged < 0
+
+    @property
+    def received(self) -> datetime.date:
+        """The day the invoice came in."""
+        return self.received_on or self.invoice_date
 
     @property
     def tax_point(self) -> datetime.date:
@@ -1266,10 +1309,46 @@ class Purchase(models.Model):
         return min(self.paid_on, self.service_end) if self.paid_on else self.service_end
 
     @property
+    def usual_vat_month(self) -> datetime.date:
+        """The first of the month whose JPK_V7M states the purchase where no other is chosen.
+
+        VAT due from the buyer is stated for its tax point. VAT charged in Poland is deducted once it
+        fell due with the supplier and the invoice was received (art. 86 ust. 10 and 10b pkt 1 of the
+        VAT act), and a correction lowering it takes it off in the month it was received (ust. 19a).
+        """
+        if not self.domestic:
+            day = self.tax_point
+        elif self.lowers_vat:
+            day = self.received
+        else:
+            day = max(self.tax_point, self.received)
+
+        return day.replace(day=1)
+
+    @property
+    def vat_month(self) -> datetime.date:
+        """The first of the month whose JPK_V7M states the purchase."""
+        return (self.deducted_in if self.domestic else None) or self.usual_vat_month
+
+    @property
+    def converted_on(self) -> datetime.date:
+        """The day the PLN amount is worked out for: the tax point (art. 31a ust. 1 of the VAT act),
+        or the day a supplier in Poland issued the invoice, where that came first (ust. 2)."""
+        return min(self.invoice_date, self.tax_point) if self.domestic else self.tax_point
+
+    @property
     def payment_date_missing(self) -> bool:
-        """Whether the tax point may change once the payment date is known: there is none, and the
-        invoice is dated before the period's end, so it may have been paid before that end too."""
-        return self.paid_on is None and self.invoice_date < self.service_end
+        """Whether the month, or the tax point of a purchase from abroad, may change once the payment
+        date is known: there is none, and the invoice is dated before the period's end, so it may have
+        been paid before that end too. One from Poland, deducted no sooner than it was received, asks
+        only where the period ends in a later month than that."""
+        if self.paid_on is not None:
+            return False
+        if self.domestic:
+            asked = self.deduct is not False and not self.lowers_vat
+            return asked and self.received.replace(day=1) < self.service_end.replace(day=1)
+
+        return self.invoice_date < self.service_end
 
     @property
     def from_eu(self) -> bool:
@@ -1279,8 +1358,9 @@ class Purchase(models.Model):
 
     @property
     def vat(self) -> decimal.Decimal | None:
-        """The VAT the buyer accounts for, to the grosz. Nothing until there is a PLN amount."""
-        if self.amount_pln is None:
+        """The VAT the buyer accounts for on a purchase from abroad, to the grosz. Nothing until there
+        is a PLN amount, or where the supplier charges it (`vat_charged_pln`)."""
+        if self.amount_pln is None or self.domestic:
             return None
 
         return (self.amount_pln * VAT_RATE).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
