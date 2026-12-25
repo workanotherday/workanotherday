@@ -30,6 +30,9 @@ What the application does not do, where that is not obvious. The README lists th
   społeczne. What was recorded as paid stays.
 - **VAT covers only invoices and services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods,
   credit notes, partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **A price raised after a correction that lowered it has its VAT in the lowering correction's month**, also where the
+  mistake was in the invoice itself, whose month it then belongs to (art. 29a ust. 17 of the VAT act). Nothing asks
+  which of the two was wrong.
 - **The DRA is not sent.** ZUS's web service takes only a qualified signature or a Polish e-dowód's, and Profil
   Zaufany signs only inside eZUS. Sending from here would need one of those for every DRA.
 - **April's DRA has not been compared with a real one.** Its blok XII, the rozliczenie składki zdrowotnej, follows ZUS's
