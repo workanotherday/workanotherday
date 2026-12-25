@@ -438,6 +438,7 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
             {"month": holiday.month, "with_december_payment": holiday.with_december_payment}
             for holiday in seller.contribution_holidays.all()
         ],
+        "sick_leaves": [{"month": leave.month, "days": leave.days} for leave in seller.sick_leaves.all()],
         **{
             kind: [{**each, "files": files[each["id"]]} for each in filings[kind]]
             for kind in ("filings", "tax_returns", "vat_ue_returns", "vat_returns")

@@ -1967,16 +1967,20 @@ def _contributions(
     contribution under ust. 1a. Neither counts FP and FS, which art. 26 ust. 1 pkt 2 lit. a of
     the PIT act, the provision both point to, leaves out.
 
+    A month on zasiłek chorobowy paid before its days were entered counts what it owes
+    (`contributions.social_counted`).
+
     The payments themselves come back too, being what those figures are read off: a year that
     deducts a surprising amount is answered by the transfers it is made of.
     """
     payments = list(ContributionPayment.objects.filter(seller=seller, paid_on__year=year))
 
-    social = _grouped((payment.paid_on.month, payment.social) for payment in payments)
+    counted = contributions.social_counted(seller, payments)
+    social = _grouped((payment.paid_on.month, counted[payment.pk]) for payment in payments)
     deductible = _grouped(
         (
             payment.paid_on.month,
-            payment.social + (payment.health / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP),
+            counted[payment.pk] + (payment.health / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP),
         )
         for payment in payments
     )

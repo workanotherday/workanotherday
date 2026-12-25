@@ -411,6 +411,7 @@ class Seller(models.Model):
     # The reverse relations Django adds at runtime, declared for the type checker.
     contribution_payments: RelatedManager[ContributionPayment]
     contribution_holidays: RelatedManager[ContributionHoliday]
+    sick_leaves: RelatedManager[SickLeave]
     contribution_declarations: RelatedManager[ContributionDeclaration]
     zus_registrations: RelatedManager[ZusRegistration]
     tax_payments: RelatedManager[TaxPayment]
@@ -852,6 +853,35 @@ class ContributionHoliday(models.Model):
 
     def __str__(self) -> str:
         return f"Wakacje składkowe {self.month:%Y-%m}"
+
+
+class SickLeave(models.Model):
+    """The days of a month ZUS pays the seller zasiłek chorobowy or świadczenie rehabilitacyjne for,
+    which the lowest base falls by (art. 18 ust. 10 ustawy o sus, and art. 4 pkt 4, which counts
+    the świadczenie among the zasiłki).
+
+    Entered rather than worked out: only ZUS says which days it pays for, after the 90 days of
+    waiting (art. 4 ust. 1 pkt 2 ustawy zasiłkowej) and its other conditions. Calendar days, as the
+    base is divided by them, so days off booked in a contract, which are working days, are not these.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="sick_leaves")
+
+    # The first of the month, the day in it carrying no meaning.
+    month = models.DateField()
+    days = models.PositiveSmallIntegerField()
+
+    created_at = models.DateTimeField(default=now_in_poland, editable=False)
+
+    class Meta:
+        ordering: ClassVar = ["-month"]
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["seller", "month"], name="unique_sick_leave_per_month"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Zasiłek {self.month:%Y-%m}: {self.days}"
 
 
 class ContributionDeclaration(models.Model):

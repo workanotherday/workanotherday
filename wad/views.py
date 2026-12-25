@@ -186,6 +186,7 @@ from wad.models import (
     RegisterEntry,
     RyczaltRate,
     Seller,
+    SickLeave,
     SocialContributionYear,
     TaxDocument,
     TaxReturn,
@@ -5888,6 +5889,10 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "holiday_offered": granted or (regime is not None and regime.owes_social),
             "holiday_granted": granted,
             "holiday_taken": taken.month if taken else None,
+            # The days on zasiłek chorobowy, for a month owing składki społeczne, which they reduce: not
+            # one under wakacje składkowe, whose base they don't (art. 18d ustawy o sus).
+            "sick_leave_offered": not granted and regime is not None and regime.owes_social,
+            "sick_leave": seller.sick_leaves.filter(month=due.date).first(),
             "holiday_claimable": obligations.is_claimable(seller, due.date),
             "vat_ue": (
                 _month_chip(vat_ue, today, correction="VAT-UEK due")
@@ -6096,6 +6101,57 @@ def contribution_holiday_record(request: AuthenticatedHttpRequest, pk: str, year
             return feedback.refuse(request, refusal, "month", **page)
 
         ContributionHoliday.objects.get_or_create(seller=seller, month=granted)
+
+    return redirect("month", pk=seller.pk, year=year, month=month)
+
+
+@require_POST
+def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month: int) -> HttpResponse:
+    """Save how many days of a month were on zasiłek chorobowy (`SickLeave`), none taking them off.
+
+    ZUS often grants the zasiłek after the month's DRA is filed and its składki paid in full, so the
+    days are taken at any time, and a DRA already filed is then to be corrected. A payment recorded
+    keeps what was transferred, the page showing it as overpaid and the deductions counting what the
+    month owes (`contributions.social_counted`). One for a month handled elsewhere that was not the
+    whole DRA as worked out before is divided again, its DRA having declared the reduced składki.
+    """
+    typed = {"sick_days": str(request.POST.get("days", "")).strip()}
+
+    with transaction.atomic():
+        seller = taxpayer(request, pk)
+        page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
+        before = _taxpayer_month(seller, year, month)
+        regime = contributions.regime_on(seller, before.date)
+        if regime is None or not regime.owes_social:
+            return feedback.refuse(request, f"Not saved: no składki społeczne for {before.date:%B}.", "month", **page)
+
+        most = contributions.insured_days(seller, before.date)
+        days = int(typed["sick_days"]) if re.fullmatch(r"[0-9]{1,2}", typed["sick_days"]) else None
+        if days is None or days > most:
+            refusal = f"Enter a number of days from 0 to {most}."
+            return feedback.refuse(request, refusal, "month", **page, field="sick_days", typed=typed)
+
+        held = seller.sick_leaves.filter(month=before.date).first()
+        if days == (held.days if held else 0):
+            return redirect("month", pk=seller.pk, year=year, month=month)
+
+        if days:
+            SickLeave.objects.update_or_create(seller=seller, month=before.date, defaults={"days": days})
+        else:
+            seller.sick_leaves.filter(month=before.date).delete()
+
+        after = _taxpayer_month(seller, year, month)
+        if (
+            after.handled_elsewhere
+            and after.contributions_paid_on is not None
+            and after.social is not None
+            and after.health is not None
+            and before.contributions_paid != before.dra_total
+        ):
+            obligations.resplit(seller, after.date, after.social, after.health)
+
+    if after.is_declared:
+        feedback.notice(request, f"Saved. Correct {after.date:%B}'s DRA in ePłatnik if it declares other składki.")
 
     return redirect("month", pk=seller.pk, year=year, month=month)
 

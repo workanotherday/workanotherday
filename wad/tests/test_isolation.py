@@ -54,6 +54,7 @@ from wad.models import (
     PurchaseFile,
     RegisterEntry,
     Seller,
+    SickLeave,
     TaxPayment,
     TaxReturn,
     TimeOff,
@@ -114,6 +115,7 @@ REACHED_BY_ID = {
     "contract_records",
     "contribution_holiday_record",
     "contribution_holiday_remove",
+    "sick_leave_save",
     "correction_edit",
     "december_record",
     "december_remove",
@@ -367,6 +369,7 @@ OWNED_BY: dict[type[Model], str] = {
     Contract: "user",
     ContributionDeclaration: "seller__user",
     ContributionHoliday: "seller__user",
+    SickLeave: "seller__user",
     ContributionPayment: "seller__user",
     Delivery: "invoice__user",
     EmailReminders: "user",
@@ -614,6 +617,7 @@ class IsolationTestCase(TestCase):
         self._paid_transfers(seller)
         ContributionDeclaration.objects.create(seller=seller, month=INVOICED, filed_on=PAID_ON)
         ContributionHoliday.objects.create(seller=seller, month=month(6))
+        SickLeave.objects.create(seller=seller, month=month(5), days=3)
         ZusRegistration.objects.create(
             seller=seller,
             effective_on=month(7),
