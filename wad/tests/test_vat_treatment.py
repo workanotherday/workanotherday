@@ -27,6 +27,7 @@ from wad.invoicing import (
 )
 from wad.ksef import fa3
 from wad.ksef.invoice import UnsupportedSaleError
+from wad.ksef.submission import freeze
 from wad.ksef.validation import validate
 from wad.mcp import tools
 from wad.models import Buyer, Invoice, InvoiceLine, Seller
@@ -45,6 +46,9 @@ class PolishSaleTestCase(TaxpayerTestCase):
     def _registered(self, day: datetime.date | None) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=day)
         self.seller.refresh_from_db()
+
+    def _started(self, day: datetime.date | None) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=day)
 
     def _buyer_in(self, country: str, tax_id: str = "", *, business: bool | None = None) -> None:
         Buyer.objects.filter(pk=self.buyer.pk).update(country=country, tax_id=tax_id, is_business=business)
@@ -211,14 +215,38 @@ class AmountTests(PolishSaleTestCase):
             (datetime.date(YEAR, 1, 2), 9),
             (datetime.date(YEAR, 1, 1), 1),
             (datetime.date(YEAR - 1, 5, 4), 1),
-            (None, 1),
         ):
             with self.subTest(started=started):
-                Seller.objects.filter(pk=self.seller.pk).update(business_started_on=started)
+                self._started(started)
                 record = Invoice.objects.get(pk=record.pk)
 
                 stated = self._file(record).findtext(f".//{{{fa3.NAMESPACE}}}P_19A")
                 assert stated == f"art. 113 ust. {paragraph} ustawy o VAT"
+
+    def test_no_file_is_made_of_an_exempt_sale_while_the_business_start_date_is_unknown(self) -> None:
+        """The provision follows from it."""
+        self._registered(None)
+        self._started(None)
+
+        record = Invoice.objects.get(pk=self._draft().pk)
+
+        with pytest.raises(UnsupportedSaleError, match="provision"):
+            self._file(record)
+
+    def test_a_correction_states_the_provision_of_the_invoice_it_corrects(self) -> None:
+        """Whatever day the seller says the business started on now."""
+        self._registered(None)
+        self._started(datetime.date(YEAR, 1, 2))
+        record = Invoice.objects.get(pk=self._draft().pk)
+        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
+            freeze(record)
+        record = self._issue(record)
+        first = self._corrected(record, "1", "10.40")
+        self._started(None)
+
+        for correction in (first, self._corrected(first, "1", "9.40")):
+            stated = self._file(correction).findtext(f".//{{{fa3.NAMESPACE}}}P_19A")
+            assert stated == "art. 113 ust. 9 ustawy o VAT"
 
     def test_no_file_is_made_while_a_sale_in_poland_is_refused(self) -> None:
         with pytest.raises(UnsupportedSaleError, match="buyers in Poland"):

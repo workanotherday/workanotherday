@@ -189,7 +189,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
                     <dl class="flex flex-col text-sm">
                         <div>
                             <div class="flex justify-between gap-3"><dt class="text-muted">{% if invoice.is_correction %}Correction{% else %}Przychód{% endif %}</dt>{% if invoice.revenue_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money font-semibold">PLN {% if invoice.revenue_pln > 0 and invoice.is_correction %}+{% endif %}{{ invoice.revenue_pln|money }}</dd>{% endif %}</div>
-                            {% if invoice.revenue_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.revenue_rate|floatformat:4 }} ({{ invoice.revenue_rate_date|date:"j M" }})</dd>{% endif %}
+                            {% if invoice.revenue_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.revenue_rate|nbp_rate }} ({{ invoice.revenue_rate_date|date:"j M" }})</dd>{% endif %}
                         </div>
                         {% if issued_corrections %}
                         <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">After corrections</dt><dd class="money">PLN {{ invoice.revenue_after_corrections|money }}</dd></div>
@@ -197,7 +197,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
                         {% if invoice.is_paid %}
                         <div class="mt-2.5 pt-2.5 border-t border-line">
                             <div class="flex justify-between gap-3"><dt class="text-muted">Paid</dt>{% if invoice.payment_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money">PLN {{ invoice.payment_pln|money }}</dd>{% endif %}</div>
-                            {% if invoice.payment_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.payment_rate|floatformat:4 }} ({{ invoice.payment_rate_date|date:"j M" }})</dd>{% endif %}
+                            {% if invoice.payment_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.payment_rate|nbp_rate }} ({{ invoice.payment_rate_date|date:"j M" }})</dd>{% endif %}
                         </div>
                         {% if invoice.exchange_difference is not None %}
                         <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">FX difference</dt><dd class="money">PLN {% if invoice.exchange_difference > 0 %}+{% endif %}{{ invoice.exchange_difference|money }}</dd></div>

@@ -60,7 +60,7 @@ def reverse_charge(record: Invoice) -> bool:
 
 
 def exemption_basis(record: Invoice) -> str:
-    """The provision the invoice says its sale is exempt from VAT under, empty where it is not.
+    """The provision the invoice says its sale is exempt from VAT under (`invoicing.exemption_basis`).
 
     An invoice sent states what its file does, as with the seller's prefix (`_seller_prefixed`):
     the provision worked out follows the seller's details, which can change afterwards.
@@ -195,6 +195,7 @@ def document_context(record: Invoice) -> dict[str, object]:
         "before_lines": list(record.corrects.lines.all()) if record.corrects else [],
         "reverse_charge": reverse_charge(record),
         "vat_rate": record.vat_rate,
+        "exempt": record.vat_treatment == VatTreatment.EXEMPT,
         "exemption_basis": exemption_basis(record),
         # The country each party is established in, which the address fields do not carry:
         # it is stored beside them as a code, sent to KSeF as structured data, and decides

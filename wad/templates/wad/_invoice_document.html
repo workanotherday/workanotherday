@@ -232,7 +232,7 @@ among a contract's records, so the document is defined once.
                 </tr>
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT{% if vat_rate %} {{ vat_rate }}%{% endif %}</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% elif exemption_basis %}Exempt{% else %}{{ invoice.currency }} {{ vat_total|money }}{% endif %}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% elif exempt %}Exempt{% else %}{{ invoice.currency }} {{ vat_total|money }}{% endif %}</td>
                 </tr>
                 <tr>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Total due</td>
@@ -247,7 +247,7 @@ among a contract's records, so the document is defined once.
         {% endcomment %}{% if vat_rate and invoice.currency != "PLN" and invoice.vat_pln is not None %}
         <div class="-mt-2 mb-5 px-3 text-right text-sm">
             <div><span class="mr-6 text-[#888]">VAT{% if invoice.is_correction %} difference{% endif %} in PLN</span><span class="money">{% if invoice.is_correction and invoice.vat_pln > 0 %}+{% endif %}{{ invoice.vat_pln|money }}</span></div>
-            <div class="text-[11px] text-[#888]">NBP rate {{ invoice.revenue_rate|floatformat:4 }} of {{ invoice.revenue_rate_date|date:"j F Y" }}</div>
+            <div class="text-[11px] text-[#888]">NBP rate {{ invoice.revenue_rate|nbp_rate }} of {{ invoice.revenue_rate_date|date:"j F Y" }}</div>
         </div>
         {% endif %}
 
@@ -257,7 +257,7 @@ among a contract's records, so the document is defined once.
         as a heading over whatever the seller chose to add. The block is present when either part
         has something to say.
         {% endcomment %}
-        {% if reverse_charge or exemption_basis or invoice.vat_note %}
+        {% if reverse_charge or exempt or invoice.vat_note %}
         <div class="bg-bg border-l-[3px] border-[#333] px-5 py-2.5 mb-5 text-sm leading-relaxed">
             {% if reverse_charge %}
             {% comment %}
@@ -266,10 +266,10 @@ among a contract's records, so the document is defined once.
             which the seller can edit: a legal basis is their statement to make, not ours.
             {% endcomment %}
             <div>VAT reverse charge (odwrotne obciążenie)</div>
-            {% elif exemption_basis %}
-            <div>VAT exempt (zwolnienie z VAT): {{ exemption_basis }}</div>
+            {% elif exempt %}
+            <div>VAT exempt (zwolnienie z VAT){% if exemption_basis %}: {{ exemption_basis }}{% endif %}</div>
             {% endif %}
-            {% if invoice.vat_note %}<div class="{% if reverse_charge or exemption_basis %}mt-2{% endif %}">{{ invoice.vat_note|linebreaksbr }}</div>{% endif %}
+            {% if invoice.vat_note %}<div class="{% if reverse_charge or exempt %}mt-2{% endif %}">{{ invoice.vat_note|linebreaksbr }}</div>{% endif %}
         </div>
         {% endif %}
 

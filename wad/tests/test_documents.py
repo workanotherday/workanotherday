@@ -37,7 +37,7 @@ from wad.invoicing import record_revenue, vat_treatment
 from wad.ksef import fa3
 from wad.ksef.submission import freeze
 from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
-from wad.templatetags.wad_filters import quantity, unit
+from wad.templatetags.wad_filters import nbp_rate, quantity, unit
 from wad.tests.clock import today_is
 from wad.tests.factories import make_contract, seal_token, store_correction, store_invoice
 from wad.tests.pages import refused
@@ -448,7 +448,19 @@ class VatTests(DocumentTestCase):
 
         assert "in PLN" not in self._figures(Invoice.objects.get(pk=record.pk))
 
+    def test_the_rate_keeps_every_digit_the_vat_was_converted_at(self) -> None:
+        """NBP quotes the forint per 100, so its rate for one has six decimals."""
+        self.publisher.add_rate("HUF", LAST_DAY - datetime.timedelta(days=1), "0.011823")
+
+        assert "VAT in PLN 2.86 NBP rate 0.011823 of" in self._figures(
+            self._draft(registered=LAST_MONTH, currency="HUF")
+        )
+
+    def _started(self, day: datetime.date | None) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=day)
+
     def test_an_exempt_invoice_states_the_provision(self) -> None:
+        self._started(datetime.date(LAST_DAY.year - 1, 5, 4))
         printed = self._figures(self._draft())
 
         assert "Subtotal PLN 1 050.00 VAT Exempt Total due PLN 1 050.00" in printed
@@ -456,14 +468,27 @@ class VatTests(DocumentTestCase):
         for absent in ("odwrotne", "23%", "Net", "N/A"):
             assert absent not in printed
 
-    def test_an_exempt_invoice_sent_states_the_provision_its_file_does(self) -> None:
-        """The day the business started can be corrected afterwards."""
+    def test_an_exempt_invoice_names_no_provision_while_the_business_start_date_is_unknown(self) -> None:
+        printed = self._figures(self._draft())
+
+        assert "VAT Exempt Total due" in printed
+        assert "VAT exempt (zwolnienie z VAT)" in printed
+        assert "art. 113" not in printed
+
+    def _sent(self) -> Invoice:
+        """A draft with its file made, by a business that started the year before its month, and that
+        date then changed to one in the month."""
+        self._started(datetime.date(LAST_DAY.year - 1, 5, 4))
         record = self._draft()
         with mock.patch("wad.invoicing.sale_refusal", return_value=""):
             freeze(record)
-        started = LAST_MONTH.replace(day=2)
-        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=started)
-        record = Invoice.objects.get(pk=record.pk)
+        self._started(LAST_MONTH.replace(day=2))
+
+        return Invoice.objects.get(pk=record.pk)
+
+    def test_an_exempt_invoice_sent_states_the_provision_its_file_does(self) -> None:
+        """The day the business started can be corrected afterwards."""
+        record = self._sent()
 
         assert "art. 113 ust. 9 ustawy o VAT" in self._figures(record)
         record.state = Invoice.State.ACCEPTED
@@ -480,8 +505,12 @@ class VatTests(DocumentTestCase):
         # 230.00 is 993.85 PLN, less the 1043.55 already stated.
         assert "VAT difference in PLN -49.70 NBP rate 4.3211" in printed
 
-    def test_a_correction_of_an_exempt_invoice_states_one_figure_and_the_provision(self) -> None:
-        printed = self._figures(self._corrected(self._draft()))
+    def test_a_correction_of_an_exempt_invoice_states_one_figure_and_its_provision(self) -> None:
+        """The provision the corrected invoice's file states, whatever the seller's start date is now."""
+        correction = self._corrected(self._sent())
+        # `store_correction` copies the invoice's file, and this one is still a draft without any.
+        Invoice.objects.filter(pk=correction.pk).update(state=Invoice.State.DRAFT, xml=None, frozen_at=None)
+        printed = self._figures(Invoice.objects.get(pk=correction.pk))
 
         assert "Before correction PLN 1 050.00 After correction PLN 1 000.00 Difference PLN -50.00" in printed
         assert "art. 113 ust. 1 ustawy o VAT" in printed
@@ -1107,6 +1136,15 @@ class QuantityTests(SimpleTestCase):
         typed = ("22.000000", "1.500000", "1.234567", "100")
 
         assert [quantity(decimal.Decimal(each)) for each in typed] == ["22", "1.50", "1.234567", "100"]
+
+
+class NbpRateTests(SimpleTestCase):
+    """NBP's rate as it is shown, so the amount can be converted at it."""
+
+    def test_it_has_four_places_or_as_many_more_as_it_is_kept_to(self) -> None:
+        kept = ("4.321100", "4.000000", "0.011823", "0.011000")
+
+        assert [nbp_rate(decimal.Decimal(each)) for each in kept] == ["4.3211", "4.0000", "0.011823", "0.0110"]
 
 
 class UnitTests(SimpleTestCase):

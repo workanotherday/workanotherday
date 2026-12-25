@@ -157,17 +157,25 @@ def vat_treatment(record: InvoiceRecord) -> str:
 
 def exemption_basis(record: InvoiceRecord) -> str:
     """The provision this invoice's sale is exempt from VAT under, which it states (art. 106e ust. 1
-    pkt 19 of the VAT act). Empty where it is not exempt.
+    pkt 19 of the VAT act). Empty where it is not exempt, and while the day the business started, which
+    it follows from, is not known.
 
     Art. 113 ust. 9 for a sale in the year the business started, unless that was on 1 January: it is
-    for a taxpayer starting during the year. Ust. 1 otherwise.
+    for a taxpayer starting during the year. Ust. 1 otherwise. A correction restates the provision of the
+    document it corrects, as it does its treatment, whatever day the seller names now.
     """
     if record.vat_treatment != VatTreatment.EXEMPT:
         return ""
 
+    if record.corrects is not None:
+        corrected = record.corrects
+        return fa3.exemption_basis(bytes(corrected.xml)) if corrected.xml else exemption_basis(corrected)
+
     started = record.seller.business_started_on if record.seller else None
-    during_the_year = started is not None and (started.month, started.day) != (1, 1)
-    first_year = during_the_year and started.year == record.period_end.year
+    if started is None:
+        return ""
+
+    first_year = started.year == record.period_end.year and (started.month, started.day) != (1, 1)
 
     return f"art. 113 ust. {9 if first_year else 1} ustawy o VAT"
 
