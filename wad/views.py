@@ -96,7 +96,14 @@ from wad.calendar_utils import (
 )
 from wad.countries import COUNTRIES, COUNTRY_NAMES, country_name
 from wad.currencies import COUNTRY_CURRENCIES, CURRENCIES, CURRENCY_CODES
-from wad.documents import RenderError, document_context, invoice_pdf, records_pdf, verification_url
+from wad.documents import (
+    RenderError,
+    document_context,
+    invoice_pdf,
+    records_pdf,
+    reverse_charge,
+    verification_url,
+)
 from wad.edeklaracje import sending as edeklaracje
 from wad.ical import export_time_off, export_user_calendar
 from wad.invoicing import (
@@ -1967,10 +1974,6 @@ def invoice_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _invoice_form(request, record)
 
     fields, lines, errors = drafting.submitted(request.POST)
-    # A rate other than 0 is what a buyer in Poland or a private person would need, so the refusal
-    # says why there is none.
-    if "vat_rate" in errors and (refusal := sale_refusal(record)):
-        errors["vat_rate"] = f"{errors['vat_rate']} {refusal}"
     if not errors:
         try:
             drafting.save(record, fields, lines)
@@ -2042,10 +2045,7 @@ def _invoice_form(
             "due_date": due_date,
             "currencies": CURRENCIES,
             "max_note_length": MAX_DESCRIPTION_LENGTH,
-            "total": sum(
-                (line.net_value for line in record.lines.all()),
-                decimal.Decimal(0),
-            ),
+            "reverse_charge": reverse_charge(record),
         },
     )
 

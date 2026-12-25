@@ -1,6 +1,7 @@
 // A draft's form (wad/templates/wad/invoice_form.html): lines added and removed, the total
-// following them, the due date following the issue date and the payment terms, and the IBAN
-// written in fours once left. The bin is greyed while one line is left, since an invoice needs one.
+// and any VAT following them, the due date following the issue date and the payment terms, and the
+// IBAN written in fours once left. The bin is greyed while one line is left, since an invoice needs
+// one.
 // What is stored is worked out by the server; the total here only follows the typing.
 (() => {
     const form = document.querySelector('[data-invoice-form]');
@@ -8,7 +9,11 @@
 
     const lines = form.querySelector('[data-lines]');
     const template = form.querySelector('[data-line-template]');
+    // The net total and the VAT are shown only where the invoice charges any, and the rate is 0 elsewhere.
+    const net = form.querySelector('[data-net]');
+    const vat = form.querySelector('[data-vat]');
     const total = form.querySelector('[data-total]');
+    const rate = BigInt(form.querySelector('[data-vat-rate]').dataset.vatRate);
     const currency = form.querySelector('#currency');
 
     // Hundredths as whole numbers, so the sum is not a float's. Read as the server reads a
@@ -39,12 +44,19 @@
 
     const follow = () => {
         const all = [...lines.querySelectorAll('[data-line]')];
-        let sum = 0n;
+        let netSum = 0n;
+        let vatSum = 0n;
         for (const line of all) {
             line.querySelector('[data-removes-line]').disabled = all.length === 1;
-            sum += amount(line.querySelector('[data-field="quantity"]').value, line.querySelector('[data-field="price"]').value);
+            const value = amount(line.querySelector('[data-field="quantity"]').value, line.querySelector('[data-field="price"]').value);
+            netSum += value;
+            // Rounded half up on each line, as the server does (`InvoiceLine.vat`).
+            vatSum += (value * rate + 50n) / 100n;
         }
-        total.textContent = `${currency.value} ${money(sum)}`;
+        const show = (element, sum) => { if (element) element.textContent = `${currency.value} ${money(sum)}`; };
+        show(net, netSum);
+        show(vat, vatSum);
+        show(total, netSum + vatSum);
     };
 
     form.querySelector('[data-adds-line]').addEventListener('click', () => {

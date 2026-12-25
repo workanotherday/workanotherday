@@ -290,11 +290,6 @@ def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], d
 
     lines = _submitted_lines(payload, errors)
 
-    # These invoices cover services taxed outside Poland, which carry no Polish VAT.
-    vat_rate = payload.get("vat_rate", "").strip() or "0"
-    if figures.read(vat_rate) != 0:
-        errors["vat_rate"] = "VAT rate must be 0."
-
     # The note is sent as an additional description, which FA(3) caps, and the schema rejects the
     # whole invoice for it once the number is spent.
     vat_note = payload.get("vat_note", "").strip()
@@ -568,7 +563,6 @@ def stored_form(record: Invoice) -> QueryDict:
     form.setlist("quantity", [str(line.quantity) for line in lines])
     form.setlist("unit", [line.unit for line in lines])
     form.setlist("price", [str(line.unit_net_price) for line in lines])
-    form["vat_rate"] = "0"
     form["vat_note"] = record.vat_note
     form["account_holder"] = record.account_holder
     form["iban"] = record.iban

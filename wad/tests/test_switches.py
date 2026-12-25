@@ -974,16 +974,6 @@ class PolishBuyerTests(TestCase):
         assert reverse("invoice_detail", kwargs={"pk": record.pk}) in dashboard
         assert "Create invoice" not in dashboard
 
-    def test_a_vat_rate_on_its_form_is_refused_saying_why(self) -> None:
-        """The rate a buyer in Poland would need, refused with the same reason Send gives."""
-        record = store_invoice(self._contract(), month=LAST_MONTH)
-
-        response = self.client.post(
-            reverse("invoice_edit", kwargs={"pk": record.pk}), draft_form(record, vat_rate="23")
-        )
-
-        assert response.context["errors"] == {"vat_rate": f"VAT rate must be 0. {self.REASON}"}
-
 
 class PrivateBuyerTests(TestCase):
     """An invoice from a seller in Poland to a private person anywhere is refused as one to a buyer
@@ -1044,7 +1034,6 @@ class PrivateBuyerTests(TestCase):
             content_type="application/json",
         )
         issued = self.client.post(reverse("invoice_mark_issued", kwargs={"pk": record.pk}))
-        form = self.client.post(reverse("invoice_edit", kwargs={"pk": record.pk}), draft_form(record, vat_rate="23"))
 
         assert f'<p class="notice">{html.escape(self.REASON)} Issue this one elsewhere.</p>' in body
         for dialog in ('data-opens="send-dialog"', "data-rehearsal=", 'data-opens="issue-dialog"'):
@@ -1052,7 +1041,6 @@ class PrivateBuyerTests(TestCase):
         assert refused(sent, to=page, field="issue") == f"Not sent: {reason}"
         assert rehearsed.json() == {"error": f"Not sent to demo: {reason}"}
         assert refused(issued, to=page, field="issue") == f"Not issued: {reason}"
-        assert form.context["errors"] == {"vat_rate": f"VAT rate must be 0. {self.REASON}"}
         record.refresh_from_db()
         assert record.state == Invoice.State.DRAFT
 

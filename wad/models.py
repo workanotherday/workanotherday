@@ -2267,6 +2267,11 @@ class Invoice(models.Model):
         return sum((line.net_value for line in self.lines.all()), decimal.Decimal(0))
 
     @property
+    def vat_rate(self) -> str:
+        """The rate of the VAT the invoice charges, in percent. Empty where it charges none."""
+        return self.vat_treatment if self.vat_treatment == VatTreatment.STANDARD else ""
+
+    @property
     def vat_total(self) -> decimal.Decimal:
         """The VAT the invoice charges: its lines' added up (art. 106e ust. 10 of the VAT act)."""
         return sum((line.vat for line in self.lines.all()), decimal.Decimal(0))
@@ -2595,7 +2600,7 @@ class InvoiceLine(models.Model):
     @property
     def vat(self) -> decimal.Decimal:
         """The VAT on the net value, rounded line by line as KSeF is sent it. 0 where none is charged."""
-        if self.invoice.vat_treatment != VatTreatment.STANDARD:
+        if not self.invoice.vat_rate:
             return decimal.Decimal(0)
 
         return (self.net_value * VAT_RATE).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
