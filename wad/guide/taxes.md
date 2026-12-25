@@ -1006,7 +1006,7 @@ page.
   - a credit note from a supplier abroad, or a discount or refund after the purchase;
   - a VAT refund within 25 days (art. 87 ust. 6 and 6a) or 60 days (ust. 5a), or one put towards other taxes;
   - an invoice with VAT over 15,000 zł gross for construction or another service in annex 15 to the VAT act. It must say
-    **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere.
+    **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere;
 - A JPK_V7M for a month with any of these. File it elsewhere instead:
   - a purchase from abroad that is not covered above;
   - an invoice from a supplier in Poland with reverse charge (odwrotne obciążenie);
