@@ -245,8 +245,8 @@ if TYPE_CHECKING:
 # credentials, fictional invoices, no legal effect. Test is not offered here because its
 # authentication is simulated, which makes it a place to develop against rather than a
 # faithful stand-in for the send it is rehearsing. The Ministry asks that data sent there be
-# fictional, and a rehearsed draft is real. Only the seller can list it: a buyer with no Polish NIP
-# has no access in KSeF, and invoices to buyers in Poland are refused here.
+# fictional, and a rehearsed draft is real. A buyer with no Polish NIP has no access in KSeF. One in
+# Poland can list it there, should it look in the demo.
 REHEARSAL_ENVIRONMENT = KsefEnvironment.DEMO
 # Why a draft dated another day is neither sent nor marked as issued.
 ISSUE_DATE_NOT_TODAY = "The issue date must be today."
@@ -2095,6 +2095,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
         missing_sentence(draft_missing(record), unfinished_lines(record))
         or drafting.early_refusal(record)
         or vat_exemption.refusal(record)
+        or (vat_exemption.NO_RATE if record.vat_rate and record.vat_pln is None else "")
     )
 
 
@@ -2105,8 +2106,7 @@ def _invoice_ksef_refusal(record: Invoice) -> str:
     is the taxpayer whose NIP the frozen XML names and whose credential the send will
     authenticate with. Re-pointing the contract afterwards does not change either.
 
-    A draft to a buyer in Poland or a private person is refused for that first, as Mark as issued
-    refuses it.
+    A draft to a private person is refused for that first, as Mark as issued refuses it.
     """
     if refusal := sale_refusal(record):
         return refusal
@@ -9714,8 +9714,8 @@ def _issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
 def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
-    A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
-    it would get it issued, and says where to issue it instead. Any other is held up by a detail it
+    A draft to a private person is held up by that alone, as nothing added to it would get it issued,
+    and says where to issue it instead. Any other is held up by a detail it
     or one of its lines lacks, each named with where to put it right; by whatever else stops it being
     issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """

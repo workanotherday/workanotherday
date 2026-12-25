@@ -480,8 +480,7 @@ class VatTests(DocumentTestCase):
         date then changed to one in the month."""
         self._started(datetime.date(LAST_DAY.year - 1, 5, 4))
         record = self._draft()
-        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
-            freeze(record)
+        freeze(record)
         self._started(LAST_MONTH.replace(day=2))
 
         return Invoice.objects.get(pk=record.pk)

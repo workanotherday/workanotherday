@@ -332,22 +332,22 @@ class ProduceTests(PageTestCase):
         self._done(self._press(complete="on"))
         assert len(self._documents()) == 1
 
-    def test_a_polish_clients_invoice_is_asked_for_in_the_register(self) -> None:
-        """Issued elsewhere, it is missing from the file until it is added."""
+    def test_a_polish_clients_invoice_is_asked_for_as_any_other(self) -> None:
         self._contract("PL", "5206611611", name="Polna")
+
+        assert "No November invoice for <span data-unmarked>Polna contract</span> yet." in self._page()
+
+    def test_a_private_persons_invoice_is_asked_for_in_the_register(self) -> None:
+        """Issued elsewhere, it is missing from the file until it is added."""
+        contract = self._contract("PL", "", name="Roe")
+        Buyer.objects.filter(contracts=contract).update(is_business=False)
 
         page = self._page()
 
         register = reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": 2026})
-        named = "No November invoice for <span data-unmarked>Polna contract</span>"
+        named = "No November invoice for <span data-unmarked>Roe contract</span>"
         assert f'{named} in the <a href="{register}" class="link">register</a> yet.' in page
         assert refused(self._press(), to=self._url(), field="complete") == vat.UNCONFIRMED_REFUSAL
-
-    def test_a_private_persons_invoice_is_asked_for_in_the_register(self) -> None:
-        contract = self._contract("US", "", name="Roe")
-        Buyer.objects.filter(contracts=contract).update(is_business=False)
-
-        assert 'Roe contract</span> in the <a href="' in self._page()
 
     def test_producing_checks_the_eu_buyers_in_vies_again(self) -> None:
         """Before the file is made, so it states no number VIES has come to call not valid."""

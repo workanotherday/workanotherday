@@ -154,7 +154,7 @@ class DraftTests(ExemptSaleTestCase):
         contract = Contract.objects.get(pk=self.contract.pk)
 
         assert (sale_refusal(contract), sale_refusal(self._draft())) == ("", "")
-        assert not contract.unissuable
+        assert not contract.invoiced_elsewhere(month(MARCH))
 
     def test_a_first_invoice_is_in_pln(self) -> None:
         Contract.objects.filter(pk=self.contract.pk).update(currency="")

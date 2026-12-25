@@ -675,6 +675,11 @@ class Seller(models.Model):
         VAT payer, from a day that may still be to come."""
         return self.keeps_taxes and self.vat_registered_from is not None
 
+    def charges_vat_on(self, day: datetime.date) -> bool:
+        """Whether its sale in Poland whose VAT falls due on `day` is taxed: it is registered as an
+        active VAT payer by then. Before that the sale is exempt (art. 113 of the VAT act)."""
+        return self.vat_registered_from is not None and self.vat_registered_from <= day
+
     @property
     def missing_for_jpk(self) -> list[str]:
         """What this seller still needs before a JPK_EWP can name it. Empty when it needs nothing.
@@ -2031,21 +2036,16 @@ class Contract(models.Model):
 
     @property
     def to_private_person(self) -> bool:
-        """Whether a seller in Poland bills a private person. Such a sale is usually taxed in Poland
-        (art. 28c of the VAT act), and no invoice here states Polish VAT. Some, such as consulting for a
-        person living outside the EU, are not (art. 28l), which nothing here tells apart."""
+        """Whether a seller in Poland bills a private person, whose invoices can't be issued here, so
+        that its months are invoiced elsewhere. Such a sale is usually taxed in Poland (art. 28c of the
+        VAT act). Some, such as consulting for a person living outside the EU, are not (art. 28l), which
+        nothing here tells apart."""
         return self.seller.country == POLAND and self.buyer.business is False
 
-    @property
-    def unissuable(self) -> bool:
-        """Whether its invoices can't be issued here, so that its months are invoiced elsewhere: to a
-        private person, or to a buyer in Poland by an active VAT payer."""
-        return self.to_private_person or (self.domestic and self.seller.vat_registered_from is not None)
-
     def invoiced_elsewhere(self, month: datetime.date) -> bool:
-        """Whether `month`, its first day, is invoiced elsewhere: the contract is `unissuable`, or its
-        seller handled the month elsewhere."""
-        return self.unissuable or self.seller.handled_elsewhere(month)
+        """Whether `month`, its first day, is invoiced elsewhere: the contract is `to_private_person`, or
+        its seller handled the month elsewhere."""
+        return self.to_private_person or self.seller.handled_elsewhere(month)
 
 
 class TimeOff(models.Model):
@@ -2526,12 +2526,6 @@ class Invoice(models.Model):
         """Whether its own copy of the parties is a seller in Poland billing a private person, as
         `Contract.to_private_person` says of the contract."""
         return self.seller_country == POLAND and not self.buyer_tax_id and self.buyer_is_business is False
-
-    @property
-    def unissuable(self) -> bool:
-        """Whether it is an invoice that can't be issued here, as `Contract.unissuable` says of the
-        contract: to a private person, or with Polish VAT."""
-        return self.to_private_person or (self.domestic and self.vat_treatment != VatTreatment.EXEMPT)
 
     @property
     def converts_to_pln(self) -> bool:

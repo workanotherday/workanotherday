@@ -305,7 +305,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     elif closing:
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
         card = None
-    elif contract.unissuable and not contract.seller.keeps_taxes:
+    elif contract.to_private_person and not contract.seller.keeps_taxes:
         card = _worked(base, "unissuable") if contract.tracks_time else None
     else:
         card = _worked(base, "elsewhere")
@@ -330,7 +330,7 @@ def _nothing_to_show(contract: Contract, month: datetime.date, *, ended: bool) -
     if not contract.invoicing_enabled:
         return ended or not contract.tracks_time
 
-    elsewhere = contract.unissuable and not contract.seller.keeps_taxes
+    elsewhere = contract.to_private_person and not contract.seller.keeps_taxes
 
     return elsewhere and not contract.tracks_time and contract.start_date > _month_end(month)
 

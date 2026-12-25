@@ -31,6 +31,7 @@ from wad.mcp import protocol, tools
 from wad.models import (
     RYCZALT_RATE,
     ApiToken,
+    Buyer,
     Contract,
     ContributionDeclaration,
     ContributionPayment,
@@ -1820,15 +1821,13 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
                 assert stored.vat_note == "Changed"
 
     def test_a_contract_whose_months_are_not_invoiced_here_is_refused(self) -> None:
-        """Invoicing switched off, and an active VAT payer's buyer in Poland."""
+        """Invoicing switched off, and a private person."""
         Contract.objects.filter(pk=self.contract.pk).update(invoicing_enabled=False)
         self._refused(self._create(5), "Invoicing is off for this contract. Nothing was saved.")
 
         Contract.objects.filter(pk=self.contract.pk).update(invoicing_enabled=True)
-        self.buyer.country = "PL"
-        self.buyer.save()
-        Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=month(1))
-        self._refused(self._create(5), "Invoices with Polish VAT can't be issued here. Nothing was saved.")
+        Buyer.objects.filter(pk=self.buyer.pk).update(is_business=False, tax_id="")
+        self._refused(self._create(5), "Invoices to private persons can't be issued here. Nothing was saved.")
 
         assert not Invoice.objects.filter(period_start=month(5)).exists()
 

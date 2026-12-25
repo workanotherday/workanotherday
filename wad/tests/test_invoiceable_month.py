@@ -198,6 +198,16 @@ class InvoiceableMonthTests(TestCase):
 
         assert self._first_day(contract) == december(23)
 
+    def test_a_month_with_vat_waits_wherever_the_taxes_are_kept(self) -> None:
+        """Registered by the day the period ends, on Sunday the 13th, and not later."""
+        contract = self._contract(buyer_country="PL", end_date=december(13))
+        assert self._first_day(contract) == december(11)
+
+        for registered, first in ((14, 11), (13, 13)):
+            with self.subTest(registered=registered):
+                contract.seller.vat_registered_from = december(registered)
+                assert self._first_day(contract) == december(first)
+
     def _early_draft(self, contract: Contract) -> Invoice:
         """December's draft drawn up on the 23rd, with all it needs to be issued."""
         self._book_off(contract, 24, 31)
