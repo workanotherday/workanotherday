@@ -678,6 +678,18 @@ class FiledElsewhereRefusalTests(VatTestCase):
 
         self._dated_past_november(invoice)
 
+    def test_a_registration_dated_past_an_invoice_issued_after_its_month_was_filed(self) -> None:
+        """The file doesn't state it, so its VAT is still stated nowhere, and December can't take it off."""
+        self._filed(filed_on=datetime.date(2026, DECEMBER, 5))
+        late = self._sale(POLISH, "100.00", issue_date=datetime.date(2026, DECEMBER, 6))
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        first = PolishSaleTests.corrected(Invoice.objects.get(pk=late.pk), "-50.00")
+
+        assert vat.unstated(self.seller) == (
+            f"VAT on invoice {late.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+        )
+        assert self._refusal(DECEMBER).startswith(f"Invoice {first.number} charges VAT, but you weren't")
+
     def test_a_price_raised_with_vat_for_a_later_event(self) -> None:
         """Its month is the one the event arose in, which nothing here records."""
         invoice = self._sale(POLISH, "100.00")
