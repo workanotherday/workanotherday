@@ -2420,6 +2420,8 @@ def _correction_form(
             "reason": request.POST.get("reason", "") if errors else (editing.correction_reason if editing else ""),
             "cause": request.POST.get("cause", "") if errors else (editing.correction_cause if editing else ""),
             "causes": Invoice.CorrectionCause,
+            # Dated today as it is saved, so an earlier month than today's has a JPK_V7M only if today's has.
+            "keeps_vat": corrected.seller is not None and vat.covers(corrected.seller, today_in_poland()),
             "lines": lines,
             "max_reason_length": MAX_REASON_LENGTH,
         },

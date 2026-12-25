@@ -399,13 +399,16 @@ class TaxedSaleTests(PolishSaleTestCase):
         says(lowered, MARCH + 2)
 
     def test_the_correction_form_names_the_jpk_v7m_where_it_is_kept_here(self) -> None:
+        """From the month of the VAT registration on."""
         issued = self._issue(self._draft())
+        registered = self.seller.vat_registered_from
+        to_come = TODAY + datetime.timedelta(days=31)
 
-        for kept in (True, False):
-            Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=kept)
+        for taxes, since, kept in ((True, registered, True), (True, to_come, False), (False, registered, False)):
+            Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=taxes, vat_registered_from=since)
             page = self.client.get(reverse("invoice_correct", kwargs={"pk": issued.pk})).content.decode()
             page = " ".join(page.split())
-            with self.subTest(kept=kept):
+            with self.subTest(taxes=taxes, since=since):
                 assert ("ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page) is kept
                 assert ("If the price goes up, file that month's JPK_V7M elsewhere." in page) is kept
 
