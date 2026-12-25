@@ -241,6 +241,17 @@ class DraftsFollowTests(PolishSaleTestCase):
             "ul. Nowa 2, 00-002 Warszawa",
         )
 
+    def test_a_draft_that_turns_out_to_have_a_seller_abroad_loses_its_revenue(self) -> None:
+        """Its file kept the seller in Poland until its buyer became a private person."""
+        draft = self._draft()
+        Invoice.objects.filter(pk=draft.pk).update(xml=b"<frozen/>", xml_sha256="a" * 64)
+        Seller.objects.filter(pk=self.seller.pk).update(country="NL")
+        self._buyer_in("US", business=False)
+
+        [moved] = refresh_drafts(self.buyer)
+
+        assert (moved.seller_country, moved.vat_treatment, moved.revenue_pln) == ("NL", "", None)
+
     def test_a_buyer_moved_moves_its_drafts(self) -> None:
         """Between two countries abroad the PLN figure stands, with nothing to convert again."""
         draft = self._draft()
