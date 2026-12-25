@@ -495,6 +495,18 @@ class AnswerTests(PurchaseImportTestCase):
 
         assert (answered["from_ksef"], answered["deduct"], answered["car"]) == (True, True, True)
 
+    def test_an_assistant_answers_one_in_another_currency(self) -> None:
+        """Its VAT in PLN is the invoice's, so it isn't asked for."""
+        line = "<P_7>Phone</P_7><KursWaluty>4.25</KursWaluty>"
+        in_eur = {"P_13_1": "100.00", "P_14_1": "23.00", "P_14_1W": "97.75", "P_15": "123.00"}
+        self._taken("FV/1", in_eur, currency="EUR", lines=[line])
+        (bought,) = self._import().added
+
+        tools.update_purchase(self.user, {"purchase_id": str(bought.pk), "deduct": True})
+
+        bought.refresh_from_db()
+        assert (bought.deduct, bought.vat_charged_pln, bought.net_pln) == (True, D("97.75"), D("425.00"))
+
     def test_the_form_refuses_an_answer_missing_or_a_month_too_late(self) -> None:
         self._taken("FV/1")
         (bought,) = self._import().added
