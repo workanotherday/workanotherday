@@ -52,13 +52,32 @@ its correction: the next month takes over the excess it carries.
                             {% csrf_token %}
                             <input type="hidden" name="after" value="{{ document.pk|default:'' }}">
                             {% if uninvoiced or payment_dates_missing %}
+                            {% typed "complete" as was_complete %}
                             <div class="notice w-full">
                                 {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.to_private_person %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
                                 {% for purchase, by in payment_dates_missing %}<p>No payment date for <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span>. Enter it if you paid by {{ by|date:"j F Y" }}.</p>{% endfor %}
                             </div>
                             <div>
-                                <label class="choice"><input type="checkbox" id="complete" name="complete" class="check" {% invalid "complete" %}>Nothing else to report for {{ month.date|date:"F" }}</label>
+                                <label class="choice"><input type="checkbox" id="complete" name="complete" class="check"{% if was_complete %} checked{% endif %} {% invalid "complete" %}>Nothing else to report for {{ month.date|date:"F" }}</label>
                                 {% field_error "complete" %}
+                            </div>
+                            {% endif %}
+                            {% if excess %}
+                            {% typed "excess" "carry" as excess_choice %}
+                            <div class="flex w-full flex-col gap-3">
+                                <div>
+                                    <div class="field-head"><label for="excess">Excess VAT of <span class="money">{{ excess|money }}</span></label></div>
+                                    <select data-dropdown id="excess" name="excess" class="field w-full" autocomplete="off" data-reveals="refund-part" data-reveals-for="refund">
+                                        <option value="carry"{% if excess_choice != "refund" %} selected{% endif %}>Carry over to {{ month.ends|date:"F" }}</option>
+                                        <option value="refund"{% if excess_choice == "refund" %} selected{% endif %}>Refund to your bank account</option>
+                                    </select>
+                                </div>
+                                {# To the account in the identification the tax office holds, and later where it checks the refund (art. 87 ust. 2). #}
+                                <fieldset id="refund-part" class="m-0 border-0 p-0"{% if excess_choice != "refund" %} hidden disabled{% endif %}>
+                                    {% include "wad/_whole_zlote_field.html" with id="asked_back" label="Refund (P_54)" stored=excess %}
+                                    <p class="field-note">The rest is carried over to {{ month.ends|date:"F" }}.</p>
+                                    <p class="field-note">Due within {{ month.refund_days }} days of filing, or later if the tax office checks it. It goes to the bank account the tax office has for you.</p>
+                                </fieldset>
                             </div>
                             {% endif %}
                             {% if not produce_reason %}
@@ -123,6 +142,7 @@ its correction: the next month takes over the excess it carries.
                                 {% with before_name=before|date:"F" after_name=month.ends|date:"F" %}
                                 {% include "wad/_whole_zlote_field.html" with id="carried_in" label="Excess carried over from "|add:before_name|add:" (P_39)" stored=month.carried_in %}
                                 {% include "wad/_whole_zlote_field.html" with id="to_pay" label="VAT to pay (P_51)" stored=standing.filed.to_pay %}
+                                {% include "wad/_whole_zlote_field.html" with id="refund" label="Refund to your bank account (P_54)" stored=standing.filed.refund|default:0 %}
                                 {% include "wad/_whole_zlote_field.html" with id="carried_over" label="Excess carried over to "|add:after_name|add:" (P_62)" stored=standing.filed.carried_over|default:0 %}
                                 {% endwith %}
                                 {% else %}
