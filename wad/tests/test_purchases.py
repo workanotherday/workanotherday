@@ -699,10 +699,25 @@ class PolishMonthTests(PolishTestCase):
         Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
 
         assert self._refused() == {
-            "deducted_in": "Choose December 2026, or deduct the VAT in a JPK_V7M filed elsewhere."
+            "deducted_in": "Choose December 2026 or later, or deduct the VAT in a JPK_V7M filed elsewhere."
         }
         assert self._added(received_on="2026-12-03").vat_month == self.DECEMBER
         assert self._added(deducted_in="2026-12").vat_month == self.DECEMBER
+
+    def test_a_filed_first_month_is_passed_over(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
+        self._file(12)
+        assert self._refused()["deducted_in"].startswith("Choose January 2027 or later, or deduct")
+
+        self._file(1, year=2027)
+        assert self._refused()["deducted_in"].startswith("Choose February 2027, or deduct")
+
+    def test_a_month_chosen_before_the_first_kept_here_and_the_usual_one(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
+
+        assert self._refused(received_on="2026-12-03", deducted_in="2026-11") == {
+            "deducted_in": "Choose December 2026 or one of the three months after it."
+        }
 
     def test_one_whose_months_are_all_before_the_first_kept_here(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(first_month=datetime.date(2027, 3, 1))
@@ -769,16 +784,17 @@ class PolishCorrectionTests(PolishTestCase):
         assert self._add(**self.LOWER, deducted_in="2027-01").context["errors"] == asks
 
     def test_one_received_before_the_first_month_kept_here(self) -> None:
-        """Only the month its supplier's invoice is deducted in can be chosen."""
+        """Which invoice it corrects isn't known, so no month is named for it."""
         Seller.objects.filter(pk=self.seller.pk).update(first_month=datetime.date(2026, 12, 1))
+
         assert self._refused(**self.LOWER) == {
-            "deducted_in": "Its VAT belongs in a JPK_V7M from before December 2026, filed elsewhere."
+            "deducted_in": (
+                "If you deduct the invoice it corrects in December 2026 or later, choose that month. "
+                "If not, take the VAT off in a JPK_V7M filed elsewhere."
+            )
         }
-
-        self._added(deducted_in="2027-01")
-
-        assert self._add(**self.LOWER).context["errors"] == {
-            "deducted_in": "Choose January 2027, or deduct the VAT in a JPK_V7M filed elsewhere."
+        assert self._refused(**self.LOWER, received_on="2026-12-03", deducted_in="2026-11") == {
+            "deducted_in": "Choose December 2026, or the later month you deduct the invoice it corrects in."
         }
 
     def test_one_entered_without_its_minus_is_not_the_invoice_it_corrects(self) -> None:
@@ -1078,6 +1094,17 @@ class PageTests(PurchaseTestCase):
         self.assertContains(
             page, '<p class="field-note figures">VAT <span class="money">PLN 23.00</span></p>', html=True
         )
+
+    def test_a_refused_form_leaves_out_the_saved_pln_amounts(self) -> None:
+        """They would stand under another total."""
+        for currency in ("PLN", "EUR"):
+            with self.subTest(currency):
+                purchase = self._added(currency=currency)
+
+                page = self._edit(purchase, currency=currency, amount="200.00", supplier_name="")
+
+                self.assertContains(page, 'value="200.00"')
+                self.assertNotContains(page, '<span class="money">PLN')
 
     def test_a_stored_purchase_opens_in_its_form(self) -> None:
         purchase = self._added(file=SimpleUploadedFile("R-100.pdf", PDF))

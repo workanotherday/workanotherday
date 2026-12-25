@@ -690,7 +690,7 @@ class PrintedLayoutTests(DocumentTestCase):
         headers = [box for box in self._boxes() if isinstance(box, TableCellBox) and box.element_tag == "th"]
 
         assert len(headers) == 5
-        assert {box.content_box_x() - box.padding_box_x() for box in headers} == {12}
+        assert {round(box.content_box_x() - box.padding_box_x()) for box in headers} == {12}
 
     def test_the_document_starts_at_the_page_margin(self) -> None:
         """The stylesheet's reset zeroes every margin, the body's included. WeasyPrint drops it

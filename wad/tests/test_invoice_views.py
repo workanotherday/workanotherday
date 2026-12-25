@@ -241,7 +241,7 @@ class ListAndDetailTests(InvoiceViewTestCase):
 
         content = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content
 
-        assert b'<span class="money">PL61 1090 1014 0000 0712 1981 2874</span>' in content
+        assert b'<span class="figures">PL61 1090 1014 0000 0712 1981 2874</span>' in content
 
     def test_an_accepted_invoice_shows_its_ksef_number_and_link(self) -> None:
         record = self._draft()
