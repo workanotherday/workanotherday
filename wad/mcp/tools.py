@@ -1779,6 +1779,8 @@ def _purchase(purchase: Purchase) -> dict:
         "vat_month": purchase.vat_month,
         "deducted_in": purchase.deducted_in,
         "ksef_number": purchase.ksef_number,
+        "from_ksef": purchase.from_ksef,
+        "corrects_id": purchase.corrects_id,
         "amount": purchase.amount,
         "currency": purchase.currency,
         "net": purchase.net,
@@ -1830,6 +1832,8 @@ def update_purchase(user: User, arguments: dict) -> dict:
 def delete_purchase(user: User, arguments: dict) -> dict:
     """Delete a purchase and its PDF, as Delete purchase on the page does."""
     purchase = _owned_purchase(user, arguments)
+    if purchase.from_ksef:
+        raise ToolError(purchases.KEPT_FROM_KSEF)
     deleted = {"id": purchase.id, "invoice_number": purchase.invoice_number}
     purchase.delete()
 
@@ -1850,6 +1854,9 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
 def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) -> None:
     """Save a purchase as its form would send it, `form` with the fields given put over it, or
     refuse with what to enter in each field."""
+    if purchase.from_ksef and (stated := PURCHASE_FIELDS.keys() & arguments.keys() - purchases.ANSWERS):
+        _refuse_fields(dict.fromkeys(sorted(stated), "An invoice imported from KSeF states this."))
+
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
         if name in PURCHASE_ANSWERS:
@@ -2492,14 +2499,17 @@ TOOLS: tuple[Tool, ...] = (
             "For services from a supplier outside Poland the seller accounts for the Polish VAT itself: "
             "amount_pln is the amount at NBP's rate for the last working day before tax_point, vat is 23% of it, "
             "and with deduct true the same VAT is deducted in the same month. A supplier in Poland charges the "
-            "VAT: net, vat_charged and vat_charged_pln are what the invoice states, net_pln is net at NBP's rate, "
+            "VAT: net, vat_charged and vat_charged_pln are what the invoice states, net_pln is net at NBP's rate or "
+            "at the invoice's own, which has no rate_table, "
             "vat is null, and with deduct true vat_charged_pln is deducted in vat_month. That is the later of the "
             "months of tax_point and received_on, or deducted_in where the user chose one. With car true half "
             "the VAT is deducted. fixed_asset is stated apart in the JPK_V7M. Negative amounts are a supplier's "
             "correction. The amounts in PLN are null until NBP's rate is known: once tax_point has come, the user "
             "opens the year's Purchases tab in the app to convert the amount. payment_date_missing is true where "
             "paid_on is null and paying before service_end may move the purchase to an earlier month. deduct "
-            "is null until the user answers it. pdf is the name of the invoice's PDF kept with it, or null. "
+            "is null until the user answers it. from_ksef is true for one imported from KSeF, of which only "
+            "deduct, car, fixed_asset, paid_on and deducted_in change, and corrects_id is the purchase such a "
+            "correction corrects, deducted as that one is. pdf is the name of the invoice's PDF kept with it, or null. "
             "Refused for a seller whose vat_registered_from is null."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
@@ -2555,7 +2565,7 @@ TOOLS: tuple[Tool, ...] = (
         summary="Delete a purchase.",
         description=(
             "Deletes a purchase with its PDF, as Delete purchase on its form in the app does. Answers with "
-            "the id and invoice number deleted."
+            "the id and invoice number deleted. Refused where from_ksef is true."
         ),
         schema=input_schema({"purchase_id": PURCHASE_ID}, required=["purchase_id"]),
         answer=delete_purchase,

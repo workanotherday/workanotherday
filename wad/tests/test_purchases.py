@@ -102,6 +102,20 @@ class PurchaseTestCase(TaxpayerTestCase):
 
         return response.context["errors"]
 
+    def _file(self, *months: int, year: int = 2026) -> None:
+        """Record the JPK_V7M of these months as filed."""
+        for month in months:
+            VatReturn.objects.create(
+                seller=self.seller,
+                year=year,
+                month=month,
+                state=VatReturn.State.FILED,
+                filed_on=TODAY,
+                to_pay=0,
+                carried_in=0,
+                carried_over=0,
+            )
+
 
 class SavingTests(PurchaseTestCase):
     """What a purchase's form stores, and the PLN amount and VAT worked out from it."""
@@ -427,20 +441,6 @@ class PolishTestCase(PurchaseTestCase):
 
     def _add(self, **overrides: object):  # noqa: ANN202
         return super()._add(**{**POLISH, **overrides})
-
-    def _file(self, *months: int, year: int = 2026) -> None:
-        """Record the JPK_V7M of these months as filed."""
-        for month in months:
-            VatReturn.objects.create(
-                seller=self.seller,
-                year=year,
-                month=month,
-                state=VatReturn.State.FILED,
-                filed_on=TODAY,
-                to_pay=0,
-                carried_in=0,
-                carried_over=0,
-            )
 
 
 class PolishSavingTests(PolishTestCase):

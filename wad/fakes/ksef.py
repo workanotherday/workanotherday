@@ -15,8 +15,11 @@ that one. KSeF tells taxpayers apart by their tokens; the fake takes any token, 
 apart by account, and two accounts that type in the same NIP never duplicate each other.
 A session lists what it received, and once closed it takes nothing more. A reference it does not
 hold is refused. TEST, DEMO and PRODUCTION each hold their own invoices. An export of a taxpayer's
-own invoices is ready at once, and holds the ones the account had accepted for that NIP, issued in
-the range it asked for, whatever sent them. A query of their metadata answers an empty page. One it
+own invoices is ready at once, and holds the ones the account had accepted for that NIP, whatever
+sent them; one of its suppliers' invoices holds the ones accepted for any NIP that name it as the
+buyer. Suppliers' invoices are the account's too, sent for the supplier's NIP
+(`wad.fakes.fa3.issued_elsewhere`). Either covers the range it asked for, by the date it asked for:
+the invoice's own, or the day it was received here. A query of their metadata answers an empty page. One it
 accepted downloads by its KSeF number as the bytes it arrived as.
 
 What it answers next can be chosen instead (`Outcome`), once: the answer after that is KSeF's
@@ -161,15 +164,19 @@ SCHEMA = (
         original_session_reference TEXT NOT NULL
     )
     """,
-    # An export of a taxpayer's own invoices, by the range of issue dates it covers.
+    # The exports as kept before suppliers' invoices could be asked for: gone, as they name an account.
+    "DROP TABLE IF EXISTS ksef_exports",
+    # An export of a taxpayer's invoices: its role on them, and the range of days, by which date, it covers.
     """
-    CREATE TABLE IF NOT EXISTS ksef_exports (
+    CREATE TABLE IF NOT EXISTS ksef_invoice_exports (
         reference TEXT PRIMARY KEY,
         environment TEXT NOT NULL,
         nip TEXT NOT NULL,
         owner INTEGER,
-        issued_from TEXT NOT NULL,
-        issued_to TEXT NOT NULL
+        role TEXT NOT NULL,
+        date_type TEXT NOT NULL,
+        first_day TEXT NOT NULL,
+        last_day TEXT NOT NULL
     )
     """,
     # One row, the answer chosen for what comes next.
@@ -561,16 +568,26 @@ class Ksef:
         ).encode()
 
     def schedule_export(self, environment: str, nip: str, owner: int | None, filters: InvoicesFilter) -> str:
-        """Take an export of the taxpayer's own invoices issued in the filters' range, and give its
-        reference, unless the next answer is one of reading's (`READING`)."""
+        """Take an export of the taxpayer's invoices, as their seller or their buyer, in the filters'
+        range, and give its reference, unless the next answer is one of reading's (`READING`)."""
         with self._transaction() as connection:
             failure = self._read_failure(connection)
             if failure is None:
                 reference = _reference("EH")
                 connection.execute(
-                    "INSERT INTO ksef_exports (reference, environment, nip, owner, issued_from, issued_to) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (reference, environment, nip, owner, _day(filters.date_from), _day(filters.date_to)),
+                    "INSERT INTO ksef_invoice_exports "
+                    "(reference, environment, nip, owner, role, date_type, first_day, last_day) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        reference,
+                        environment,
+                        nip,
+                        owner,
+                        filters.role,
+                        filters.date_type,
+                        _day(filters.date_from),
+                        _day(filters.date_to),
+                    ),
                 )
 
         if failure is not None:
@@ -645,7 +662,7 @@ class Ksef:
         as `{ksefNumber}.xml`, beside `_metadata.json`."""
         with self._transaction() as connection:
             export = connection.execute(
-                "SELECT * FROM ksef_exports WHERE reference = ? AND environment = ? AND nip = ?",
+                "SELECT * FROM ksef_invoice_exports WHERE reference = ? AND environment = ? AND nip = ?",
                 (reference, environment, nip),
             ).fetchone()
             if export is None:
@@ -653,27 +670,34 @@ class Ksef:
                 raise _not_held(what)
 
             rows = connection.execute(
-                "SELECT i.ksef_number, i.number, i.xml FROM ksef_invoices i "
+                "SELECT i.nip, i.ksef_number, i.number, i.xml, i.received_at FROM ksef_invoices i "
                 "JOIN ksef_sessions s ON s.reference = i.session_reference "
-                "WHERE i.environment = ? AND i.nip = ? AND s.owner IS ? AND i.code = ? ORDER BY i.rowid",
-                (environment, nip, export["owner"], ACCEPTED),
+                "WHERE i.environment = ? AND s.owner IS ? AND i.code = ? ORDER BY i.rowid",
+                (environment, export["owner"], ACCEPTED),
             ).fetchall()
 
-        issued = [
-            (row, day)
-            for row in rows
-            if export["issued_from"] <= (day := _issue_date(bytes(row["xml"]))) <= export["issued_to"]
-        ]
-        if not issued:
+        def held(row: sqlite3.Row) -> bool:
+            xml = bytes(row["xml"])
+            party = row["nip"] if export["role"] == "seller" else _buyer_nip(xml)
+            day = _issue_date(xml) if export["date_type"] == "issue_date" else _day(row["received_at"])
+
+            return party == nip and export["first_day"] <= day <= export["last_day"]
+
+        exported = [row for row in rows if held(row)]
+        if not exported:
             return b""
 
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            for row, _ in issued:
+            for row in exported:
                 archive.writestr(f"{row['ksef_number']}.xml", bytes(row["xml"]))
             metadata = [
-                {"ksefNumber": row["ksef_number"], "invoiceNumber": row["number"], "issueDate": day}
-                for row, day in issued
+                {
+                    "ksefNumber": row["ksef_number"],
+                    "invoiceNumber": row["number"],
+                    "issueDate": _issue_date(bytes(row["xml"])),
+                }
+                for row in exported
             ]
             archive.writestr("_metadata.json", json.dumps({"invoices": metadata}))
 
@@ -783,7 +807,7 @@ class Authenticated:
 
 
 class Invoices:
-    """Stands in for `ksef2`'s invoices service: the export of the taxpayer's own invoices, a query
+    """Stands in for `ksef2`'s invoices service: the export of the taxpayer's invoices, a query
     of their metadata, and the download of one."""
 
     def __init__(self, ksef: Ksef, environment: str, nip: str, owner: int | None) -> None:
@@ -910,7 +934,7 @@ def delete_account(connection: sqlite3.Connection, owner: int) -> None:
         (owner,),
     )
     connection.execute("DELETE FROM ksef_sessions WHERE owner = ?", (owner,))
-    connection.execute("DELETE FROM ksef_exports WHERE owner = ?", (owner,))
+    connection.execute("DELETE FROM ksef_invoice_exports WHERE owner = ?", (owner,))
 
 
 def token_digest(token: str) -> str:
@@ -1056,6 +1080,13 @@ def _day(moment: datetime.datetime | str) -> str:
 def _issue_date(xml: bytes) -> str:
     """The day an invoice says it was issued (P_1)."""
     return etree.fromstring(xml, schema.parser()).findtext(f".//{{{fa3.NAMESPACE}}}P_1") or ""
+
+
+def _buyer_nip(xml: bytes) -> str:
+    """The NIP an invoice names its buyer by, empty for a buyer without one."""
+    buyer = f"{{{fa3.NAMESPACE}}}Podmiot2/{{{fa3.NAMESPACE}}}DaneIdentyfikacyjne/{{{fa3.NAMESPACE}}}NIP"
+
+    return etree.fromstring(xml, schema.parser()).findtext(buyer) or ""
 
 
 def _package_invoices(package: bytes) -> list[str]:

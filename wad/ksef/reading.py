@@ -1,10 +1,13 @@
-"""The seller's own sales invoices, read back from KSeF, whichever software issued them.
+"""The seller's invoices, read from KSeF: the sales it issued, whichever software issued them, and the
+invoices its suppliers issued to it.
 
 A taxpayer who joins mid-year issued the invoices of the months before the first month in Work
 Another Day elsewhere, and from April 2026 KSeF holds nearly all of them (February and March only
 where the seller chose to use it). They are read as KSeF hands a taxpayer's invoices over in bulk:
-an export of every invoice in which the seller is Podmiot1, for a range of issue dates. KSeF takes
-a range of at most 100 days, counted in UTC, so a year is four exports (`WINDOW`).
+an export of every invoice in which the seller is Podmiot1, for a range of issue dates (`SALES`).
+Suppliers' invoices are those in which it is Podmiot2, for a range of the days KSeF took them
+(`PURCHASES`). KSeF takes a range of at most 100 days, counted in UTC, so a year is four exports
+(`WINDOW`).
 
 Reading needs a token with the permission to read invoices ("Przeglądanie faktur", InvoiceRead).
 One generated with only the permission to issue them is refused with a 403, and the seller is told
@@ -17,8 +20,9 @@ export of a year's invoices in seconds, and the token is unsealed only for a req
 makes (`wad.keys`). An export still not ready after `WAIT` is given up on, and the seller is told
 to try again.
 
-`sales` reads each invoice into what the register needs of it (`Sale`); what it is entered as is
-for `wad.entries` to decide.
+`sales` reads each invoice into what the register needs of it (`Sale`), and `purchases` into what a
+purchase does (`SupplierInvoice`); what either is entered as is for `wad.entries` and
+`wad.purchase_import` to decide. The invoices are other people's data, so nothing they say is logged.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ import re
 import tarfile
 import time
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from django.conf import settings
 from ksef2 import (
@@ -49,13 +53,13 @@ from ksef2 import (
 from ksef2.models import InvoiceMetadataParams, InvoicesFilter
 from lxml import etree
 
-from wad import schema, turns
-from wad.calendar_utils import POLAND_TZ
+from wad import nbp, schema, turns
+from wad.calendar_utils import LAST_YEAR, POLAND_TZ
 from wad.countries import COUNTRY_NAMES, VAT_PREFIXES
 from wad.ksef import sending
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Callable, Generator, Iterable
 
     from ksef2.clients import ExportJob
     from ksef2.models import InvoicePackage
@@ -64,10 +68,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The issue dates one export covers. A day short of KSeF's 100, so a range crossing the end of
+# The days one export covers. A day short of KSeF's 100, so a range crossing the end of
 # summer time, which is an hour longer in UTC than in dates, stays inside it. KSeF's production takes 20
 # exports an hour for a taxpayer, so four imports of a whole year and the days before it
-# (`entries.IN_ADVANCE`).
+# (`entries.IN_ADVANCE`), or of suppliers' (`purchase_import.IN_ADVANCE`).
 WINDOW = datetime.timedelta(days=99)
 
 # The largest package taken, in bytes: it is downloaded and unpacked in memory. One holds its invoices
@@ -98,6 +102,24 @@ ENTERED_KINDS = frozenset({"VAT", "UPR"})
 # to P_13_6_3), in the invoice's currency. Their sum is the przychód before conversion: the price
 # less the VAT on it.
 NET_AMOUNT = re.compile(r"P_13_\d+(?:_\d+)?")
+
+# The rates of FA's summary at which a supplier charges Polish VAT a buyer can deduct: 23%, 8%, 5% and
+# the taxi drivers' flat rate, each with its net (P_13_n), its VAT (P_14_n) and, on an invoice in
+# another currency, that VAT in PLN (P_14_nW). P_14_5 is another member state's VAT.
+RATES = (1, 2, 3, 4)
+
+# Why an invoice from a supplier is left to the user, where its VAT isn't one deducted here as charged.
+MARGIN_SCHEME = "margin scheme"
+REVERSE_CHARGE = "reverse charge"
+# Its VAT falls due, and is deducted, only once it is paid (art. 19a ust. 5 pkt 1, art. 21 ust. 1 and
+# art. 86 ust. 10 of the VAT act), and its row states MK, neither of which is kept here.
+CASH_ACCOUNTING = "cash accounting (metoda kasowa)"
+NO_VAT_IN_PLN = "no VAT in PLN"
+
+# The most a purchase's amount holds, and the highest rate its PLN amounts have room for at any amount.
+# Anyone can issue an invoice to the seller, stating what they like.
+LARGEST_AMOUNT = decimal.Decimal("999999999999.99")
+LARGEST_RATE = 9999
 
 # A member state's code in FA as VIES has it, back to the country's.
 EU_COUNTRIES = {prefix: country for country, prefix in VAT_PREFIXES.items()}
@@ -156,9 +178,86 @@ class Sale:
         return self.kind in ENTERED_KINDS and self.net is not None and self.revenue_date is not None
 
 
+@dataclasses.dataclass(frozen=True)
+class Corrected:
+    """An invoice a correction names: its number, and its KSeF number, empty for one issued outside KSeF."""
+
+    number: str
+    ksef_number: str
+
+
+@dataclasses.dataclass(frozen=True)
+class SupplierInvoice:
+    """An invoice a supplier issued to the seller, as KSeF holds it, with what a purchase needs of it.
+
+    Every kind is read at its own amounts: an advance invoice states the advance, the one settling it
+    what remained, and a correction the difference (the documentation of P_13_1, P_14_1 and P_15 in
+    FA(3)). Only the KSeF number where the invoice could not be read: `issued_on` is then empty.
+    """
+
+    ksef_number: str
+    number: str = ""
+    supplier_name: str = ""
+    supplier_nip: str = ""
+    issued_on: datetime.date | None = None
+    # The last day of the period it bills, or the last day of a delivery or a service on it, or the last
+    # payment an advance invoice is for.
+    service_end: datetime.date | None = None
+    currency: str = ""
+    # Of its lines with VAT alone, in the invoice's currency, and that VAT in PLN.
+    net: decimal.Decimal = decimal.Decimal(0)
+    vat: decimal.Decimal = decimal.Decimal(0)
+    vat_pln: decimal.Decimal = decimal.Decimal(0)
+    # All there is to pay, with any line without VAT.
+    total: decimal.Decimal = decimal.Decimal(0)
+    # The PLN rate the supplier converted its VAT at, or nothing where it states none, or several.
+    rate: decimal.Decimal | None = None
+    # What was bought, one name after another.
+    items: str = ""
+    corrects: tuple[Corrected, ...] = ()
+    # Why its VAT can't be deducted here as charged, or nothing.
+    not_covered: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class _Wanted[T]:
+    """Which of the seller's invoices an export holds, and what is read of each: its role on them, the
+    date their range goes by, and what the user is told where there are too many."""
+
+    role: Literal["seller", "buyer"]
+    date_type: Literal["issue_date", "permanent_storage"]
+    read: Callable[[str, bytes], T]
+    too_many: str
+
+
 def sales(seller: Seller, ksef_token: str, *, issued_from: datetime.date, issued_to: datetime.date) -> list[Sale]:
     """Every invoice the seller issued from `issued_from` to `issued_to`, as KSeF holds them, each
     once, in the order they were issued.
+
+    Raises ReadError as `_exported` does.
+    """
+    found = _exported(seller, ksef_token, SALES, issued_from, issued_to)
+
+    return sorted(found, key=lambda sale: (sale.issued_on or datetime.date.min, sale.number, sale.ksef_number))
+
+
+def purchases(
+    seller: Seller, ksef_token: str, *, taken_from: datetime.date, taken_to: datetime.date
+) -> list[SupplierInvoice]:
+    """Every invoice suppliers issued to the seller that KSeF took from `taken_from` to `taken_to`, each
+    once, in the order KSeF took them, by the day in the KSeF number, a day's corrections last.
+
+    Raises ReadError as `_exported` does.
+    """
+    found = _exported(seller, ksef_token, PURCHASES, taken_from, taken_to)
+
+    return sorted(found, key=lambda each: (each.ksef_number[11:19], bool(each.corrects), each.ksef_number))
+
+
+def _exported[T](
+    seller: Seller, ksef_token: str, wanted: _Wanted[T], first: datetime.date, last: datetime.date
+) -> list[T]:
+    """The invoices `wanted` of the days from `first` to `last`, each once.
 
     Raises ReadError for anything that kept them from being read: ForbiddenError for a token
     without the permission to read them, TokenRefusedError for one KSeF refuses, UnavailableError
@@ -166,20 +265,18 @@ def sales(seller: Seller, ksef_token: str, *, issued_from: datetime.date, issued
     """
     with _read_errors(seller), _client(seller, ksef_token) as client:
         authenticated = client.authentication.with_token(ksef_token=ksef_token, nip=seller.nip)
-        exports = [
-            authenticated.invoices.export(_filters(start, end)) for start, end in windows(issued_from, issued_to)
-        ]
+        exports = [authenticated.invoices.export(_filters(wanted, start, end)) for start, end in windows(first, last)]
         deadline = time.monotonic() + WAIT
         found = {}
         for export in exports:
-            _ready(seller, export, deadline)
+            _ready(seller, export, deadline, wanted.too_many)
             # `wait()` looks at the status once more and downloads the package that look names. That
             # package is checked again here, after the download.
             exported = export.wait(timeout=max(deadline - time.monotonic(), 0), poll_interval=POLL_INTERVAL)
-            _whole(seller, exported.package)
-            found.update(_sales(exported.invoices()))
+            _whole(seller, exported.package, wanted.too_many)
+            found.update(_read_all(wanted.read, exported.invoices()))
 
-    return sorted(found.values(), key=lambda sale: (sale.issued_on or datetime.date.min, sale.number, sale.ksef_number))
+    return list(found.values())
 
 
 def can_read(seller: Seller, ksef_token: str) -> bool:
@@ -193,7 +290,7 @@ def can_read(seller: Seller, ksef_token: str) -> bool:
     try:
         with _read_errors(seller), _client(seller, ksef_token) as client:
             authenticated = client.authentication.with_token(ksef_token=ksef_token, nip=seller.nip)
-            authenticated.invoices.search(_filters(today, today), InvoiceMetadataParams()).first_response()
+            authenticated.invoices.search(_filters(SALES, today, today), InvoiceMetadataParams()).first_response()
     except ForbiddenError:
         return False
 
@@ -241,7 +338,7 @@ def _read_errors(seller: Seller) -> Generator[None]:
 
 
 def windows(first: datetime.date, last: datetime.date) -> list[tuple[datetime.date, datetime.date]]:
-    """The issue dates from `first` to `last`, in ranges one export takes."""
+    """The days from `first` to `last`, in ranges one export takes."""
     ranges = []
     start = first
     while start <= last:
@@ -261,18 +358,18 @@ def _client(seller: Seller, ksef_token: str) -> Client:
     return sending.open_client(settings.KSEF_ENVIRONMENT, seller.user.pk)
 
 
-def _filters(start: datetime.date, end: datetime.date) -> InvoicesFilter:
-    """The seller's own invoices issued from `start` to `end`, days in Poland."""
+def _filters[T](wanted: _Wanted[T], start: datetime.date, end: datetime.date) -> InvoicesFilter:
+    """The invoices `wanted` of the days from `start` to `end`, in Poland."""
     return InvoicesFilter(
-        role="seller",
-        date_type="issue_date",
+        role=wanted.role,
+        date_type=wanted.date_type,
         date_from=datetime.datetime.combine(start, datetime.time(), tzinfo=POLAND_TZ),
         date_to=datetime.datetime.combine(end, datetime.time.max, tzinfo=POLAND_TZ),
         amount_type="netto",
     )
 
 
-def _ready(seller: Seller, export: ExportJob, deadline: float) -> None:
+def _ready(seller: Seller, export: ExportJob, deadline: float, too_many: str) -> None:
     """Wait for KSeF to prepare an export, asking for its status directly, so a refusal or a lost
     connection reaches `_read_errors` as it is, and a package that is not whole (`_whole`) is refused
     before it is downloaded.
@@ -283,7 +380,7 @@ def _ready(seller: Seller, export: ExportJob, deadline: float) -> None:
     while True:
         status = export.get_status()
         if status.status.code == EXPORTED:
-            _whole(seller, status.package)
+            _whole(seller, status.package, too_many)
             return
 
         if status.status.code != EXPORTING:
@@ -303,25 +400,24 @@ def _ready(seller: Seller, export: ExportJob, deadline: float) -> None:
         time.sleep(POLL_INTERVAL)
 
 
-def _whole(seller: Seller, package: InvoicePackage | None) -> None:
+def _whole(seller: Seller, package: InvoicePackage | None, too_many: str) -> None:
     """Refuse a ready export's package unless it holds every invoice in its range: a missing one
     would read as invoices no longer in KSeF.
 
-    Raises ReadError for an export ready without a package, or with one KSeF cut short or too large
-    to hold in memory.
+    Raises ReadError for an export ready without a package, or, saying `too_many`, with one KSeF cut
+    short or too large to hold in memory.
     """
     if package is None:
         logger.warning("KSeF reported an export for seller %s ready without a package", seller.pk)
         raise ReadError(NOT_PROVIDED)
 
-    # A package stops at 10,000 invoices, which no sole trader issues in 99 days. Nor does one pass
+    # A package stops at 10,000 invoices, which no sole trader issues or gets in 99 days. Nor does one pass
     # LARGEST_PACKAGE.
     if package.is_truncated or package.size > LARGEST_PACKAGE:
-        message = "KSeF holds too many invoices to import. Upload a JPK_EWP instead."
-        raise ReadError(message)
+        raise ReadError(too_many)
 
 
-def _sales(invoices: Iterable[tuple[str, bytes]]) -> dict[str, Sale]:
+def _read_all[T](read_one: Callable[[str, bytes], T], invoices: Iterable[tuple[str, bytes]]) -> dict[str, T]:
     """The invoices of a package, each read as it comes out of it, under its KSeF number.
 
     Each invoice's XML is let go once read: KSeF takes one of up to 3 MB with its attachments,
@@ -329,8 +425,8 @@ def _sales(invoices: Iterable[tuple[str, bytes]]) -> dict[str, Sale]:
     are: without it the exports would have to be made again.
     """
 
-    def every() -> dict[str, Sale]:
-        return {ksef_number: read(ksef_number, xml) for ksef_number, xml in invoices}
+    def every() -> dict[str, T]:
+        return {ksef_number: read_one(ksef_number, xml) for ksef_number, xml in invoices}
 
     return turns.read(every, wait=WAIT)
 
@@ -342,16 +438,11 @@ def read(ksef_number: str, xml: bytes) -> Sale:
     alike everything read here. Anything else, an invoice in KSeF's other schemas (PEF) say, is a
     sale known only by its KSeF number.
     """
-    try:
-        root = etree.fromstring(xml, schema.parser())
-    except etree.XMLSyntaxError:
+    parsed = _parsed(xml)
+    if parsed is None:
         return Sale(ksef_number=ksef_number)
 
-    namespace = etree.QName(root).namespace or ""
-    fa = root.find(f"{{{namespace}}}Fa")
-    if etree.QName(root).localname != "Faktura" or fa is None:
-        return Sale(ksef_number=ksef_number)
-
+    root, namespace, fa = parsed
     number = _text(fa, namespace, "P_2")
     try:
         issued_on = datetime.date.fromisoformat(_text(fa, namespace, "P_1"))
@@ -381,6 +472,166 @@ def read(ksef_number: str, xml: bytes) -> Sale:
     )
 
 
+def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
+    """An invoice of FA(3) or FA(2) as a `SupplierInvoice`, read as `read` reads a sale. A farmer's
+    (VAT RR), which KSeF keeps in a schema of its own, is known only by its KSeF number."""
+    parsed = _parsed(xml)
+    if parsed is None:
+        return SupplierInvoice(ksef_number=ksef_number)
+
+    root, namespace, fa = parsed
+    number = _text(fa, namespace, "P_2")
+    unread = SupplierInvoice(ksef_number=ksef_number, number=number)
+    supplier = root.find(f"{{{namespace}}}Podmiot1/{{{namespace}}}DaneIdentyfikacyjne")
+    if supplier is None:
+        return unread
+
+    currency = _text(fa, namespace, "KodWaluty")
+    try:
+        issued_on = datetime.date.fromisoformat(_text(fa, namespace, "P_1"))
+        service_end = _service_end(fa, namespace, issued_on)
+        net, vat, vat_pln = (
+            sum((_amount(fa, namespace, f"P_{column}") for column in columns), decimal.Decimal(0))
+            for columns in (
+                [f"13_{rate}" for rate in RATES],
+                [f"14_{rate}" for rate in RATES],
+                [f"14_{rate}W" for rate in RATES],
+            )
+        )
+        total = _amount(fa, namespace, "P_15")
+        rate = None if currency == nbp.PLN else _stated_rate(fa, namespace)
+        not_covered = _not_covered(fa, namespace, currency)
+    except ValueError, decimal.InvalidOperation:
+        return unread
+
+    if max(map(abs, (net, vat, vat_pln, total))) > LARGEST_AMOUNT or service_end.year > LAST_YEAR:
+        return unread
+
+    items = (_text(row, namespace, "P_7") for row in fa.iterfind(f"{{{namespace}}}FaWiersz"))
+
+    return SupplierInvoice(
+        ksef_number=ksef_number,
+        number=number,
+        supplier_name=_text(supplier, namespace, "Nazwa"),
+        supplier_nip=_text(supplier, namespace, "NIP"),
+        issued_on=issued_on,
+        service_end=service_end,
+        currency=currency,
+        net=net,
+        vat=vat,
+        vat_pln=vat if currency == nbp.PLN else vat_pln,
+        total=total,
+        rate=rate,
+        items=", ".join(dict.fromkeys(item for item in items if item)),
+        corrects=tuple(
+            Corrected(_text(each, namespace, "NrFaKorygowanej"), _text(each, namespace, "NrKSeFFaKorygowanej"))
+            for each in fa.iterfind(f"{{{namespace}}}DaneFaKorygowanej")
+        ),
+        not_covered=not_covered,
+    )
+
+
+# The seller's own invoices, by the day they were issued, as a sale is entered by its own dates.
+SALES = _Wanted(
+    role="seller",
+    date_type="issue_date",
+    read=read,
+    too_many="KSeF holds too many invoices to import. Upload a JPK_EWP instead.",
+)
+
+# Suppliers' invoices, by the day KSeF took them, as a supplier may send one long after its issue date
+# (issued offline, say). KSeF has two such dates, and "PermanentStorage" (the invoice kept for good) is
+# the one its documentation requires for reading invoices again and again: by "Invoicing" (taken for
+# processing) one still being processed can turn up later in a range read already
+# (https://github.com/CIRFMF/ksef-docs/blob/main/pobieranie-faktur/przyrostowe-pobieranie-faktur.md).
+# The two are moments apart, and the day in the KSeF number is the second's. The last minutes may be
+# incomplete, up to KSeF's High Water Mark (hwm.md beside it): the next import brings the rest.
+PURCHASES = _Wanted(
+    role="buyer",
+    date_type="permanent_storage",
+    read=read_purchase,
+    too_many="KSeF holds too many invoices to import. Add your purchases yourself.",
+)
+
+
+def _parsed(xml: bytes) -> tuple[etree._Element, str, etree._Element] | None:
+    """An invoice of FA(3) or FA(2), its namespace and its Fa, or nothing for any other document."""
+    try:
+        root = etree.fromstring(xml, schema.parser())
+    except etree.XMLSyntaxError:
+        return None
+
+    namespace = etree.QName(root).namespace or ""
+    fa = root.find(f"{{{namespace}}}Fa")
+    if etree.QName(root).localname != "Faktura" or fa is None:
+        return None
+
+    return root, namespace, fa
+
+
+def _amount(parent: etree._Element, namespace: str, name: str) -> decimal.Decimal:
+    """The amount in the child of that name, nothing where there is none.
+
+    Raises decimal.InvalidOperation for anything but a number.
+    """
+    return decimal.Decimal(_text(parent, namespace, name) or 0)
+
+
+def _service_end(fa: etree._Element, namespace: str, issued_on: datetime.date) -> datetime.date:
+    """The last day a supplier's invoice is for, on which its VAT falls due where nothing was paid before
+    (art. 19a ust. 1, 3 and 8 of the VAT act): the end of the period it bills, the day stated for the
+    whole invoice (P_6, on an advance invoice the day it was paid) or for each payment of an advance, or
+    the last day stated on a line, no line stating one that is the issue date. VAT due at the invoice's
+    issue instead (rent, leases, phones: ust. 5 pkt 4) is dated later here, never earlier, and can be
+    deducted then too (art. 86 ust. 11)."""
+    if period_end := fa.findtext(f"{{{namespace}}}OkresFa/{{{namespace}}}P_6_Do"):
+        return datetime.date.fromisoformat(period_end.strip())
+
+    paid = [part.text or "" for part in fa.iterfind(f"{{{namespace}}}ZaliczkaCzesciowa/{{{namespace}}}P_6Z")]
+    done = {_text(fa, namespace, "P_6")} - {""} or set(paid) or _lines_done(fa, namespace, issued_on)
+
+    return max((datetime.date.fromisoformat(day.strip()) for day in done), default=issued_on)
+
+
+def _stated_rate(fa: etree._Element, namespace: str) -> decimal.Decimal | None:
+    """The PLN rate an invoice in another currency states, for an advance or on its lines, or nothing
+    where it states none or several.
+
+    Raises decimal.InvalidOperation for anything but a number.
+    """
+    stated = [
+        _amount(fa, namespace, "KursWalutyZ"),
+        *(_amount(part, namespace, "KursWalutyZW") for part in fa.iterfind(f"{{{namespace}}}ZaliczkaCzesciowa")),
+        *(_amount(row, namespace, "KursWaluty") for row in fa.iterfind(f"{{{namespace}}}FaWiersz")),
+    ]
+    rates = {rate for rate in stated if 0 < rate <= LARGEST_RATE}
+
+    return rates.pop() if len(rates) == 1 else None
+
+
+def _not_covered(fa: etree._Element, namespace: str, currency: str) -> str:
+    """Why the VAT on a supplier's invoice can't be deducted here as charged, or nothing.
+
+    Raises decimal.InvalidOperation for an amount that is not a number.
+    """
+    notes = fa.iterfind(f"{{{namespace}}}Adnotacje//{{{namespace}}}*")
+    marked = {etree.QName(note).localname for note in notes if (note.text or "").strip() == "1"}
+    if "P_PMarzy" in marked or _amount(fa, namespace, "P_13_11"):
+        return MARGIN_SCHEME
+    if "P_18" in marked or _amount(fa, namespace, "P_13_10"):
+        return REVERSE_CHARGE
+    if "P_16" in marked:
+        return CASH_ACCOUNTING
+
+    # An invoice in another currency states each rate's VAT in PLN too (art. 106e ust. 11 of the VAT act).
+    if currency != nbp.PLN and any(
+        _amount(fa, namespace, f"P_14_{rate}") and not _text(fa, namespace, f"P_14_{rate}W") for rate in RATES
+    ):
+        return NO_VAT_IN_PLN
+
+    return ""
+
+
 def _revenue_date(fa: etree._Element, namespace: str, issued_on: datetime.date) -> datetime.date | None:
     """The day the invoice's revenue arose: the last day of the period it bills (art. 14 ust. 1e
     PIT), or the day the service was done, no later than the issue date (ust. 1c), stated for the
@@ -392,14 +643,19 @@ def _revenue_date(fa: etree._Element, namespace: str, issued_on: datetime.date) 
 
     done = {_text(fa, namespace, "P_6")} - {""}
     if not done:
-        # A line states its own day only where it differs from the issue date.
-        lines = {_text(row, namespace, "P_6A") for row in fa.iterfind(f"{{{namespace}}}FaWiersz")}
-        if lines - {""}:
-            done = {line or issued_on.isoformat() for line in lines}
+        done = _lines_done(fa, namespace, issued_on)
     if len(done) > 1:
         return None
 
     return min(datetime.date.fromisoformat(done.pop()), issued_on) if done else issued_on
+
+
+def _lines_done(fa: etree._Element, namespace: str, issued_on: datetime.date) -> set[str]:
+    """The days the lines were done on, or none where no line states its own (P_6A). One states it only
+    where it differs from the issue date."""
+    lines = {_text(row, namespace, "P_6A") for row in fa.iterfind(f"{{{namespace}}}FaWiersz")}
+
+    return {line or issued_on.isoformat() for line in lines} if lines - {""} else set()
 
 
 def _buyer(identity: etree._Element | None, namespace: str) -> tuple[str, str]:

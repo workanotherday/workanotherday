@@ -11,6 +11,7 @@ of a month before those kept here.
 
 from __future__ import annotations
 
+import copy
 import datetime
 import decimal
 import logging
@@ -78,6 +79,11 @@ ONLY_FROM_POLAND: dict[str, object] = {
     "fixed_asset": False,
     "deducted_in": None,
 }
+
+# What changes of a purchase imported from KSeF, the rest being what the invoice states.
+ANSWERS = frozenset({"deduct", "car", "fixed_asset", "paid_on", "deducted_in"})
+# Deleted, it would come back at the next import.
+KEPT_FROM_KSEF = "A purchase imported from KSeF can't be deleted. Choose No under Deduct VAT instead."
 
 # How far the VAT may be over the net at the highest rate, each line's VAT being rounded on its own.
 ROUNDING = decimal.Decimal(1)
@@ -205,7 +211,11 @@ def submitted(
     seller: Seller, data: QueryDict | Mapping[str, str], stored: Purchase | None = None
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Read a purchase as its form sends it: the model's fields, and what to enter in each field
-    refused, by its name. `stored` is the purchase the form is for, as it was, or a new one."""
+    refused, by its name. `stored` is the purchase the form is for, as it was, or a new one. Of one
+    imported from KSeF, only the fields it can change are read."""
+    if stored is not None and stored.from_ksef:
+        return _answers_submitted(seller, data, stored)
+
     errors: dict[str, str] = {}
     today = today_in_poland()
 
@@ -234,8 +244,8 @@ def submitted(
     service_end = entries.submitted_date(data, "service_end", errors, "Enter the date.")
     # An invoice in KSeF is received on the day it gets its KSeF number (art. 106na ust. 3 of the VAT
     # act), which is in the number.
-    ksef_day = _ksef_day(str(fields["ksef_number"]))
-    received_on = ksef_day or _optional_date(data, "received_on", errors)
+    taken_on = ksef_day(str(fields["ksef_number"]))
+    received_on = taken_on or _optional_date(data, "received_on", errors)
     paid_on = _optional_date(data, "paid_on", errors)
     fields |= {
         "invoice_date": invoice_date,
@@ -243,7 +253,7 @@ def submitted(
         "received_on": received_on,
         "paid_on": paid_on,
     }
-    received_field = "ksef_number" if ksef_day else "received_on"
+    received_field = "ksef_number" if taken_on else "received_on"
     for field, day in (("invoice_date", invoice_date), (received_field, received_on), ("paid_on", paid_on)):
         if day is not None and day > today:
             errors[field] = "Enter a valid KSeF number." if field == "ksef_number" else "Enter today or earlier."
@@ -252,7 +262,7 @@ def submitted(
     if received_on is not None and invoice_date is not None and received_on < invoice_date:
         errors[received_field] = (
             f"This number is from {received_on:%-d %B %Y}, before the invoice date."
-            if ksef_day
+            if taken_on
             else "Enter the invoice date or later."
         )
 
@@ -263,7 +273,36 @@ def submitted(
 
     if not errors:
         purchase = Purchase(seller=seller, **fields)
-        errors = _tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
+        errors = tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
+
+    return fields, errors
+
+
+def _answers_submitted(
+    seller: Seller, data: QueryDict | Mapping[str, str], stored: Purchase
+) -> tuple[dict[str, object], dict[str, str]]:
+    """What the form changes of a purchase imported from KSeF: the answers about its VAT, the payment date
+    and the month. The rest is what KSeF holds."""
+    errors: dict[str, str] = {}
+    deduct = DEDUCT.get(str(data.get("deduct", "")))
+    if deduct is None:
+        errors["deduct"] = "Choose Yes or No."
+    paid_on = _optional_date(data, "paid_on", errors)
+    if paid_on is not None and paid_on > today_in_poland():
+        errors["paid_on"] = "Enter today or earlier."
+
+    fields: dict[str, object] = {
+        "deduct": deduct,
+        "car": bool(deduct and data.get("car")),
+        "fixed_asset": bool(deduct and data.get("fixed_asset")),
+        "paid_on": paid_on,
+        "deducted_in": _month_sent(data, errors) if deduct else None,
+    }
+    if not errors:
+        purchase = copy.copy(stored)
+        for name, value in fields.items():
+            setattr(purchase, name, value)
+        errors = tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
 
     return fields, errors
 
@@ -286,7 +325,7 @@ def _charged(
         errors |= _mismatch(net, vat, total)
 
     ksef_number = entries.ksef_number_as_issued(str(data.get("ksef_number", "")).strip().upper())
-    if ksef_number and _ksef_day(ksef_number) is None:
+    if ksef_number and ksef_day(ksef_number) is None:
         errors["ksef_number"] = "Enter a valid KSeF number."
 
     return {
@@ -329,7 +368,7 @@ def _month_sent(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> 
         return None
 
 
-def _ksef_day(number: str) -> datetime.date | None:
+def ksef_day(number: str) -> datetime.date | None:
     """The day KSeF gave a number on, which is its second part, or nothing where it is not a KSeF number."""
     if not entries.KSEF_NUMBER.fullmatch(number):
         return None
@@ -410,7 +449,7 @@ def _typed(amount: decimal.Decimal | None) -> str:
     return "" if amount is None else str(amount)
 
 
-def _tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
+def tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
     """Why a purchase's tax point is not one covered here, under the date it comes from."""
     field = "paid_on" if purchase.tax_point == purchase.paid_on else "service_end"
     registered = seller.vat_registered_from
@@ -495,9 +534,74 @@ def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
         purchase.rate_table = ""
 
     purchase.save()
+    _answer_corrections(purchase)
     if purchase.paid_on is None:
         for addon in addons.installed():
             addon.payment_cleared(purchase)
+
+
+def answer(purchase: Purchase, *, deduct: bool, car: bool = False, fixed_asset: bool = False) -> None:
+    """Save whether the VAT of an invoice from Poland is deducted, as the list of imported ones asks, and
+    answer the corrections naming it the same.
+
+    It is deducted in its usual month, or in the first of the three after it not filed where that one is.
+    One deducted before keeps its month. A correction lowering the VAT goes by the invoice it corrects.
+    """
+    if not deduct:
+        purchase.deducted_in = None
+    elif purchase.lowers_vat:
+        purchase.deducted_in = _month_with_corrected(purchase)
+    elif not purchase.deduct:
+        purchase.deducted_in = _first_not_filed(purchase)
+
+    purchase.deduct = deduct
+    purchase.car = deduct and car
+    purchase.fixed_asset = deduct and fixed_asset
+    purchase.save(update_fields=["deduct", "car", "fixed_asset", "deducted_in"])
+    _answer_corrections(purchase)
+
+
+def _answer_corrections(purchase: Purchase) -> None:
+    """Deduct the corrections naming a purchase as it is deducted, once that is answered."""
+    if purchase.deduct is None:
+        return
+
+    for correction in purchase.corrections.all():
+        answer(correction, deduct=purchase.deduct, car=purchase.car, fixed_asset=purchase.fixed_asset)
+
+
+def _first_not_filed(purchase: Purchase) -> datetime.date | None:
+    """The first month after the usual one to deduct a purchase's VAT in where the usual one is filed:
+    nothing where it is not, or where they all are, which leaves the usual one to correct."""
+    usual, *after = vat_months(purchase)
+    filed = months_filed(purchase.seller)
+
+    return next((month for month in after if month not in filed), None) if usual in filed else None
+
+
+def _month_with_corrected(correction: Purchase) -> datetime.date | None:
+    """The month to take a correction's VAT off in: nothing for the usual one, in which it was received,
+    or the one the invoice it corrects is deducted in, where that is later (art. 86 ust. 19a of the VAT
+    act)."""
+    corrected = correction.corrects
+    if corrected is None or corrected.vat_month not in vat_months(correction)[1:]:
+        return None
+
+    return corrected.vat_month
+
+
+def to_answer(seller: Seller) -> list[tuple[Purchase, Purchase | None]]:
+    """The seller's invoices from Poland whose VAT is still to be decided on, by invoice date, each with
+    the last one answered from the same supplier, or nothing where there is none. A correction answered
+    with the invoice it names (`answer`) is left out."""
+    bought = list(seller.purchases.select_related("corrects").filter(supplier_country=POLAND))
+    answered = {purchase.supplier_vat_number: purchase for purchase in bought if purchase.deduct is not None}
+
+    return [
+        (purchase, answered.get(purchase.supplier_vat_number))
+        for purchase in bought
+        if purchase.deduct is None and (purchase.corrects is None or purchase.corrects.deduct is not None)
+    ]
 
 
 def record_pln(purchase: Purchase) -> None:
@@ -533,8 +637,10 @@ def _keep_pln(purchase: Purchase, conversion: nbp.Conversion) -> None:
 
 
 def _basis(purchase: Purchase) -> tuple[object, ...]:
-    """What the PLN amounts are worked out from."""
-    return (purchase.amount, purchase.net, purchase.currency, purchase.converted_on)
+    """What the PLN amounts are worked out from. A rate the invoice states is of no other day."""
+    converted_on = None if purchase.own_rate else purchase.converted_on
+
+    return (purchase.amount, purchase.net, purchase.currency, converted_on)
 
 
 def fill_gaps(purchases: Iterable[Purchase]) -> None:

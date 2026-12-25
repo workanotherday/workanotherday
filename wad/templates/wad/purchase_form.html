@@ -99,7 +99,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                             </select>
                         </div>
                     </div>
-                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% endif %}
+                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.own_rate %} at {{ purchase.rate|nbp_rate }}{% elif purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% endif %}
                     {% field_error "amount" %}
                     {% field_error "currency" %}
                 </div>

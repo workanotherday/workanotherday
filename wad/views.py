@@ -4683,6 +4683,8 @@ def purchase_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """Delete a purchase and its PDF, and go back to the Purchases tab of the year of its month."""
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
+        if purchase.from_ksef:
+            return feedback.refuse(request, purchases.KEPT_FROM_KSEF, "purchase_edit", pk=purchase.pk)
         purchase.delete()
 
     feedback.toast(request, f"Purchase {purchase.invoice_number} deleted.")

@@ -38,7 +38,7 @@ class TurnTests(SimpleTestCase):
             with pytest.raises(ppe_import.ImportRefusedError):
                 ppe_import.read(ppe.archive({"xl/worksheets/sheet1.xml": "<other/>"}))
             assert factur_x.read(b"") is None
-            assert list(reading._sales([("1", xml)])) == ["1"]
+            assert list(reading._read_all(reading.read, [("1", xml)])) == ["1"]
 
         assert held == [True] * 5
         assert not turns.DOCUMENT.locked()
@@ -55,11 +55,11 @@ class TurnTests(SimpleTestCase):
             with self.assertRaisesMessage(ppe_import.ImportRefusedError, busy):
                 ppe_import.read(b"")
             with self.assertRaisesMessage(reading.UnavailableError, busy), reading._read_errors(Seller()):
-                reading._sales([("1", b"<other/>")])
+                reading._read_all(reading.read, [("1", b"<other/>")])
 
     def test_an_export_s_invoices_are_read_in_one_turn_waited_for_longer(self) -> None:
         """KSeF took a while to prepare the export, and would have to again."""
         with mock.patch.object(turns, "DOCUMENT") as document:
-            reading._sales([("1", b"<other/>"), ("2", b"<other/>")])
+            reading._read_all(reading.read, [("1", b"<other/>"), ("2", b"<other/>")])
 
         document.acquire.assert_called_once_with(timeout=reading.WAIT)

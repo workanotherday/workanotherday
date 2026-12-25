@@ -706,6 +706,7 @@ class IsolationTestCase(TestCase):
             amount_pln="123.00",
             net_pln="100.00",
             vat_charged_pln="23.00",
+            corrects=purchase,
         )
         calendar_token = generate_calendar_token()
         CalendarToken.objects.create(user=user, token_hash=hash_token(calendar_token))
