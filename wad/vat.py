@@ -1,13 +1,16 @@
-"""An active VAT payer's month: the VAT on foreign purchases it accounts for itself, its own sales
-abroad, and the JPK_V7M that states both.
+"""An active VAT payer's month: its own sales, the VAT on foreign purchases it accounts for itself, and
+the JPK_V7M that states both.
 
-A sale abroad is taxed where the buyer is, so it goes in the records with no VAT (K_11, and K_12 too
-for a business in another member state). A foreign purchase is import of services: its VAT is due
+A sale in Poland goes in the records at the standard rate with its VAT (K_19, K_20). A sale abroad is
+taxed where the buyer is, so it goes in with no VAT (K_11, and K_12 too for a business in another member
+state). One exempt from VAT (K_10) was invoiced before the registration, so only a correction of it for a
+later event is in a month kept here. A foreign purchase is import of services: its VAT is due
 (K_28, K_30) and, where the purchase is used for the business alone, deducted in the same month
 (K_43).
 
-Invoices are read as `wad.vatue` reads them for the VAT-UE, for any foreign buyer, and a month they
-are dated or valued apart from their przychód in is refused and filed elsewhere, as there.
+Invoices are read as `wad.vatue` reads them for the VAT-UE, for any buyer that is a business, in the
+month of their `vat_date`. One whose tax point or rate this does not know sends its month to be filed
+elsewhere, as there.
 
 The months are a chain: VAT deducted beyond what is due is carried over (P_62) into the next month
 (P_39), so a month waits for the one before it to be filed, and asks for a correction when that one's
@@ -33,6 +36,7 @@ from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
 from wad.feedback import not_done
+from wad.ksef.invoice import VatTreatment
 from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
 
 if TYPE_CHECKING:
@@ -42,6 +46,14 @@ if TYPE_CHECKING:
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
+
+# The columns an own sale's net goes in, by how it is treated for VAT.
+SALE_COLUMNS: Final = {
+    VatTreatment.EXEMPT: ("K_10",),
+    VatTreatment.OUTSIDE_EU: ("K_11",),
+    VatTreatment.EU_SERVICES: ("K_11", "K_12"),
+    VatTreatment.STANDARD: ("K_19",),
+}
 
 UNCONFIRMED_REFUSAL: Final = "Tick the box to confirm there is nothing else to report."
 
@@ -144,15 +156,16 @@ class Month:
         """The declaration's figures by field, in the form's order, which is the fields' own, in whole
         złote: each column rounded on its own, and the totals added up from those (art. 63 Ordynacji
         podatkowej). A field with nothing to state is left out, but for the two the form requires
-        (P_38, P_51)."""
+        (P_38, P_51). The VAT due (P_38) is negative where corrections lower it by more than the
+        month's sales and purchases add, and is then carried over whole."""
         fields = {name.replace("K_", "P_"): int(whole_zlote(total)) for name, total in self.columns.items()}
         carried_in = self.carried_in or 0
-        due = fields.get("P_28", 0) + fields.get("P_30", 0)
+        due = sum(fields.get(name, 0) for name in ("P_20", "P_28", "P_30"))
         deducted = carried_in + fields.get("P_43", 0)
         over = max(deducted - due, 0)
 
         if fields:
-            fields["P_37"] = sum(fields.get(name, 0) for name in ("P_11", "P_27", "P_29"))
+            fields["P_37"] = sum(fields.get(name, 0) for name in ("P_10", "P_11", "P_19", "P_27", "P_29"))
         if carried_in or "P_43" in fields:
             fields["P_48"] = deducted
         if carried_in:
@@ -243,9 +256,9 @@ def month(seller: Seller, year: int, number: int) -> Month:
 
 
 def uninvoiced(seller: Seller, read: Month) -> list[Contract]:
-    """The contracts that ran in the month, invoice here, and have no invoice for it. One with a buyer
-    in Poland or a private person, whose invoices are issued elsewhere, is among them until its invoice
-    is added to the register, which sends the month elsewhere."""
+    """The contracts that ran in the month, invoice here, and have no invoice for it. One with a
+    private person, whose invoices are issued elsewhere, is among them until its invoice is added to the
+    register, which sends the month elsewhere."""
     return vatue.without_invoice(Contract.objects.filter(seller=seller), read.date, read.ends)
 
 
@@ -255,7 +268,7 @@ def is_filed_for(contract: Contract) -> bool:
     months_filed = set(filed.values_list("year", "month"))
     issued = contract.invoices.filter(state__in=Invoice.ISSUED_STATES).select_related("corrects__corrects")
 
-    return any((invoice.revenue_date.year, invoice.revenue_date.month) in months_filed for invoice in issued)
+    return any((invoice.vat_date.year, invoice.vat_date.month) in months_filed for invoice in issued)
 
 
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
@@ -589,11 +602,11 @@ def _month(  # noqa: PLR0913
     for invoice in invoices:
         if waiting := vatue.waited_on(invoice):
             waits.append(waiting)
-        elif reason := _refused(invoice):
+        elif reason := _refused(seller, invoice):
             refused.append(reason)
         elif invoice.revenue_pln is None:
             unconverted.append(invoice.number)
-        elif not invoice.is_correction or invoice.revenue_pln:
+        elif not invoice.is_correction or invoice.revenue_pln or invoice.vat_pln:
             # A correction of nothing but an item's name, or of a quantity and a price that come to
             # the same, moves nothing the file states, which has no field for either, and so gives a
             # month already filed nothing to correct (art. 109 ust. 3e).
@@ -624,11 +637,15 @@ def _month(  # noqa: PLR0913
     )
 
 
-def _refused(invoice: Invoice) -> str:
-    """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale taxed in
-    Poland, or one the VAT-UE's rules send elsewhere too."""
-    if invoice.buyer_country == POLAND:
+def _refused(seller: Seller, invoice: Invoice) -> str:
+    """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale in Poland that
+    states no VAT treatment, or an exemption the seller no longer had, its registration dated back
+    since, or one the VAT-UE's rules send elsewhere too."""
+    if invoice.domestic and not invoice.vat_treatment:
         return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
+
+    if invoice.vat_treatment == VatTreatment.EXEMPT and seller.charges_vat_on(invoice.period_end):
+        return f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. {FILE_ELSEWHERE}"
 
     if not invoice.buyer_tax_id:
         return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
@@ -685,7 +702,9 @@ def _split(seller: Seller, day: datetime.date) -> str:
 
 def _sale(invoice: Invoice) -> SalesRow:
     country, number = _stated_number(invoice.buyer_country, invoice.buyer_tax_id)
-    columns = ("K_11", "K_12") if invoice.buyer_country in EU_COUNTRY_CODES else ("K_11",)
+    amounts = [(column, invoice.revenue_pln) for column in SALE_COLUMNS[VatTreatment(invoice.vat_treatment)]]
+    if invoice.vat_rate:
+        amounts.append(("K_20", invoice.vat_pln))
 
     return SalesRow(
         country=country,
@@ -693,8 +712,8 @@ def _sale(invoice: Invoice) -> SalesRow:
         name=invoice.buyer_name,
         document=invoice.number,
         issued_on=invoice.issue_date,
-        taxed_on=invoice.revenue_date,
-        amounts=tuple((column, invoice.revenue_pln) for column in columns),  # ty: ignore[invalid-argument-type]
+        taxed_on=invoice.vat_date,
+        amounts=tuple(amounts),  # ty: ignore[invalid-argument-type]
         ksef_number=invoice.ksef_number,
         gtu_12=invoice.contract.gtu_12,
     )

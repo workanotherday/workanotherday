@@ -2502,6 +2502,30 @@ class Invoice(models.Model):
         return self.period_end
 
     @property
+    def vat_date(self) -> datetime.date:
+        """The day that decides which month's VAT-UE and JPK_V7M states this.
+
+        The revenue date, as VAT too falls due at the end of the period billed (art. 19a ust. 3 of the
+        VAT act), but for a correction of an invoice that charges VAT. One that lowers the price belongs
+        to the month it is issued in, whatever caused it (art. 29a ust. 13 and 14, for a correction
+        through KSeF). One that raises it belongs to the month the cause arose in (ust. 17): for a
+        mistake, the month of the document it corrects. For a later event nothing here records that
+        month, so the month of its issue date is filed elsewhere (`vatue.filed_elsewhere`).
+        """
+        if self.corrects is None or not self.vat_rate:
+            return self.revenue_date
+
+        lowers = self.gross_pln is not None and self.gross_pln < 0
+
+        return self.issue_date if lowers or self.follows_later_event else self.corrects.vat_date
+
+    @property
+    def gross_pln(self) -> decimal.Decimal | None:
+        """Its revenue and its VAT in PLN, or for a correction the difference it makes to them. Nothing
+        until they are converted."""
+        return None if self.revenue_pln is None else self.revenue_pln + (self.vat_pln or 0)
+
+    @property
     def goes_to_ksef(self) -> bool:
         """Whether this invoice is issued through KSeF.
 

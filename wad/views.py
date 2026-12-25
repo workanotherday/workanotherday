@@ -5304,8 +5304,11 @@ VAT_CORRECTION = "Correction needed"
 
 # The declaration's fields in words, two of them naming the month before and the month after.
 VAT_FIGURES = {
+    "P_10": "VAT-exempt sales in Poland",
     "P_11": "Sales abroad",
     "P_12": "Of which to EU businesses",
+    "P_19": "Sales in Poland with 23% VAT",
+    "P_20": "VAT on sales in Poland",
     "P_27": "Purchases from outside the EU",
     "P_28": "VAT on purchases from outside the EU",
     "P_29": "Purchases from EU businesses",
@@ -5404,6 +5407,7 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
             "lines": vatue.lines(read.invoices),
+            "charges_vat": any(invoice.vat_rate for invoice in read.invoices),
             "vies_url": VIES_URL,
             "asks_carry": vat.asks_carry(seller, read),
             "before": read.date - datetime.timedelta(days=1),

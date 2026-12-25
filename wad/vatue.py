@@ -13,7 +13,7 @@ contract has no ryczałt rate, and one with no PLN figure yet, so a return built
 them without a word. An invoice issued elsewhere is only in the register, and one to a buyer with a
 VAT number sends its month to be filed elsewhere.
 
-The month is the invoice's `revenue_date` and the amount its `revenue_pln`. For every invoice this
+The month is the invoice's `vat_date`, here its `revenue_date`, and the amount its `revenue_pln`. For every invoice this
 application issues, those are the VAT tax point (art. 19a ust. 3, the end of the settlement
 period) and the art. 31a amount (the NBP rate of the last working day before it). Where they would
 not be - an invoice issued or paid before its period ended, a price raised for a later event -
@@ -591,12 +591,12 @@ def by_tax_month(invoices: QuerySet[Invoice], year: int) -> dict[int, list[Invoi
 
 
 def _tax_dates(invoice: Invoice) -> tuple[datetime.date, ...]:
-    """The days that put an invoice in a month: its revenue date, and the day it was paid where that
+    """The days that put an invoice in a month: its VAT date, and the day it was paid where that
     came before its period ended, the payment being taxed on that day (art. 19a ust. 8)."""
     if _paid_early(invoice):
-        return (invoice.paid_on, invoice.revenue_date)  # ty: ignore[invalid-explicit-return]
+        return (invoice.paid_on, invoice.vat_date)  # ty: ignore[invalid-explicit-return]
 
-    return (invoice.revenue_date,)
+    return (invoice.vat_date,)
 
 
 def _paid_early(invoice: Invoice) -> bool:
@@ -608,7 +608,7 @@ def _taxed_in(invoices: QuerySet[Invoice], start: datetime.date, end: datetime.d
     """Those of these invoices and corrections, whatever their state, with one of their `_tax_dates`
     from `start` up to `end`.
 
-    An invoice's revenue date is the end of its period. A correction's is its own issue date, or
+    An invoice's VAT date is the end of its period. A correction's is its own issue date, or
     the one of the document it corrects, which ended its period before the correction was issued:
     either way no later than the day it was issued, so one issued before `start` is not one of
     these. (An invoice is issued before its period ends only in the period's last month, so its
@@ -806,7 +806,7 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
             f"Invoice {invoice.number} was paid before the end of the period it bills. {instruction}",
         ),
         (
-            invoice.follows_later_event and invoice.revenue_pln is not None and invoice.revenue_pln > 0,
+            invoice.follows_later_event and invoice.gross_pln is not None and invoice.gross_pln > 0,
             f"Correction {invoice.number} raises the price because of a later event. {instruction}",
         ),
     )

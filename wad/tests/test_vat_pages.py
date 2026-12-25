@@ -270,6 +270,23 @@ class MonthPageTests(PageTestCase):
         assert self._chip(page) == "Not due yet"
         assert refused(response, to=self._url()) == "Not produced: from 1 December 2026."
 
+    def test_sales_in_poland_are_shown_with_their_vat(self) -> None:
+        """The column is there only for them, and what they add is to be paid."""
+        self._sale(("US", "12-3456789"), "3000.00", name="American")
+        heading = '<th class="label text-right py-3 px-5">VAT</th>'
+        assert heading not in self._page()
+
+        self._sale(("PL", "5261040828"), "1000.00", name="Polna")
+        page = self._page()
+
+        figures = self._figures(page)
+        assert figures["P_19"] == ("Sales in Poland with 23% VAT", "1 000.00")
+        assert figures["P_20"] == ("VAT on sales in Poland", "230.00")
+        assert figures["P_51"] == ("VAT to pay", "230.00")
+        assert heading in page
+        listed = page.split("<h2>Sales</h2>")[1].split("</table>")[0]
+        assert listed.count('<td class="py-2.5 px-5 text-right money">230.00</td>') == 1
+
     def test_a_month_that_waits_says_for_what_in_place_of_its_figures(self) -> None:
         """December waits for November's file, and so can't be recorded as filed elsewhere either."""
         page = self._page(DECEMBER)
@@ -284,11 +301,11 @@ class MonthPageTests(PageTestCase):
         )
 
     def test_a_refused_month_offers_only_to_record_it(self) -> None:
-        invoice = self._sale(("PL", "5206611611"), "4000.00")
+        invoice = self._sale(("MC", "FR24365542273"), "4000.00")
 
         page = self._page()
 
-        assert page.count(f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}") == 2
+        assert page.count(f"Invoice {invoice.number} is to a buyer in Monaco. {FILE_ELSEWHERE}") == 2
         assert self._figures(page) == {}
         assert current_step(page) == "File"
         with today_is(datetime.date(2026, NOVEMBER, 30)):
@@ -456,7 +473,7 @@ class ProduceTests(PageTestCase):
         ) in self._page()
 
         Purchase.objects.filter(pk=purchase.pk).delete()
-        self._sale(("PL", "5206611611"), "4000.00")
+        self._sale(("MC", "FR24365542273"), "4000.00")
         assert "Otherwise delete it and file the month elsewhere." in self._page()
 
     def test_a_file_of_a_month_that_waits_says_to_hold_it(self) -> None:
@@ -519,7 +536,7 @@ class RecordTests(PageTestCase):
         assert (document.state, document.filed_on, document.upo) == (VatReturn.State.PRODUCED, None, "")
 
     def test_a_month_filed_elsewhere_states_the_figures_typed(self) -> None:
-        self._sale(("PL", "5206611611"), "4000.00")
+        self._sale(("MC", "FR24365542273"), "4000.00")
 
         self._done(self._record_filing(to_pay="1 840", carried_over="99999999999999", carried_in="0"))
 
@@ -624,11 +641,11 @@ class CorrectionTests(PageTestCase):
     def test_a_correction_of_a_month_gone_elsewhere_is_recorded_from_what_was_filed(self) -> None:
         self._purchase("1000.00", deduct=False)
         self._filed()
-        invoice = self._sale(("PL", "5206611611"), "4000.00")
+        invoice = self._sale(("MC", "FR24365542273"), "4000.00")
 
         page = self._page()
 
-        assert f"Invoice {invoice.number} is to a buyer in Poland." in page
+        assert f"Invoice {invoice.number} is to a buyer in Monaco." in page
         assert "Corrected elsewhere" in page
         assert field(page, "to_pay") == "230"
 
