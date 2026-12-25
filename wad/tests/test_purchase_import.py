@@ -766,6 +766,36 @@ class PeriodEndTests(PurchaseImportTestCase):
         assert not self._changed(10).records
         assert self._changed(11).records
 
+    def test_leaving_a_filed_month_asks_for_a_correction(self) -> None:
+        """December, in which KSeF took the invoice dated in November."""
+        self._taken("FV/0")
+        self._taken("FV/1", on=datetime.date(2026, 12, 3), issued=ISSUED, dated=QUARTER)
+        other, bought = self._import().added
+        purchases.answer(other, deduct=True)
+        self._dated_as_invoiced(bought)
+        for month in (11, 12):
+            self._filed_here(month)
+
+        self._dated_as_invoiced(bought, service_end="2027-03-31")
+
+        assert not self._changed(11).records
+        assert self._changed(12) == vat.Parts(records=True, declaration=True)
+
+    def test_a_date_that_leaves_a_filed_month_as_it_is_asks_for_none(self) -> None:
+        """The month has its purchases by tax point, which none of its rows states."""
+        self._taken("FV/1", dated=QUARTER)
+        self._taken("FV/2", dated="<P_6>2026-11-19</P_6>")
+        for bought in self._import().added:
+            purchases.answer(bought, deduct=True)
+        lease = Purchase.objects.get(invoice_number="FV/1")
+        self._dated_as_invoiced(lease, service_end="2027-03-31", paid_on="2026-11-18")
+        self._filed_here(11)
+
+        self._dated_as_invoiced(lease)
+
+        assert [each.invoice_number for each in vat.month(self.seller, 2026, 11).purchases] == ["FV/2", "FV/1"]
+        assert not self._changed(11).records
+
     def _filed_here(self, month: int) -> None:
         """The month filed from here, by the digests of what it states."""
         read = vat.month(self.seller, 2026, month)
@@ -799,6 +829,30 @@ class PeriodEndTests(PurchaseImportTestCase):
 
         correction.refresh_from_db()
         assert correction.vat_month == self.NOVEMBER
+
+    def test_a_correction_raising_the_vat_is_dated_alike(self) -> None:
+        """Whether it was answered before with the invoice, is answered with it now, or comes in later."""
+        bought = self._bought()
+        self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
+        (before,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        before.refresh_from_db()
+        assert before.vat_month == self.MARCH
+
+        for deduct in (True, None):
+            with self.subTest(deduct=deduct):
+                Purchase.objects.update(deduct=deduct, service_end=datetime.date(2027, 3, 31))
+                bought.refresh_from_db()
+
+                self._dated_as_invoiced(bought)
+
+                before.refresh_from_db()
+                assert (before.service_end, before.vat_month) == (ISSUED, self.NOVEMBER)
+
+        self._file(11)
+        self._taken("KOR/2", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
+        (later,) = self._import().added
+        assert (later.deduct, later.vat_month) == (True, datetime.date(2026, 12, 1))
 
     def test_the_rate_is_of_another_day_only_where_the_invoice_states_none(self) -> None:
         """NBP's is of the day before the earlier of the invoice's date and the period's end."""
@@ -1103,6 +1157,23 @@ class PageTests(PurchaseImportTestCase):
             (ISSUED, None),
         ]
         assert (lease.car, lease.vat_month) == (True, datetime.date(2026, 11, 1))
+
+    def test_one_in_another_currency_is_ticked_for_the_month_it_was_received_in(self) -> None:
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000", "224/A/NBP/2026")
+        in_eur = {"P_13_1": "100.00", "P_14_1": "23.00", "P_14_1W": "97.75", "P_15": "123.00"}
+        december = datetime.date(2026, 12, 3)
+        self._taken("FV/1", in_eur, currency="EUR", dated=QUARTER, issued=ISSUED, on=december)
+        (bought,) = self._import().added
+
+        self.assertContains(self._tab(), "(deduct in December 2026)")
+        self.client.post(
+            self._url("purchases_answer"), {f"deduct-{bought.pk}": "half", f"as_invoiced-{bought.pk}": "1"}
+        )
+
+        bought.refresh_from_db()
+        assert (bought.service_end, bought.vat_month) == (ISSUED, december.replace(day=1))
+        assert (bought.net_pln, bought.rate_table) == (D(430), "224/A/NBP/2026")
+        assert purchases.deduction(bought) == (D(215), D("48.88"))
 
     def test_the_tick_is_only_where_it_deducts_the_vat_sooner(self) -> None:
         """Not where the same month is the first not filed either way, nor where the invoice is dated before
