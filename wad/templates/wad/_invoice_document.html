@@ -114,12 +114,12 @@ among a contract's records, so the document is defined once.
 
         {% comment %}
         One charging VAT has a column more, so its lines leave the currency to the totals and stand
-        closer together. On a narrow screen the lines and the totals scroll sideways, each from its
+        closer together. On a phone the lines, and totals too wide for it, scroll sideways from their
         left edge.
         {% endcomment %}<div class="mb-5 overflow-x-auto"><table class="w-full border-collapse{% if vat_rate %} [&_td+td]:pl-1 [&_th+th]:pl-1{% endif %}">
             <thead>
                 <tr>
-                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%] min-w-[11rem]{% else %}w-[55%]{% endif %}">Description</th>
+                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%] max-md:min-w-[11rem]{% else %}w-[55%]{% endif %}">Description</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Qty</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net price{% else %}Price{% endif %}</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net{% else %}Amount{% endif %}</th>{% if vat_rate %}
@@ -207,7 +207,7 @@ among a contract's records, so the document is defined once.
         </div>
         {% elif invoice.is_correction %}
         <div class="mb-5 overflow-x-auto">
-            <table class="ml-auto min-w-[320px]">
+            <table class="ml-auto min-w-[320px] max-sm:min-w-0">
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
                     <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ invoice.corrects.gross_total|money }}</td>
@@ -226,7 +226,7 @@ among a contract's records, so the document is defined once.
         </div>
         {% else %}
         <div class="mb-5 overflow-x-auto">
-            <table class="ml-auto min-w-[320px]">
+            <table class="ml-auto min-w-[320px] max-sm:min-w-0">
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">{% if vat_rate %}Net{% else %}Subtotal{% endif %}</td>
                     <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ net_total|money }}</td>

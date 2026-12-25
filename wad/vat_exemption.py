@@ -32,9 +32,9 @@ DOCUMENTS = ("xml", "upo", "session_state")
 OVER = "This invoice takes your sales in Poland over the VAT exemption limit."
 REGISTER = "Register for VAT, then enter the date on the seller's page."
 # Of a seller registered already, from a day after the invoice's period.
-CHECK_REGISTRATION = (
-    "Your VAT registration starts after this invoice's period ends. Check its date on the seller's page."
-)
+STARTS_LATER = "Your VAT registration starts after this invoice's period ends. Check its date on the seller's page."
+# Of one whose registration has since been moved to before the invoice a correction raises.
+CHECK_REGISTRATION = "Check the VAT registration date on the seller's page."
 NO_RATE = "NBP's rate for this invoice is not available yet. Try again later."
 
 
@@ -77,7 +77,12 @@ def refusal(record: Invoice) -> str:
     if record.revenue_pln <= 0:
         return ""
 
-    remedy = REGISTER if record.seller.vat_registered_from is None else CHECK_REGISTRATION
+    if record.seller.vat_registered_from is None:
+        remedy = REGISTER
+    elif record.seller.charges_vat_on(record.period_end):
+        remedy = CHECK_REGISTRATION
+    else:
+        remedy = STARTS_LATER
     of = record.revenue_date.year
     if year(record.seller, of - 1, judged_in=of).is_over:
         return f"Your sales in Poland in {of - 1} went over the VAT exemption limit. {remedy}"

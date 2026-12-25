@@ -89,6 +89,15 @@ class LimitTests(ExemptSaleTestCase):
             f"Your sales in Poland in {YEAR - 1} went over the VAT exemption limit. {check}"
         )
 
+    def test_a_correction_after_the_registration_moved_to_before_the_invoice_says_only_to_check_it(self) -> None:
+        issued = self._issue(self._draft())
+        self._entry(LIMIT, month(1))
+        self._registered(month(MARCH))
+
+        assert self._refused(self._corrected(issued, "11", "1000.00")) == (
+            f"{vat_exemption.OVER} Check the VAT registration date on the seller's page."
+        )
+
     def test_only_sales_in_poland_of_the_year_count(self) -> None:
         self._entry(LIMIT, month(1), country="DE")
         self._entry(LIMIT, month(1), country="")

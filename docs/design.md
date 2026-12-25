@@ -78,4 +78,4 @@ What an action says back (`wad/feedback.py`):
 - Templates write `red-600` and the like directly, set font sizes by hand, and draw tables without a class.
 - The login, sign-up and two-factor pages have 24px titles.
 - Most dates are not printed through `short_date` yet, and date fields show the browser's own format.
-- The invoice page and Settings are wider than a 390-pixel screen.
+- Settings is wider than a 390-pixel screen.

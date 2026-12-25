@@ -29,9 +29,9 @@ What the application does not do, where that is not obvious. The README lists th
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
 - **VAT covers only invoices to businesses, purchases in Poland, and services bought abroad at 23%.** An invoice to a
-  business in Poland is at 23% or exempt under art. 113. Not built: invoices for goods or to private persons, other rates, other
-  exemptions (art. 43), goods bought abroad, credit notes from abroad, quarterly filing, and the VAT-9M of an exempt
-  seller.
+  business in Poland is at 23% or exempt under art. 113. Not built: invoices for goods or to private persons, other
+  rates, other exemptions (art. 43), goods bought abroad, credit notes from abroad, quarterly filing, and the VAT-9M of
+  an exempt seller.
 - **A purchase's VAT is deducted in full, by half for a car, or not at all.** Not built: dividing it between business
   and private use (art. 86 ust. 2a and 7b of the VAT act), the proportion of a seller with exempt sales too (art. 90),
   and the later adjustments (art. 90a to 91, K_44 and K_45).
@@ -47,8 +47,8 @@ What the application does not do, where that is not obvious. The README lists th
 - **A supplier's KSeF number is not compared with its NIP** on a purchase typed by hand.
 - **A purchase answered while a JPK_V7M waits for its UPO** goes in that month, which then asks for a correction, as
   only a filed month is passed over.
-- **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. Those in 25 days, to
-  the bank account (art. 87 ust. 6 of the VAT act) or to the VAT account (ust. 6a), the one in 60 days against security
+- **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. Those in 25 days, to the
+  bank account (art. 87 ust. 6 of the VAT act) or to the VAT account (ust. 6a), the one in 60 days against security
   (ust. 5a) and one put towards other taxes are not offered. Whether a refund was paid is not recorded.
 - **Sales to a related party are not marked TP in the JPK_V7M,** and nothing asks for them (par. 10 ust. 4 pkt 3 of the
   JPK regulation, art. 32 ust. 2 pkt 1 of the VAT act). The guide says to file such a month elsewhere.

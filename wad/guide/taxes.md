@@ -492,8 +492,8 @@ go on the [VAT-UE](#vat-ue).
 ### Deduct VAT {#vat-deduct}
 
 - **Yes**: you use the purchase for the business alone.
-- **Half for a car**: you also use the car, van or motorcycle privately. It covers buying, leasing, fuel and repairs (art. 86a ust. 1 and
-  2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
+- **Half for a car**: you also use the car, van or motorcycle privately. It covers buying, leasing, fuel and repairs
+  (art. 86a ust. 1 and 2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
 - **No**: it is a hotel or a restaurant (art. 88 ust. 1 pkt 4), or you also use the purchase privately. The law lets you
   deduct the business part, but Work Another Day [can't](#not-covered). If the supplier is abroad, you pay its whole VAT.
 

@@ -88,7 +88,7 @@ IBAN field is as wide as the longest IBAN, 34 characters, written in groups of f
             </section>
 
             <section>
-                <div class="card"><div class="card-head"><h2>Payment</h2></div><div class="p-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                <div class="card"><div class="card-head"><h2>Payment</h2></div><div class="p-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
                     <div class="sm:col-span-2">
                         <div class="field-head"><label for="account_holder">Account holder <span class="text-red-600" aria-hidden="true">*</span></label></div>
                         <input id="account_holder" name="account_holder" class="field w-full" value="{% kept 'account_holder' invoice.account_holder %}" {% invalid "account_holder" %}>

@@ -574,13 +574,14 @@ class PolishPageTests(PolishTestCase):
         assert "Enter the net amount." in page
         assert ticked not in page
 
-    def test_the_tab_lists_it_with_the_vat_charged(self) -> None:
+    def test_the_tab_lists_it_with_the_net_and_the_vat_charged(self) -> None:
         self._added(car="1", received_on="2026-12-03")
 
         page = self.client.get(reverse("purchase_list", kwargs={"pk": self.seller.pk, "year": 2026}))
 
         assert [each["month"] for each in page.context["months"]] == [datetime.date(2026, 12, 1)]
-        self.assertContains(page, '<td class="py-2.5 px-5 text-right money">23.00</td>', html=True)
+        for amount in ("100.00", "23.00"):
+            self.assertContains(page, f'<td class="py-2.5 px-5 text-right money">{amount}</td>', html=True)
         self.assertContains(page, '<td class="py-2.5 px-5">Half</td>', html=True)
 
 
