@@ -4657,7 +4657,7 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
 
 def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[str, Any]:
     """What the last import left to do on the seller's purchases: the invoices not imported, said once,
-    and the purchases typed before that KSeF holds too, until each has its KSeF number."""
+    and the purchases typed before that KSeF holds too, until each has the KSeF number found."""
     left = request.session.get(LEFT_BY_IMPORT)
     if left is None or left["seller"] != str(seller.pk):
         return {}
@@ -4666,7 +4666,7 @@ def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[s
     if not_imported:
         request.session[LEFT_BY_IMPORT] = {**left, "not_imported": []}
 
-    typed = {str(purchase.pk): purchase for purchase in seller.purchases.filter(ksef_number="")}
+    typed = {str(purchase.pk): purchase for purchase in seller.purchases.filter(from_ksef=False)}
     same = [
         {
             **each,
@@ -4674,7 +4674,7 @@ def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[s
             **{name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")},
         }
         for each in left["same"]
-        if each["purchase"] in typed
+        if each["purchase"] in typed and typed[each["purchase"]].ksef_number != each["ksef_number"]
     ]
 
     return {"not_imported": not_imported, "same": same}
@@ -4727,7 +4727,8 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         purchase = vat_payers_purchase(request, pk)
         found = request.GET.get("ksef_number", "")
         # The number an import found the invoice under, filled in to be saved.
-        offered = found if purchase.domestic and not purchase.ksef_number and purchases.ksef_day(found) else ""
+        typed = purchase.domestic and not purchase.from_ksef
+        offered = found if typed and found != purchase.ksef_number and purchases.ksef_day(found) else ""
         return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
     pdf, refusal = _purchase_pdf_sent(request)
@@ -4815,7 +4816,7 @@ def _purchase_form(
     ksef_number: str = "",
 ) -> HttpResponse:
     """Render a purchase's form: as stored, empty for a new one, or as submitted where it was
-    refused, with the KSeF number offered for one without. Cancel goes back to the Purchases tab it was opened from."""
+    refused, with the KSeF number offered for one typed. Cancel goes back to the Purchases tab it was opened from."""
     stored = purchases.stored_form(purchase) if purchase else {}
     # A tick taken off is not sent, so a form refused is read from what was sent alone.
     shown = request.POST if errors else stored
@@ -4831,11 +4832,13 @@ def _purchase_form(
             "form_data": request.POST if errors else None,
             **{field: shown.get(field, "") for field in ("deduct", "car", "fixed_asset", "deducted_in")},
             "from_poland": shown.get("supplier_country") == POLAND,
+            "ksef_number": ksef_number or stored.get("ksef_number", ""),
             "offered_ksef_number": ksef_number,
-            # What the months offered depend on (static/js/purchase-form.js): those filed, and the one that
-            # deducts the purchase already.
+            # What the months offered depend on (static/js/purchase-form.js): those filed, the one that deducts
+            # the purchase already, and the one that deducts the invoice a correction names.
             "filed": " ".join(f"{month:%Y-%m}" for month in sorted(purchases.months_filed(seller))),
             "stated_in": f"{purchase.vat_month:%Y-%m}" if purchase and purchase.deduct else "",
+            "corrected_in": f"{purchase.corrects.vat_month:%Y-%m}" if purchase and purchase.corrects else "",
             "back": reverse("purchase_list", kwargs={"pk": seller.pk, "year": back_year}),
             "back_year": back_year,
             "countries": COUNTRIES,

@@ -30,7 +30,7 @@ IN_ADVANCE = datetime.timedelta(days=30)
 
 @dataclasses.dataclass(frozen=True)
 class Same:
-    """An invoice in KSeF that a purchase typed before, without a KSeF number, looks to be."""
+    """An invoice in KSeF that a purchase typed before, without its KSeF number, looks to be."""
 
     purchase: Purchase
     invoice: reading.SupplierInvoice
@@ -89,26 +89,22 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
             continue
         if invoice.issued_on is None:
             unread.append(invoice.ksef_number)
+            continue
+
+        purchase = _purchase(seller, invoice)
+        if not (invoice.vat or invoice.not_covered):
+            without_vat += 1
+        elif not invoice.not_covered and (typed := known.typed(invoice)):
+            same.append(Same(typed, invoice))
+        elif purchases.tax_point_errors(seller, purchase):
+            too_early += 1
         elif invoice.not_covered:
             not_covered.append(invoice)
-        elif not invoice.vat:
-            without_vat += 1
-        elif typed := known.typed(invoice):
-            same.append(Same(typed, invoice))
         else:
-            purchase = _purchase(seller, invoice)
-            if purchases.tax_point_errors(seller, purchase):
-                too_early += 1
-                continue
-
-            purchase.corrects = known.corrected(invoice)
             purchase.save()
-            if (corrected := purchase.corrects) is not None and corrected.deduct is not None:
-                purchases.answer(
-                    purchase, deduct=corrected.deduct, car=corrected.car, fixed_asset=corrected.fixed_asset
-                )
             known.add(purchase)
             added.append(purchase)
+    known.link_corrections()
 
     return Imported(tuple(added), tuple(same), tuple(not_covered), tuple(unread), without_vat, too_early)
 
@@ -117,36 +113,62 @@ class _Known:
     """The seller's purchases from Poland, found by an invoice's KSeF number, or its supplier and number."""
 
     def __init__(self, seller: Seller) -> None:
+        self._all: list[Purchase] = []
         self.by_ksef_number: dict[str, Purchase] = {}
         self._by_number: dict[tuple[str, str], list[Purchase]] = {}
         for purchase in seller.purchases.filter(supplier_country=POLAND):
             self.add(purchase)
 
     def add(self, purchase: Purchase) -> None:
+        self._all.append(purchase)
         if purchase.ksef_number:
             self.by_ksef_number[purchase.ksef_number] = purchase
         key = _number_key(purchase.supplier_vat_number, purchase.invoice_number)
         self._by_number.setdefault(key, []).append(purchase)
 
     def typed(self, invoice: reading.SupplierInvoice) -> Purchase | None:
-        """The purchase typed without a KSeF number that has the invoice's supplier and number."""
+        """The purchase typed with the invoice's supplier and number and without a KSeF number, or, the total
+        being the invoice's too, with another one, which was mistyped."""
         found = self._by_number.get(_number_key(invoice.supplier_nip, invoice.number), [])
+        typed = [purchase for purchase in found if not purchase.from_ksef]
+        without_number = [purchase for purchase in typed if not purchase.ksef_number]
+        mistyped = [purchase for purchase in typed if purchase.ksef_number and purchase.amount == invoice.total]
 
-        return next((purchase for purchase in found if not purchase.ksef_number), None)
+        return next(iter(without_number or mistyped), None)
 
-    def corrected(self, correction: reading.SupplierInvoice) -> Purchase | None:
-        """The invoice a correction names, by its KSeF number, or else by its number. Nothing where it
-        names several, or one that is not here."""
-        if len(correction.corrects) != 1:
+    def link_corrections(self) -> None:
+        """Link each correction to the invoice it names once both are here, whichever came first, and answer
+        one not answered yet as that invoice is."""
+        for correction in self._all:
+            if correction.corrects_id is not None or (corrected := self._corrected(correction)) is None:
+                continue
+
+            correction.corrects = corrected
+            correction.save(update_fields=["corrects"])
+            if correction.deduct is None and corrected.deduct is not None:
+                purchases.answer(
+                    correction, deduct=corrected.deduct, car=corrected.car, fixed_asset=corrected.fixed_asset
+                )
+
+    def _corrected(self, correction: Purchase) -> Purchase | None:
+        """The supplier's invoice a correction names, by its KSeF number, or else by its number. Nothing
+        where that is not here, or is itself a correction leading back to this one."""
+        nip = correction.supplier_vat_number
+        if not correction.corrects_number:
             return None
 
-        (named,) = correction.corrects
-        if named.ksef_number in self.by_ksef_number:
-            return self.by_ksef_number[named.ksef_number]
+        found = self._by_number.get(_number_key(nip, correction.corrects_number), [])
+        corrected = self.by_ksef_number.get(correction.corrects_ksef_number) or (found[0] if len(found) == 1 else None)
+        if corrected is None or corrected.supplier_vat_number != nip:
+            return None
 
-        found = self._by_number.get(_number_key(correction.supplier_nip, named.number), [])
+        above: Purchase | None = corrected
+        while above is not None:
+            if above == correction:
+                return None
+            above = above.corrects
 
-        return found[0] if len(found) == 1 else None
+        return corrected
 
 
 def _number_key(nip: str, number: str) -> tuple[str, str]:
@@ -155,7 +177,8 @@ def _number_key(nip: str, number: str) -> tuple[str, str]:
 
 def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
     """An invoice as a purchase, not saved, whose VAT is still to be decided on. Its PLN amounts are there
-    where the invoice is in PLN or states its own rate."""
+    where the invoice is in PLN or states its own rate. A correction of several invoices names none."""
+    corrected = invoice.corrects[0] if len(invoice.corrects) == 1 else reading.Corrected("", "")
     purchase = Purchase(
         seller=seller,
         supplier_name=invoice.supplier_name[: purchases.LONGEST["supplier_name"]],
@@ -168,6 +191,8 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         service_end=invoice.service_end,
         ksef_number=invoice.ksef_number,
         from_ksef=True,
+        corrects_number=corrected.number,
+        corrects_ksef_number=corrected.ksef_number,
         amount=invoice.total,
         currency=invoice.currency,
         net=invoice.net,

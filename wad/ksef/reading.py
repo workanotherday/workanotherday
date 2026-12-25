@@ -103,6 +103,9 @@ ENTERED_KINDS = frozenset({"VAT", "UPR"})
 # less the VAT on it.
 NET_AMOUNT = re.compile(r"P_13_\d+(?:_\d+)?")
 
+# An invoice for an advance, and a correction of one.
+ADVANCES = frozenset({"ZAL", "KOR_ZAL"})
+
 # The rates of FA's summary at which a supplier charges Polish VAT a buyer can deduct: 23%, 8%, 5% and
 # the taxi drivers' flat rate, each with its net (P_13_n), its VAT (P_14_n) and, on an invoice in
 # another currency, that VAT in PLN (P_14_nW). P_14_5 is another member state's VAT.
@@ -119,6 +122,15 @@ CASH_ACCOUNTING = (
     "Cash accounting (metoda kasowa). To deduct its VAT, file JPK_V7M elsewhere for the month you pay it in."
 )
 NO_VAT_IN_PLN = "It doesn't state its VAT in PLN. Ask the supplier for it, then add the purchase yourself."
+# An invoice settling advances states its net and VAT less theirs (art. 106f ust. 3 of the VAT act). One whose
+# net and VAT come to more than was left to pay states them in full, and the advances' VAT would be deducted twice.
+ADVANCES_NOT_TAKEN_OFF = (
+    "Its VAT includes that on its advance invoices (faktury zaliczkowe). Ask the supplier for the VAT without it, "
+    "then add the purchase yourself."
+)
+
+# How far a supplier's net and VAT may be over the total, each being rounded on its own.
+ROUNDING = decimal.Decimal(1)
 
 # The most a purchase's amount holds, and the highest rate its PLN amounts have room for at any amount.
 # Anyone can issue an invoice to the seller, stating what they like.
@@ -508,6 +520,9 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
     except ValueError, decimal.InvalidOperation:
         return unread
 
+    if not not_covered and _text(fa, namespace, "RodzajFaktury") == "ROZ" and net + vat > total + ROUNDING:
+        not_covered = ADVANCES_NOT_TAKEN_OFF
+
     if max(map(abs, (net, vat, vat_pln, total))) > LARGEST_AMOUNT or service_end.year > LAST_YEAR:
         return unread
 
@@ -583,16 +598,19 @@ def _amount(parent: etree._Element, namespace: str, name: str) -> decimal.Decima
 
 def _service_end(fa: etree._Element, namespace: str, issued_on: datetime.date) -> datetime.date:
     """The last day a supplier's invoice is for, on which its VAT falls due where nothing was paid before
-    (art. 19a ust. 1, 3 and 8 of the VAT act): the end of the period it bills, the day stated for the
-    whole invoice (P_6, on an advance invoice the day it was paid) or for each payment of an advance, or
-    the last day stated on a line, no line stating one that is the issue date. VAT due at the invoice's
-    issue instead (rent, leases, phones: ust. 5 pkt 4) is dated later here, never earlier, and can be
-    deducted then too (art. 86 ust. 11)."""
+    (art. 19a ust. 1, 3 and 8 of the VAT act): the last payment an advance invoice is for, whatever period
+    it was paid towards, the end of the period it bills, the day stated for the whole invoice (P_6, on an
+    advance invoice the day it was paid), or the last day stated on a line, no line stating one that is the
+    issue date. VAT due at the invoice's issue instead (rent, leases, phones: ust. 5 pkt 4) is dated later
+    here, never earlier, and can be deducted then too (art. 86 ust. 11)."""
+    paid = [part.text or "" for part in fa.iterfind(f"{{{namespace}}}ZaliczkaCzesciowa/{{{namespace}}}P_6Z")]
+    if paid and _text(fa, namespace, "RodzajFaktury") in ADVANCES:
+        return max(datetime.date.fromisoformat(day.strip()) for day in paid)
+
     if period_end := fa.findtext(f"{{{namespace}}}OkresFa/{{{namespace}}}P_6_Do"):
         return datetime.date.fromisoformat(period_end.strip())
 
-    paid = [part.text or "" for part in fa.iterfind(f"{{{namespace}}}ZaliczkaCzesciowa/{{{namespace}}}P_6Z")]
-    done = {_text(fa, namespace, "P_6")} - {""} or set(paid) or _lines_done(fa, namespace, issued_on)
+    done = {_text(fa, namespace, "P_6")} - {""} or _lines_done(fa, namespace, issued_on)
 
     return max((datetime.date.fromisoformat(day.strip()) for day in done), default=issued_on)
 

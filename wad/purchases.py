@@ -86,6 +86,8 @@ ONLY_FROM_POLAND: dict[str, object] = {
 ANSWERS = frozenset({"deduct", "car", "fixed_asset", "paid_on", "deducted_in"})
 # Deleted, it would come back at the next import.
 KEPT_FROM_KSEF = "A purchase imported from KSeF can't be deleted. Choose No under Deduct VAT instead."
+# What to do about one that keeps the VAT registration or the first month from being moved.
+NOT_DEDUCTED_FIRST = "For one imported from KSeF, choose No under Deduct VAT first."
 
 # How far the VAT may be over the net at the highest rate, each line's VAT being rounded on its own.
 ROUNDING = decimal.Decimal(1)
@@ -480,7 +482,7 @@ def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -
     if purchase.lowers_vat:
         # Taken off in the month it was received in, or together with the invoice it corrects where that
         # is deducted later (art. 86 ust. 19a of the VAT act).
-        if chosen in (None, usual) or (chosen in after and _deducts_from(purchase, chosen, stored)):
+        if chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored)):
             return {}
 
         return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
@@ -525,10 +527,13 @@ def _deducts_from(correction: Purchase, month: datetime.date, stored: Purchase |
 
 def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
     """Save a purchase with the fields `submitted` read. Its PLN amounts stay while what they are worked
-    out from does (`_basis`), and are otherwise dropped for `record_pln` to work out again.
+    out from does (`_basis`), and are otherwise dropped for `record_pln` to work out again. The corrections
+    naming it follow a change of whether, how or when its VAT is deducted.
 
     The add-ons are told of one left without a payment date (`addons.Addon.payment_cleared`)."""
-    before = None if purchase._state.adding else _basis(purchase)  # noqa: SLF001
+    adding = purchase._state.adding  # noqa: SLF001
+    before = None if adding else _basis(purchase)
+    answered = None if adding else _answered(purchase)
     for name, value in fields.items():
         setattr(purchase, name, value)
 
@@ -537,7 +542,8 @@ def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
         purchase.rate_table = ""
 
     purchase.save()
-    _answer_corrections(purchase)
+    if not adding and _answered(purchase) != answered:
+        _answer_corrections(purchase)
     if purchase.paid_on is None:
         for addon in addons.installed():
             addon.payment_cleared(purchase)
@@ -581,6 +587,11 @@ def _answer_corrections(purchase: Purchase) -> None:
         answer(correction, deduct=purchase.deduct, car=purchase.car, fixed_asset=purchase.fixed_asset)
 
 
+def _answered(purchase: Purchase) -> tuple[object, ...]:
+    """What the corrections naming a purchase follow."""
+    return (purchase.deduct, purchase.car, purchase.fixed_asset, purchase.vat_month)
+
+
 def _first_not_filed(purchase: Purchase) -> datetime.date | None:
     """The first month after the usual one to deduct a purchase's VAT in where the usual one is filed:
     nothing where it is not, or where they all are, which leaves the usual one to correct."""
@@ -593,9 +604,9 @@ def _first_not_filed(purchase: Purchase) -> datetime.date | None:
 def _month_with_corrected(correction: Purchase) -> datetime.date | None:
     """The month to take a correction's VAT off in: nothing for the usual one, in which it was received,
     or the one the invoice it corrects is deducted in, where that is later (art. 86 ust. 19a of the VAT
-    act)."""
+    act), however much: a period billed can end long after."""
     corrected = correction.corrects
-    if corrected is None or corrected.vat_month not in vat_months(correction)[1:]:
+    if corrected is None or corrected.vat_month <= correction.usual_vat_month:
         return None
 
     return corrected.vat_month
@@ -703,21 +714,28 @@ def keep_pdf(purchase: Purchase, name: str, content: bytes) -> None:
 
 def stranding(seller: Seller, *, registered: datetime.date | None, first_month: datetime.date | None) -> dict[str, str]:
     """The seller form's error where the VAT registration or the first month it was sent would leave
-    a purchase taxed, or stated in a month, outside what its form takes, where nothing would report it."""
-    bought = list(seller.purchases.all())
+    a purchase taxed, or stated in a month, outside what its form takes, where nothing would report it.
+    One imported from KSeF can't be deleted, and with its VAT not deducted no month states it anyway."""
+    bought = [purchase for purchase in seller.purchases.all() if not (purchase.from_ksef and purchase.deduct is False)]
     if not bought:
         return {}
 
     if registered is None:
-        return {"vat_registered": "Choose Active VAT payer, or delete your purchases first."}
+        message = "Choose Active VAT payer, or delete your purchases first."
+        if any(purchase.from_ksef for purchase in bought):
+            message += f" {NOT_DEDUCTED_FIRST}"
+        return {"vat_registered": message}
 
-    message = "You have a purchase taxed on {:%-d %B %Y}."
-    taxed_on = min(purchase.tax_point for purchase in bought)
-    if taxed_on < registered:
-        return {"vat_registered_from": message.format(taxed_on)}
+    def taxed_on(purchase: Purchase) -> str:
+        message = f"You have a purchase taxed on {purchase.tax_point:%-d %B %Y}."
+        return f"{message} {NOT_DEDUCTED_FIRST}" if purchase.from_ksef else message
+
+    earliest = min(bought, key=lambda purchase: purchase.tax_point)
+    if earliest.tax_point < registered:
+        return {"vat_registered_from": taxed_on(earliest)}
 
     first = min(bought, key=lambda purchase: (purchase.vat_month, purchase.tax_point))
     if first_month is not None and first.vat_month < first_month:
-        return {"first_month_month": message.format(first.tax_point)}
+        return {"first_month_month": taxed_on(first)}
 
     return {}

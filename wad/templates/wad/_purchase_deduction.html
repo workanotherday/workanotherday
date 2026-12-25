@@ -19,7 +19,7 @@ KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
 </div>
 <div data-asked="month" hidden>
     <div class="field-head"><label for="deducted_in">Deduct in</label>{% hint "hint-deducted_in" about="About the month" %}The first month you can deduct the VAT in, or one of the three after it. A correction that lowers the VAT goes in the month you got it, or in the month you deduct the invoice it corrects if that is later.{% endhint %}</div>
-    <select data-dropdown id="deducted_in" name="deducted_in" data-filed="{{ filed }}" data-in="{{ stated_in }}" class="field w-full" {% invalid "deducted_in" %}>
+    <select data-dropdown id="deducted_in" name="deducted_in" data-filed="{{ filed }}" data-in="{{ stated_in }}" data-corrected-in="{{ corrected_in }}" class="field w-full" {% invalid "deducted_in" %}>
         <option value="{{ deducted_in }}" selected>{{ deducted_in }}</option>
     </select>
     {% field_error "deducted_in" %}

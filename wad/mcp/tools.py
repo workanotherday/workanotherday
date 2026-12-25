@@ -288,7 +288,8 @@ PURCHASE_FIELDS = {
         "type": "string",
         "description": (
             "The month to deduct the VAT of an invoice from Poland in, as YYYY-MM: one of the three after the "
-            "usual one. Left out for the usual one."
+            "usual one, or for a correction that lowers the VAT, the later month that deducts the invoice it "
+            "corrects. Left out for the usual one."
         ),
     },
 }
@@ -1785,6 +1786,8 @@ def _purchase(purchase: Purchase) -> dict:
         "ksef_number": purchase.ksef_number,
         "from_ksef": purchase.from_ksef,
         "corrects_id": purchase.corrects_id,
+        "corrects_number": purchase.corrects_number,
+        "corrects_ksef_number": purchase.corrects_ksef_number,
         "amount": purchase.amount,
         "currency": purchase.currency,
         "net": purchase.net,
@@ -2519,7 +2522,8 @@ TOOLS: tuple[Tool, ...] = (
             "convert the amount. payment_date_missing is true where paid_on is null and paying before service_end "
             "may move the purchase to an earlier month. deduct is null until the user answers it. from_ksef is true "
             "for one imported from KSeF, of which only deduct, car, fixed_asset, paid_on and deducted_in change, "
-            "and corrects_id is the purchase such a correction corrects, deducted as that one is. pdf is the name "
+            "and corrects_id is the purchase such a correction corrects, deducted as that one is, null until it is "
+            "here; corrects_number and corrects_ksef_number are what the correction names it by. pdf is the name "
             "of the invoice's PDF kept with it, or null. "
             "Refused for a seller whose vat_registered_from is null."
         ),

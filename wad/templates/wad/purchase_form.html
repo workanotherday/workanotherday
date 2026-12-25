@@ -88,7 +88,7 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
                 </div>
                 <div data-asked="poland"{% if not from_poland %} hidden{% endif %}>
                     <div class="field-head"><label for="ksef_number">KSeF number</label>{% hint "hint-ksef_number" about="About the KSeF number" %}Leave empty if the invoice has none.{% endhint %}</div>
-                    <input type="text" id="ksef_number" name="ksef_number" maxlength="50" value="{% kept "ksef_number" purchase.ksef_number|default:offered_ksef_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "ksef_number" %}>
+                    <input type="text" id="ksef_number" name="ksef_number" maxlength="50" value="{% kept "ksef_number" ksef_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "ksef_number" %}>
                     {% if offered_ksef_number %}<p class="field-note">From KSeF. Save to keep it.</p>{% endif %}
                     {% field_error "ksef_number" %}
                 </div>
