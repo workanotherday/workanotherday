@@ -755,6 +755,16 @@ class PolishCorrectionTests(PolishTestCase):
         assert self._added(**self.LOWER, deducted_in="2026-12").vat_month == datetime.date(2026, 12, 1)
         assert self._add(**self.LOWER, deducted_in="2027-01").context["errors"] == asks
 
+    def test_one_entered_without_its_minus_is_not_the_invoice_it_corrects(self) -> None:
+        """Edited, it is not taken off in the month it was itself deducted in."""
+        entered = self._added(deducted_in="2026-12")
+
+        errors = self._edit(entered, **self.LOWER).context["errors"]
+
+        assert errors == {
+            "deducted_in": "Choose November 2026, or the later month you deduct the invoice it corrects in."
+        }
+
     def test_one_that_raises_the_vat_goes_as_an_invoice_does(self) -> None:
         raised = self._added(received_on="2026-12-03", deducted_in="2027-03")
 
