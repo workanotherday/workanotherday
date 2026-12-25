@@ -1,5 +1,5 @@
-"""Purchases from foreign suppliers by an active VAT payer (wad/purchases.py): the form, what it
-refuses, the tax point, the PLN amount, the PDF and the Purchases tab."""
+"""Purchases by an active VAT payer (wad/purchases.py): the form, what it refuses, the tax point, the
+month, the PLN amount, what is deducted, the PDF and the Purchases tab."""
 
 import datetime
 import decimal
@@ -14,7 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from wad import accounts, disk, entries, nbp, purchases, uploads
-from wad.models import Purchase, PurchaseFile, Seller
+from wad.models import Purchase, PurchaseFile, Seller, VatReturn
 from wad.tests.clock import today_is
 from wad.tests.http import NBP_API
 from wad.tests.pages import said
@@ -24,6 +24,8 @@ TODAY = datetime.date(2026, 12, 16)
 STARTED = datetime.date(2024, 1, 1)
 REGISTERED = datetime.date(2026, 10, 1)
 PDF = b"%PDF-1.7 an invoice"
+KSEF_NUMBER = "1234563218-20261120-0100A0C0FFEE-12"
+D = decimal.Decimal
 
 # A German supplier's monthly service billed in arrears.
 FORM = {
@@ -39,6 +41,22 @@ FORM = {
     "amount": "100.10",
     "currency": "EUR",
     "deduct": "yes",
+}
+
+# A Polish supplier's one-off, with a KSeF number of the day the invoice was issued.
+POLISH = {
+    "supplier_name": "Sklep Sp. z o.o.",
+    "supplier_country": "PL",
+    "supplier_vat_number": "PL 123-456-32-18",
+    "description": "Phone",
+    "invoice_number": "FV/11/7",
+    "invoice_date": "2026-11-20",
+    "service_end": "2026-11-20",
+    "paid_on": "",
+    "amount": "123.00",
+    "net": "100.00",
+    "vat_charged": "23.00",
+    "currency": "PLN",
 }
 
 
@@ -343,11 +361,6 @@ class RefusalTests(PurchaseTestCase):
             "service_end": "Enter the date.",
         }
 
-    def test_a_polish_supplier(self) -> None:
-        errors = self._refused(supplier_country="PL", supplier_vat_number="")
-
-        assert errors == {"supplier_country": "Purchases from Polish suppliers aren't covered."}
-
     def test_an_eu_supplier_without_a_vat_number(self) -> None:
         assert self._refused(supplier_vat_number="") == {"supplier_vat_number": "Enter the supplier's VAT number."}
 
@@ -407,6 +420,397 @@ class RefusalTests(PurchaseTestCase):
         self.assertContains(
             response, '<button type="button" data-value="no" aria-current="true">No</button>', html=True
         )
+
+
+class PolishTestCase(PurchaseTestCase):
+    """The same taxpayer, whose purchases are from a supplier in Poland unless said otherwise."""
+
+    def _add(self, **overrides: object):  # noqa: ANN202
+        return super()._add(**{**POLISH, **overrides})
+
+    def _file(self, *months: int, year: int = 2026) -> None:
+        """Record the JPK_V7M of these months as filed."""
+        for month in months:
+            VatReturn.objects.create(
+                seller=self.seller,
+                year=year,
+                month=month,
+                state=VatReturn.State.FILED,
+                filed_on=TODAY,
+                to_pay=0,
+                carried_in=0,
+                carried_over=0,
+            )
+
+
+class PolishSavingTests(PolishTestCase):
+    """What the form stores of an invoice from Poland, and what it leaves out of one from abroad."""
+
+    def test_an_invoice_in_pln(self) -> None:
+        purchase = self._added()
+
+        assert purchase.domestic
+        assert purchase.supplier_vat_number == "1234563218"
+        assert (purchase.net, purchase.vat_charged) == (D("100.00"), D("23.00"))
+        assert (purchase.amount_pln, purchase.net_pln, purchase.vat_charged_pln) == (D("123.00"), D("100.00"), D("23"))
+        assert (purchase.car, purchase.fixed_asset, purchase.deducted_in) == (False, False, None)
+        # The supplier charges the VAT, so none is due from the buyer.
+        assert purchase.vat is None
+
+    def test_an_invoice_in_another_currency(self) -> None:
+        """The VAT in PLN as the invoice states it. The rate is of the working day before the invoice,
+        issued before the service was done."""
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
+
+        purchase = self._added(currency="EUR", vat_charged_pln="98.90", service_end="2026-11-30")
+
+        assert purchase.rate_date == datetime.date(2026, 11, 19)
+        assert (purchase.amount_pln, purchase.net_pln) == (D("528.90"), D("430.00"))
+        assert purchase.vat_charged_pln == D("98.90")
+
+    def test_a_net_changed_converts_again(self) -> None:
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
+        purchase = self._added(currency="EUR", vat_charged_pln="98.90", amount="150")
+
+        self._edit(purchase, net="110.00")
+        purchase.refresh_from_db()
+
+        assert purchase.net_pln == D("473.00")
+
+    def test_a_line_without_vat_is_in_the_total_alone(self) -> None:
+        assert self._added(amount="150.00").amount == D("150.00")
+
+    def test_one_from_abroad_ignores_what_only_a_polish_one_has(self) -> None:
+        purchase = self._added(
+            **{**FORM, "currency": "PLN"},
+            net="100",
+            vat_charged="junk",
+            vat_charged_pln="23",
+            ksef_number="junk",
+            fixed_asset="1",
+            deducted_in="junk",
+        )
+
+        assert (purchase.net, purchase.vat_charged, purchase.net_pln, purchase.vat_charged_pln) == (None,) * 4
+        assert (purchase.ksef_number, purchase.fixed_asset, purchase.deducted_in) == ("", False, None)
+        assert purchase.vat == D("23.02")
+
+    def test_a_polish_one_changed_to_one_from_abroad_loses_them(self) -> None:
+        purchase = self._added(fixed_asset="1", deducted_in="2026-12")
+
+        response = self._edit(purchase, supplier_country="DE", supplier_vat_number="811111111")
+        purchase.refresh_from_db()
+
+        assert response.status_code == 302
+        assert (purchase.net, purchase.net_pln, purchase.fixed_asset, purchase.deducted_in) == (None, None, False, None)
+        assert purchase.vat_month == datetime.date(2026, 11, 1)
+
+    def test_the_choices_of_a_deduction_go_with_it(self) -> None:
+        purchase = self._added(deduct="no", car="1", fixed_asset="1", deducted_in="2026-12")
+
+        assert (purchase.car, purchase.fixed_asset, purchase.deducted_in) == (False, False, None)
+
+    def test_the_form_sends_back_what_is_stored(self) -> None:
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
+        purchase = self._added(
+            currency="EUR",
+            vat_charged_pln="98.90",
+            ksef_number=KSEF_NUMBER,
+            car="1",
+            fixed_asset="1",
+            deducted_in="2027-01",
+        )
+        stored = Purchase.objects.filter(pk=purchase.pk).values().get()
+
+        assert self._edit(purchase).status_code == 302
+        assert Purchase.objects.filter(pk=purchase.pk).values().get() == stored
+
+
+class KsefNumberTests(PolishTestCase):
+    """The KSeF number of an invoice from Poland, which says when it was received."""
+
+    def test_its_day_is_the_day_received(self) -> None:
+        """Whatever day was typed, and with the hyphen JPK_EWP's files have."""
+        purchase = self._added(ksef_number="1234563218-20261202-0100a0-c0ffee-12", received_on="2026-12-10")
+
+        assert purchase.ksef_number == "1234563218-20261202-0100A0C0FFEE-12"
+        assert purchase.received == datetime.date(2026, 12, 2)
+        assert purchase.vat_month == datetime.date(2026, 12, 1)
+
+    def test_what_is_no_ksef_number(self) -> None:
+        for number in ("123", "1234563218-20260230-0100A0C0FFEE-12", "1234563218-20261224-0100A0C0FFEE-12"):
+            with self.subTest(number):
+                assert self._refused(ksef_number=number) == {"ksef_number": "Enter a valid KSeF number."}
+
+    def test_a_number_from_before_the_invoice(self) -> None:
+        assert self._refused(ksef_number="1234563218-20261119-0100A0C0FFEE-12") == {
+            "ksef_number": "This number is from 19 November 2026, before the invoice date."
+        }
+
+    def test_the_same_number_twice(self) -> None:
+        """Refused for one seller, and for no other."""
+        purchase = self._added(ksef_number=KSEF_NUMBER)
+
+        response = self._add(ksef_number=KSEF_NUMBER)
+
+        assert response.context["errors"] == {"ksef_number": "You already have a purchase with this KSeF number."}
+        assert self._edit(purchase, description="Another phone").status_code == 302
+
+        other = Seller.objects.create(user=self.user, name="Other", country="PL")
+        assert not purchases.submitted(other, {**purchases.stored_form(purchase)})[1]
+
+
+class PolishPageTests(PolishTestCase):
+    """The form of an invoice from Poland, and its row on the Purchases tab."""
+
+    def test_a_refused_form_keeps_a_tick_taken_off(self) -> None:
+        purchase = self._added(car="1")
+        ticked = 'name="car" value="1" checked'
+        self.assertContains(self.client.get(reverse("purchase_edit", kwargs={"pk": purchase.pk})), ticked)
+
+        page = self._edit(purchase, car="", net="").content.decode()
+
+        assert "Enter the net amount." in page
+        assert ticked not in page
+
+    def test_the_tab_lists_it_with_the_vat_charged(self) -> None:
+        self._added(car="1", received_on="2026-12-03")
+
+        page = self.client.get(reverse("purchase_list", kwargs={"pk": self.seller.pk, "year": 2026}))
+
+        assert [each["month"] for each in page.context["months"]] == [datetime.date(2026, 12, 1)]
+        self.assertContains(page, '<td class="py-2.5 px-5 text-right money">23.00</td>', html=True)
+        self.assertContains(page, '<td class="py-2.5 px-5">Half</td>', html=True)
+
+
+class PolishRefusalTests(PolishTestCase):
+    """What the form refuses of an invoice from Poland, storing nothing."""
+
+    def test_the_fields_required(self) -> None:
+        errors = self._refused(supplier_vat_number="", net="", vat_charged="", amount="")
+
+        assert errors == {
+            "supplier_vat_number": "Enter the supplier's NIP.",
+            "amount": "Enter the amount.",
+            "net": "Enter the net amount.",
+            "vat_charged": "Enter the VAT.",
+        }
+
+    def test_a_nip_with_a_typo(self) -> None:
+        assert self._refused(supplier_vat_number="1234563217") == {"supplier_vat_number": "Check the NIP for a typo."}
+
+    def test_an_invoice_without_vat(self) -> None:
+        assert self._refused(vat_charged="0", amount="100") == {"vat_charged": "Enter an amount other than 0."}
+
+    def test_the_vat_in_pln_of_another_currency(self) -> None:
+        assert self._refused(currency="EUR") == {"vat_charged_pln": "Enter the VAT in PLN."}
+        assert self._refused(currency="EUR", vat_charged_pln="-98.90") == {
+            "vat_charged_pln": "Enter it with the same sign as the VAT."
+        }
+
+    def test_amounts_that_are_not_of_one_invoice(self) -> None:
+        """A total below the two, the net and the VAT the wrong way round, and a minus left out."""
+        together = "The net and the VAT come to {}. Check the three amounts."
+
+        assert self._refused(amount="100") == {"amount": together.format("123.00")}
+        assert self._refused(net="23", vat_charged="100") == {"vat_charged": "Enter at most 23% of the net."}
+        assert self._refused(amount="-123", net="-100") == {"amount": together.format("-77.00")}
+        assert self._refused(net="-100", vat_charged="-23") == {"amount": together.format("-123.00")}
+
+    def test_a_tax_point_before_the_registration(self) -> None:
+        """Whenever the invoice was received: it was not bought by an active VAT payer."""
+        errors = self._refused(service_end="2026-09-30", invoice_date="2026-10-02")
+
+        assert errors == {"service_end": "You weren't an active VAT payer before 1 October 2026."}
+
+
+class PolishMonthTests(PolishTestCase):
+    """The month an invoice from Poland is deducted in (art. 86 ust. 10 to 11 and 19a of the VAT act)."""
+
+    NOVEMBER, DECEMBER, JANUARY = (datetime.date(2026, 11, 1), datetime.date(2026, 12, 1), datetime.date(2027, 1, 1))
+
+    def test_the_later_of_the_tax_point_and_the_receipt(self) -> None:
+        cases = {
+            "both in November": ({}, self.NOVEMBER),
+            "received the month after": ({"received_on": "2026-12-03"}, self.DECEMBER),
+            "issued the month after": ({"invoice_date": "2026-12-03"}, self.DECEMBER),
+            "supplied the month after": ({"service_end": "2026-12-10"}, self.DECEMBER),
+            "paid ahead of its supply": ({"service_end": "2026-12-10", "paid_on": "2026-11-21"}, self.NOVEMBER),
+            "paid before it was received": (
+                {"service_end": "2027-06-30", "paid_on": "2026-11-21", "received_on": "2026-12-03"},
+                self.DECEMBER,
+            ),
+        }
+        for name, (fields, month) in cases.items():
+            with self.subTest(name):
+                assert self._added(**fields).vat_month == month
+
+    def test_one_received_the_year_after_is_in_that_year(self) -> None:
+        with today_is(datetime.date(2027, 1, 12)):
+            purchase = self._added(service_end="2026-12-20", invoice_date="2026-12-20", received_on="2027-01-04")
+
+        assert purchases.in_year(self.seller, 2026) == []
+        assert purchases.in_year(self.seller, 2027) == [purchase]
+
+    def test_one_of_the_three_months_after(self) -> None:
+        assert self._added(deducted_in="2027-02").vat_month == datetime.date(2027, 2, 1)
+        assert purchases.in_year(self.seller, 2026) == []
+
+    def test_any_other_month_is_refused(self) -> None:
+        for month in ("2026-10", "2027-03"):
+            with self.subTest(month):
+                assert self._refused(deducted_in=month) == {
+                    "deducted_in": "Choose November 2026 or one of the three months after it."
+                }
+        assert self._refused(deducted_in="soon") == {"deducted_in": "Choose a month."}
+
+    def test_a_filed_month_asks_which(self) -> None:
+        self._file(11)
+        asks = {
+            "deducted_in": "JPK_V7M for November 2026 is filed. Choose December 2026, or November 2026 to correct it."
+        }
+
+        assert self._refused() == asks
+        assert self._added(deducted_in="2026-12").vat_month == self.DECEMBER
+        assert self._added(deducted_in="2026-11").vat_month == self.NOVEMBER
+
+    def test_the_first_month_not_filed_is_suggested(self) -> None:
+        self._file(11, 12)
+        assert "Choose January 2027, or November 2026 to correct it." in self._refused()["deducted_in"]
+
+        self._file(1, 2, year=2027)
+        assert self._added().vat_month == self.NOVEMBER
+
+    def test_one_deducted_before_its_month_was_filed_is_not_asked_of(self) -> None:
+        purchase = self._added()
+        self._file(11)
+
+        assert self._edit(purchase, description="Another phone").status_code == 302
+
+    def test_one_not_deducted_is_not_asked_of(self) -> None:
+        self._file(11)
+
+        assert self._added(deduct="no").vat_month == self.NOVEMBER
+
+    def test_a_month_before_the_first_kept_here(self) -> None:
+        """One supplied before it and received in it is in it."""
+        Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
+
+        assert self._refused() == {"deducted_in": "JPK_V7M before December 2026 isn't kept here."}
+        assert self._added(received_on="2026-12-03").vat_month == self.DECEMBER
+        assert self._added(deducted_in="2026-12").vat_month == self.DECEMBER
+
+    def test_a_first_month_after_a_purchases_is_refused(self) -> None:
+        self._added(received_on="2026-12-03")
+
+        def stranding(first_month: datetime.date) -> dict[str, str]:
+            return purchases.stranding(self.seller, registered=REGISTERED, first_month=first_month)
+
+        assert stranding(self.DECEMBER) == {}
+        assert stranding(self.JANUARY) == {"first_month_month": "You have a purchase taxed on 20 November 2026."}
+
+    def test_the_payment_date_is_missing_only_where_it_decides_the_month(self) -> None:
+        """A subscription for a year, but not a service that ends in the month its invoice came in."""
+        year_ahead = {"service_end": "2027-11-19"}
+        cases = {
+            "a year ahead": (year_ahead, True),
+            "a year ahead, paid": ({**year_ahead, "paid_on": "2026-11-21"}, False),
+            "a year ahead, not deducted": ({**year_ahead, "deduct": "no"}, False),
+            "to the end of the month": ({"service_end": "2026-11-30"}, False),
+            "to the end of the month it was received in": (
+                {"service_end": "2026-12-31", "received_on": "2026-12-03"},
+                False,
+            ),
+        }
+        for name, (fields, missing) in cases.items():
+            with self.subTest(name):
+                assert self._added(**fields).payment_date_missing is missing
+
+
+class PolishCorrectionTests(PolishTestCase):
+    """A supplier's correction, a purchase of its own."""
+
+    LOWER: ClassVar = {"invoice_number": "KOR/1", "amount": "-12.30", "net": "-10.00", "vat_charged": "-2.30"}
+
+    def test_one_that_lowers_the_vat_is_in_the_month_it_was_received(self) -> None:
+        """Even where the service it bills ends later."""
+        correction = self._added(**self.LOWER, service_end="2027-11-19", received_on="2026-12-03")
+
+        assert correction.lowers_vat
+        assert correction.vat_month == datetime.date(2026, 12, 1)
+        assert not correction.payment_date_missing
+
+    def test_in_a_filed_month_it_corrects_that_month(self) -> None:
+        self._file(11)
+
+        assert self._added(**self.LOWER).vat_month == datetime.date(2026, 11, 1)
+
+    def test_it_goes_with_an_invoice_deducted_later(self) -> None:
+        """Only in the month the supplier's invoice is in."""
+        asks = {"deducted_in": "Choose November 2026, or the later month you deduct the invoice it corrects in."}
+        assert self._refused(**self.LOWER, deducted_in="2026-12") == asks
+
+        self._added(deducted_in="2026-12")
+
+        assert self._added(**self.LOWER, deducted_in="2026-12").vat_month == datetime.date(2026, 12, 1)
+        assert self._add(**self.LOWER, deducted_in="2027-01").context["errors"] == asks
+
+    def test_one_entered_without_its_minus_is_not_the_invoice_it_corrects(self) -> None:
+        """Edited, it is not taken off in the month it was itself deducted in."""
+        entered = self._added(deducted_in="2026-12")
+
+        errors = self._edit(entered, **self.LOWER).context["errors"]
+
+        assert errors == {
+            "deducted_in": "Choose November 2026, or the later month you deduct the invoice it corrects in."
+        }
+
+    def test_one_that_raises_the_vat_goes_as_an_invoice_does(self) -> None:
+        raised = self._added(received_on="2026-12-03", deducted_in="2027-03")
+
+        assert raised.vat_month == datetime.date(2027, 3, 1)
+
+    def test_one_of_the_rate_alone(self) -> None:
+        """The net moves into the VAT, or the other way, and the total stays."""
+        up = self._added(amount="0", net="-13.89", vat_charged="13.89")
+        down = self._added(amount="0", net="13.89", vat_charged="-13.89")
+
+        assert (up.lowers_vat, down.lowers_vat) == (False, True)
+
+    def test_one_from_abroad_stays_refused(self) -> None:
+        errors = self._refused(**{**FORM, "amount": "-5"})
+
+        assert errors == {"amount": "Credit notes aren't covered."}
+
+
+class DeductionTests(PolishTestCase):
+    """How much of a purchase its month deducts."""
+
+    def _deduction(self, **fields: object) -> tuple[decimal.Decimal, decimal.Decimal] | None:
+        return purchases.deduction(self._added(**fields))
+
+    def test_the_choices(self) -> None:
+        assert self._deduction() == (D("100.00"), D("23.00"))
+        assert self._deduction(deduct="no") is None
+        assert self._deduction(net="100.01", vat_charged="23.01", car="1", amount="123.02") == (D("50.01"), D("11.51"))
+
+    def test_a_correction_takes_off_the_same_half(self) -> None:
+        lowered = self._deduction(net="-100.01", vat_charged="-23.01", car="1", amount="-123.02")
+
+        assert lowered == (D("-50.01"), D("-11.51"))
+
+    def test_one_not_answered(self) -> None:
+        purchase = self._added()
+        purchase.deduct = None
+
+        assert purchases.deduction(purchase) is None
+
+    def test_a_car_from_abroad_is_deducted_by_half(self) -> None:
+        """Its VAT is due whole."""
+        purchase = self._added(**{**FORM, "currency": "PLN"}, car="1")
+
+        assert purchase.vat == D("23.02")
+        assert purchases.deduction(purchase) == (D("50.05"), D("11.51"))
 
 
 class RateNotPublishedTests(PurchaseTestCase):

@@ -226,7 +226,7 @@ class NoteTests(PurchaseReadingTestCase):
                 assert self._read(pdf(cii(**invoice))) == {"fields": {}, "notes": [purchases.CREDIT_NOTE]}
 
     def test_a_polish_supplier_fills_in_nothing(self) -> None:
-        assert self._read(pdf(cii(country="PL"))) == {"fields": {}, "notes": [purchases.POLISH_SUPPLIER]}
+        assert self._read(pdf(cii(country="PL"))) == {"fields": {}, "notes": [purchase_reading.POLISH_SUPPLIER]}
 
 
 class LastPurchaseTests(PurchaseReadingTestCase):
@@ -238,6 +238,12 @@ class LastPurchaseTests(PurchaseReadingTestCase):
         self._added(invoice_number="R-1", invoice_date="2026-12-02", deduct="yes")
 
         assert self._fields(supplier="HOSTING GMBH")["deduct"] == "no"
+
+    def test_deduct_vat_is_asked_again_after_a_car(self) -> None:
+        """Yes alone would deduct the whole VAT, not the half of the last one."""
+        self._added(invoice_number="R-1", deduct="yes", car="1")
+
+        assert "deduct" not in self._fields()
 
     def test_a_vat_number_the_invoice_lacks(self) -> None:
         self._added(supplier_vat_number="DE 822 222 222")

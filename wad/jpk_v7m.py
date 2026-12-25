@@ -209,7 +209,7 @@ def _records(root: etree._Element, month: Month) -> None:
         _purchase(part, position, row)
     control = _group(part, "ZakupCtrl")
     _element(control, "LiczbaWierszyZakupow", str(len(month.purchase_rows)))
-    _element(control, "PodatekNaliczony", _amount(columns["K_43"]))
+    _element(control, "PodatekNaliczony", _amount(columns["K_41"] + columns["K_43"]))
 
 
 def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
@@ -221,10 +221,7 @@ def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
     _element(element, "DataWystawienia", row.issued_on.isoformat())
     if row.taxed_on != row.issued_on:
         _element(element, "DataSprzedazy", row.taxed_on.isoformat())
-    if row.ksef_number:
-        _element(element, "NrKSeF", row.ksef_number)
-    else:
-        _element(element, "BFK", "1")
+    _ksef(element, row)
     if row.gtu_12:
         _element(element, "GTU_12", "1")
     for name, amount in row.amounts:
@@ -240,9 +237,17 @@ def _purchase(part: etree._Element, position: int, row: PurchaseRow) -> None:
     _element(element, "DataZakupu", row.issued_on.isoformat())
     if row.received_on != row.issued_on:
         _element(element, "DataWplywu", row.received_on.isoformat())
-    _element(element, "BFK", "1")
+    _ksef(element, row)
     for name, amount in row.amounts:
         _element(element, name, _amount(amount))
+
+
+def _ksef(element: etree._Element, row: SalesRow | PurchaseRow) -> None:
+    """The number KSeF gave a row's document, or the mark of one issued outside it."""
+    if row.ksef_number:
+        _element(element, "NrKSeF", row.ksef_number)
+    else:
+        _element(element, "BFK", "1")
 
 
 def _identity(element: etree._Element, name: str, row: SalesRow | PurchaseRow) -> None:

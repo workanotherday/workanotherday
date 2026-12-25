@@ -1,12 +1,12 @@
-"""An active VAT payer's month: its own sales, the VAT on foreign purchases it accounts for itself, and
-the JPK_V7M that states both.
+"""An active VAT payer's month: its own sales, the VAT on foreign purchases it accounts for itself, the
+VAT it deducts, and the JPK_V7M that states them.
 
 A sale in Poland goes in the records at the standard rate with its VAT (K_19, K_20). A sale abroad is
 taxed where the buyer is, so it goes in with no VAT (K_11, and K_12 too for a business in another member
 state). One exempt from VAT (K_10) was invoiced before the registration, so only a correction of it for a
 later event is in a month kept here. A foreign purchase is import of services: its VAT is due
-(K_28, K_30) and, where the purchase is used for the business alone, deducted in the same month
-(K_43).
+(K_28, K_30) and, where the purchase is used for the business alone, deducted in the same month. One
+from Poland is only deducted. The VAT deducted is K_41 for a fixed asset and K_43 for anything else.
 
 Invoices are read as `wad.vatue` reads them for the VAT-UE, for any buyer that is a business, in the
 month of their `vat_date`. One whose tax point or rate this does not know sends its month to be filed
@@ -74,7 +74,7 @@ class SalesRow(NamedTuple):
 
 
 class PurchaseRow(NamedTuple):
-    """One ZakupWiersz: a foreign purchase whose VAT is deducted."""
+    """One ZakupWiersz: a purchase whose VAT is deducted."""
 
     country: str
     number: str
@@ -83,6 +83,8 @@ class PurchaseRow(NamedTuple):
     issued_on: datetime.date
     received_on: datetime.date
     amounts: tuple[tuple[str, decimal.Decimal], ...]
+    # Empty for a document outside KSeF, marked BFK. The last field, as `_records_digest` counts on.
+    ksef_number: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,8 +135,9 @@ class Month:
 
     @property
     def sales_rows(self) -> tuple[SalesRow, ...]:
-        """The sales side of the records: the own sales, then the purchases whose VAT is due."""
-        return (*map(_sale, self.invoices), *map(_import, self.purchases))
+        """The sales side of the records: the own sales, then the purchases whose VAT is due, which one
+        from Poland is not, its supplier having charged it."""
+        return (*map(_sale, self.invoices), *(_import(each) for each in self.purchases if not each.domestic))
 
     @property
     def purchase_rows(self) -> tuple[PurchaseRow, ...]:
@@ -157,16 +160,17 @@ class Month:
         złote: each column rounded on its own, and the totals added up from those (art. 63 Ordynacji
         podatkowej). A field with nothing to state is left out, but for the two the form requires
         (P_38, P_51). The VAT due (P_38) is negative where corrections lower it by more than the
-        month's sales and purchases add, and is then carried over whole."""
+        month's sales and purchases add, and is then carried over whole. The VAT deducted (P_48) is
+        negative where suppliers' corrections take off more than the month deducts, and is then paid."""
         fields = {name.replace("K_", "P_"): int(whole_zlote(total)) for name, total in self.columns.items()}
         carried_in = self.carried_in or 0
         due = sum(fields.get(name, 0) for name in ("P_20", "P_28", "P_30"))
-        deducted = carried_in + fields.get("P_43", 0)
+        deducted = carried_in + fields.get("P_41", 0) + fields.get("P_43", 0)
         over = max(deducted - due, 0)
 
-        if fields:
+        if self.sales_rows:
             fields["P_37"] = sum(fields.get(name, 0) for name in ("P_10", "P_11", "P_19", "P_27", "P_29"))
-        if carried_in or "P_43" in fields:
+        if carried_in or self.purchase_rows:
             fields["P_48"] = deducted
         if carried_in:
             fields["P_39"] = carried_in
@@ -231,7 +235,7 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     issued = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year)
     bought: dict[int, list[Purchase]] = defaultdict(list)
     for purchase in purchases.in_year(seller, year):
-        bought[purchase.tax_point.month].append(purchase)
+        bought[purchase.vat_month.month].append(purchase)
     elsewhere: dict[int, list[str]] = defaultdict(list)
     for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
         elsewhere[entry.revenue_date.month].append(entry.document)
@@ -308,14 +312,22 @@ def unstated(seller: Seller) -> str:
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
     """The purchases without their payment date that may be taxed in the month, whichever month they are
     listed in. One paid by the month's last day belongs to it or to an earlier month. In the month its
-    period ends in, one paid before that end has another tax point, whose date and rate the month
-    states."""
+    period ends in, one from abroad paid before that end has another tax point, whose date and rate the
+    month states, and one from Poland, of which it states neither, has to be paid before the month to
+    leave it."""
     day = datetime.timedelta(days=1)
 
+    def paid_before(purchase: Purchase) -> datetime.date:
+        if purchase.service_end >= read.ends:
+            return read.ends
+
+        return read.date if purchase.domestic else purchase.service_end
+
     return [
-        PaymentDateMissing(purchase, by=min(read.ends, purchase.service_end) - day)
+        PaymentDateMissing(purchase, by=paid_before(purchase) - day)
         for purchase in purchases.missing_payment_date(seller)
-        if purchase.invoice_date < read.ends and read.date <= purchase.service_end
+        if (purchase.received if purchase.domestic else purchase.invoice_date) < read.ends
+        and read.date <= purchase.service_end
     ]
 
 
@@ -326,7 +338,7 @@ def changed(read: Month, filed: VatReturn) -> Parts:
     declaration = dataclasses.replace(read, carried_in=carried_in).declaration
 
     return Parts(
-        records=_digest([read.sales_rows, read.purchase_rows]) != filed.records,
+        records=_records_digest(read) != filed.records,
         declaration=_digest(declaration) != filed.declaration,
     )
 
@@ -480,7 +492,7 @@ def produce(  # noqa: PLR0913
             to_pay=figures["P_51"],
             carried_over=figures.get("P_62", 0),
             carried_in=read.carried_in,
-            records=_digest([read.sales_rows, read.purchase_rows]),
+            records=_records_digest(read),
             declaration=_digest(figures),
         )
 
@@ -648,6 +660,13 @@ def _month(  # noqa: PLR0913
 
     if unconverted:
         waits.append(vatue.unconverted_wait("invoice", unconverted))
+    if unanswered := [purchase.invoice_number for purchase in bought if purchase.deduct is None]:
+        noun = "purchases" if len(unanswered) > 1 else "purchase"
+        waits.append(f"Choose whether to deduct the VAT on {noun} {listed(unanswered)}.")
+    # Nothing states an invoice from Poland whose VAT is not deducted.
+    bought = [
+        purchase for purchase in bought if purchase.deduct or (purchase.deduct is False and not purchase.domestic)
+    ]
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
         waits.append(vatue.unconverted_wait("purchase", without_pln))
 
@@ -774,6 +793,8 @@ def _import(purchase: Purchase) -> SalesRow:
 
 
 def _deduction(purchase: Purchase) -> PurchaseRow:
+    base, vat = ("K_40", "K_41") if purchase.fixed_asset else ("K_42", "K_43")
+    net, deducted = purchases.deduction(purchase)  # ty: ignore[not-iterable]
     country, number = _stated_number(purchase.supplier_country, purchase.supplier_vat_number)
 
     return PurchaseRow(
@@ -782,8 +803,9 @@ def _deduction(purchase: Purchase) -> PurchaseRow:
         name=purchase.supplier_name,
         document=purchase.invoice_number,
         issued_on=purchase.invoice_date,
-        received_on=purchase.received_on or purchase.invoice_date,
-        amounts=(("K_42", purchase.amount_pln), ("K_43", purchase.vat)),  # ty: ignore[invalid-argument-type]
+        received_on=purchase.received,
+        amounts=((base, net), (vat, deducted)),
+        ksef_number=purchase.ksef_number,
     )
 
 
@@ -795,6 +817,15 @@ def _stated_number(country: str, number: str) -> tuple[str, str]:
         return vatue.stated_number(country, number)
 
     return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or jpk_v7m.NO_NUMBER
+
+
+def _records_digest(read: Month) -> str:
+    """A digest of what the month's records state. A purchase's KSeF number is in it only where there is
+    one: the files made before rows had the field were kept without it, and would all ask for a
+    correction."""
+    bought = [row if row.ksef_number else row[:-1] for row in read.purchase_rows]
+
+    return _digest([read.sales_rows, bought])
 
 
 def _digest(part: object) -> str:

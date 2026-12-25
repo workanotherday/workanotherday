@@ -3,7 +3,7 @@ that invoice. Nothing is stored, and what is filled in is checked as typed value
 (`wad.purchases.submitted`).
 
 Read from the XML some PDFs carry (`wad/factur_x.py`). The form is left to the user where there is
-none, and for an invoice not covered here: a credit note, or one from a supplier in Poland.
+none, for one from a supplier in Poland, and for a foreign credit note, which is not covered here.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 UNREADABLE = "The details can't be read from this PDF. Enter them below."
 BUSY = "The site is busy. Choose the PDF again, or enter the details below."
+POLISH_SUPPLIER = "Invoices from Polish suppliers can't be read. Enter the details below."
 SEVERAL_PERIODS = "The invoice bills several periods. Add a purchase for each, with its own total."
 WITHOUT_POLISH_VAT = "Enter the total without any Polish VAT."
 
@@ -61,10 +62,10 @@ def read(seller: Seller, pdf: bytes) -> Reading:
 
     if invoice is None:
         return Reading({}, [UNREADABLE])
+    if invoice.supplier_country == POLAND:
+        return Reading({}, [POLISH_SUPPLIER])
     if invoice.credit_note or (invoice.total is not None and invoice.total < 0):
         return Reading({}, [purchases.CREDIT_NOTE])
-    if invoice.supplier_country == POLAND:
-        return Reading({}, [purchases.POLISH_SUPPLIER])
 
     # Whose VAT it is can't be read, only its rate. Where it comes from doesn't say either: an EU
     # supplier charges a private buyer in Poland Polish VAT under its own country's VAT number. At one
@@ -91,7 +92,8 @@ def read(seller: Seller, pdf: bytes) -> Reading:
 
 def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:
     """The supplier's fields, and from the last purchase from it Deduct VAT, which no invoice says,
-    and the VAT number where the invoice has none."""
+    and the VAT number where the invoice has none. Deduct VAT is left to the user where that one was
+    for a car: only the tick beside it, which nothing fills in, says that half is deducted."""
     country = invoice.supplier_country if invoice.supplier_country in COUNTRY_NAMES else ""
     number = invoice.supplier_vat_number
     if country in EU_COUNTRY_CODES:
@@ -106,7 +108,7 @@ def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:
     if not number and last.supplier_country == country:
         fields["supplier_vat_number"] = stored["supplier_vat_number"]
 
-    return {**fields, "deduct": stored["deduct"]}
+    return {**fields, "deduct": "" if last.car else stored["deduct"]}
 
 
 def _description(items: tuple[str, ...]) -> str:

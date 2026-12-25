@@ -11,7 +11,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad import purchase_reading
-from wad.models import Purchase, Seller
+from wad.models import Purchase, Seller, VatReturn
 from wad.tests.browser.conftest import choose, dropdown
 from wad.tests.clock import today_is
 from wad.tests.invoice_pdfs import cii, pdf, vat
@@ -318,3 +318,96 @@ def test_an_answer_for_a_pdf_no_longer_chosen_is_dropped(
     with page.expect_response("**/purchases/read/"):
         first.continue_()
     expect(number).to_have_value("SECOND")
+
+
+def test_a_supplier_in_poland_is_asked_for_more(add_purchase: Page) -> None:
+    """What only its invoice has is shown for Poland alone. The month follows the dates, and where its
+    JPK_V7M is filed the first one after it is chosen."""
+    page = add_purchase
+    VatReturn.objects.create(
+        seller=Seller.objects.get(),
+        year=2026,
+        month=11,
+        state=VatReturn.State.FILED,
+        filed_on=datetime.date(2026, 12, 10),
+        to_pay=0,
+        carried_in=0,
+        carried_over=0,
+    )
+    page.reload()
+    net, month, paid_on = (page.locator(f"#{name}") for name in ("net", "deducted_in", "paid_on"))
+    vat_in_pln = page.locator("#vat_charged_pln")
+
+    choose(page, "supplier_country", "Germany")
+    expect(net).to_be_hidden()
+    expect(paid_on).to_be_visible()
+    choose(page, "supplier_country", "Poland")
+    expect(net).to_be_visible()
+    expect(vat_in_pln).to_be_visible()
+    choose(page, "currency", "PLN")
+    expect(vat_in_pln).to_be_hidden()
+
+    def enter(name: str, value: str) -> None:
+        page.locator(f"#{name}").fill(value)
+        page.locator(f"#{name}").blur()
+
+    for name, value in {
+        "supplier_name": "Sklep Sp. z o.o.",
+        "supplier_vat_number": "1234563218",
+        "invoice_number": "FV/1",
+        "amount": "123",
+        "net": "100",
+        "vat_charged": "23",
+        "invoice_date": "2026-11-20",
+        "service_end": "2026-11-20",
+    }.items():
+        enter(name, value)
+    expect(paid_on).to_be_hidden()
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
+    expect(month).to_have_value("2026-12")
+
+    enter("service_end", "2027-11-19")
+    expect(paid_on).to_be_visible()
+    expect(month).to_have_value("")
+    enter("service_end", "2026-11-20")
+    page.get_by_label("Equipment or a vehicle").check()
+    page.get_by_role("button", name="Add purchase").click()
+    expect(page.get_by_role("link", name="FV/1")).to_be_visible()
+
+    purchase = Purchase.objects.get(supplier_country="PL")
+    assert (purchase.deducted_in, purchase.fixed_asset) == (datetime.date(2026, 12, 1), True)
+
+
+def test_a_new_vat_or_currency_asks_for_the_vat_in_pln_again(add_purchase: Page) -> None:
+    """What was entered is of the VAT and the currency before. Any other change leaves it."""
+    page = add_purchase
+    stored = Purchase.objects.create(
+        seller=Seller.objects.get(),
+        supplier_name="Sklep Sp. z o.o.",
+        supplier_country="PL",
+        supplier_vat_number="1234563218",
+        invoice_number="FV/1",
+        invoice_date=datetime.date(2026, 11, 20),
+        service_end=datetime.date(2026, 11, 20),
+        amount="123.00",
+        net="100.00",
+        vat_charged="23.00",
+        vat_charged_pln="98.90",
+        currency="EUR",
+        deduct=True,
+    )
+    address = reverse("purchase_edit", kwargs={"pk": stored.pk})
+    in_pln = page.locator("#vat_charged_pln")
+
+    page.goto(address)
+    page.locator("#description").fill("Phone")
+    page.locator("#description").blur()
+    expect(in_pln).to_have_value("98.90")
+    choose(page, "currency", "USD")
+    expect(in_pln).to_have_value("")
+
+    page.goto(address)
+    expect(in_pln).to_have_value("98.90")
+    page.locator("#vat_charged").fill("22")
+    page.locator("#vat_charged").blur()
+    expect(in_pln).to_have_value("")

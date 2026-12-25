@@ -1393,7 +1393,13 @@ class ArgumentTests(CallerMixin, TaxpayerTestCase):
         month_of_tax = {**seller, "year": YEAR, "month": 4, "kind": "ryczalt"}
         bought = {
             **PurchaseToolTests.PURCHASE,
-            "supplier_vat_number": "",
+            **PurchaseToolTests.POLISH,
+            "currency": "EUR",
+            "vat_charged_pln": 966,
+            "ksef_number": "",
+            "car": True,
+            "fixed_asset": True,
+            "deducted_in": "",
             "description": "Hosting",
             "received_on": "2026-04-02",
             "paid_on": "2026-04-03",
@@ -2344,6 +2350,75 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
         assert deleted == {"deleted": {"id": created["id"], "invoice_number": "INV-1"}}
         assert not Purchase.objects.exists()
 
+    # What an invoice from Poland is entered with: 23% on 1000.00.
+    POLISH: ClassVar = {
+        "supplier_name": "Biuro Lipowa sp. z o.o.",
+        "supplier_country": "PL",
+        "supplier_vat_number": "5261040828",
+        "amount": 1230,
+        "net": 1000,
+        "vat_charged": 230,
+    }
+
+    def test_a_purchase_from_poland_is_added_and_changed(self) -> None:
+        number = "5261040828-20260402-010080DD2B5E-26"
+        created = self._create(**self.POLISH, car=True, fixed_asset=True, ksef_number=number)["structuredContent"]
+
+        stated = {
+            "tax_point": "2026-03-31",
+            "vat_month": "2026-04-01",
+            "deducted_in": None,
+            "ksef_number": number,
+            "net": "1000.00",
+            "vat_charged": "230.00",
+            "net_pln": "1000.00",
+            "vat_charged_pln": "230.00",
+            "amount_pln": "1230.00",
+            "vat": None,
+            "deduct": True,
+            "car": True,
+            "fixed_asset": True,
+        }
+        assert {name: created[name] for name in stated} == stated
+
+        changed = self.found(
+            "update_purchase", {"purchase_id": created["id"], "car": False, "deducted_in": "2026-06", "net": 999.99}
+        )
+        assert (changed["car"], changed["fixed_asset"], changed["deducted_in"]) == (False, True, "2026-06-01")
+        assert (changed["vat_month"], changed["net_pln"]) == ("2026-06-01", "999.99")
+
+        listed = self.found("list_purchases", {"seller_id": str(self.seller.id), "year": 2026})["purchases"]
+        assert [each["id"] for each in listed] == [created["id"]]
+
+    def test_a_new_vat_or_currency_needs_the_vat_in_pln_again(self) -> None:
+        """The one stored is of the VAT and the currency it was entered with."""
+        created = self._create(**self.POLISH)["structuredContent"]
+        self.publisher.add_rate("EUR", datetime.date(2026, 3, 30), "4.2000")
+
+        def update(**fields: object) -> dict:
+            return self.call("update_purchase", {"purchase_id": created["id"], **fields})
+
+        self._refused(update(currency="EUR"), "vat_charged_pln: Enter the VAT in PLN.")
+        assert Purchase.objects.get().currency == "PLN"
+
+        assert update(currency="EUR", vat_charged_pln=966)["structuredContent"]["vat_charged_pln"] == "966.00"
+        self._refused(update(vat_charged=229), "vat_charged_pln: Enter the VAT in PLN.")
+        # Sent again as they are, they change nothing.
+        unchanged = update(currency="eur", vat_charged=230, description="Desk")["structuredContent"]
+        assert (unchanged["description"], unchanged["vat_charged_pln"]) == ("Desk", "966.00")
+
+    def test_a_correction_from_poland_is_negative(self) -> None:
+        created = self._create(**{**self.POLISH, "amount": "-123", "net": -100, "vat_charged": -23.0})
+
+        assert created["structuredContent"]["vat_charged_pln"] == "-23.00"
+
+    def test_a_purchase_from_poland_without_its_vat_is_refused_by_field(self) -> None:
+        result = self._create(**{**self.POLISH, "net": "", "vat_charged": 0, "supplier_vat_number": "123"})
+
+        for message in ("supplier_vat_number: ", "net: Enter the net amount.", "vat_charged: Enter an amount other"):
+            self._refused(result, message)
+        assert not Purchase.objects.exists()
+
     def test_a_purchase_says_its_payment_date_is_missing_until_it_is_given(self) -> None:
         created = self._create()["structuredContent"]
         assert created["payment_date_missing"] is True
@@ -2428,6 +2503,8 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
 
     def test_a_field_of_the_wrong_kind_or_unknown_is_refused(self) -> None:
         self._refused(self._create(deduct="yes"), "deduct must be true or false.")
+        self._refused(self._create(car="yes"), "car must be true or false.")
+        self._refused(self._create(**{**self.POLISH, "net": True}), "net must be a number.")
         self._refused(self._create(rate="4.2"), "create_purchase does not take rate.")
 
     def test_a_seller_not_registered_is_refused(self) -> None:

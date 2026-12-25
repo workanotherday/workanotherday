@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import decimal
 import json
+import uuid
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -412,6 +413,7 @@ class Account:
     vat_ue_return: VatUeReturn
     vat_return: VatReturn
     purchase: Purchase
+    polish_purchase: Purchase
     # The calendar URL's token, of which only the hash is stored.
     calendar_token: str
     api_token: ApiToken
@@ -436,6 +438,7 @@ class Account:
             self.vat_ue_return,
             self.vat_return,
             self.purchase,
+            self.polish_purchase,
             *self.of_addons.values(),
         )
 
@@ -680,6 +683,30 @@ class IsolationTestCase(TestCase):
             rate_date=PURCHASED - datetime.timedelta(days=2),
         )
         PurchaseFile.objects.create(purchase=purchase, name=f"{name}.pdf", content=b"%PDF-1.7")
+        polish_purchase = Purchase.objects.create(
+            seller=seller,
+            supplier_name=f"{name} Polish supplier",
+            supplier_country="PL",
+            supplier_vat_number="5261040828",
+            description="Fuel",
+            invoice_number=f"{name} Polish purchase",
+            invoice_date=PURCHASED,
+            received_on=PURCHASED,
+            service_end=PURCHASED,
+            paid_on=PURCHASED,
+            ksef_number=f"5261040828-{PURCHASED:%Y%m%d}-{uuid.uuid4().hex[:12].upper()}-26",
+            amount="123.00",
+            net="100.00",
+            vat_charged="23.00",
+            currency="PLN",
+            deduct=True,
+            car=True,
+            fixed_asset=True,
+            deducted_in=PURCHASED.replace(day=1),
+            amount_pln="123.00",
+            net_pln="100.00",
+            vat_charged_pln="23.00",
+        )
         calendar_token = generate_calendar_token()
         CalendarToken.objects.create(user=user, token_hash=hash_token(calendar_token))
         api_token = ApiToken.objects.create(user=user, name=f"{name} assistant", token_hash=hash_token(username))
@@ -710,6 +737,7 @@ class IsolationTestCase(TestCase):
             vat_ue_return=vat_ue_return,
             vat_return=vat_return,
             purchase=purchase,
+            polish_purchase=polish_purchase,
             calendar_token=calendar_token,
             api_token=api_token,
             assistant=assistant,
@@ -1006,6 +1034,18 @@ class McpTests(CallerMixin, IsolationTestCase):
                     self._without_owners_traces(json.dumps(result))
 
         assert _snapshot(self.owner.user) == owners
+
+    def test_a_ksef_number_another_users_purchase_has_is_taken(self) -> None:
+        """Two sellers' purchases never share one, and a refusal would say that another has it."""
+        number = self.owner.polish_purchase.ksef_number
+        self.stranger.polish_purchase.delete()
+        arguments = {"purchase_id": str(self.stranger.purchase.pk), "ksef_number": number}
+        polish = {"supplier_country": "PL", "supplier_vat_number": "5261040828", "currency": "PLN"}
+        amounts = {"amount": 123, "net": 100, "vat_charged": 23, "deduct": True}
+
+        found = self.found("update_purchase", {**arguments, **polish, **amounts})
+
+        assert (found["ksef_number"], found["same_invoice_ids"]) == (number, [])
 
     def test_the_strangers_invoice_list_is_the_strangers_invoices(self) -> None:
         """Unfiltered, so only the account the token belongs to narrows it."""

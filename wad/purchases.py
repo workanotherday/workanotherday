@@ -1,17 +1,20 @@
-"""Purchases of services from foreign suppliers by an active VAT payer, who accounts for the VAT on
-them itself: import of services (art. 17 ust. 1 pkt 4 of the VAT act).
+"""Purchases by an active VAT payer: services from foreign suppliers, on which it accounts for the VAT
+itself (import of services, art. 17 ust. 1 pkt 4 of the VAT act), and anything from suppliers in
+Poland, whose VAT it deducts.
 
-A purchase falls in the month of its tax point (`Purchase.tax_point`), is converted at NBP's rate
-for the last working day before it, and is refused where this application does not state its VAT: a
-supplier in Poland, one in another member state that gave no VAT number, a credit note, and a tax
-point before the seller was an active VAT payer or before the months kept here.
+A purchase falls in one month's JPK_V7M (`Purchase.vat_month`), is converted at NBP's rate for the
+last working day before its day (`Purchase.converted_on`), and is refused where this application does
+not state its VAT: a supplier in another member state that gave no VAT number, a foreign credit note,
+an invoice from Poland without VAT, and a purchase from before the seller was an active VAT payer or
+of a month before those kept here.
 """
 
 from __future__ import annotations
 
 import datetime
+import decimal
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -22,7 +25,9 @@ from wad.calendar_utils import LAST_YEAR, today_in_poland
 from wad.countries import COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal
 from wad.currencies import CURRENCY_CODES
 from wad.invoicing import converted
-from wad.models import POLAND, Purchase, PurchaseFile
+from wad.models import GROSZ, POLAND, VAT_RATE, Purchase, PurchaseFile, VatReturn
+from wad.nip import bare_nip, valid_nip
+from wad.parties import nip_refusal
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -44,6 +49,8 @@ DEDUCT = {"yes": True, "no": False}
 PDF_HEADER = b"%PDF-"
 NOT_PDF = "Choose a PDF file."
 
+NO_VAT_IN_PLN = "Enter the VAT in PLN."
+
 # How much one account's PDFs may take in all, in bytes: a thousand invoices of 100 KB, which a year of
 # dozens a month doesn't reach. The disk they are on is everyone's.
 KEPT_PDFS = 100 * 1024 * 1024
@@ -54,12 +61,75 @@ NO_ROOM = "PDFs can't be saved right now. Save without one, or try again later."
 
 # What is refused with no more to enter.
 CREDIT_NOTE = "Credit notes aren't covered."
-POLISH_SUPPLIER = "Purchases from Polish suppliers aren't covered."
 
 # The longest each line of text can be, as the model keeps it.
 LONGEST = {"supplier_name": 256, "supplier_vat_number": 30, "description": 256, "invoice_number": 256}
 
-PLN_FIELDS = ("amount_pln", "rate", "rate_table", "rate_date")
+PLN_FIELDS = ("amount_pln", "net_pln", "rate", "rate_table", "rate_date")
+
+# How many months after the usual one the VAT charged in Poland can be deducted in without correcting a
+# month filed (art. 86 ust. 11 of the VAT act).
+MONTHS_AFTER = 3
+
+# What an invoice from Poland is entered with, and one from abroad kept without, whatever the form sends.
+ONLY_FROM_POLAND: dict[str, object] = {
+    "net": None,
+    "vat_charged": None,
+    "vat_charged_pln": None,
+    "ksef_number": "",
+    "fixed_asset": False,
+    "deducted_in": None,
+}
+
+# How far the VAT may be over the net at the highest rate, each line's VAT being rounded on its own.
+ROUNDING = decimal.Decimal(1)
+
+
+class Deduction(NamedTuple):
+    """The part of a purchase deducted, in PLN: its net and its VAT."""
+
+    net: decimal.Decimal
+    vat: decimal.Decimal
+
+
+def deduction(purchase: Purchase) -> Deduction | None:
+    """What a purchase's month deducts for it, or nothing: its VAT is not deducted, not answered yet, or
+    has no PLN amount yet.
+
+    Half of it for a car used privately too (art. 86a ust. 1 pkt 1 and pkt 2 lit. a of the VAT act),
+    each half rounded half up, away from nothing, so a correction of a whole invoice takes off exactly
+    what the invoice deducted. The act halves the VAT alone. The net beside it is halved as accounting
+    programs do: the brochure on JPK_V7M says only "wartość netto", and no ruling on it was found
+    (2026-12-25). It changes no tax.
+    """
+    net, vat = (
+        (purchase.net_pln, purchase.vat_charged_pln) if purchase.domestic else (purchase.amount_pln, purchase.vat)
+    )
+    if not purchase.deduct or net is None or vat is None:
+        return None
+
+    return Deduction(_half(net), _half(vat)) if purchase.car else Deduction(net, vat)
+
+
+def _half(amount: decimal.Decimal) -> decimal.Decimal:
+    return (amount / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+
+
+def vat_months(purchase: Purchase) -> list[datetime.date]:
+    """The months the VAT of an invoice from Poland can be deducted in, each as its first: the usual one
+    and the three after it (art. 86 ust. 11 of the VAT act)."""
+    months = [purchase.usual_vat_month]
+    for _ in range(MONTHS_AFTER):
+        months.append((months[-1] + datetime.timedelta(days=31)).replace(day=1))
+
+    return months
+
+
+def months_filed(seller: Seller) -> set[datetime.date]:
+    """The months, each as its first, whose JPK_V7M is filed, from here or elsewhere."""
+    filed = seller.vat_returns.filter(state=VatReturn.State.FILED).values_list("year", "month")
+
+    return {datetime.date(year, month, 1) for year, month in filed}
 
 
 def kept_from(seller: Seller) -> datetime.date:
@@ -74,12 +144,15 @@ def with_pdf_names(purchases: QuerySet[Purchase]) -> QuerySet[Purchase]:
 
 
 def in_year(seller: Seller, year: int) -> list[Purchase]:
-    """The seller's purchases taxed in a year, by tax point."""
-    # The tax point is one of these two days.
-    either_in_year = seller.purchases.filter(Q(service_end__year=year) | Q(paid_on__year=year))
-    found = [each for each in with_pdf_names(either_in_year) if each.tax_point.year == year]
+    """The seller's purchases stated in a year's JPK_V7Ms, by month and tax point."""
+    # The month is the one of one of these days.
+    days = ("service_end", "paid_on", "invoice_date", "received_on", "deducted_in")
+    any_in_year = seller.purchases.filter(Q(*((f"{day}__year", year) for day in days), _connector=Q.OR))
+    found = [each for each in with_pdf_names(any_in_year) if each.vat_month.year == year]
 
-    return sorted(found, key=lambda each: (each.tax_point, each.supplier_name.casefold(), each.invoice_number))
+    return sorted(
+        found, key=lambda each: (each.vat_month, each.tax_point, each.supplier_name.casefold(), each.invoice_number)
+    )
 
 
 def missing_payment_date(seller: Seller) -> list[Purchase]:
@@ -130,9 +203,11 @@ def _same_vat_number(one: Purchase, other: Purchase) -> bool:
     )
 
 
-def submitted(seller: Seller, data: QueryDict | Mapping[str, str]) -> tuple[dict[str, object], dict[str, str]]:
+def submitted(
+    seller: Seller, data: QueryDict | Mapping[str, str], stored: Purchase | None = None
+) -> tuple[dict[str, object], dict[str, str]]:
     """Read a purchase as its form sends it: the model's fields, and what to enter in each field
-    refused, by its name."""
+    refused, by its name. `stored` is the purchase the form is for, as it was, or a new one."""
     errors: dict[str, str] = {}
     today = today_in_poland()
 
@@ -144,18 +219,25 @@ def submitted(seller: Seller, data: QueryDict | Mapping[str, str]) -> tuple[dict
         "currency": str(data.get("currency", "")).strip().upper(),
         "deduct": DEDUCT.get(str(data.get("deduct", ""))),
     }
-    amount = entries.submitted_amount(data, errors)
-    if amount is not None and amount < 0:
+    from_poland = fields["supplier_country"] == POLAND
+    # A correction of the rate alone moves the net into the VAT and leaves the total.
+    amount = entries.submitted_amount(data, errors, zero=from_poland)
+    if amount is not None and amount < 0 and not from_poland:
         errors["amount"] = CREDIT_NOTE
     fields["amount"] = amount
     if fields["currency"] not in CURRENCY_CODES:
         errors["currency"] = "Choose a currency."
     if fields["deduct"] is None:
         errors["deduct"] = "Choose Yes or No."
+    fields["car"] = bool(fields["deduct"] and data.get("car"))
+    fields |= _charged(data, fields, errors) if from_poland else ONLY_FROM_POLAND
 
     invoice_date = entries.submitted_date(data, "invoice_date", errors, "Enter the invoice date.")
     service_end = entries.submitted_date(data, "service_end", errors, "Enter the date.")
-    received_on = _optional_date(data, "received_on", errors)
+    # An invoice in KSeF is received on the day it gets its KSeF number (art. 106na ust. 3 of the VAT
+    # act), which is in the number.
+    ksef_day = _ksef_day(str(fields["ksef_number"]))
+    received_on = ksef_day or _optional_date(data, "received_on", errors)
     paid_on = _optional_date(data, "paid_on", errors)
     fields |= {
         "invoice_date": invoice_date,
@@ -163,18 +245,101 @@ def submitted(seller: Seller, data: QueryDict | Mapping[str, str]) -> tuple[dict
         "received_on": received_on,
         "paid_on": paid_on,
     }
-    for field, day in (("invoice_date", invoice_date), ("received_on", received_on), ("paid_on", paid_on)):
+    received_field = "ksef_number" if ksef_day else "received_on"
+    for field, day in (("invoice_date", invoice_date), (received_field, received_on), ("paid_on", paid_on)):
         if day is not None and day > today:
-            errors[field] = "Enter today or earlier."
+            errors[field] = "Enter a valid KSeF number." if field == "ksef_number" else "Enter today or earlier."
     if service_end is not None and service_end.year > LAST_YEAR:
         errors["service_end"] = f"Enter 31 December {LAST_YEAR} or earlier."
     if received_on is not None and invoice_date is not None and received_on < invoice_date:
-        errors["received_on"] = "Enter the invoice date or later."
+        errors[received_field] = (
+            f"This number is from {received_on:%-d %B %Y}, before the invoice date."
+            if ksef_day
+            else "Enter the invoice date or later."
+        )
+
+    if fields["ksef_number"] and "ksef_number" not in errors:
+        others = seller.purchases.exclude(pk=stored.pk if stored else None)
+        if others.filter(ksef_number=fields["ksef_number"]).exists():
+            errors["ksef_number"] = "You already have a purchase with this KSeF number."
 
     if not errors:
-        errors = _tax_point_errors(seller, Purchase(service_end=service_end, paid_on=paid_on))
+        purchase = Purchase(seller=seller, **fields)
+        errors = _tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
 
     return fields, errors
+
+
+def _charged(
+    data: QueryDict | Mapping[str, str], fields: Mapping[str, object], errors: dict[str, str]
+) -> dict[str, object]:
+    """What an invoice from Poland states, and the choices only one has: those about deducting its VAT
+    are kept where it is deducted."""
+    net = entries.submitted_amount(data, errors, "net", "Enter the net amount.", zero=True)
+    vat = entries.submitted_amount(data, errors, "vat_charged", "Enter the VAT.")
+    in_pln = vat
+    if fields["currency"] != nbp.PLN:
+        in_pln = entries.submitted_amount(data, errors, "vat_charged_pln", NO_VAT_IN_PLN)
+        if in_pln is not None and vat is not None and (in_pln < 0) != (vat < 0):
+            errors["vat_charged_pln"] = "Enter it with the same sign as the VAT."
+
+    total = fields["amount"]
+    if isinstance(total, decimal.Decimal) and net is not None and vat is not None:
+        errors |= _mismatch(net, vat, total)
+
+    ksef_number = entries.ksef_number_as_issued(str(data.get("ksef_number", "")).strip().upper())
+    if ksef_number and _ksef_day(ksef_number) is None:
+        errors["ksef_number"] = "Enter a valid KSeF number."
+
+    return {
+        "net": net,
+        "vat_charged": vat,
+        "vat_charged_pln": in_pln,
+        "ksef_number": ksef_number,
+        "fixed_asset": bool(fields["deduct"] and data.get("fixed_asset")),
+        "deducted_in": _month_sent(data, errors) if fields["deduct"] else None,
+    }
+
+
+def _mismatch(net: decimal.Decimal, vat: decimal.Decimal, total: decimal.Decimal) -> dict[str, str]:
+    """Why an invoice's net, VAT and total can't be of one invoice, or nothing. The total has its lines
+    without VAT too, so it may be further from nothing than the net and the VAT together, but only where
+    all three go the same way. A correction's may not: one of the rate alone moves the net into the VAT."""
+    together = net + vat
+    if net > 0 and vat > 0 and total > 0:
+        if vat > net * VAT_RATE + ROUNDING:
+            return {"vat_charged": f"Enter at most {VAT_RATE:.0%} of the net."}
+        matches = together <= total
+    elif net < 0 and vat < 0 and total < 0:
+        matches = together >= total
+    else:
+        matches = together == total
+
+    return {} if matches else {"amount": f"The net and the VAT come to {together}. Check the three amounts."}
+
+
+def _month_sent(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> datetime.date | None:
+    """The month chosen to deduct the VAT in, sent as 2026-12, or nothing for the usual one."""
+    value = str(data.get("deducted_in", "")).strip()
+    if not value:
+        return None
+
+    try:
+        return datetime.date.fromisoformat(f"{value}-01")
+    except ValueError:
+        errors["deducted_in"] = "Choose a month."
+        return None
+
+
+def _ksef_day(number: str) -> datetime.date | None:
+    """The day KSeF gave a number on, which is its second part, or nothing where it is not a KSeF number."""
+    if not entries.KSEF_NUMBER.fullmatch(number):
+        return None
+
+    try:
+        return datetime.date.fromisoformat(number.split("-")[1])
+    except ValueError:
+        return None
 
 
 def _text(data: QueryDict | Mapping[str, str], field: str, errors: dict[str, str], missing: str = "") -> str:
@@ -206,7 +371,9 @@ def _supplier(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> di
     if country not in COUNTRY_NAMES:
         errors["supplier_country"] = "Choose a country."
     elif country == POLAND:
-        errors["supplier_country"] = POLISH_SUPPLIER
+        number = bare_nip(number)
+        if not valid_nip(number):
+            errors["supplier_vat_number"] = nip_refusal(number) if number else "Enter the supplier's NIP."
     elif country in EU_COUNTRY_CODES:
         refusal = vat_number_refusal(country, number, of="supplier") if number else "Enter the supplier's VAT number."
         if refusal:
@@ -230,8 +397,19 @@ def stored_form(purchase: Purchase) -> dict[str, str]:
         "paid_on": purchase.paid_on.isoformat() if purchase.paid_on else "",
         "amount": str(purchase.amount),
         "currency": purchase.currency,
-        "deduct": "yes" if purchase.deduct else "no",
+        "deduct": {True: "yes", False: "no"}.get(purchase.deduct, ""),
+        "car": "1" if purchase.car else "",
+        "net": _typed(purchase.net),
+        "vat_charged": _typed(purchase.vat_charged),
+        "vat_charged_pln": _typed(purchase.vat_charged_pln),
+        "ksef_number": purchase.ksef_number,
+        "fixed_asset": "1" if purchase.fixed_asset else "",
+        "deducted_in": f"{purchase.deducted_in:%Y-%m}" if purchase.deducted_in else "",
     }
+
+
+def _typed(amount: decimal.Decimal | None) -> str:
+    return "" if amount is None else str(amount)
 
 
 def _tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
@@ -243,15 +421,72 @@ def _tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
     if registered is not None and purchase.tax_point < registered:
         return {field: f"You weren't an active VAT payer before {registered:%-d %B %Y}."}
 
-    if purchase.tax_point < earliest:
+    if purchase.vat_month < earliest.replace(day=1):
+        if purchase.domestic and purchase.deduct:
+            return {"deducted_in": f"JPK_V7M before {earliest:%B %Y} isn't kept here."}
+
         return {field: f"Purchases before {earliest:%-d %B %Y} aren't kept here."}
 
     return {}
 
 
+def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -> dict[str, str]:
+    """Why the VAT of an invoice from Poland can't be deducted in the month chosen, or what to choose
+    where none was and the usual month is filed."""
+    if not (purchase.domestic and purchase.deduct):
+        return {}
+
+    usual, *after = vat_months(purchase)
+    chosen = purchase.deducted_in
+    if purchase.lowers_vat:
+        # Taken off in the month it was received in, or together with the invoice it corrects where that
+        # is deducted later (art. 86 ust. 19a of the VAT act).
+        if chosen in (None, usual) or (chosen in after and _deducts_from(purchase, chosen, stored)):
+            return {}
+
+        return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
+
+    if chosen is None:
+        return _filed_errors(seller, usual, after, stored)
+    if chosen in (usual, *after):
+        return {}
+
+    return {"deducted_in": f"Choose {usual:%B %Y} or one of the three months after it."}
+
+
+def _filed_errors(
+    seller: Seller, usual: datetime.date, after: list[datetime.date], stored: Purchase | None
+) -> dict[str, str]:
+    """What to choose where the usual month is filed and one of those after it is not."""
+    # Deducted there already, from before the month was filed.
+    if stored is not None and stored.deduct and stored.vat_month == usual:
+        return {}
+
+    filed = months_filed(seller)
+    not_filed = [month for month in after if month not in filed]
+    if usual not in filed or not not_filed:
+        return {}
+
+    return {
+        "deducted_in": (
+            f"JPK_V7M for {usual:%B %Y} is filed. Choose {not_filed[0]:%B %Y}, or {usual:%B %Y} to correct it."
+        )
+    }
+
+
+def _deducts_from(correction: Purchase, month: datetime.date, stored: Purchase | None) -> bool:
+    """Whether the month deducts another invoice of a correction's supplier, the correction as it was
+    (`stored`) being none."""
+    others = correction.seller.purchases.filter(
+        supplier_country=POLAND, supplier_vat_number=correction.supplier_vat_number, deduct=True, vat_charged__gt=0
+    ).exclude(pk=stored.pk if stored else None)
+
+    return any(other.vat_month == month for other in others)
+
+
 def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
-    """Save a purchase with the fields `submitted` read. Its PLN amount stays while the tax point,
-    the amount and the currency do, and is otherwise dropped for `record_pln` to work out again.
+    """Save a purchase with the fields `submitted` read. Its PLN amounts stay while what they are worked
+    out from does (`_basis`), and are otherwise dropped for `record_pln` to work out again.
 
     The add-ons are told of one left without a payment date (`addons.Addon.payment_cleared`)."""
     before = None if purchase._state.adding else _basis(purchase)  # noqa: SLF001
@@ -259,7 +494,7 @@ def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
         setattr(purchase, name, value)
 
     if _basis(purchase) != before:
-        purchase.amount_pln = purchase.rate = purchase.rate_date = None
+        purchase.amount_pln = purchase.net_pln = purchase.rate = purchase.rate_date = None
         purchase.rate_table = ""
 
     purchase.save()
@@ -270,21 +505,20 @@ def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
 
 def record_pln(purchase: Purchase) -> None:
     """Freeze what a purchase without a PLN amount is worth in PLN, at NBP's rate for the last
-    working day before its tax point (art. 31a ust. 1 of the VAT act). One NBP has no rate for yet
-    is left without.
+    working day before its day (`Purchase.converted_on`). One NBP has no rate for yet is left without.
 
     As `invoicing.record_revenue` does, NBP is asked outside any transaction.
     """
     if purchase.amount_pln is not None:
         return
 
-    conversion = converted(purchase.amount, purchase.currency, before=purchase.tax_point)
+    conversion = converted(purchase.amount, purchase.currency, before=purchase.converted_on)
     if conversion is not None:
         _keep_pln(purchase, conversion)
 
 
 def _keep_pln(purchase: Purchase, conversion: nbp.Conversion) -> None:
-    """Write a purchase's PLN amount and the rate it was converted at, only where the purchase still
+    """Write a purchase's PLN amounts and the rate they were converted at, only where the purchase still
     converts from what they were worked out from."""
     with transaction.atomic():
         stored = Purchase.objects.filter(pk=purchase.pk).first()
@@ -292,6 +526,9 @@ def _keep_pln(purchase: Purchase, conversion: nbp.Conversion) -> None:
             return
 
         purchase.amount_pln = conversion.amount
+        if purchase.net is not None:
+            rate = decimal.Decimal(1) if conversion.rate is None else conversion.rate
+            purchase.net_pln = (purchase.net * rate).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
         purchase.rate = conversion.rate
         purchase.rate_table = conversion.table
         purchase.rate_date = conversion.effective_date
@@ -299,23 +536,23 @@ def _keep_pln(purchase: Purchase, conversion: nbp.Conversion) -> None:
 
 
 def _basis(purchase: Purchase) -> tuple[object, ...]:
-    """What the PLN amount is worked out from."""
-    return (purchase.amount, purchase.currency, purchase.tax_point)
+    """What the PLN amounts are worked out from."""
+    return (purchase.amount, purchase.net, purchase.currency, purchase.converted_on)
 
 
 def fill_gaps(purchases: Iterable[Purchase]) -> None:
-    """Convert the purchases without a PLN amount whose tax point has come. Stops where NBP cannot
-    be reached, so an outage costs one wait. A currency and day it has no rate for is asked about
-    once, and holds up no other."""
+    """Convert the purchases without a PLN amount whose day (`Purchase.converted_on`) has come. Stops
+    where NBP cannot be reached, so an outage costs one wait. A currency and day it has no rate for is
+    asked about once, and holds up no other."""
     today = today_in_poland()
     unpublished: set[tuple[str, datetime.date]] = set()
     for purchase in purchases:
-        wanted = (purchase.currency, purchase.tax_point)
-        if purchase.amount_pln is not None or purchase.tax_point > today or wanted in unpublished:
+        wanted = (purchase.currency, purchase.converted_on)
+        if purchase.amount_pln is not None or purchase.converted_on > today or wanted in unpublished:
             continue
 
         try:
-            conversion = nbp.convert(purchase.amount, purchase.currency, before=purchase.tax_point)
+            conversion = nbp.convert(purchase.amount, purchase.currency, before=purchase.converted_on)
         except nbp.NoTablePublishedError:
             logger.warning("No NBP rate for %s before %s", *wanted, exc_info=True)
             unpublished.add(wanted)
@@ -352,19 +589,21 @@ def keep_pdf(purchase: Purchase, name: str, content: bytes) -> None:
 
 def stranding(seller: Seller, *, registered: datetime.date | None, first_month: datetime.date | None) -> dict[str, str]:
     """The seller form's error where the VAT registration or the first month it was sent would leave
-    a purchase taxed outside what its form takes, where nothing would report it."""
-    earliest = min((purchase.tax_point for purchase in seller.purchases.all()), default=None)
-    if earliest is None:
+    a purchase taxed, or stated in a month, outside what its form takes, where nothing would report it."""
+    bought = list(seller.purchases.all())
+    if not bought:
         return {}
 
     if registered is None:
         return {"vat_registered": "Choose Active VAT payer, or delete your purchases first."}
 
-    message = f"You have a purchase taxed on {earliest:%-d %B %Y}."
-    if earliest < registered:
-        return {"vat_registered_from": message}
+    message = "You have a purchase taxed on {:%-d %B %Y}."
+    taxed_on = min(purchase.tax_point for purchase in bought)
+    if taxed_on < registered:
+        return {"vat_registered_from": message.format(taxed_on)}
 
-    if first_month is not None and earliest < first_month:
-        return {"first_month_month": message}
+    first = min(bought, key=lambda purchase: (purchase.vat_month, purchase.tax_point))
+    if first_month is not None and first.vat_month < first_month:
+        return {"first_month_month": message.format(first.tax_point)}
 
     return {}

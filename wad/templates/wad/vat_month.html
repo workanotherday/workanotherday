@@ -263,7 +263,7 @@ its correction: the next month takes over the excess it carries.
 
             {% if month.purchases or not month.refusals %}
             <section>
-                <div class="card"><div class="card-head"><h2>Purchases from abroad</h2></div>
+                <div class="card"><div class="card-head"><h2>Purchases</h2></div>
                     {% if month.purchases %}
                     <div class="overflow-x-auto">
                     <table class="w-full border-collapse text-sm whitespace-nowrap">
@@ -281,9 +281,9 @@ its correction: the next month takes over the excess it carries.
                             <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
                                 <td class="py-2.5 px-5 max-w-[12rem] truncate" title="{{ purchase.supplier_name }}" data-unmarked>{{ purchase.supplier_name }}</td>
                                 <td class="py-2.5 px-5"><a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a></td>
-                                <td class="py-2.5 px-5 text-right money">{{ purchase.amount_pln|money }}</td>
-                                <td class="py-2.5 px-5 text-right money">{{ purchase.vat|money }}</td>
-                                <td class="py-2.5 px-5">{{ purchase.deduct|yesno:"Yes,No" }}</td>
+                                <td class="py-2.5 px-5 text-right money">{% if purchase.domestic %}{{ purchase.net_pln|money }}{% else %}{{ purchase.amount_pln|money }}{% endif %}</td>
+                                <td class="py-2.5 px-5 text-right money">{% if purchase.domestic %}{{ purchase.vat_charged_pln|money }}{% else %}{{ purchase.vat|money }}{% endif %}</td>
+                                <td class="py-2.5 px-5">{% if purchase.car %}Half{% else %}{{ purchase.deduct|yesno:"Yes,No" }}{% endif %}</td>
                             </tr>
                             {% endfor %}
                         </tbody>

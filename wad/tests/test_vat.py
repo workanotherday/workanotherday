@@ -12,6 +12,7 @@ import datetime
 import decimal
 import itertools
 import uuid
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -131,6 +132,23 @@ class VatTestCase(TaxpayerTestCase):
         }
 
         return Purchase.objects.create(seller=self.seller, **values)
+
+    def _polish_purchase(self, net: str, number: int = NOVEMBER, **fields: object) -> Purchase:
+        """A purchase from a supplier in Poland for a month of 2026, with 23% VAT on `net`, in PLN."""
+        charged = vat_on(net)
+        values: dict[str, object] = {
+            "supplier_name": "Biuro Lipowa sp. z o.o.",
+            "supplier_country": "PL",
+            "supplier_vat_number": POLISH[1],
+            "invoice_number": f"FV/{next(self._names)}",
+            "net": D(net),
+            "net_pln": D(net),
+            "vat_charged": charged,
+            "vat_charged_pln": charged,
+            **fields,
+        }
+
+        return self._purchase(str(D(net) + charged), number, **values)
 
     def _month(self, number: int = NOVEMBER, year: int = 2026) -> vat.Month:
         return vat.month(self.seller, year, number)
@@ -461,6 +479,148 @@ class PolishSaleTests(VatTestCase):
         assert vat.is_filed_for(invoice.contract)
 
 
+class PolishPurchaseTests(VatTestCase):
+    """Purchases from suppliers in Poland, whose VAT is deducted and never due. Every file produced is
+    checked against the schema."""
+
+    def test_each_answer_to_deduct_vat(self) -> None:
+        """All of it, half for a car, each half rounded up, or nothing. JPK_V7M states a fixed asset apart."""
+        answers: tuple[tuple[dict[str, Any], dict[str, decimal.Decimal], dict[str, int]], ...] = (
+            ({"deduct": False}, {}, {"P_38": 0, "P_51": 0}),
+            (
+                {},
+                {"K_42": D("100.01"), "K_43": D("23.00")},
+                {"P_38": 0, "P_42": 100, "P_43": 23, "P_48": 23, "P_51": 0, "P_53": 23, "P_62": 23},
+            ),
+            (
+                {"car": True},
+                {"K_42": D("50.01"), "K_43": D("11.50")},
+                {"P_38": 0, "P_42": 50, "P_43": 12, "P_48": 12, "P_51": 0, "P_53": 12, "P_62": 12},
+            ),
+            (
+                {"fixed_asset": True},
+                {"K_40": D("100.01"), "K_41": D("23.00")},
+                {"P_38": 0, "P_40": 100, "P_41": 23, "P_48": 23, "P_51": 0, "P_53": 23, "P_62": 23},
+            ),
+            (
+                {"fixed_asset": True, "car": True},
+                {"K_40": D("50.01"), "K_41": D("11.50")},
+                {"P_38": 0, "P_40": 50, "P_41": 12, "P_48": 12, "P_51": 0, "P_53": 12, "P_62": 12},
+            ),
+        )
+        for answer, columns, declaration in answers:
+            with self.subTest(answer):
+                Purchase.objects.all().delete()
+                VatReturn.objects.all().delete()
+                self._polish_purchase("100.01", **answer)
+                month = self._month()
+
+                assert month.sales_rows == ()
+                assert dict(month.columns) == columns
+                assert month.declaration == declaration
+                assert parts_of(self._produced()) == FIRST
+
+    def test_a_month_with_every_kind_of_purchase(self) -> None:
+        """23% of a sale of 10 000 is 2300, and of an import of 1000 is 230. Deducted: 460 on a laptop,
+        half of 69 on fuel, and the import's 230. 2530 - 460 - 265 = 1805."""
+        self._sale(POLISH, "10000.00")
+        self._purchase("1000.00")
+        self._polish_purchase("2000.00", fixed_asset=True)
+        self._polish_purchase("300.00", car=True)
+
+        assert self._month().declaration == {
+            "P_19": 10000,
+            "P_20": 2300,
+            "P_29": 1000,
+            "P_30": 230,
+            "P_37": 11000,
+            "P_38": 2530,
+            "P_40": 2000,
+            "P_41": 460,
+            "P_42": 1150,
+            "P_43": 265,
+            "P_48": 725,
+            "P_51": 1805,
+        }
+        assert parts_of(self._produced()) == FIRST
+
+    def test_an_invoice_received_the_month_after_the_service(self) -> None:
+        """Art. 86 ust. 10b pkt 1 of the VAT act."""
+        self._polish_purchase("100.00", received_on=datetime.date(2026, DECEMBER, 2))
+
+        assert self._month().purchase_rows == ()
+        (row,) = self._month(DECEMBER).purchase_rows
+        assert (row.issued_on, row.received_on) == (last_day(NOVEMBER), datetime.date(2026, DECEMBER, 2))
+
+    def test_an_invoice_deducted_two_months_later(self) -> None:
+        """Art. 86 ust. 11 of the VAT act."""
+        self._polish_purchase("100.00", deducted_in=datetime.date(2027, 1, 1))
+
+        assert self._month().purchase_rows == self._month(DECEMBER).purchase_rows == ()
+        assert self._month(1, 2027).columns["K_43"] == D("23.00")
+
+    def test_an_invoice_entered_after_its_month_was_filed(self) -> None:
+        """It corrects that month, or leaves it as filed where a later one is chosen."""
+        self._filed()
+        purchase = self._polish_purchase("100.00", deducted_in=datetime.date(2026, DECEMBER, 1))
+
+        assert self._status() is vatue.Status.FILED
+        assert self._month(DECEMBER).declaration["P_43"] == 23
+
+        Purchase.objects.filter(pk=purchase.pk).update(deducted_in=None)
+
+        assert self._status() is vatue.Status.CORRECTION
+        assert parts_of(self._produced()) == CORRECTS_BOTH
+
+    def test_an_invoice_not_deducted_leaves_a_filed_month_as_it_was(self) -> None:
+        self._filed()
+        self._polish_purchase("100.00", deduct=False)
+
+        assert self._status() is vatue.Status.FILED
+
+    def test_a_correction_that_takes_off_more_than_the_month_deducts(self) -> None:
+        """The VAT taken off is paid: 23 due on a purchase from abroad, less 23 - 230 deducted."""
+        self._purchase("100.00")
+        self._polish_purchase("-1000.00")
+
+        assert self._month().declaration == {
+            "P_29": 100,
+            "P_30": 23,
+            "P_37": 100,
+            "P_38": 23,
+            "P_42": -900,
+            "P_43": -207,
+            "P_48": -207,
+            "P_51": 230,
+        }
+        assert parts_of(self._produced()) == FIRST
+
+    def test_a_correction_comes_off_the_vat_carried_over(self) -> None:
+        """1000 carried in, less 230."""
+        self._elsewhere(carried_over=1000)
+        self._polish_purchase("-1000.00", DECEMBER, fixed_asset=True)
+
+        assert self._month(DECEMBER).declaration == {
+            "P_38": 0,
+            "P_39": 1000,
+            "P_40": -1000,
+            "P_41": -230,
+            "P_48": 770,
+            "P_51": 0,
+            "P_53": 770,
+            "P_62": 770,
+        }
+        assert parts_of(self._produced(DECEMBER)) == FIRST
+
+    def test_a_ksef_number_entered_after_filing_corrects_the_records(self) -> None:
+        purchase = self._polish_purchase("100.00")
+        self._filed()
+
+        Purchase.objects.filter(pk=purchase.pk).update(ksef_number="5261040828-20261130-010080DD2B5E-26")
+
+        assert parts_of(self._produced()) == CORRECTS_RECORDS
+
+
 class RowTests(VatTestCase):
     def test_tax_numbers_are_stated_as_the_form_takes_them(self) -> None:
         """A member state's as the VAT-UE states it, another's with its prefix and no punctuation."""
@@ -484,6 +644,15 @@ class RowTests(VatTestCase):
 
         assert {(row.country, row.number) for row in month.sales_rows} == stated
         assert {(row.country, row.number) for row in month.purchase_rows} == stated
+
+    def test_a_car_from_abroad_is_due_whole_and_deducted_by_half(self) -> None:
+        """Art. 86a ust. 1 pkt 2 lit. a of the VAT act."""
+        self._purchase("100.01", car=True)
+
+        columns = self._month().columns
+
+        assert (columns["K_29"], columns["K_30"]) == (D("100.01"), D("23.00"))
+        assert (columns["K_42"], columns["K_43"]) == (D("50.01"), D("11.50"))
 
     def test_a_purchase_paid_before_its_period_ended_is_in_the_month_it_was_paid(self) -> None:
         self._purchase("100.00", DECEMBER, paid_on=datetime.date(2026, NOVEMBER, 20))
@@ -531,6 +700,16 @@ class WaitTests(VatTestCase):
         self._purchase(None, invoice_number="R-2")
 
         assert self._waits() == "No PLN amount yet for purchases R-1 and R-2."
+
+    def test_purchases_whose_vat_is_not_answered(self) -> None:
+        self._polish_purchase("100.00", invoice_number="FV/1", deduct=None)
+
+        assert self._waits() == "Choose whether to deduct the VAT on purchase FV/1."
+
+        # Its PLN amount is not waited for before that.
+        self._purchase(None, invoice_number="FV/2", supplier_country="PL", deduct=None)
+
+        assert self._waits() == "Choose whether to deduct the VAT on purchases FV/1 and FV/2."
 
     def test_the_month_before_not_filed(self) -> None:
         assert self._waits(DECEMBER) == "File JPK_V7M for November 2026 first."
@@ -915,6 +1094,24 @@ class PaymentDateMissingTests(VatTestCase):
 
         assert self._asked((2026, NOVEMBER), (2026, DECEMBER), (2027, 1)) == [None, None, None]
         assert self._month().purchases == (purchase,)
+
+    def test_one_from_poland_leaves_its_periods_month_only_if_paid_before_it(self) -> None:
+        """Asked about from the month it was received in. In the period's last month a payment moves
+        neither the month nor anything it states."""
+        self._polish_purchase(
+            "100.00",
+            invoice_date=datetime.date(2026, OCTOBER, 30),
+            received_on=datetime.date(2026, NOVEMBER, 3),
+            service_end=datetime.date(2027, 1, 14),
+        )
+
+        assert self._asked((2026, OCTOBER), (2026, NOVEMBER), (2026, DECEMBER), (2027, 1), (2027, 2)) == [
+            None,
+            "2026-11-30",
+            "2026-12-31",
+            "2026-12-31",
+            None,
+        ]
 
     def test_a_period_ending_on_the_first_names_the_month_before(self) -> None:
         self._undated("2026-11-15", "2026-12-01")

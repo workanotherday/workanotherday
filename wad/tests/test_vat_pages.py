@@ -238,6 +238,42 @@ class MonthPageTests(PageTestCase):
         assert "False or missing data is punishable under the Kodeks karny skarbowy." in page
         assert offers(page, "Produce JPK_V7M")
 
+    def test_purchases_from_poland_are_listed_with_what_is_deducted(self) -> None:
+        """Net and VAT as charged, like the sales, and the half in the figures."""
+        self._polish_purchase("2000.00", fixed_asset=True, supplier_name="Komputery sp. z o.o.")
+        self._polish_purchase("300.00", car=True, supplier_name="Paliwa S.A.")
+        self._polish_purchase("50.00", deduct=False, supplier_name="Hotel Klonowy")
+
+        page = self._page()
+        listed = " ".join(page.split("<h2>Purchases</h2>")[1].split("</table>")[0].split())
+
+        assert "Hotel Klonowy" not in page
+        for supplier, net, charged, deducted in (
+            ("Komputery sp. z o.o.", "2 000.00", "460.00", "Yes"),
+            ("Paliwa S.A.", "300.00", "69.00", "Half"),
+        ):
+            row = listed.split(f">{supplier}</td>")[1].split("</tr>")[0]
+            assert [each.split("<")[0] for each in row.split('money">')[1:]] == [net, charged]
+            assert f">{deducted}</td>" in row
+        assert self._figures(page) == {
+            "P_38": ("Total VAT", "0.00"),
+            "P_40": ("Equipment and vehicles deducted", "2 000.00"),
+            "P_41": ("VAT on equipment and vehicles deducted", "460.00"),
+            "P_42": ("Purchases deducted", "150.00"),
+            "P_43": ("VAT on purchases deducted", "35.00"),
+            "P_48": ("Total VAT deducted", "495.00"),
+            "P_51": ("VAT to pay", "0.00"),
+            "P_53": ("Excess VAT", "495.00"),
+            "P_62": ("Excess carried over to December", "495.00"),
+        }
+
+    def test_a_purchase_not_answered_is_waited_for(self) -> None:
+        self._polish_purchase("100.00", deduct=None, invoice_number="FV/7")
+
+        page = self._page()
+
+        assert "Choose whether to deduct the VAT on purchase FV/7." in page
+
     def test_the_excess_names_the_months_it_comes_from_and_goes_to(self) -> None:
         self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
         self._elsewhere(OCTOBER, carried_over=7)
