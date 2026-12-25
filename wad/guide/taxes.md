@@ -421,6 +421,8 @@ by its KSeF number.
 
 You can deduct the VAT on phone, internet, energy, rent and leasing in the month you received the invoice or in one of
 the next three, even if you haven't paid or the period it covers ends later (art. 19a ust. 5 pkt 4 and art. 86 ust. 11).
+The same goes for water, sewage, waste collection, security, and ongoing legal or office services (stała obsługa prawna
+i biurowa).
 
 - If you add the invoice yourself, enter the invoice date in **Service period ends**.
 - If it comes from KSeF and its period ends in a later month than you received it, tick **Phone, internet, energy, rent
