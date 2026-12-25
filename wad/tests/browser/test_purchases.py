@@ -10,7 +10,7 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad import purchase_reading
+from wad import purchase_reading, purchases
 from wad.models import Purchase, Seller, VatReturn
 from wad.tests.browser.conftest import choose, dropdown
 from wad.tests.clock import today_is
@@ -465,3 +465,41 @@ def test_purchases_are_imported_from_ksef_and_answered(add_purchase: Page, user:
     assert (second.deduct, second.car, second.vat_month) == (True, False, datetime.date(2026, 12, 1))
     assert (second.currency, second.vat_charged) == ("EUR", 23)
     assert str(second.vat_charged_pln) == "97.75"
+
+
+def test_a_correction_offers_the_month_of_an_invoice_deducted_much_later(add_purchase: Page) -> None:
+    page = add_purchase
+    seller = Seller.objects.get()
+    bought, correction = (
+        Purchase.objects.create(
+            seller=seller,
+            supplier_name="Sklep Sp. z o.o.",
+            supplier_country="PL",
+            supplier_vat_number="1234563218",
+            invoice_number=number,
+            invoice_date=datetime.date(2026, 11, 20),
+            service_end=datetime.date(2027, 11, 30),
+            ksef_number=f"1234563218-20261120-0{position}00A0C0FFEE-12",
+            from_ksef=True,
+            amount=sign * 123,
+            net=sign * 100,
+            vat_charged=sign * 23,
+            vat_charged_pln=sign * 23,
+            currency="PLN",
+        )
+        for position, (number, sign) in enumerate((("FV/1", 1), ("KOR/1", -1)), 1)
+    )
+    Purchase.objects.filter(pk=correction.pk).update(corrects=bought)
+    purchases.answer(bought, deduct=True)
+
+    page.goto(reverse("purchase_edit", kwargs={"pk": correction.pk}))
+
+    month = page.locator("#deducted_in")
+    expect(month.locator("option")).to_have_text(
+        ["November 2026", "December 2026", "January 2027", "February 2027", "November 2027"]
+    )
+    expect(month).to_have_value("2027-11")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.wait_for_url("**/2027/purchases/")
+    correction.refresh_from_db()
+    assert correction.vat_month == datetime.date(2027, 11, 1)

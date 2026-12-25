@@ -143,7 +143,11 @@ class ReadingTests(SimpleTestCase):
             for day in ("2026-11-12", "2026-11-17")
         )
 
-        assert self._read(kind="ZAL", parts=parts).service_end == datetime.date(2026, 11, 17)
+        period = "<OkresFa><P_6_Od>2026-12-01</P_6_Od><P_6_Do>2027-11-30</P_6_Do></OkresFa>"
+
+        for dated in ("", period):
+            assert self._read(kind="ZAL", parts=parts, dated=dated).service_end == datetime.date(2026, 11, 17)
+        assert self._read(kind="ROZ", parts=parts, dated=period).service_end == datetime.date(2027, 11, 30)
 
     def test_the_day_its_vat_falls_due(self) -> None:
         period = "<OkresFa><P_6_Od>2026-11-01</P_6_Od><P_6_Do>2026-11-30</P_6_Do></OkresFa>"
@@ -173,6 +177,12 @@ class ReadingTests(SimpleTestCase):
         ):
             with self.subTest(reason, summary=summary):
                 assert self._read(summary, **invoice).not_covered == reason
+
+    def test_a_settling_invoice_stating_the_advances_vat_again_is_not_covered(self) -> None:
+        """What was left to pay (P_15) is less than its net and VAT come to."""
+        for total, reason in (("123.00", ""), ("122.50", ""), ("61.50", reading.ADVANCES_NOT_TAKEN_OFF)):
+            with self.subTest(total):
+                assert self._read({**AT_23, "P_15": total}, kind="ROZ").not_covered == reason
 
     def test_an_invoice_of_fa_2_is_read_alike(self) -> None:
         xml = supplier_invoice("FV/1", AT_23, issued=ISSUED, buyer_nip=ME)
@@ -301,6 +311,23 @@ class ImportTests(PurchaseImportTestCase):
         assert imported.unread == (broken,)
         assert not Purchase.objects.exists()
 
+    def test_one_not_covered_from_before_the_registration_is_only_counted(self) -> None:
+        before = datetime.date(2026, 9, 30)
+        self._taken("FV/1", on=before, cash=True)
+        self._taken("FV/2", {"P_13_10": "100.00", "P_15": "100.00"}, on=before)
+
+        imported = self._import()
+
+        assert (imported.not_covered, imported.too_early) == ((), 2)
+
+    def test_one_typed_with_another_ksef_number_is_offered_where_the_total_is_the_same(self) -> None:
+        typed = self._added(**POLISH, deduct="yes", ksef_number=KSEF_NUMBER)
+        self._taken("FV/11/7", {"P_13_1": "110.00", "P_14_1": "25.30", "P_15": str(typed.amount)})
+
+        imported = self._import()
+
+        assert (imported.added, [same.purchase for same in imported.same]) == ((), [typed])
+
     def test_one_typed_before_is_offered_as_the_same_and_not_added(self) -> None:
         typed = self._added(**POLISH, deduct="yes")
         self._taken("fv/11/7")
@@ -413,6 +440,53 @@ class CorrectionTests(PurchaseImportTestCase):
 
         assert (correction.corrects, correction.deduct) == (typed, True)
 
+    def test_one_imported_before_its_invoice_follows_it_once_it_comes(self) -> None:
+        """The import of 2027 reads December too, and the user then imports 2026."""
+        for number, by_ksef_number in (("FV/1", False), ("FV/2", True)):
+            with self.subTest(by_ksef_number=by_ksef_number):
+                original = self._taken(number, on=datetime.date(2026, 10, 5))
+                corrects = [(number, original if by_ksef_number else "")]
+                self._taken(f"KOR/{number}", LESS, kind="KOR", on=datetime.date(2026, 12, 20), corrects=corrects)
+                with today_is(datetime.date(2027, 1, 8)):
+                    (correction,) = self._import(2027).added
+                    assert [each for each, _ in purchases.to_answer(self.seller)] == [correction]
+                    (bought,) = self._import(2026).added
+
+                correction.refresh_from_db()
+                assert correction.corrects == bought
+                assert [each for each, _ in purchases.to_answer(self.seller)] == [bought]
+                purchases.answer(bought, deduct=True, car=True)
+                assert self._answers(correction) == (True, True, False)
+
+    def test_one_already_answered_keeps_its_answer_when_its_invoice_comes(self) -> None:
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("FV/11/7", "")])
+        (correction,) = self._import().added
+        purchases.answer(correction, deduct=False)
+        typed = self._added(**POLISH, deduct="yes")
+
+        self._import()
+
+        assert self._answers(correction) == (False, False, False)
+        assert correction.corrects == typed
+
+    def test_one_naming_another_suppliers_invoice_waits_for_its_answer(self) -> None:
+        bought = self._added(**{**POLISH, "supplier_vat_number": "5252248481"}, deduct="yes", ksef_number=KSEF_NUMBER)
+        self._taken("KOR/1", AT_23, kind="KOR", corrects=[(bought.invoice_number, KSEF_NUMBER)])
+
+        (correction,) = self._import().added
+
+        assert (correction.corrects, correction.deduct) == (None, None)
+
+    def test_two_naming_each_other_are_not_linked_both_ways(self) -> None:
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("KOR/2", "")])
+        self._taken("KOR/2", LESS, kind="KOR", corrects=[("KOR/1", "")])
+        self._import()
+
+        ((first, _),) = purchases.to_answer(self.seller)
+        purchases.answer(first, deduct=True)
+
+        assert set(Purchase.objects.values_list("deduct", flat=True)) == {True}
+
     def test_one_of_several_invoices_or_of_none_here_waits_for_its_answer(self) -> None:
         self._added(**POLISH, deduct="yes")
         self._taken("KOR/1", LESS, kind="KOR", corrects=[("FV/11/7", ""), ("FV/12", "")])
@@ -434,6 +508,39 @@ class CorrectionTests(PurchaseImportTestCase):
 
         correction.refresh_from_db()
         assert (bought.deducted_in, correction.deducted_in) == (datetime.date(2026, 11, 1),) * 2
+
+    def test_one_lowering_the_vat_waits_for_an_invoice_deducted_much_later(self) -> None:
+        """A yearly subscription not paid yet, whose period ends more than three months after."""
+        period = "<OkresFa><P_6_Od>2026-12-01</P_6_Od><P_6_Do>2027-11-30</P_6_Do></OkresFa>"
+        original = self._taken("FV/1", dated=period)
+        self._taken("KOR/1", LESS, kind="KOR", on=datetime.date(2026, 12, 3), corrects=[("FV/1", original)])
+        bought, correction = self._import().added
+        purchases.answer(bought, deduct=True)
+
+        correction.refresh_from_db()
+        assert correction.vat_month == bought.vat_month == datetime.date(2027, 11, 1)
+        page = self._edit(correction)
+        assert page.status_code == 302, page.context["errors"]
+
+        self._edit(bought, paid_on="2026-12-02")
+
+        correction.refresh_from_db()
+        assert correction.vat_month == datetime.date(2026, 12, 1)
+
+    def test_its_own_answer_stays_until_its_invoices_changes(self) -> None:
+        original = self._taken("FV/1")
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("FV/1", original)])
+        bought, correction = self._import().added
+        purchases.answer(bought, deduct=True)
+        correction.refresh_from_db()
+        self._edit(correction, deduct="no")
+
+        bought.refresh_from_db()
+        self._edit(bought)
+        assert self._answers(correction) == (False, False, False)
+
+        self._edit(bought, car="1")
+        assert self._answers(correction) == (True, True, False)
 
     def test_one_raising_the_vat_keeps_the_month_it_was_deducted_in(self) -> None:
         original = self._taken("FV/1")
@@ -471,6 +578,28 @@ class AnswerTests(PurchaseImportTestCase):
         assert (bought.amount, bought.net, bought.invoice_number) == (D(123), D(100), "FV/1")
         assert (bought.deduct, bought.car, bought.fixed_asset) == (True, False, True)
         assert (bought.paid_on, bought.deducted_in) == (datetime.date(2026, 12, 1), datetime.date(2026, 12, 1))
+
+    def test_it_holds_the_registration_until_its_vat_is_not_deducted(self) -> None:
+        self._taken("FV/1")
+        (bought,) = self._import().added
+        december = datetime.date(2026, 12, 1)
+        first = "For one imported from KSeF, choose No under Deduct VAT first."
+
+        assert purchases.stranding(self.seller, registered=None, first_month=None) == {
+            "vat_registered": f"Choose Active VAT payer, or delete your purchases first. {first}"
+        }
+        taxed_on = f"You have a purchase taxed on 20 November 2026. {first}"
+        assert purchases.stranding(self.seller, registered=december, first_month=None) == {
+            "vat_registered_from": taxed_on
+        }
+        assert purchases.stranding(self.seller, registered=ISSUED, first_month=december) == {
+            "first_month_month": taxed_on
+        }
+
+        purchases.answer(bought, deduct=False)
+
+        assert purchases.stranding(self.seller, registered=None, first_month=None) == {}
+        assert purchases.stranding(self.seller, registered=december, first_month=december) == {}
 
     def test_it_is_not_deleted(self) -> None:
         """The next import would bring it back."""
@@ -656,15 +785,22 @@ class PageTests(PurchaseImportTestCase):
         self.assertNotContains(self._tab(), "You added this purchase yourself")
         self.assertContains(self._press(), "Nothing new in KSeF.")
 
-    def test_only_a_ksef_number_is_offered_and_only_to_a_purchase_without_one(self) -> None:
+    def test_only_a_ksef_number_is_offered_and_only_to_a_typed_purchase_without_it(self) -> None:
         typed = self._added(**POLISH, deduct="yes", ksef_number=KSEF_NUMBER)
         abroad = self._added()
+        self._taken("FV/1")
+        (imported,) = self._import().added
         other = KSEF_NUMBER.replace("0100", "0200")
+        offered = "From KSeF. Save to keep it."
 
-        for purchase, number in ((typed, other), (abroad, other), (typed, "<b>")):
+        for purchase, number in ((typed, KSEF_NUMBER), (abroad, other), (imported, other), (typed, "<b>")):
             page = self.client.get(reverse("purchase_edit", kwargs={"pk": purchase.pk}), {"ksef_number": number})
 
-            self.assertNotContains(page, "From KSeF. Save to keep it.")
+            self.assertNotContains(page, offered)
+
+        page = self.client.get(reverse("purchase_edit", kwargs={"pk": typed.pk}), {"ksef_number": other})
+        self.assertContains(page, offered)
+        self.assertContains(page, f'value="{other}"')
 
     def test_the_answers_are_saved_together(self) -> None:
         for number in ("FV/1", "FV/2", "FV/3", "FV/4"):
@@ -749,6 +885,16 @@ class PageTests(PurchaseImportTestCase):
             self.assertNotContains(page, left_out)
         for asked in ('id="paid_on"', 'id="deduct"', 'id="deducted_in"', 'name="car"', 'name="fixed_asset"'):
             self.assertContains(page, asked)
+
+    def test_a_correction_offers_the_later_month_of_its_invoice(self) -> None:
+        period = "<OkresFa><P_6_Od>2026-12-01</P_6_Od><P_6_Do>2027-11-30</P_6_Do></OkresFa>"
+        self._taken("FV/1", dated=period)
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("FV/1", "")])
+        _, correction = self._import().added
+
+        page = self.client.get(reverse("purchase_edit", kwargs={"pk": correction.pk}))
+
+        self.assertContains(page, 'data-corrected-in="2027-11"')
 
     def test_a_seller_without_a_token_is_told_to_add_one(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"")

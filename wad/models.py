@@ -1243,6 +1243,10 @@ class Purchase(models.Model):
     # The one invoice an imported correction names, where it is here: its VAT is deducted as that
     # invoice's is, in the same month where that is later (`purchases.answer`).
     corrects = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="corrections")
+    # What the correction names that invoice by, as it can be imported first: its number, and its KSeF number
+    # where it has one.
+    corrects_number = models.CharField(max_length=256, blank=True, default="")
+    corrects_ksef_number = models.CharField(max_length=50, blank=True, default="")
 
     # The invoice's total to pay. From Poland, with its VAT and any line without VAT. From abroad, with
     # any VAT of the supplier's own country on it and no Polish VAT: the base is all the supplier
