@@ -231,7 +231,7 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     issued = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year)
     bought: dict[int, list[Purchase]] = defaultdict(list)
     for purchase in purchases.in_year(seller, year):
-        bought[purchase.tax_point.month].append(purchase)
+        bought[purchase.vat_month.month].append(purchase)
     elsewhere: dict[int, list[str]] = defaultdict(list)
     for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
         elsewhere[entry.revenue_date.month].append(entry.document)
@@ -315,7 +315,8 @@ def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissin
     return [
         PaymentDateMissing(purchase, by=min(read.ends, purchase.service_end) - day)
         for purchase in purchases.missing_payment_date(seller)
-        if purchase.invoice_date < read.ends and read.date <= purchase.service_end
+        if (purchase.received if purchase.domestic else purchase.invoice_date) < read.ends
+        and read.date <= purchase.service_end
     ]
 
 
@@ -648,6 +649,14 @@ def _month(  # noqa: PLR0913
 
     if unconverted:
         waits.append(vatue.unconverted_wait("invoice", unconverted))
+    # The VAT charged in Poland is not stated yet, so a month that would deduct any is refused rather than
+    # filed without it.
+    refused += [
+        f"Invoice {purchase.invoice_number} is from a supplier in Poland. {FILE_ELSEWHERE}"
+        for purchase in bought
+        if purchase.domestic and purchase.deduct is not False
+    ]
+    bought = [purchase for purchase in bought if not purchase.domestic]
     if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
         waits.append(vatue.unconverted_wait("purchase", without_pln))
 
@@ -774,6 +783,7 @@ def _import(purchase: Purchase) -> SalesRow:
 
 
 def _deduction(purchase: Purchase) -> PurchaseRow:
+    net, deducted = purchases.deduction(purchase)  # ty: ignore[not-iterable]
     country, number = _stated_number(purchase.supplier_country, purchase.supplier_vat_number)
 
     return PurchaseRow(
@@ -782,8 +792,8 @@ def _deduction(purchase: Purchase) -> PurchaseRow:
         name=purchase.supplier_name,
         document=purchase.invoice_number,
         issued_on=purchase.invoice_date,
-        received_on=purchase.received_on or purchase.invoice_date,
-        amounts=(("K_42", purchase.amount_pln), ("K_43", purchase.vat)),  # ty: ignore[invalid-argument-type]
+        received_on=purchase.received,
+        amounts=(("K_42", net), ("K_43", deducted)),
     )
 
 

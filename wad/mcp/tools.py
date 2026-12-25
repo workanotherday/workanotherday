@@ -1736,10 +1736,19 @@ def _purchase(purchase: Purchase) -> dict:
         "service_end": purchase.service_end,
         "paid_on": purchase.paid_on,
         "tax_point": purchase.tax_point,
+        "vat_month": purchase.vat_month,
+        "deducted_in": purchase.deducted_in,
+        "ksef_number": purchase.ksef_number,
         "amount": purchase.amount,
         "currency": purchase.currency,
+        "net": purchase.net,
+        "vat_charged": purchase.vat_charged,
         "deduct": purchase.deduct,
+        "car": purchase.car,
+        "fixed_asset": purchase.fixed_asset,
         "amount_pln": purchase.amount_pln,
+        "net_pln": purchase.net_pln,
+        "vat_charged_pln": purchase.vat_charged_pln,
         "rate": purchase.rate,
         "rate_table": purchase.rate_table,
         "rate_date": purchase.rate_date,
@@ -1811,7 +1820,7 @@ def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) ->
         else:
             form[name] = _figure(value, name) if name == "amount" else _text(value, name)
 
-    fields, errors = purchases.submitted(purchase.seller, form)
+    fields, errors = purchases.submitted(purchase.seller, form, purchase)
     if errors:
         _refuse_fields(errors)
 

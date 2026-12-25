@@ -2829,7 +2829,7 @@ def _tax_year_header(request: AuthenticatedHttpRequest, seller: Seller, year: in
     years.update(seller.vat_returns.values_list("year", flat=True))
     this_year = today_in_poland().year
     if seller.keeps_vat:
-        years.update(purchase.tax_point.year for purchase in seller.purchases.all())
+        years.update(purchase.vat_month.year for purchase in seller.purchases.all())
     years.update({this_year, year})
     kept_from = seller.taxes_from
     if kept_from is not None:
@@ -4495,14 +4495,14 @@ def vat_payers_purchase(request: AuthenticatedHttpRequest, pk: str) -> Purchase:
 
 @require_GET
 def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
-    """The year's purchases from foreign suppliers, the Purchases tab of the year: those taxed in
-    each month, newest month first, with the VAT the month accounts for on them."""
+    """The year's purchases, the Purchases tab of the year: those each month's JPK_V7M states, newest
+    month first, with their VAT."""
     seller = _vat_payer(request, pk)
     bought = purchases.in_year(seller, year)
     purchases.fill_gaps(bought)
     months = [
         {"month": month, "purchases": list(taxed)}
-        for month, taxed in itertools.groupby(bought, key=lambda each: each.tax_point.replace(day=1))
+        for month, taxed in itertools.groupby(bought, key=lambda each: each.vat_month)
     ]
 
     return render(
@@ -4520,7 +4520,7 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
 
 def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """The form adding a purchase, and adding it. Saved, it goes to the Purchases tab of the year
-    it is taxed in."""
+    of its month."""
     if request.method != "POST":
         return _purchase_form(request, _vat_payer(request, pk), None)
 
@@ -4559,8 +4559,8 @@ def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
 
 
 def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """A purchase, as the form that changes it. Saved, it goes to the Purchases tab of the year it
-    is taxed in."""
+    """A purchase, as the form that changes it. Saved, it goes to the Purchases tab of the year of its
+    month."""
     if request.method != "POST":
         purchase = vat_payers_purchase(request, pk)
         return _purchase_form(request, purchase.seller, purchase)
@@ -4597,7 +4597,7 @@ def _store_purchase(
 ) -> dict[str, str]:
     """Save a purchase as its form sent it, with its PDF, or say what to enter in each field refused.
     A PDF kept before is replaced by one sent, and removed where the form says so."""
-    fields, errors = purchases.submitted(purchase.seller, request.POST)
+    fields, errors = purchases.submitted(purchase.seller, request.POST, purchase)
     if refusal:
         errors["file"] = refusal
     elif errors and pdf is not None:
@@ -4638,7 +4638,7 @@ def _purchase_stored(
         invoice = f"Invoice {purchase.invoice_number} from {purchase.supplier_name}"
         feedback.warn(request, f"{invoice} is already taxed on {days}. If this is a duplicate, delete it.")
 
-    return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.tax_point.year)
+    return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.vat_month.year)
 
 
 def _purchase_form(
@@ -4650,8 +4650,10 @@ def _purchase_form(
 ) -> HttpResponse:
     """Render a purchase's form: as stored, empty for a new one, or as submitted where it was
     refused. Cancel goes back to the Purchases tab it was opened from."""
-    deduct = purchases.stored_form(purchase)["deduct"] if purchase else ""
-    back_year = (purchase.tax_point.year if purchase else None) or _named_year(request) or today_in_poland().year
+    stored = purchases.stored_form(purchase) if purchase else {}
+    # A tick taken off is not sent, so a form refused is read from what was sent alone.
+    shown = request.POST if errors else stored
+    back_year = (purchase.vat_month.year if purchase else None) or _named_year(request) or today_in_poland().year
 
     return render(
         request,
@@ -4661,10 +4663,15 @@ def _purchase_form(
             "purchase": purchase,
             "errors": errors or {},
             "form_data": request.POST if errors else None,
-            "deduct": request.POST.get("deduct", "") if errors else deduct,
+            **{field: shown.get(field, "") for field in ("deduct", "car", "fixed_asset", "deducted_in")},
+            "from_poland": shown.get("supplier_country") == POLAND,
+            # What the months offered depend on (static/js/purchase-form.js): those filed, and the one that
+            # deducts the purchase already.
+            "filed": " ".join(f"{month:%Y-%m}" for month in sorted(purchases.months_filed(seller))),
+            "stated_in": f"{purchase.vat_month:%Y-%m}" if purchase and purchase.deduct else "",
             "back": reverse("purchase_list", kwargs={"pk": seller.pk, "year": back_year}),
             "back_year": back_year,
-            "countries": [(code, name) for code, name in COUNTRIES if code != POLAND],
+            "countries": COUNTRIES,
             "currencies": CURRENCIES,
             "today": today_in_poland(),
         },
@@ -4673,14 +4680,14 @@ def _purchase_form(
 
 @require_POST
 def purchase_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
-    """Delete a purchase and its PDF, and go back to the Purchases tab of the year it was taxed in."""
+    """Delete a purchase and its PDF, and go back to the Purchases tab of the year of its month."""
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
         purchase.delete()
 
     feedback.toast(request, f"Purchase {purchase.invoice_number} deleted.")
 
-    return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.tax_point.year)
+    return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.vat_month.year)
 
 
 @require_GET
@@ -5461,7 +5468,7 @@ def _fill_vat_gaps(seller: Seller, year: int, month: int) -> None:
     Asks NBP, so never inside a transaction."""
     sold = vatue.by_tax_month(Invoice.objects.filter(seller=seller, seller_country=POLAND), year).get(month, [])
     fill_gaps([invoice for invoice in sold if invoice.is_issued], year, payments=False)
-    purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.tax_point.month == month])
+    purchases.fill_gaps([each for each in purchases.in_year(seller, year) if each.vat_month.month == month])
 
 
 def _vat_form(document: VatReturn) -> str:

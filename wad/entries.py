@@ -702,30 +702,38 @@ def submitted_date(
         return None
 
 
-def submitted_amount(post_data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> decimal.Decimal | None:
-    """The amount the form sent, to two places: below nothing for a correction lowering an
-    invoice or a loss on exchange, but never nothing, which is no entry at all."""
-    value = str(post_data.get("amount", "")).strip().replace(" ", "")
+def submitted_amount(
+    post_data: QueryDict | Mapping[str, str],
+    errors: dict[str, str],
+    field: str = "amount",
+    empty: str = "Enter the amount.",
+    *,
+    zero: bool = False,
+) -> decimal.Decimal | None:
+    """An amount the form sent, to two places, with what to enter where it sent none (`empty`): below
+    nothing for a correction lowering an invoice or a loss on exchange, but never nothing, which is no
+    entry at all, unless `zero` takes it."""
+    value = str(post_data.get(field, "")).strip().replace(" ", "")
     if not value:
-        errors["amount"] = "Enter the amount."
+        errors[field] = empty
         return None
 
     amount = figures.read(value.replace(",", "."))
     if amount is None:
-        errors["amount"] = "Enter an amount such as 1234.56."
+        errors[field] = "Enter an amount such as 1234.56."
         return None
 
-    if not amount:
-        errors["amount"] = "Enter an amount other than 0."
+    if not amount and not zero:
+        errors[field] = "Enter an amount other than 0."
         return None
 
     if abs(amount) > LARGEST_AMOUNT:
-        errors["amount"] = "Enter a smaller amount."
+        errors[field] = "Enter a smaller amount."
         return None
 
     to_grosz = amount.quantize(nbp.GROSZ)
     if amount != to_grosz:
-        errors["amount"] = "Enter an amount such as 1234.56."
+        errors[field] = "Enter an amount such as 1234.56."
         return None
 
     return to_grosz

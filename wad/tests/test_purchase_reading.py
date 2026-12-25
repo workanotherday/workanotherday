@@ -226,7 +226,7 @@ class NoteTests(PurchaseReadingTestCase):
                 assert self._read(pdf(cii(**invoice))) == {"fields": {}, "notes": [purchases.CREDIT_NOTE]}
 
     def test_a_polish_supplier_fills_in_nothing(self) -> None:
-        assert self._read(pdf(cii(country="PL"))) == {"fields": {}, "notes": [purchases.POLISH_SUPPLIER]}
+        assert self._read(pdf(cii(country="PL"))) == {"fields": {}, "notes": [purchase_reading.POLISH_SUPPLIER]}
 
 
 class LastPurchaseTests(PurchaseReadingTestCase):

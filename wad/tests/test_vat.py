@@ -12,6 +12,7 @@ import datetime
 import decimal
 import itertools
 import uuid
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -484,6 +485,33 @@ class RowTests(VatTestCase):
 
         assert {(row.country, row.number) for row in month.sales_rows} == stated
         assert {(row.country, row.number) for row in month.purchase_rows} == stated
+
+    def test_a_car_from_abroad_is_due_whole_and_deducted_by_half(self) -> None:
+        """Art. 86a ust. 1 pkt 2 lit. a of the VAT act."""
+        self._purchase("100.01", car=True)
+
+        columns = self._month().columns
+
+        assert (columns["K_29"], columns["K_30"]) == (D("100.01"), D("23.00"))
+        assert (columns["K_42"], columns["K_43"]) == (D("50.01"), D("11.50"))
+
+    def test_a_purchase_from_poland_is_not_stated_yet(self) -> None:
+        """One whose VAT is deducted sends its month elsewhere. One whose VAT is not has no row."""
+        polish: dict[str, Any] = {
+            "supplier_country": "PL",
+            "supplier_vat_number": "1234563218",
+            "net": D("100.00"),
+            "net_pln": D("100.00"),
+            "vat_charged": D("23.00"),
+            "vat_charged_pln": D("23.00"),
+        }
+        self._purchase("123.00", deduct=False, invoice_number="FV/1", **polish)
+        month = self._month()
+        assert (month.purchases, month.elsewhere) == ((), ())
+
+        self._purchase("123.00", invoice_number="FV/2", received_on=datetime.date(2026, DECEMBER, 1), **polish)
+        assert self._month().elsewhere == ()
+        assert self._month(DECEMBER).elsewhere == (f"Invoice FV/2 is from a supplier in Poland. {vat.FILE_ELSEWHERE}",)
 
     def test_a_purchase_paid_before_its_period_ended_is_in_the_month_it_was_paid(self) -> None:
         self._purchase("100.00", DECEMBER, paid_on=datetime.date(2026, NOVEMBER, 20))

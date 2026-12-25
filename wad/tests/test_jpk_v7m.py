@@ -179,15 +179,16 @@ class RenderTests(VatTestCase):
         assert self._row(self._month())["GTU_12"] == "1"
 
     def test_the_form_takes_every_country_a_supplier_can_be_in(self) -> None:
-        """Greece as EL, and each with the number its kind has."""
-        for code in COUNTRY_NAMES:
+        """Greece as EL, and each with the number its kind has. Not Poland, whose suppliers charge the VAT."""
+        abroad = {*COUNTRY_NAMES} - {"PL"}
+        for code in abroad:
             self._purchase("1.00", supplier_country=code, supplier_vat_number="123")
 
         month = self._month()
         xml = jpk_v7m.render(self.seller, month, produced_at=PRODUCED_AT)
 
         jpk_v7m.validate(xml)
-        assert {row.country for row in month.sales_rows} == {*COUNTRY_NAMES} - {"GR"} | {"EL"}
+        assert {row.country for row in month.sales_rows} == abroad - {"GR"} | {"EL"}
 
     def _parties(self, document: etree._Element, side: str, number: str) -> set[tuple[str | None, str | None]]:
         """The country and the tax number of each row of a side, the number in the field `number`."""
