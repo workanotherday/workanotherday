@@ -7,7 +7,7 @@ weekday or a later day with hours logged. If the contract's time is not tracked,
 
 These invoices wait for the last day of the month, or of the contract if it ends first:
 
-- to a buyer in Poland, with VAT or in another currency;
+- to a buyer in Poland, if it has VAT or is in another currency;
 - if your taxes are kept in Work Another Day, to a buyer in another EU country, and any invoice if you are an active
   VAT payer. Their VAT-UE or JPK_V7M can't include one issued earlier.
 
@@ -47,7 +47,8 @@ You can't change or delete an issued invoice. A seller in Poland fixes it with a
 seller can't correct it in Work Another Day.
 
 A seller in Poland must issue an invoice by the 15th of the month after the one billed (art. 106i ust. 1 of the
-[VAT act](https://eli.gov.pl/eli/DU/2026/1263)).
+[VAT act](https://eli.gov.pl/eli/DU/2026/1263)). A VAT-exempt sale in Poland needs one only if the buyer asks for it
+(art. 106b ust. 2 and 3).
 
 ## VAT {#vat}
 
@@ -61,9 +62,9 @@ For a business in Poland, enter its NIP as the buyer's **Tax number**. The invoi
 - **Active VAT payer**: 23% VAT (stawka podstawowa) is added to your price. In another currency, the invoice states the
   VAT in PLN too. An invoice for a period that ended before your registration is still exempt.
 
-A service to a private person is usually taxed in Poland (art. 28c), and Work Another Day can't invoice it. For one, for
-another VAT rate, or for a service exempt under art. 43, such as medical care or some teaching, use another tool. Then
-[add the invoice to your register](/guide/taxes/#register).
+Work Another Day invoices services only. For goods, for a service to a private person, which is usually taxed in Poland
+(art. 28c), for another VAT rate, or for a service exempt under art. 43, such as medical care or some teaching, use
+another tool. Then [add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
   [register as a VAT-UE taxpayer](https://www.biznes.gov.pl/pl/portal/ou305) and file a
@@ -100,6 +101,9 @@ payment without its rate shows the same.
 
 A seller in Poland records one **Paid on** date for an invoice: the day the whole amount reached your account. Payments
 in instalments are not tracked. Recording another date replaces the first.
+
+A business in Poland may pay by split payment (mechanizm podzielonej płatności): the VAT then goes to your VAT account.
+Record the invoice as paid in full.
 
 For a seller in Poland, the payment of an invoice in another currency gives an FX (foreign exchange) difference (art. 24c
 of the PIT act). It is the invoice's total without VAT, after any corrections, at the NBP rate of the last working day
@@ -181,4 +185,8 @@ The VAT of an invoice with 23% VAT can count in another month than its przychód
 | Raises the price because of a mistake        | The corrected invoice's month | The corrected invoice's month |
 | Raises the price because of a later event    | The month of the issue date   | The month of the event        |
 
-For the last one, [file the JPK_V7M elsewhere](/guide/taxes/#not-covered).
+For the last one, file the JPK_V7M for the month of the issue date and for the month of the event
+[elsewhere](/guide/taxes/#not-covered).
+
+If you raise a price that an earlier correction lowered, the VAT counts in that correction's month. If the mistake was in
+the invoice itself, the VAT belongs to the invoice's month: file the JPK_V7M for both months elsewhere.

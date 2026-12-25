@@ -29,7 +29,7 @@ What the application does not do, where that is not obvious. The README lists th
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
 - **VAT covers only invoices to businesses, purchases in Poland, and services bought abroad at 23%.** An invoice to a
-  business in Poland is at 23% or exempt under art. 113. Not built: invoices to private persons, other rates, other
+  business in Poland is at 23% or exempt under art. 113. Not built: invoices for goods or to private persons, other rates, other
   exemptions (art. 43), goods bought abroad, credit notes from abroad, quarterly filing, and the VAT-9M of an exempt
   seller.
 - **A purchase's VAT is deducted in full, by half for a car, or not at all.** Not built: dividing it between business
@@ -47,12 +47,26 @@ What the application does not do, where that is not obvious. The README lists th
 - **A supplier's KSeF number is not compared with its NIP** on a purchase typed by hand.
 - **A purchase answered while a JPK_V7M waits for its UPO** goes in that month, which then asks for a correction, as
   only a filed month is passed over.
-- **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. The one in 25 days (art. 87 ust. 6)
-  and one put towards other taxes are not offered. A month whose only entries are purchases from abroad gets 180 days,
-  as no ruling was found on whether they count as sales. Whether a refund was paid is not recorded.
-- **Services sold whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 4 of the VAT
-  act), such as rent, leasing, telecommunications, security, and ongoing legal or office services. Their VAT is put in
-  the month billed.
+- **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. Those in 25 days, to
+  the bank account (art. 87 ust. 6 of the VAT act) or to the VAT account (ust. 6a), the one in 60 days against security
+  (ust. 5a) and one put towards other taxes are not offered. Whether a refund was paid is not recorded.
+- **Sales to a related party are not marked TP in the JPK_V7M,** and nothing asks for them (par. 10 ust. 4 pkt 3 of the
+  JPK regulation, art. 32 ust. 2 pkt 1 of the VAT act). The guide says to file such a month elsewhere.
+- **An invoice for services in annex 15 to the VAT act, such as construction, doesn't say "mechanizm podzielonej
+  płatności"** when it has VAT and is over 15,000 zł gross (art. 106e ust. 1 pkt 18a). It is not refused.
+- **The JST and GV markers of an invoice in KSeF always say no.** For a unit of a gmina or a member of a VAT group they
+  should say yes and name the unit, or it doesn't get the invoice in KSeF.
+- **A payment that came in the month of the service, before the invoice, is not stated on it** (art. 106e ust. 1a of the
+  VAT act).
+- **A supplier's invoice issued during a failure of KSeF is taken as received on the day of its KSeF number.** It is
+  received when it in fact came, if that was earlier (art. 106nf ust. 10 of the VAT act). One entered before it has the
+  number is marked BFK in the JPK_V7M, not OFF.
+- **Services sold whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 3 and 4 of
+  the VAT act), such as construction, rent, leasing, telecommunications, security, and ongoing legal or office services.
+  Their VAT is put in the month billed.
+- **Coming back to the VAT exemption is not checked.** It takes a full year from the end of the year it was lost or given
+  up in (art. 113 ust. 11 of the VAT act). Sales with VAT are not counted into the year before either (ust. 1), so a
+  seller set back to VAT-exempt can invoice without VAT too early.
 - **The limit of the VAT exemption leaves out services to private persons abroad.** They are usually taxed in Poland
   (art. 28c of the VAT act) and count, but a register entry counts only where its buyer's country is Poland.
 - **That limit counts services exempt under art. 43 entered in the register with a buyer in Poland.** Most should not

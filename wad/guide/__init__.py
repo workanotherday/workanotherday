@@ -107,13 +107,13 @@ CHAPTERS = (
     Chapter(
         "invoices",
         "Invoices",
-        "Issuing invoices to clients abroad: numbers, reverse charge, przychód in PLN, payments, reminders and "
+        "Issuing invoices to clients in Poland and abroad: numbers, VAT, przychód in PLN, payments, reminders and "
         "corrections.",
     ),
     Chapter(
         "ksef",
         "KSeF",
-        "KSeF in English: who must use it, how to get a token, and sending invoices for clients abroad.",
+        "KSeF in English: who must use it, how to get a token, and sending invoices.",
     ),
     Chapter(
         "taxes",

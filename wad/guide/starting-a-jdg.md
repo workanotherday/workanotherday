@@ -209,6 +209,10 @@ the limit can't be issued.
 Once you are registered, set **VAT** to **Active VAT payer** on the seller's page and enter the day your registration
 took effect. Your invoices to clients in Poland have 23% VAT if the period they bill ends on that day or later.
 
+If you lose the exemption or give it up, you can use it again only after a full year from the end of that year (art. 113
+ust. 11). For example, if you lose it in 2026, you can use it again from 1 January 2028. Work Another Day doesn't check
+this.
+
 What counts towards the limit:
 
 - your exempt invoices to clients in Poland and their corrections, by the last day of the period billed. A correction
