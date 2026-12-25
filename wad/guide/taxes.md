@@ -635,7 +635,7 @@ your invoices and the [entries you add](#earlier) from before your first month i
 | A correction of a mistake      | As the invoice it corrects                                                     | The corrected invoice's rate                                            |
 | A correction for a later event | The day it is issued                                                           | The corrected invoice's rate                                            |
 
-If you issue an invoice elsewhere, such as to a buyer in Poland, select **Add entry** on the Register tab and fill in
+If you issue an invoice elsewhere, such as to a private person, select **Add entry** on the Register tab and fill in
 each column from the invoice.
 
 Keep the records five years from the end of the year the tax was due (art. 86 &sect; 1 and art. 70 &sect; 1 of the

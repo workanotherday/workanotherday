@@ -455,7 +455,7 @@ def _exemption(user: User, today: datetime.date, *, several: bool) -> list[Notif
                     url=reverse("obligations", kwargs={"pk": seller.pk, "year": year})
                     if overview
                     else reverse("seller_edit", kwargs={"pk": seller.pk}),
-                    about=f"{money(used.sold)} of {money(used.limit)} zł in {year}",
+                    about=f"PLN {money(used.sold)} of {money(used.limit)} in {year}",
                     seller=seller.name if several else "",
                 )
             )

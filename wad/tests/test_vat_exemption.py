@@ -220,8 +220,8 @@ class ShownTests(ExemptSaleTestCase):
         assert "Exempt sales in Poland" not in self._overview()
 
         self._issue(self._draft())
-        used = f"{money(10000)} of {money(LIMIT)}".split()
-        assert f"Exempt sales in Poland: {' '.join(used)} zł" in self._overview()
+        used = f"PLN {money(10000)} of {money(LIMIT)}".split()
+        assert f"Exempt sales in Poland: {' '.join(used)}" in self._overview()
 
     def test_the_bell_says_so_from_80_per_cent_and_again_once_over(self) -> None:
         self._entry(LIMIT * 8 / 10 - D("0.01"), month(1))
@@ -230,7 +230,7 @@ class ShownTests(ExemptSaleTestCase):
         self._entry("0.01", month(1))
         near = self._bell()
         assert [each.title for each in near] == ["VAT exemption limit nearly reached"]
-        assert near[0].about == f"{money(LIMIT * 8 / 10)} of {money(LIMIT)} zł in {YEAR}"
+        assert near[0].about == f"PLN {money(LIMIT * 8 / 10)} of {money(LIMIT)} in {YEAR}"
         assert near[0].url == reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR})
 
         self._entry(LIMIT * 2 / 10, month(1))
