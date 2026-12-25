@@ -1864,6 +1864,10 @@ def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) ->
         else:
             form[name] = _figure(value, name) if name in PURCHASE_AMOUNTS else _text(value, name)
 
+    # The VAT in PLN stored is of the VAT and the currency it was stored with.
+    if {"vat_charged", "currency"} & arguments.keys() and "vat_charged_pln" not in arguments:
+        form["vat_charged_pln"] = ""
+
     fields, errors = purchases.submitted(purchase.seller, form, purchase)
     if errors:
         _refuse_fields(errors)
@@ -2543,7 +2547,7 @@ TOOLS: tuple[Tool, ...] = (
             "Changes the fields given on a purchase list_purchases lists, as Save on its form in the app "
             "does, the fields not given staying as they are. An empty string clears an optional field. A "
             "change to the amount, the net, the currency or the tax point converts it to PLN again, but never the "
-            "VAT: give vat_charged_pln with a new vat_charged in a currency other than PLN. Refused as "
+            "VAT: give vat_charged_pln with a new vat_charged or currency, unless the currency is PLN. Refused as "
             "create_purchase is, with nothing saved. Answers as create_purchase does: same_invoice_ids lists "
             "every match, those the user knows of already included."
         ),

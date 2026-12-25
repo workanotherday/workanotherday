@@ -115,7 +115,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                 </div>
                 <div data-asked="poland-currency" hidden>
                     <div class="field-head"><label for="vat_charged_pln">VAT in PLN <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-vat_charged_pln" about="About the VAT in PLN" %}As on the invoice.{% endhint %}</div>
-                    <input type="text" id="vat_charged_pln" name="vat_charged_pln" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "vat_charged_pln" purchase.vat_charged_pln|default_if_none:"" %}" class="field w-full figures" {% invalid "vat_charged_pln" %}>
+                    <input type="text" id="vat_charged_pln" name="vat_charged_pln" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% if purchase.currency == "PLN" %}{% kept "vat_charged_pln" "" %}{% else %}{% kept "vat_charged_pln" purchase.vat_charged_pln|default_if_none:"" %}{% endif %}" class="field w-full figures" {% invalid "vat_charged_pln" %}>
                     {% field_error "vat_charged_pln" %}
                 </div>
                 <div>
