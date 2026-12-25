@@ -376,3 +376,38 @@ def test_a_supplier_in_poland_is_asked_for_more(add_purchase: Page) -> None:
 
     purchase = Purchase.objects.get(supplier_country="PL")
     assert (purchase.deducted_in, purchase.fixed_asset) == (datetime.date(2026, 12, 1), True)
+
+
+def test_a_new_vat_or_currency_asks_for_the_vat_in_pln_again(add_purchase: Page) -> None:
+    """What was entered is of the VAT and the currency before. Any other change leaves it."""
+    page = add_purchase
+    stored = Purchase.objects.create(
+        seller=Seller.objects.get(),
+        supplier_name="Sklep Sp. z o.o.",
+        supplier_country="PL",
+        supplier_vat_number="1234563218",
+        invoice_number="FV/1",
+        invoice_date=datetime.date(2026, 11, 20),
+        service_end=datetime.date(2026, 11, 20),
+        amount="123.00",
+        net="100.00",
+        vat_charged="23.00",
+        vat_charged_pln="98.90",
+        currency="EUR",
+        deduct=True,
+    )
+    address = reverse("purchase_edit", kwargs={"pk": stored.pk})
+    in_pln = page.locator("#vat_charged_pln")
+
+    page.goto(address)
+    page.locator("#description").fill("Phone")
+    page.locator("#description").blur()
+    expect(in_pln).to_have_value("98.90")
+    choose(page, "currency", "USD")
+    expect(in_pln).to_have_value("")
+
+    page.goto(address)
+    expect(in_pln).to_have_value("98.90")
+    page.locator("#vat_charged").fill("22")
+    page.locator("#vat_charged").blur()
+    expect(in_pln).to_have_value("")

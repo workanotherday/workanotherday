@@ -2390,6 +2390,23 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
         listed = self.found("list_purchases", {"seller_id": str(self.seller.id), "year": 2026})["purchases"]
         assert [each["id"] for each in listed] == [created["id"]]
 
+    def test_a_new_vat_or_currency_needs_the_vat_in_pln_again(self) -> None:
+        """The one stored is of the VAT and the currency it was entered with."""
+        created = self._create(**self.POLISH)["structuredContent"]
+        self.publisher.add_rate("EUR", datetime.date(2026, 3, 30), "4.2000")
+
+        def update(**fields: object) -> dict:
+            return self.call("update_purchase", {"purchase_id": created["id"], **fields})
+
+        self._refused(update(currency="EUR"), "vat_charged_pln: Enter the VAT in PLN.")
+        assert Purchase.objects.get().currency == "PLN"
+
+        assert update(currency="EUR", vat_charged_pln=966)["structuredContent"]["vat_charged_pln"] == "966.00"
+        self._refused(update(vat_charged=229), "vat_charged_pln: Enter the VAT in PLN.")
+        # Sent again as they are, they change nothing.
+        unchanged = update(currency="eur", vat_charged=230, description="Desk")["structuredContent"]
+        assert (unchanged["description"], unchanged["vat_charged_pln"]) == ("Desk", "966.00")
+
     def test_a_correction_from_poland_is_negative(self) -> None:
         created = self._create(**{**self.POLISH, "amount": "-123", "net": -100, "vat_charged": -23.0})
 

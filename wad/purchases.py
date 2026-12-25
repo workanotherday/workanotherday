@@ -50,6 +50,8 @@ DEDUCT = {"yes": True, "no": False}
 PDF_HEADER = b"%PDF-"
 NOT_PDF = "Choose a PDF file."
 
+NO_VAT_IN_PLN = "Enter the VAT in PLN."
+
 # How much one account's PDFs may take in all, in bytes: a thousand invoices of 100 KB, which a year of
 # dozens a month doesn't reach. The disk they are on is everyone's.
 KEPT_PDFS = 100 * 1024 * 1024
@@ -316,7 +318,7 @@ def _charged(
     vat = entries.submitted_amount(data, errors, "vat_charged", "Enter the VAT.")
     in_pln = vat
     if fields["currency"] != nbp.PLN:
-        in_pln = entries.submitted_amount(data, errors, "vat_charged_pln", "Enter the VAT in PLN.")
+        in_pln = entries.submitted_amount(data, errors, "vat_charged_pln", NO_VAT_IN_PLN)
         if in_pln is not None and vat is not None and (in_pln < 0) != (vat < 0):
             errors["vat_charged_pln"] = "Enter it with the same sign as the VAT."
 
