@@ -5330,6 +5330,8 @@ VAT_FIGURES = {
     "P_37": "Total net",
     "P_38": "Total VAT",
     "P_39": "Excess carried over from {before}",
+    "P_40": "Equipment and vehicles deducted",
+    "P_41": "VAT on equipment and vehicles deducted",
     "P_42": "Purchases deducted",
     "P_43": "VAT on purchases deducted",
     "P_48": "Total VAT deducted",

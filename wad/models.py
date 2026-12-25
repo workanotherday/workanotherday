@@ -1723,7 +1723,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
     seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="vat_returns")  # ty: ignore[invalid-assignment]
 
     output_vat = models.BigIntegerField(null=True, blank=True)
-    input_vat = models.PositiveBigIntegerField(null=True, blank=True)
+    input_vat = models.BigIntegerField(null=True, blank=True)
     to_pay = models.PositiveBigIntegerField()
     carried_over = models.PositiveBigIntegerField()
     carried_in = models.PositiveBigIntegerField()

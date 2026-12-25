@@ -62,4 +62,9 @@ class Migration(migrations.Migration):
                 name="one_purchase_per_ksef_number",
             ),
         ),
+        migrations.AlterField(
+            model_name="vatreturn",
+            name="input_vat",
+            field=models.BigIntegerField(blank=True, null=True),
+        ),
     ]

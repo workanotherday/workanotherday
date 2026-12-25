@@ -190,6 +190,47 @@ class RenderTests(VatTestCase):
         jpk_v7m.validate(xml)
         assert {row.country for row in month.sales_rows} == abroad - {"GR"} | {"EL"}
 
+    def test_a_purchase_from_poland(self) -> None:
+        """Its KSeF number, or the mark of an invoice issued outside KSeF, and the VAT deducted for fixed
+        assets and the rest added up."""
+        ksef_number = "5261040828-20261130-010080DD2B5E-26"
+        self._polish_purchase("2000.00", invoice_number="A-1", fixed_asset=True, ksef_number=ksef_number)
+        self._polish_purchase("100.00", invoice_number="B-2")
+
+        xml = jpk_v7m.render(self.seller, self._month(), produced_at=PRODUCED_AT)
+        jpk_v7m.validate(xml)
+        document = etree.fromstring(xml)
+        rows = [
+            {etree.QName(each).localname: each.text for each in row}
+            for row in document.iterfind(f".//{{{jpk_v7m.NAMESPACE}}}ZakupWiersz")
+        ]
+        stated_of_both = {
+            "KodKrajuNadaniaTIN": "PL",
+            "NrDostawcy": "5261040828",
+            "NazwaDostawcy": "Biuro Lipowa sp. z o.o.",
+            "DataZakupu": "2026-11-30",
+        }
+
+        assert rows == [
+            {
+                "LpZakupu": "1",
+                **stated_of_both,
+                "DowodZakupu": "A-1",
+                "NrKSeF": ksef_number,
+                "K_40": "2000.00",
+                "K_41": "460.00",
+            },
+            {
+                "LpZakupu": "2",
+                **stated_of_both,
+                "DowodZakupu": "B-2",
+                "BFK": "1",
+                "K_42": "100.00",
+                "K_43": "23.00",
+            },
+        ]
+        assert document.findtext(f".//{{{jpk_v7m.NAMESPACE}}}PodatekNaliczony") == "483.00"
+
     def _parties(self, document: etree._Element, side: str, number: str) -> set[tuple[str | None, str | None]]:
         """The country and the tax number of each row of a side, the number in the field `number`."""
         name = f"{{{jpk_v7m.NAMESPACE}}}"
