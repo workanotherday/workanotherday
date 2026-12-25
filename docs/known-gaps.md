@@ -42,8 +42,8 @@ What the application does not do, where that is not obvious. The README lists th
   not covered either.
 - **Phone, energy, rent and leasing are not recognised among imported purchases.** Their VAT can be deducted from the
   month the invoice was received in, but waits here for the period to end, or for an earlier payment. That is allowed
-  for three months after that month (art. 86 ust. 11). Where the period ends later and nothing was paid sooner, only
-  months that are too late are offered, with no warning. The guide says to file an earlier month elsewhere.
+  for three months after that month (art. 86 ust. 11). Where both come later than that, only months that are too
+  late are offered, with no warning. The guide says to file an earlier month elsewhere.
 - **A supplier's KSeF number is not compared with its NIP** on a purchase typed by hand.
 - **A purchase answered while a JPK_V7M waits for its UPO** goes in that month, which then asks for a correction, as
   only a filed month is passed over.
