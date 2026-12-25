@@ -344,6 +344,40 @@ class PaidInFullTests(SickLeaveTestCase):
         assert self._parts() == (D("1788.29"), D("138.47"), D("498.35"), D(0), D(0))
         assert self._transfer(2027, 1).credited == D("642.24")
 
+    def test_a_payment_made_before_an_earlier_months_days_were_entered_was_whole(self) -> None:
+        """December's payment used November's overpayment. October's days are entered on 20 January, after
+        January was paid, on the 18th, with nothing left to take off: February's transfer is less by
+        October's 621.54."""
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=datetime.date(2026, 10, 1),
+            paid_on=datetime.date(2026, 11, 20),
+            social=D("1788.29"),
+            funds=D("138.47"),
+        )
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+        self.enterContext(today_is(datetime.date(2027, 1, 20)))
+        self._save("10", 10)
+        self._record("2027-01-18", 2027, 1)
+
+        assert self._parts(2027, 1) == (D("1788.29"), D("138.47"), D("498.35"), D(0), D(0))
+        assert self._transfer(2027, 2).credited == D("621.54")
+
+    def test_a_month_without_health_bases_states_no_overpayment(self) -> None:
+        """January's składki have no figure until 2027's health bases are entered, so there is nothing to
+        take the 642.24 off yet."""
+        self._save("10")
+        self._in_january()
+        self._record("2026-12-20")
+        HealthContributionYear.objects.filter(year=2027).delete()
+
+        page = self.client.get(reverse("month", args=[self.seller.pk, 2027, 1])).content.decode()
+
+        assert "No contribution bases for 2027 yet." in page
+        assert "overpaid for zasiłek" not in page
+
     def test_days_changed_after_a_payment_leave_it_as_it_was(self) -> None:
         """5 days leave 4710.00 of the base, 1490.25 of insurances and 115.40 of FP and FS, so 298.04 and
         23.07 come off December's payment. With 10 days, the other 298.05 and 23.08 of the 642.24, 321.13,

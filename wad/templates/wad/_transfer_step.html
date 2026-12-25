@@ -39,7 +39,7 @@ several rates, one paid when it had no figure here and its payer worked the amou
             {% elif obligation.amount is None %}{{ obligation.reason|default:"No figure." }}
             {% else %}Nothing to pay.{% endif %}
         </p>
-        {% if obligation.credited %}
+        {% if obligation.credited and obligation.amount is not None %}
         <p class="text-sm text-muted"><span class="money">{{ obligation.amount|money }}</span> less <span class="money">{{ obligation.credited|money }}</span> overpaid for zasiłek.</p>
         {% endif %}
     </div>

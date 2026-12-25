@@ -845,7 +845,11 @@ def overpaid(seller: Seller, *, entered_by: datetime.date | None = None) -> dict
     None for a month handled elsewhere, as the payments of those are recorded at what was transferred.
     """
     first = seller.taxes_from
-    leaves = [] if first is None else list(seller.sick_leaves.filter(month__gte=first).order_by("month"))
+    leaves = [
+        leave
+        for leave in (() if first is None else seller.sick_leaves.filter(month__gte=first).order_by("month"))
+        if entered_by is None or leave.entered_at.astimezone(POLAND_TZ).date() <= entered_by
+    ]
     if not leaves:
         return {}
 
@@ -859,13 +863,7 @@ def overpaid(seller: Seller, *, entered_by: datetime.date | None = None) -> dict
                 left[month] = over - taken
                 used -= taken
 
-    known = [
-        leave.month
-        for leave in leaves
-        if entered_by is None or leave.entered_at.astimezone(POLAND_TZ).date() <= entered_by
-    ]
-
-    return {month: left[month] for month in known if left[month].social + left[month].funds}
+    return {month: over for month, over in left.items() if over.social + over.funds}
 
 
 def _overpaid_in(seller: Seller, leave: SickLeave) -> Credit:
