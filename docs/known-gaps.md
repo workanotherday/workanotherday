@@ -23,6 +23,9 @@ What the application does not do, where that is not obvious. The README lists th
   What came off a payment is worked out from the records, not kept with it. If the overpaid month's payment is deleted
   and recorded again, or its składka zdrowotna is raised, after a later payment was made lower, that payment is shown as
   made in full or at a higher amount.
+  Where part of the overpayment covered a składka zdrowotna still owed for the month, that part stays deducted in full
+  as składki społeczne instead of by half, so the ryczałt comes out slightly too low, and the przychód the health band
+  is read from is too low by that part.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
