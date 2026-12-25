@@ -1095,6 +1095,24 @@ class PaymentDateMissingTests(VatTestCase):
         assert self._asked((2026, NOVEMBER), (2026, DECEMBER), (2027, 1)) == [None, None, None]
         assert self._month().purchases == (purchase,)
 
+    def test_one_from_poland_leaves_its_periods_month_only_if_paid_before_it(self) -> None:
+        """Asked about from the month it was received in. In the period's last month a payment moves
+        neither the month nor anything it states."""
+        self._polish_purchase(
+            "100.00",
+            invoice_date=datetime.date(2026, OCTOBER, 30),
+            received_on=datetime.date(2026, NOVEMBER, 3),
+            service_end=datetime.date(2027, 1, 14),
+        )
+
+        assert self._asked((2026, OCTOBER), (2026, NOVEMBER), (2026, DECEMBER), (2027, 1), (2027, 2)) == [
+            None,
+            "2026-11-30",
+            "2026-12-31",
+            "2026-12-31",
+            None,
+        ]
+
     def test_a_period_ending_on_the_first_names_the_month_before(self) -> None:
         self._undated("2026-11-15", "2026-12-01")
 
