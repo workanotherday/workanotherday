@@ -52,15 +52,18 @@ A seller in Poland must issue an invoice by the 15th of the month after the one 
 ## VAT {#vat}
 
 Services to businesses abroad are taxed in the buyer's country (art. 28b): the invoice carries no Polish VAT and says
-**odwrotne obciążenie** (art. 106e ust. 1 pkt 18). If you are
-[exempt from VAT](/guide/starting-a-jdg/#vat-exempt), an invoice to a business in Poland says **zwolnienie z VAT** and
-the provision (pkt 19).
+**odwrotne obciążenie** (art. 106e ust. 1 pkt 18).
 
-If you are an active VAT payer, an invoice to a business in Poland adds 23% VAT. In another currency, it states the VAT
-in PLN too.
+For a business in Poland, enter its NIP as the buyer's **Tax number**. The invoice follows **VAT** on your seller's page:
 
-A service to a private person is usually taxed in Poland (art. 28c), and Work Another Day can't invoice it. For one, or
-for another VAT rate, use another tool, then [add the invoice to your register](/guide/taxes/#register).
+- **VAT-exempt**: the invoice has no VAT. It says **zwolnienie z VAT** and names the provision (pkt 19). It can't be
+  issued if it takes your sales over the [limit](/guide/starting-a-jdg/#vat-limit).
+- **Active VAT payer**: 23% VAT (stawka podstawowa) is added to your price. In another currency, the invoice states the
+  VAT in PLN too. An invoice for a period that ended before your registration is still exempt.
+
+A service to a private person is usually taxed in Poland (art. 28c), and Work Another Day can't invoice it. For one, for
+another VAT rate, or for a service exempt under art. 43, such as medical care or some teaching, use another tool. Then
+[add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
   [register as a VAT-UE taxpayer](https://www.biznes.gov.pl/pl/portal/ou305) and file a
@@ -169,5 +172,13 @@ The month a correction counts in depends on its cause (art. 14 ust. 1m of the PI
 - a later event, such as a discount or work returned: the month of the correction's issue date. That date is the day
   you last saved the draft. To change it, edit the draft and save it again.
 
-If the correction lowers the price of an invoice with VAT, its VAT counts in the month of the issue date, whatever the
-cause (art. 29a ust. 13 of the VAT act).
+The VAT of an invoice with 23% VAT can count in another month than its przychód (art. 29a ust. 13 and 17 of the VAT act):
+
+| The correction                               | Przychód counts in            | VAT counts in                 |
+| -------------------------------------------- | ----------------------------- | ----------------------------- |
+| Lowers the price because of a mistake        | The corrected invoice's month | The month of the issue date   |
+| Lowers the price because of a later event    | The month of the issue date   | The month of the issue date   |
+| Raises the price because of a mistake        | The corrected invoice's month | The corrected invoice's month |
+| Raises the price because of a later event    | The month of the issue date   | The month of the event        |
+
+For the last one, [file the JPK_V7M elsewhere](/guide/taxes/#not-covered).

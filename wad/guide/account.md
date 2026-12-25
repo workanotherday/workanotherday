@@ -115,12 +115,13 @@ The bell at the top of every page lists what to do next:
 - last year's rozliczenie składki zdrowotnej, if you have to pay, from 5 days before 20 May until the end of the year;
 - the ZUS forms to file when ulga na start or preferencyjne składki end, or a job or a pension starts or ends, from the
   day your składki change;
+- the [limit of the VAT exemption](/guide/starting-a-jdg/#vat-limit), once you have used 80% of it and once you go over it;
 - an overdue invoice;
 - last month's invoice, or an ended contract's last one, until you issue it;
 {{ addons account-bell }}
 - an invoice KSeF rejected.
 
-A line goes once you record the payment, the DRA or the filing, or issue or resend the invoice.
+A line goes once you record the payment, the DRA, the filing or your VAT registration, or issue or resend the invoice.
 {{ addons account-bell-gone }}
 A date you miss stays, marked late.
 

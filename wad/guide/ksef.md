@@ -73,6 +73,8 @@ link can open the invoice.
 ## Trying it out {#demo}
 
 **Test in KSeF demo** sends a draft to KSeF's demo, where invoices have no legal effect. The draft stays a draft.
+A buyer in Poland can see the test invoice in KSeF demo.
+
 If you edit a draft you have tested, change its number to test it again: KSeF takes each number once. A
 correction's number can't be changed, so once accepted there, an edited correction can't be tested again.
 

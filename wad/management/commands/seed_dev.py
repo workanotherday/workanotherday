@@ -69,7 +69,7 @@ from wad import (
 from wad.accounts import delete_fakes
 from wad.calendar_utils import POLAND_TZ, now_in_poland, today_in_poland
 from wad.documents import printable
-from wad.drafting import DraftLine, drafted, draw_up
+from wad.drafting import DOMESTIC_CURRENCY, DraftLine, drafted, draw_up
 from wad.edeklaracje import sending as edeklaracje
 from wad.fakes import clock as fake_clock
 from wad.fakes import edeklaracje as fake_edeklaracje
@@ -82,6 +82,7 @@ from wad.ksef import sending as ksef
 from wad.management.commands.invite import invite_locally
 from wad.models import (
     INVITE_LIFETIME,
+    POLAND,
     RYCZALT_RATE,
     ApiToken,
     Buyer,
@@ -150,9 +151,7 @@ CALENDAR_SELLER_ADDRESS = "Vesterbrogade 932\n1620 København V"
 CALENDAR_BUYER_ADDRESS = "Hohlstrasse 216\n8004 Zürich"
 
 # A second contract routed through KSeF, under the taxpayer of wad/seeding.py. The seller is
-# established in Poland and the buyer in another member state, which is the only shape the
-# FA(3) renderer accepts: a sale to a Polish buyer is taxed in Poland and needs VAT rates it
-# does not express.
+# established in Poland and the buyer in another member state, so its sales are on the VAT-UE.
 KSEF_CONTRACT_NAME = "Kernfeld Systeme"
 BUYER_NAME = "Kernfeld Systeme GmbH"
 BUYER_ADDRESS = "Ritterstraße 12\n10969 Berlin"
@@ -219,8 +218,8 @@ RELIEF_DAY_RATE = D("620.00")
 RELIEF_CURRENCY = "USD"
 
 # A third taxpayer, an active VAT payer since the month before last. It pays a supplier in the EU,
-# whose VAT it deducts, and one in the US, whose VAT it does not, at the start of every month. Its
-# first month's JPK_V7M is filed and its VAT paid, and last month's is open.
+# whose VAT it deducts, and one in the US, whose VAT it does not, at the start of every month, and
+# bills a client in Poland. Its first month's JPK_V7M is filed and its VAT paid, and last month's is open.
 VAT_SELLER_NAME = "Lipowa Software"
 VAT_SELLER = {
     "address": "al. Lipowa 208 lok. 3\n53-124 Wrocław",
@@ -259,6 +258,21 @@ VAT_PURCHASES = (
 )
 # The day of the month both suppliers invoice and are paid on.
 VAT_PURCHASES_DAY = 3
+
+# The client in Poland each of those two bills a monthly fee: the one with the reliefs exempt from VAT, the
+# active VAT payer with 23% on top. The fee keeps a business started in December, whose limit is the
+# lowest (art. 113 ust. 9 of the VAT act), under it.
+RELIEF_DOMESTIC_BUYER = {
+    "name": "Jaworzyn Logistyka sp. z o.o.",
+    "address": "ul. Jaworowa 614\n53-122 Wrocław",
+    "tax_id": "8804178410",
+}
+VAT_DOMESTIC_BUYER = {
+    "name": "Klonowiec Studio sp. z o.o.",
+    "address": "ul. Klonowa 731\n50-300 Wrocław",
+    "tax_id": "9308073504",
+}
+DOMESTIC_FEE = D("15000.00")
 
 # How long before the seed's day the VAT payer's latest purchase is invoiced.
 LATEST_INVOICED_AGO = datetime.timedelta(days=3)
@@ -383,7 +397,6 @@ class Command(BaseCommand):
         relief_seller = self._relief_seller(user)
         contracts = self._contracts(user, seller)
         contracts["relief"] = self._relief_contract(user, relief_seller)
-        self._vat_seller(user)
 
         self._time_off(contracts)
         # After the days off, which neither a contract in hours nor one not tracked has.
@@ -413,6 +426,9 @@ class Command(BaseCommand):
             self._sent_to_gateway(seller, first_run=first_run)
         if eu_invoice is not None:
             self._vat_ue(seller, eu_invoice.period_start, first_run=first_run)
+        # After the history, whose invoices then have the first numbers of their months.
+        self._relief_invoice(relief_seller, data_key)
+        self._vat_seller(user, data_key)
         self._calendar_subscription(user)
         for addon in addons.installed():
             addon.seed(user, seller, self.today)
@@ -498,9 +514,11 @@ class Command(BaseCommand):
 
         Last month rather than this one so that one month is over and nothing records its DRA
         as filed: it is the month whose DRA the page offers as a file, whatever day the seed
-        is run on.
+        is first run on. A later run keeps the start, as the first month is invoiced.
         """
-        started = (self.today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+        seeded = Seller.objects.filter(user=user, name=RELIEF_SELLER_NAME).first()
+        last_month = (self.today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+        started = (seeded and seeded.business_started_on) or last_month
 
         seller, _ = Seller.objects.update_or_create(
             user=user,
@@ -529,12 +547,12 @@ class Command(BaseCommand):
 
         return seller
 
-    def _vat_seller(self, user: User) -> None:
-        """An active VAT payer with two months of purchases: the first month's JPK_V7M filed and its
-        VAT paid on the 20th, and last month's to produce. The latest purchase, billed for a month
-        ahead, misses its payment date.
+    def _vat_seller(self, user: User, data_key: bytes) -> None:
+        """An active VAT payer with two months of purchases and of a client in Poland: the first month's
+        invoice paid, its JPK_V7M filed and its VAT paid on the 20th, and last month's invoice waiting
+        to be paid and its JPK_V7M to produce. The latest purchase, billed for a month ahead, misses its payment date.
 
-        Its ZUS is paid for each month whose 20th has come. All of it or nothing is kept, so a run cut
+        Its ZUS and ryczałt are paid for each month whose 20th has come. All of it or nothing is kept, so a run cut
         short, or one NBP had no rate for, leaves it to the next.
         """
         if Seller.objects.filter(user=user, name=VAT_SELLER_NAME).exists():
@@ -552,7 +570,13 @@ class Command(BaseCommand):
                 first_month=registered,
                 vat_registered_from=registered,
             )
+            self._fake_token(seller, data_key)
+            contract = self._domestic_contract(seller, VAT_DOMESTIC_BUYER, registered)
+            record = self._domestic_invoice(contract, registered)
+            record_payment(record, self._paid_on(record))
+            self._domestic_invoice(contract, last_month)
             self._contributions(seller)
+            self._tax_payments(seller)
             for month in (registered, last_month):
                 for sent in VAT_PURCHASES:
                     self._month_purchase(seller, month, sent)
@@ -633,11 +657,9 @@ class Command(BaseCommand):
             purchases.keep_pdf(purchase, f"{number}.pdf", printable(f"<p>{text}</p>").write_pdf())
 
     def _relief_contract(self, user: User, seller: Seller) -> Contract:
-        """What that taxpayer bills, from the day the business started for a year.
+        """What that taxpayer bills abroad, from the day the business started for a year.
 
-        No invoices on it. What it is here to show is a year of contributions owed by a
-        business that billed nothing yet, which is what a recent start looks like from the
-        taxes page - and an invoice raised from the contract is the ordinary way to move it on.
+        No invoices on it, so there is a contract whose first invoice is still to create.
         """
         buyer, _ = Buyer.objects.update_or_create(
             user=user,
@@ -668,6 +690,53 @@ class Command(BaseCommand):
         )
 
         return contract
+
+    def _relief_invoice(self, seller: Seller, data_key: bytes) -> None:
+        """That taxpayer's client in Poland, billed exempt from VAT for its first month and waiting to be
+        paid, so its year has sales under the exemption's limit."""
+        self._fake_token(seller, data_key)
+        started = seller.business_started_on or self.today.replace(day=1)
+        contract = self._domestic_contract(seller, RELIEF_DOMESTIC_BUYER, started)
+        if not contract.invoices.exists():
+            self._domestic_invoice(contract, contract.start_date)
+
+    @staticmethod
+    def _fake_token(seller: Seller, data_key: bytes) -> None:
+        """With the fakes on, the fake KSeF's token for a seller that has none."""
+        if settings.FAKE_SUBMISSIONS and not seller.ksef_token_sealed:
+            keys.seal(seller, FAKE_KSEF_TOKEN, data_key)
+            seller.save(update_fields=["ksef_token_sealed"])
+
+    @staticmethod
+    def _domestic_contract(seller: Seller, buyer: dict[str, str], start: datetime.date) -> Contract:
+        """A year's contract with a business in Poland, its time not tracked, named after it."""
+        client, _ = Buyer.objects.get_or_create(
+            user=seller.user, name=buyer["name"], defaults={**buyer, "country": POLAND, "email": "ap@example.com"}
+        )
+        contract, _ = Contract.objects.get_or_create(
+            user=seller.user,
+            name=buyer["name"],
+            defaults={
+                "unit": TimeUnit.NONE,
+                "start_date": start,
+                "end_date": _months_after(start, 12) - datetime.timedelta(days=1),
+                "seller": seller,
+                "buyer": client,
+                "currency": DOMESTIC_CURRENCY,
+                "ryczalt_rate": RYCZALT_RATE,
+            },
+        )
+
+        return contract
+
+    def _domestic_invoice(self, contract: Contract, month: datetime.date) -> Invoice:
+        """A month of that contract, issued by hand as the history's are."""
+        fields, _ = drafted(contract, month)
+        details = {"account_holder": contract.seller.name, "iban": IBAN, "bic": BIC}
+
+        lines = [DraftLine(DESCRIPTION, D(1), DOMESTIC_FEE, LineUnit.MONTH)]
+
+        return self._issue(draw_up(contract, month, fields | details, lines))
 
     def _contracts(self, user: User, seller: Seller) -> dict[str, Contract]:
         """Three contracts, because the three shapes behave differently.

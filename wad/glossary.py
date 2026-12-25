@@ -553,9 +553,17 @@ SECTIONS: Final = (
                 "Zwolnienie podmiotowe",
                 "",
                 "The small-business VAT exemption, up to a turnover threshold. A zwolniony "
-                "seller charges no VAT, files no VAT return, and states the exemption's basis on "
-                "the invoice.",
+                "seller charges no VAT, files no VAT return, and states zwolnienie z VAT and its "
+                "basis on an invoice to a client in Poland.",
                 english="Small-business VAT exemption",
+                forms=("zwolnienie z VAT",),
+            ),
+            Term(
+                "Stawka podstawowa",
+                "",
+                "The standard VAT rate, 23%. It applies to every service in Poland that has no lower rate "
+                "and is not exempt.",
+                english="Standard VAT rate",
             ),
             Term(
                 "Czynny podatnik VAT",
