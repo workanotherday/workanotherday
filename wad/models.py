@@ -16,6 +16,7 @@ from django.db import models
 from wad import nrb
 from wad.calendar_utils import now_in_poland, today_in_poland
 from wad.countries import EU_COUNTRY_CODES
+from wad.ksef.invoice import VatTreatment
 from wad.regions import region_name
 
 if TYPE_CHECKING:
@@ -110,8 +111,8 @@ ENTRY_RYCZALT_RATES: Final = {
 # What every PLN figure here is stated to, and what a rate applied to an amount is rounded to.
 GROSZ: Final = decimal.Decimal("0.01")
 
-# The rate an active VAT payer accounts for the VAT on services bought abroad at (art. 41 ust. 1 in
-# connection with art. 146ef of the VAT act).
+# The rate an active VAT payer charges a buyer in Poland, and accounts for the VAT on services bought
+# abroad at (art. 41 ust. 1 in connection with art. 146ef of the VAT act).
 VAT_RATE: Final = decimal.Decimal("0.23")
 
 # Wypadkowe, as a percentage of the base. Art. 28 ust. 1 of the ustawa o ubezpieczeniu społecznym z
@@ -1596,7 +1597,7 @@ class VatReturn(MonthlyDocument, RecordableDocument):
 
     seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="vat_returns")  # ty: ignore[invalid-assignment]
 
-    output_vat = models.PositiveBigIntegerField(null=True, blank=True)
+    output_vat = models.BigIntegerField(null=True, blank=True)
     input_vat = models.PositiveBigIntegerField(null=True, blank=True)
     to_pay = models.PositiveBigIntegerField()
     carried_over = models.PositiveBigIntegerField()
@@ -2168,6 +2169,11 @@ class Invoice(models.Model):
     # `Buyer.business`. Null on an invoice to a buyer without a tax number from before that was asked.
     buyer_is_business = models.BooleanField(null=True)
 
+    # How the sale is treated for VAT: one of `VatTreatment`, worked out by `invoicing.vat_treatment`
+    # and never typed. One for the whole invoice, as one buyer billed for services at one rate never
+    # mixes them. Empty for a seller outside Poland and for a private person.
+    vat_treatment = models.CharField(max_length=5, blank=True, default="")
+
     # Identifiers the parties print on their invoices, which KSeF has no field for: it
     # carries the structured NIP and tax identifier instead, which the document prints above
     # these unless they already state it. Kept so a stored invoice can be reproduced exactly.
@@ -2204,6 +2210,9 @@ class Invoice(models.Model):
     revenue_rate = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     revenue_rate_table = models.CharField(max_length=30, blank=True, default="")
     revenue_rate_date = models.DateField(null=True, blank=True)
+    # The VAT in PLN, at the same rate and written with it. Not revenue. Empty where the invoice
+    # charges none.
+    vat_pln = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
 
     # The day the money landed, and what the revenue was worth on it. Art. 6 ust. 1c of the
     # ryczalt act applies art. 24c PIT, so the two values differ by an exchange difference
@@ -2254,7 +2263,18 @@ class Invoice(models.Model):
 
     @property
     def net_total(self) -> decimal.Decimal:
+        """What the invoice comes to before VAT, which is its revenue."""
         return sum((line.net_value for line in self.lines.all()), decimal.Decimal(0))
+
+    @property
+    def vat_total(self) -> decimal.Decimal:
+        """The VAT the invoice charges: its lines' added up (art. 106e ust. 10 of the VAT act)."""
+        return sum((line.vat for line in self.lines.all()), decimal.Decimal(0))
+
+    @property
+    def gross_total(self) -> decimal.Decimal:
+        """What the invoice asks the buyer to pay: the net total and the VAT."""
+        return sum((line.net_value + line.vat for line in self.lines.all()), decimal.Decimal(0))
 
     @property
     def is_correction(self) -> bool:
@@ -2271,17 +2291,24 @@ class Invoice(models.Model):
 
     @property
     def difference(self) -> decimal.Decimal | None:
-        """What this correction adds to or takes off the document it corrects.
+        """What this correction adds to or takes off the document it corrects, before VAT.
 
         The lines are the state after the correction, so the figure the korekta itself states
-        is what they come to less what the corrected document came to. That is FA(3)'s P_15
-        and it is the amount that goes into the register. Nothing for an invoice that corrects
-        nothing.
+        is what they come to less what the corrected document came to. It is the amount that goes
+        into the register. Nothing for an invoice that corrects nothing.
         """
         if self.corrects is None:
             return None
 
         return self.net_total - self.corrects.net_total
+
+    @property
+    def gross_difference(self) -> decimal.Decimal | None:
+        """What this correction adds to or takes off what is owed, VAT included: FA(3)'s P_15."""
+        if self.corrects is None:
+            return None
+
+        return self.gross_total - self.corrects.gross_total
 
     @property
     def original(self) -> Invoice:
@@ -2316,10 +2343,18 @@ class Invoice(models.Model):
 
     @property
     def total_after_corrections(self) -> decimal.Decimal:
-        """What is owed on this invoice now: the last issued correction's lines, or its own."""
-        issued = self.issued_corrections
+        """What is owed on this invoice now, VAT included: the last issued correction's lines, or its own."""
+        return self._as_corrected.gross_total
 
-        return issued[-1].net_total if issued else self.net_total
+    @property
+    def net_after_corrections(self) -> decimal.Decimal:
+        """What this invoice's revenue comes to now, in its currency: `total_after_corrections` before VAT."""
+        return self._as_corrected.net_total
+
+    @property
+    def _as_corrected(self) -> Invoice:
+        """The document that states this invoice as it now stands: its last issued correction, or itself."""
+        return [self, *self.issued_corrections][-1]
 
     @property
     def revenue_after_corrections(self) -> decimal.Decimal | None:
@@ -2556,6 +2591,14 @@ class InvoiceLine(models.Model):
             decimal.Decimal("0.01"),
             rounding=decimal.ROUND_HALF_UP,
         )
+
+    @property
+    def vat(self) -> decimal.Decimal:
+        """The VAT on the net value, rounded line by line as KSeF is sent it. 0 where none is charged."""
+        if self.invoice.vat_treatment != VatTreatment.STANDARD:
+            return decimal.Decimal(0)
+
+        return (self.net_value * VAT_RATE).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
 
 
 class InvoiceEmail(models.Model):

@@ -17,8 +17,8 @@ from wad.ksef.invoice import (
     InvoiceLine,
     Payment,
     Seller,
-    TaxTreatment,
     UnsupportedSaleError,
+    VatTreatment,
     tax_treatment,
 )
 from wad.ksef.validation import validate
@@ -117,13 +117,13 @@ def _text(xml: bytes, path: str) -> str | None:
 class TaxTreatmentTests(TestCase):
     def test_non_eu_buyer_is_designated_np_i(self) -> None:
         """A sale outside the EU is not reported in the VAT-UE summary, so it takes np I."""
-        assert tax_treatment("CH") is TaxTreatment.OUTSIDE_EU
-        assert TaxTreatment.OUTSIDE_EU.value == "np I"
+        assert tax_treatment("CH") is VatTreatment.OUTSIDE_EU
+        assert VatTreatment.OUTSIDE_EU.value == "np I"
 
     def test_eu_buyer_is_designated_np_ii(self) -> None:
         """A sale to another member state feeds the VAT-UE summary, so it takes np II."""
-        assert tax_treatment("DE") is TaxTreatment.EU_SERVICES
-        assert TaxTreatment.EU_SERVICES.value == "np II"
+        assert tax_treatment("DE") is VatTreatment.EU_SERVICES
+        assert VatTreatment.EU_SERVICES.value == "np II"
 
     def test_polish_buyer_is_rejected(self) -> None:
         """A domestic sale is taxed in Poland and needs a VAT rate this module has none of."""

@@ -8,7 +8,7 @@ from lxml import etree
 
 from wad import schema
 from wad.countries import eu_vat_number
-from wad.ksef.invoice import TaxTreatment
+from wad.ksef.invoice import VatTreatment
 
 if TYPE_CHECKING:
     import datetime
@@ -59,8 +59,8 @@ MAX_DESCRIPTION_LENGTH = 256
 MAX_REASON_LENGTH = 256
 
 SALE_CATEGORIES = {
-    TaxTreatment.OUTSIDE_EU: SaleCategory.OUT_OF_SCOPE_OUTSIDE_TERRITORY,
-    TaxTreatment.EU_SERVICES: SaleCategory.OUT_OF_SCOPE_ARTICLE_100,
+    VatTreatment.OUTSIDE_EU: SaleCategory.OUT_OF_SCOPE_OUTSIDE_TERRITORY,
+    VatTreatment.EU_SERVICES: SaleCategory.OUT_OF_SCOPE_ARTICLE_100,
 }
 
 
@@ -98,7 +98,7 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
             tax_id=invoice.seller.nip,
             # Art. 106e ust. 1 pkt 24 lit. a: PL before the NIP on an invoice for services to a
             # business in another member state (art. 97 ust. 10 pkt 3). FA(3) keeps it apart.
-            vat_prefix="PL" if treatment is TaxTreatment.EU_SERVICES else None,
+            vat_prefix="PL" if treatment is VatTreatment.EU_SERVICES else None,
             address_line_1=seller_line_1,
             address_line_2=seller_line_2,
         )
@@ -150,7 +150,7 @@ def states_seller_prefix(xml: bytes) -> bool:
 
 
 def _lines(
-    rows: Rows, lines: Iterable[InvoiceLine], treatment: TaxTreatment, *, before_correction: bool = False
+    rows: Rows, lines: Iterable[InvoiceLine], treatment: VatTreatment, *, before_correction: bool = False
 ) -> Rows:
     """Add billed items to the rows block, all designated the same way.
 
@@ -171,7 +171,7 @@ def _lines(
     return rows
 
 
-def _corrects(body: CorrectionBody, correction: Correction, seller: Seller, treatment: TaxTreatment) -> CorrectionBody:
+def _corrects(body: CorrectionBody, correction: Correction, seller: Seller, treatment: VatTreatment) -> CorrectionBody:
     """Name the invoice this document corrects, in the block FA(3) keeps for it.
 
     The corrected invoice is identified by its KSeF number where it has one, and otherwise by
@@ -184,7 +184,7 @@ def _corrects(body: CorrectionBody, correction: Correction, seller: Seller, trea
     even in part (2.13.8).
     """
     context = body.correction()
-    if treatment is TaxTreatment.EU_SERVICES and not correction.seller_prefixed:
+    if treatment is VatTreatment.EU_SERVICES and not correction.seller_prefixed:
         line_1, line_2 = _address_lines(seller.address)
         context = context.corrected_seller(
             name=seller.name,

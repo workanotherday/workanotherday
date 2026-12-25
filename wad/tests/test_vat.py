@@ -192,6 +192,20 @@ CORRECTS_RECORDS = (jpk_v7m.Purpose.CORRECTION, True, False)
 CORRECTS_DECLARATION = (jpk_v7m.Purpose.CORRECTION, False, True)
 
 
+class DigestTests(VatTestCase):
+    def test_a_month_filed_before_still_reads_as_filed(self) -> None:
+        """The digests a file was kept with stand: another field in a row, or another figure stated as
+        0, would ask for a correction of every month already filed."""
+        self._sale(AMERICAN, "4000.00", name="American")
+        self._sale(GERMAN, "2500.55", name="German")
+        self._purchase("1000.00", invoice_number="IE-1")
+
+        filed = self._filed()
+
+        assert filed.records == "fb14c6bcdfeb76dc3a5908b9f3dc047eb95e343393d8f6547f629bbf8e70cb7b"
+        assert filed.declaration == "fe7f4f9f7cda41d6d39814432db653365ca2894a9e79ef25576dd6d155f7fb93"
+
+
 class DeclarationTests(VatTestCase):
     def test_a_purchase_not_deducted_is_paid_and_one_deducted_is_not(self) -> None:
         """23% of 1000 is 230, due for both."""

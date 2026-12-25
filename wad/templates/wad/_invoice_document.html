@@ -174,16 +174,16 @@ among a contract's records, so the document is defined once.
             <table class="min-w-[320px]">
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
-                    <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ invoice.corrects.net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ invoice.corrects.gross_total|money }}</td>
                 </tr>
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">After correction</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ gross_total|money }}</td>
                 </tr>
                 <tr>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Difference</td>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">
-                        {{ invoice.currency }} {% if invoice.difference > 0 %}+{% endif %}{{ invoice.difference|money }}
+                        {{ invoice.currency }} {% if invoice.gross_difference > 0 %}+{% endif %}{{ invoice.gross_difference|money }}
                     </td>
                 </tr>
             </table>
@@ -197,11 +197,11 @@ among a contract's records, so the document is defined once.
                 </tr>
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% else %}{{ invoice.currency }} 0.00{% endif %}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% else %}{{ invoice.currency }} {{ vat_total|money }}{% endif %}</td>
                 </tr>
                 <tr>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Total due</td>
-                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {{ net_total|money }}</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {{ gross_total|money }}</td>
                 </tr>
             </table>
         </div>

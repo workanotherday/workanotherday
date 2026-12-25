@@ -30,6 +30,7 @@ from wad.invoicing import (
     record_revenue,
     sale_refusal,
     valid_iban,
+    vat_treatment,
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
 from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, Seller
@@ -216,7 +217,7 @@ def draw_up(
         period_start, period_end = _invoiceable_period(contract, month.year, month.month)
         if "number" not in fields:
             fields = {**fields, "number": next_number(contract.user, month)}
-        record = Invoice.objects.create(
+        record = Invoice(
             contract=contract,
             user=contract.user,
             period_start=period_start,
@@ -230,6 +231,8 @@ def draw_up(
             **fields,
             **_parties_now(contract.seller, contract.buyer),
         )
+        record.vat_treatment = vat_treatment(record)
+        record.save()
         _replace_lines(record, lines)
 
     # After the lines, because the revenue being converted is their total.
@@ -479,6 +482,7 @@ def save(record: Invoice, fields: dict[str, object], lines: list[DraftLine]) -> 
             **contract.rate_fields,
             **_parties_now(contract.seller, contract.buyer),
         }
+        fields["vat_treatment"] = vat_treatment(Invoice(**fields, period_end=record.period_end))
         # An IBAN stored with its spaces is the same account.
         stored = {name: getattr(record, name) for name in fields} | {"iban": compact_iban(record.iban)}
         changed = any(stored[name] != value for name, value in fields.items()) or lines != [
