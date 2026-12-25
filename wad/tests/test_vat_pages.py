@@ -639,6 +639,17 @@ class RefundTests(PageTestCase):
         assert field(page, "asked_back") == "1000"
         assert not is_ticked(page, "complete")
 
+    def test_the_amount_is_still_all_of_it_after_a_refusal_with_carry_over_chosen(self) -> None:
+        """The browser doesn't send the hidden amount."""
+        self._contract(*AMERICAN)
+
+        self._press(excess="carry")
+
+        page = self._page()
+        assert "Tick the box to confirm there is nothing else to report." in page
+        assert selected(page, "excess") == "carry"
+        assert field(page, "asked_back") == "2300"
+
     def test_a_month_left_with_less_than_the_refund_is_recorded_as_corrected_elsewhere(self) -> None:
         self._filed(refund=1000)
         self._polish_purchase("-6500.00")
