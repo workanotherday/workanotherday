@@ -1,7 +1,7 @@
 # Starting a JDG as a foreigner
 
-A JDG is a sole trader's business. This chapter is for someone who lives in Poland and wants to bill businesses abroad
-from a JDG, on ryczałt and exempt from VAT. Go through the steps in this order.
+A JDG is a sole trader's business. This chapter is for someone who lives in Poland and wants to bill businesses from
+a JDG, on ryczałt and exempt from VAT. Go through the steps in this order.
 
 This chapter says what the law asks of everyone. It is not advice on your own case.
 
@@ -198,8 +198,9 @@ you are in business.
 
 ### Near the limit {#vat-limit}
 
-The invoice that takes you over the limit already has VAT (art. 113 ust. 5). Register as an active VAT payer on VAT-R
-before the day you go over it (art. 96 ust. 5).
+The invoice that takes you over the limit already has VAT (art. 113 ust. 5 and 10). Register as an active VAT payer on
+VAT-R before the day you go over it (art. 96 ust. 5). For a monthly invoice, that day is the last of the month billed,
+not the day you issue it (art. 19a ust. 3).
 
 **In Work Another Day:** the bell tells you when you have used 80% of the limit, and when you go over it. With
 **Enable taxes** on, each year's Overview shows your exempt sales in Poland and the limit. An invoice that would go over
@@ -217,6 +218,10 @@ What counts towards the limit:
 
 A service to a private person abroad usually counts towards the limit too (art. 28c), but Work Another Day doesn't
 count it. Add it up yourself.
+
+Most services exempt under art. 43 don't count towards the limit (art. 113 ust. 2 pkt 2), but Work Another Day counts
+those in your register whose buyer's country is Poland. If it refuses an invoice because of them, issue that invoice
+elsewhere and add it to the register.
 
 ### Registering for VAT-UE {#vat-ue}
 
