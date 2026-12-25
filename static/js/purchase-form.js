@@ -75,6 +75,8 @@
     form.addEventListener('change', event => {
         if (drawing) return;
         if (event.target === select) chosen = select.value;
+        // The VAT in PLN is of the VAT and the currency it was entered with.
+        if (['currency', 'vat_charged'].includes(event.target.name)) form.elements.namedItem('vat_charged_pln').value = '';
         follow();
     });
     follow();

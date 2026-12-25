@@ -50,6 +50,7 @@ from wad import (
     ewidencja,
     feedback,
     invoicing,
+    nbp,
     obligations,
     purchases,
     services,
@@ -1864,11 +1865,12 @@ def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) ->
         else:
             form[name] = _figure(value, name) if name in PURCHASE_AMOUNTS else _text(value, name)
 
-    # The VAT in PLN stored is of the VAT and the currency it was stored with.
-    if {"vat_charged", "currency"} & arguments.keys() and "vat_charged_pln" not in arguments:
-        form["vat_charged_pln"] = ""
-
     fields, errors = purchases.submitted(purchase.seller, form, purchase)
+    # The VAT in PLN stored is of the VAT and the currency it was stored with.
+    moved = (fields["vat_charged"], fields["currency"]) != (purchase.vat_charged, purchase.currency)
+    in_pln = fields["supplier_country"] != POLAND or fields["currency"] == nbp.PLN
+    if moved and not in_pln and "vat_charged_pln" not in arguments:
+        errors.setdefault("vat_charged_pln", purchases.NO_VAT_IN_PLN)
     if errors:
         _refuse_fields(errors)
 

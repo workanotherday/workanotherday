@@ -573,18 +573,6 @@ class PolishPageTests(PolishTestCase):
         assert "Enter the net amount." in page
         assert ticked not in page
 
-    def test_the_vat_in_pln_is_not_filled_in_from_an_invoice_in_pln(self) -> None:
-        """It would stay once the currency is changed."""
-        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
-        for fields, value in (({}, ""), ({"currency": "EUR", "vat_charged_pln": "98.90"}, "98.90")):
-            with self.subTest(value):
-                page = self.client.get(reverse("purchase_edit", kwargs={"pk": self._added(**fields).pk}))
-
-                self.assertContains(
-                    page,
-                    f'name="vat_charged_pln" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{value}"',
-                )
-
     def test_the_tab_lists_it_with_the_vat_charged(self) -> None:
         self._added(car="1", received_on="2026-12-03")
 

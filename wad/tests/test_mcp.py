@@ -2403,7 +2403,9 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
 
         assert update(currency="EUR", vat_charged_pln=966)["structuredContent"]["vat_charged_pln"] == "966.00"
         self._refused(update(vat_charged=229), "vat_charged_pln: Enter the VAT in PLN.")
-        assert update(description="Desk")["structuredContent"]["vat_charged_pln"] == "966.00"
+        # Sent again as they are, they change nothing.
+        unchanged = update(currency="eur", vat_charged=230, description="Desk")["structuredContent"]
+        assert (unchanged["description"], unchanged["vat_charged_pln"]) == ("Desk", "966.00")
 
     def test_a_correction_from_poland_is_negative(self) -> None:
         created = self._create(**{**self.POLISH, "amount": "-123", "net": -100, "vat_charged": -23.0})
