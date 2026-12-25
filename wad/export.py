@@ -395,6 +395,9 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
     payments = payments_of(seller, {})
     filings = filings_of(seller, {})
     del payments["seller_id"], filings["seller_id"]
+    # The MCP leaves out what a JPK_V7M asks back to the bank account.
+    refunds = dict(seller.vat_returns.values_list("pk", "refund"))
+    filings["vat_returns"] = [{**each, "refund": refunds[each["id"]]} for each in filings["vat_returns"]]
 
     records = {
         **_seller(seller),
