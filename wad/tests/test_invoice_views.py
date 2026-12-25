@@ -45,7 +45,6 @@ def _form(lines: list[dict[str, str]] | None = None, **overrides: str) -> dict[s
         "payment_terms": "30",
         "due_date": (TODAY + datetime.timedelta(days=30)).isoformat(),
         "currency": "CHF",
-        "vat_rate": "0",
         "vat_note": "Reverse charge applies.",
         "account_holder": "Sarniecki Software",
         "iban": "PL61 1090 1014 0000 0712 1981 2874",
@@ -105,6 +104,14 @@ class InvoiceViewTestCase(TestCase):
         in and answers from its own copy afterwards.
         """
         self.buyer.country = "PL"
+        self.buyer.save()
+
+        return self._draft()
+
+    def _private_draft(self) -> Invoice:
+        """An invoice to a private person, which has no VAT treatment here."""
+        self.buyer.tax_id = ""
+        self.buyer.is_business = False
         self.buyer.save()
 
         return self._draft()
@@ -319,11 +326,7 @@ class ReverseChargeAnnotationTests(InvoiceViewTestCase):
         assert "VAT reverse charge" not in content
 
     def test_a_private_person_is_left_no_tax_to_settle(self) -> None:
-        self.buyer.tax_id = ""
-        self.buyer.is_business = False
-        self.buyer.save()
-
-        assert "VAT reverse charge" not in self._detail(self._draft())
+        assert "VAT reverse charge" not in self._detail(self._private_draft())
 
     def test_an_invoice_issued_before_the_buyer_was_asked_about_keeps_it(self) -> None:
         self.buyer.tax_id = ""
@@ -353,8 +356,11 @@ class VatPresentationTests(InvoiceViewTestCase):
         assert vat_cell.endswith("N/A")
         assert "0.00" not in vat_cell
 
-    def test_a_domestic_sale_still_shows_an_amount(self) -> None:
-        assert "0.00" in self._vat_cell(self._domestic_draft())
+    def test_a_private_person_s_invoice_still_shows_an_amount(self) -> None:
+        assert "0.00" in self._vat_cell(self._private_draft())
+
+    def test_an_exempt_sale_says_so(self) -> None:
+        assert self._vat_cell(self._domestic_draft()).endswith("Exempt")
 
 
 class TemplateCommentTests(InvoiceViewTestCase):
@@ -395,7 +401,7 @@ class NotesBlockTests(InvoiceViewTestCase):
         assert "odwrotne obci" in content
 
     def test_the_notes_block_is_left_out_when_there_is_nothing_to_say(self) -> None:
-        record = self._domestic_draft()
+        record = self._private_draft()
 
         content = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
 

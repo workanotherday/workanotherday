@@ -115,10 +115,11 @@ among a contract's records, so the document is defined once.
         <table class="w-full border-collapse mb-5">
             <thead>
                 <tr>
-                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] w-[55%]">Description</th>
+                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%]{% else %}w-[55%]{% endif %}">Description</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Qty</th>
-                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Price</th>
-                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Amount</th>
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net price{% else %}Price{% endif %}</th>
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net{% else %}Amount{% endif %}</th>{% if vat_rate %}
+                    <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">VAT {{ vat_rate }}%</th>{% endif %}
                 </tr>
             </thead>
             <tbody class="text-[15px]">
@@ -129,18 +130,19 @@ among a contract's records, so the document is defined once.
                 {% endcomment %}
                 {% if invoice.is_correction %}
                 <tr>
-                    <td colspan="4" class="pt-2 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">Before correction</td>
+                    <td colspan="{% if vat_rate %}5{% else %}4{% endif %}" class="pt-2 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">Before correction</td>
                 </tr>
                 {% for line in before_lines %}
                 <tr class="border-b border-[#eee] text-[#888]">
                     <td class="py-3 px-3 align-top"><div class="line-through">{{ line.description }}</div></td>
                     <td class="py-3 px-3 text-right align-top line-through"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
                     <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
-                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.net_value|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.net_value|money }}</td>{% if vat_rate %}
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.vat|money }}</td>{% endif %}
                 </tr>
                 {% endfor %}
                 <tr>
-                    <td colspan="4" class="pt-4 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">After correction</td>
+                    <td colspan="{% if vat_rate %}5{% else %}4{% endif %}" class="pt-4 pb-1 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium">After correction</td>
                 </tr>
                 {% if not lines %}
                 {% comment %}
@@ -148,7 +150,7 @@ among a contract's records, so the document is defined once.
                 so is what stops the section above reading as the whole document.
                 {% endcomment %}
                 <tr class="border-b border-[#eee]">
-                    <td colspan="4" class="py-3 px-3 text-sm">All lines withdrawn.</td>
+                    <td colspan="{% if vat_rate %}5{% else %}4{% endif %}" class="py-3 px-3 text-sm">All lines withdrawn.</td>
                 </tr>
                 {% endif %}
                 {% endif %}
@@ -157,7 +159,8 @@ among a contract's records, so the document is defined once.
                     <td class="py-3 px-3 align-top"><div class="font-semibold">{{ line.description }}</div></td>
                     <td class="py-3 px-3 text-right align-top"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
                     <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
-                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.net_value|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.net_value|money }}</td>{% if vat_rate %}
+                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.vat|money }}</td>{% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -169,7 +172,36 @@ among a contract's records, so the document is defined once.
         one party owes the other on account of it. Stated as its own block, because "Total
         due" over a negative number would be saying the buyer owes a refund.
         {% endcomment %}
-        {% if invoice.is_correction %}
+        {% if invoice.is_correction and vat_rate %}
+        <div class="flex justify-end mb-5">
+            <table>
+                <tr>
+                    <td></td>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Net</td>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT {{ vat_rate }}%</td>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Total</td>
+                </tr>
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.vat_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.gross_total|money }}</td>
+                </tr>
+                <tr>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">After correction</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ vat_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ gross_total|money }}</td>
+                </tr>
+                <tr>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Difference</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if invoice.difference > 0 %}+{% endif %}{{ invoice.difference|money }}</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if vat_difference > 0 %}+{% endif %}{{ vat_difference|money }}</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if invoice.gross_difference > 0 %}+{% endif %}{{ invoice.gross_difference|money }}</td>
+                </tr>
+            </table>
+        </div>
+        {% elif invoice.is_correction %}
         <div class="flex justify-end mb-5">
             <table class="min-w-[320px]">
                 <tr>
@@ -192,12 +224,12 @@ among a contract's records, so the document is defined once.
         <div class="flex justify-end mb-5">
             <table class="min-w-[320px]">
                 <tr>
-                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">Subtotal</td>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">{% if vat_rate %}Net{% else %}Subtotal{% endif %}</td>
                     <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ net_total|money }}</td>
                 </tr>
                 <tr>
-                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% else %}{{ invoice.currency }} {{ vat_total|money }}{% endif %}</td>
+                    <td class="py-1.5 px-3 text-right text-[#888] text-sm">VAT{% if vat_rate %} {{ vat_rate }}%{% endif %}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{% if reverse_charge %}N/A{% elif exemption_basis %}Exempt{% else %}{{ invoice.currency }} {{ vat_total|money }}{% endif %}</td>
                 </tr>
                 <tr>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Total due</td>
@@ -205,14 +237,24 @@ among a contract's records, so the document is defined once.
                 </tr>
             </table>
         </div>
+        {% endif %}{% comment %}
+        The VAT in PLN of an invoice in another currency, which art. 106e ust. 11 requires, and
+        the rate it was converted at. A correction's is the difference. A draft has none until
+        NBP's rate is known.
+        {% endcomment %}{% if vat_rate and invoice.currency != "PLN" and invoice.vat_pln is not None %}
+        <div class="-mt-2 mb-5 px-3 text-right text-sm">
+            <div><span class="mr-6 text-[#888]">VAT{% if invoice.is_correction %} difference{% endif %} in PLN</span><span class="money">{% if invoice.is_correction and invoice.vat_pln > 0 %}+{% endif %}{{ invoice.vat_pln|money }}</span></div>
+            <div class="text-[11px] text-[#888]">NBP rate {{ invoice.revenue_rate|floatformat:4 }} of {{ invoice.revenue_rate_date|date:"j F Y" }}</div>
+        </div>
         {% endif %}
 
         {% comment %}
-        One notes block. The reverse-charge statement is a required element of the invoice,
-        so it reads as a statement rather than as a heading over whatever the seller chose
-        to add. The block is present when either part has something to say.
+        One notes block. The reverse-charge statement is a required element of the invoice, as is
+        an exemption's provision (art. 106e ust. 1 pkt 19), so it reads as a statement rather than
+        as a heading over whatever the seller chose to add. The block is present when either part
+        has something to say.
         {% endcomment %}
-        {% if reverse_charge or invoice.vat_note %}
+        {% if reverse_charge or exemption_basis or invoice.vat_note %}
         <div class="bg-bg border-l-[3px] border-[#333] px-5 py-2.5 mb-5 text-sm leading-relaxed">
             {% if reverse_charge %}
             {% comment %}
@@ -221,8 +263,10 @@ among a contract's records, so the document is defined once.
             which the seller can edit: a legal basis is their statement to make, not ours.
             {% endcomment %}
             <div>VAT reverse charge (odwrotne obciążenie)</div>
+            {% elif exemption_basis %}
+            <div>VAT exempt (zwolnienie z VAT): {{ exemption_basis }}</div>
             {% endif %}
-            {% if invoice.vat_note %}<div class="{% if reverse_charge %}mt-2{% endif %}">{{ invoice.vat_note|linebreaksbr }}</div>{% endif %}
+            {% if invoice.vat_note %}<div class="{% if reverse_charge or exemption_basis %}mt-2{% endif %}">{{ invoice.vat_note|linebreaksbr }}</div>{% endif %}
         </div>
         {% endif %}
 

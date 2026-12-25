@@ -33,21 +33,26 @@ from wad.documents import (
     service_period,
     verification_url,
 )
-from wad.invoicing import vat_treatment
+from wad.invoicing import record_revenue, vat_treatment
 from wad.ksef import fa3
 from wad.ksef.submission import freeze
 from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
 from wad.templatetags.wad_filters import quantity, unit
 from wad.tests.clock import today_is
-from wad.tests.factories import make_contract, seal_token, store_invoice
+from wad.tests.factories import make_contract, seal_token, store_correction, store_invoice
 from wad.tests.pages import refused
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from contextlib import AbstractContextManager
 
+    from wad.tests.http import Publisher
+
+D = decimal.Decimal
+
 TODAY = today_in_poland()
-LAST_MONTH = (TODAY.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+LAST_DAY = TODAY.replace(day=1) - datetime.timedelta(days=1)
+LAST_MONTH = LAST_DAY.replace(day=1)
 
 # A4 in PostScript points, which is what the page box has to come out as whatever the
 # renderer's own default paper happens to be.
@@ -90,6 +95,9 @@ def _objects(pdf: bytes) -> bytes:
 
 
 class DocumentTestCase(TestCase):
+    # Assigned by the autouse publisher fixture.
+    publisher: Publisher
+
     def setUp(self) -> None:
         super().setUp()
 
@@ -123,6 +131,12 @@ class DocumentTestCase(TestCase):
         self.client.force_login(self.user)
 
         self.invoice = store_invoice(self.contract, month=LAST_MONTH)
+
+    def _printed(self, record: Invoice) -> str:
+        """The text the renderer sets on the document's sheet, one piece of text a line."""
+        boxes = _laid_out(invoice_html(record))
+
+        return "\n".join(box.text for box in boxes if isinstance(box, TextBox))
 
 
 class DocumentPageTests(DocumentTestCase):
@@ -191,12 +205,6 @@ class TaxNumberTests(DocumentTestCase):
         stated.update(vat_treatment=vat_treatment(stated.get()))
 
         return stated.get()
-
-    def _printed(self, record: Invoice) -> str:
-        """The text the renderer sets on the document's sheet, one piece of text a line."""
-        boxes = _laid_out(invoice_html(record))
-
-        return "\n".join(box.text for box in boxes if isinstance(box, TextBox))
 
     def _page(self, record: Invoice) -> str:
         return self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
@@ -375,6 +383,141 @@ class TaxNumberTests(DocumentTestCase):
         assert "NIP" not in printed
         assert "Tax ID" not in printed
         assert "VAT ID" not in printed
+
+
+class VatTests(DocumentTestCase):
+    """What the document says of the VAT of a sale in Poland, read off the sheet the renderer sets out.
+
+    None can be issued here, so its drafts are made as their parties would have them.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        Buyer.objects.filter(pk=self.buyer.pk).update(
+            name="Przyklad sp. z o.o.", country="PL", tax_id="5261040828", is_business=True
+        )
+        self.publisher.add_rate("EUR", LAST_DAY - datetime.timedelta(days=1), "4.3211", "1/A/NBP/2026")
+
+    def _draft(self, *, registered: datetime.date | None = None, currency: str = "PLN") -> Invoice:
+        """A draft of 1.5 days at 33.33 and one item at 1000."""
+        Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=registered)
+        self.contract.refresh_from_db()
+        lines = [("Work", D("1.5"), D("33.33")), ("Travel", D(1), D("1000.00"))]
+
+        return store_invoice(self.contract, month=LAST_MONTH, currency=currency, lines=lines)
+
+    def _corrected(self, record: Invoice) -> Invoice:
+        """A draft correction that takes the work off and leaves the travel."""
+        correction = store_correction(record, "0", cause=Invoice.CorrectionCause.MISTAKE, issued_on=record.issue_date)
+        InvoiceLine.objects.create(
+            invoice=correction, position=1, description="Travel", quantity=D(1), unit_net_price=D("1000.00")
+        )
+        correction = Invoice.objects.get(pk=correction.pk)
+        record_revenue(correction)
+
+        return correction
+
+    def _figures(self, record: Invoice) -> str:
+        """The sheet's text in one line, with ordinary spaces."""
+        return " ".join(self._printed(record).split())
+
+    def test_a_taxed_invoice_states_the_rate_and_the_vat(self) -> None:
+        record = self._draft(registered=LAST_MONTH)
+
+        printed = self._figures(record)
+
+        assert "NIP 5261040828" in printed
+        assert "NET PRICE NET VAT 23%" in printed
+        assert "PLN 33.33 PLN 50.00 PLN 11.50" in printed
+        assert "PLN 1 000.00 PLN 1 000.00 PLN 230.00" in printed
+        assert "Net PLN 1 050.00 VAT 23% PLN 241.50 Total due PLN 1 291.50" in printed
+        for absent in ("in PLN", "odwrotne", "zwolnienie", "N/A"):
+            assert absent not in printed
+
+    def test_a_taxed_invoice_in_another_currency_states_its_vat_in_pln_and_the_rate(self) -> None:
+        printed = self._figures(self._draft(registered=LAST_MONTH, currency="EUR"))
+
+        assert "VAT 23% EUR 241.50 Total due EUR 1 291.50" in printed
+        day = LAST_DAY - datetime.timedelta(days=1)
+        assert f"VAT in PLN 1 043.55 NBP rate 4.3211 of {day.day} {day:%B %Y}" in printed
+
+    def test_a_draft_not_converted_yet_states_no_vat_in_pln(self) -> None:
+        record = self._draft(registered=LAST_MONTH, currency="EUR")
+        Invoice.objects.filter(pk=record.pk).update(vat_pln=None, revenue_pln=None, revenue_rate=None)
+
+        assert "in PLN" not in self._figures(Invoice.objects.get(pk=record.pk))
+
+    def test_an_exempt_invoice_states_the_provision(self) -> None:
+        printed = self._figures(self._draft())
+
+        assert "Subtotal PLN 1 050.00 VAT Exempt Total due PLN 1 050.00" in printed
+        assert "VAT exempt (zwolnienie z VAT): art. 113 ust. 1 ustawy o VAT" in printed
+        for absent in ("odwrotne", "23%", "Net", "N/A"):
+            assert absent not in printed
+
+    def test_an_exempt_invoice_sent_states_the_provision_its_file_does(self) -> None:
+        """The day the business started can be corrected afterwards."""
+        record = self._draft()
+        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
+            freeze(record)
+        started = LAST_MONTH.replace(day=2)
+        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=started)
+        record = Invoice.objects.get(pk=record.pk)
+
+        assert "art. 113 ust. 9 ustawy o VAT" in self._figures(record)
+        record.state = Invoice.State.ACCEPTED
+        assert "art. 113 ust. 1 ustawy o VAT" in self._figures(record)
+
+    def test_a_correction_of_a_taxed_invoice_states_net_vat_and_total(self) -> None:
+        correction = self._corrected(self._draft(registered=LAST_MONTH, currency="EUR"))
+
+        printed = self._figures(correction)
+
+        assert "Net VAT 23% Total Before correction EUR 1 050.00 EUR 241.50 EUR 1 291.50" in printed
+        assert "After correction EUR 1 000.00 EUR 230.00 EUR 1 230.00" in printed
+        assert "Difference EUR -50.00 EUR -11.50 EUR -61.50" in printed
+        # 230.00 is 993.85 PLN, less the 1043.55 already stated.
+        assert "VAT difference in PLN -49.70 NBP rate 4.3211" in printed
+
+    def test_a_correction_of_an_exempt_invoice_states_one_figure_and_the_provision(self) -> None:
+        printed = self._figures(self._corrected(self._draft()))
+
+        assert "Before correction PLN 1 050.00 After correction PLN 1 000.00 Difference PLN -50.00" in printed
+        assert "art. 113 ust. 1 ustawy o VAT" in printed
+
+    def test_large_amounts_stay_on_the_sheet(self) -> None:
+        """The table has one column more than another invoice's."""
+        record = self._draft(registered=LAST_MONTH)
+        record.lines.update(quantity=D(1), unit_net_price=D("9999999.99"))
+        for document in (Invoice.objects.get(pk=record.pk), self._corrected(record)):
+            sheet = next(iter(_laid_out(invoice_html(document))))
+            cells = [box for box in sheet.descendants() if box.element_tag in ("th", "td")]
+            paper = 210 * 96 / 25.4
+
+            assert max(cell.position_x + cell.width for cell in cells) <= paper - PAGE_MARGIN_LEFT_PX
+
+    def test_the_form_and_the_page_of_a_taxed_draft_state_the_same_total(self) -> None:
+        record = self._draft(registered=LAST_MONTH)
+
+        form = self.client.get(reverse("invoice_edit", kwargs={"pk": record.pk})).content.decode()
+        page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+        total = "PLN 1\u2009291.50"
+        assert f"data-total>{total}</span>" in form
+        assert "data-net>PLN 1\u2009050.00</span>" in form
+        assert "data-vat>PLN 241.50</span>" in form
+        assert "<dd>23%</dd>" in form
+        assert total in page
+
+    def test_the_form_names_the_treatment_of_the_other_sales(self) -> None:
+        """With the net total alone, as nothing is added to it."""
+        exempt = self._draft()
+        for record, label in ((exempt, "Exempt"), (self.invoice, "Reverse charge")):
+            form = self.client.get(reverse("invoice_edit", kwargs={"pk": record.pk})).content.decode()
+
+            assert f"<dd>{label}</dd>" in form
+            assert "data-net>" not in form
 
 
 class ServicePeriodTests(DocumentTestCase):
