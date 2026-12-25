@@ -16,10 +16,14 @@ import dataclasses
 import datetime
 import decimal
 import enum
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from wad import parties
+from wad.calendar_utils import POLAND_TZ
 from wad.models import ACCIDENT_RATE, GROSZ, InsuredElsewhere, Seller, SocialContributionYear
+
+if TYPE_CHECKING:
+    from wad.models import ContributionPayment, SickLeave
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
 # split between payer and insured for an employee, and borne whole by a sole trader insuring
@@ -515,6 +519,8 @@ class Social:
     # The days insured, in a month insured only in part, whose base is reduced to them; nothing
     # in any other.
     insured_days: int | None = None
+    # The days on zasiłek chorobowy, which the base is reduced by as well (`SickLeave`).
+    sick_days: int = 0
     # The rule that leaves FP and FS off, where one does.
     no_funds: str = BELOW_MINIMUM_WAGE
     # What FP and FS would come to where the payer's age alone leaves them off: a DRA may still
@@ -538,9 +544,10 @@ class Social:
     def not_charged(self) -> str:
         """Why the month charges nothing on a base, or empty where it charges the components.
 
-        Three rules leave a month owing none of them: ulga na start and a job or a pension, under
-        which there is no base to charge at all, and a granted wakacje składkowe month, where the
-        base stands and the state pays what it charges.
+        Four rules leave a month owing none of them: ulga na start and a job or a pension, under
+        which there is no base to charge at all, a granted wakacje składkowe month, where the
+        base stands and the state pays what it charges, and zasiłek chorobowy on every day insured,
+        which leaves none of the base.
         """
         # Art. 18 ust. 1 Prawa przedsiębiorców, and art. 9 and 17a ustawy o sus.
         if self.regime is Regime.ULGA:
@@ -551,6 +558,9 @@ class Social:
 
         if self.exempt:
             return "Paid by the state for wakacje składkowe"
+
+        if self.sick_days and not self.base:
+            return "None owed for a whole month on zasiłek"
 
         return ""
 
@@ -566,17 +576,19 @@ class Social:
 
 @dataclasses.dataclass(frozen=True)
 class Year:
-    """The two year-wide facts every month of a year is worked out from.
+    """The year-wide facts every month of a year is worked out from.
 
     Read once and handed to `social`, because a caller working out a whole year works out
-    twelve months and neither of these moves between them: the wages are one row and the
-    granted months a handful at most.
+    twelve months and none of these moves between them: the wages are one row, and the granted
+    months and those on zasiłek a handful at most.
     """
 
     # The wages the year's bases follow, or nothing where nobody has entered them.
     announced: SocialContributionYear | None
     # The first of every month ZUS granted wakacje składkowe for, one a year being the limit.
     granted: frozenset[datetime.date]
+    # The days on zasiłek chorobowy (`SickLeave`), by the first of their month.
+    sick_days: dict[datetime.date, int]
 
     @classmethod
     def read(cls, seller: Seller, year: int) -> Year:
@@ -584,6 +596,7 @@ class Year:
         return cls(
             announced=SocialContributionYear.objects.filter(year=year).first(),
             granted=frozenset(seller.contribution_holidays.filter(month__year=year).values_list("month", flat=True)),
+            sick_days=sick_days(seller),
         )
 
 
@@ -641,6 +654,7 @@ def social(seller: Seller, year: int, month: int, published: Year | None = None)
         chorobowe=seller.chorobowe,
         exempt=first in published.granted,
         insured_days=_insured_days(seller, first),
+        sick_days=published.sick_days.get(first, 0),
         past_funds_age=_past_funds_age(seller, first),
         code=code,
     )
@@ -654,18 +668,27 @@ def charged(  # noqa: PLR0913
     chorobowe: bool,
     exempt: bool = False,
     insured_days: int | None = None,
+    sick_days: int = 0,
     past_funds_age: int | None = None,
     code: str = "",
 ) -> Social:
     """What a month under preferencyjne or pełne składki is charged, from the year's wages alone.
 
     `chorobowe` is whether sickness insurance was elected, `exempt` whether the month is a granted
-    wakacje składkowe month, `insured_days` how many days of it were insured where not all were, and
-    `past_funds_age` the age FP and FS are no longer owed from where the payer is past it. `code`
-    is what the month's DRA states (`Social.code`).
+    wakacje składkowe month, `insured_days` how many days of it were insured where not all were,
+    `sick_days` how many of those were on zasiłek chorobowy, and `past_funds_age` the age FP and FS
+    are no longer owed from where the payer is past it. `code` is what the month's DRA states
+    (`Social.code`).
     """
     whole = announced.preferential_base_in(month) if regime is Regime.PREFERENTIAL else announced.full_base
-    base = whole if insured_days is None else _reduced(whole, month, insured_days)
+    if exempt:
+        # Art. 18d: the base of a month under wakacje składkowe is reduced for neither.
+        insured_days, sick_days = None, 0
+
+    base = whole
+    if insured_days is not None or sick_days:
+        insured = calendar.monthrange(month.year, month.month)[1] if insured_days is None else insured_days
+        base = _reduced(whole, month, max(insured - sick_days, 0))
 
     pension = contribution(base, PENSION_RATE)
     disability = contribution(base, DISABILITY_RATE)
@@ -700,6 +723,7 @@ def charged(  # noqa: PLR0913
         funds=funds,
         exempt=exempt,
         insured_days=insured_days,
+        sick_days=sick_days,
         no_funds=no_funds,
         funds_past_age=funds_past_age,
         code=code,
@@ -707,12 +731,166 @@ def charged(  # noqa: PLR0913
 
 
 def _reduced(base: decimal.Decimal, month: datetime.date, insured_days: int) -> decimal.Decimal:
-    """The base of a month insured for `insured_days` only: divided by the days of the month and
-    multiplied by the days insured (art. 18 ust. 9 ustawy o sus), rounded to the grosz once, at the
-    end, as ZUS's examples are."""
+    """The base of a month charged for `insured_days` only: divided by the days of the month and
+    multiplied by the days insured (art. 18 ust. 9 ustawy o sus), those on zasiłek chorobowy left out
+    (ust. 10), rounded to the grosz once, at the end, as ZUS's examples are (example 31 of the guide
+    `_preferential_months` cites, for zasiłek).
+
+    Ust. 10 names an incapacity lasting part of a month. One lasting all of it leaves no day to
+    charge, so the same division comes to nothing."""
     days = calendar.monthrange(month.year, month.month)[1]
 
     return (base * insured_days / days).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
+
+
+def insured_days(seller: Seller, month: datetime.date) -> int:
+    """How many days of the month, whose first is `month`, the business insures the seller: the most
+    that can be on zasiłek from it."""
+    days = _insured_days(seller, month)
+
+    return calendar.monthrange(month.year, month.month)[1] if days is None else days
+
+
+def sick_days(seller: Seller) -> dict[datetime.date, int]:
+    """The days on zasiłek chorobowy (`SickLeave`) by the first of their month, for the months that have
+    any."""
+    return dict(seller.sick_leaves.values_list("month", "days"))
+
+
+@dataclasses.dataclass(frozen=True)
+class Credit:
+    """What a month was overpaid for its days on zasiłek chorobowy, or what of it ZUS counts towards a
+    later month's składki, in the parts that are deducted differently."""
+
+    social: decimal.Decimal = ZERO
+    # FP and FS.
+    funds: decimal.Decimal = ZERO
+    # How much of the two paid the overpaid month's own składka zdrowotna instead: a payment they come
+    # off is made larger by it.
+    health: decimal.Decimal = ZERO
+
+    @property
+    def total(self) -> decimal.Decimal:
+        """What a transfer is less by."""
+        return self.social + self.funds - self.health
+
+    def __add__(self, other: Credit) -> Credit:
+        return Credit(self.social + other.social, self.funds + other.funds, self.health + other.health)
+
+    def __sub__(self, other: Credit) -> Credit:
+        return Credit(self.social - other.social, self.funds - other.funds, self.health - other.health)
+
+    def capped(self, most: Credit) -> Credit:
+        """Each part up to that of `most`, and never less than nothing."""
+        return Credit(
+            max(min(self.social, most.social), ZERO),
+            max(min(self.funds, most.funds), ZERO),
+            max(min(self.health, most.health), ZERO),
+        )
+
+
+NO_CREDIT: Final = Credit()
+
+
+def credited(seller: Seller, year: int, *, paid_on: datetime.date | None = None) -> dict[datetime.date, Credit]:
+    """What ZUS counts towards each month's składki from months overpaid for zasiłek chorobowy, by the
+    first of the month, to the end of `year`: what a payment recorded was stored with
+    (`ContributionPayment.credited_social`), and what comes off a month not paid yet, of the days entered
+    by `paid_on` where that is given.
+
+    A month paid before its days were entered was paid in full, as ZUS asks until it grants the zasiłek.
+    That month keeps its deduction: it is of the składki paid in the year (art. 26 ust. 1 pkt 2 lit. a of
+    the PIT act, art. 81 ust. 2g of the health act for the band), and one given back later is added in
+    the year it comes back, not taken out of the year it was paid (art. 21 ust. 2a of the ryczałt act).
+    ZUS counts what is over the reduced składki towards later ones (art. 24 ust. 6a ustawy o sus), so less
+    is transferred, and deducted, for those.
+
+    It goes to the months after the one overpaid, in their order, and what a month's składki can't take
+    goes on to the next. An earlier month not recorded as paid takes none: ZUS would have settled it
+    from the payment of the month overpaid, as a payment goes to the oldest debt first (§ 12 ust. 2, 4
+    and 5 of the settlement regulation, Dz.U. 2022 poz. 1771).
+    """
+    by_month: dict[datetime.date, Credit] = {}
+    for payment in seller.contribution_payments.filter(covers__isnull=False):
+        by_month[payment.covers] = by_month.get(payment.covers, NO_CREDIT) + _stored(payment)  # ty: ignore[invalid-assignment]
+
+    left = overpaid(seller, entered_by=paid_on)
+    paid = set(by_month)
+    for each in range(min(left).year, year + 1) if left else ():
+        published = Year.read(seller, each)
+        for number in range(1, 13):
+            month = datetime.date(each, number, 1)
+            owed = social(seller, each, number, published)
+            if month in paid or owed is None:
+                continue
+
+            counted = NO_CREDIT
+            for source, over in left.items():
+                if source < month:
+                    taken = over.capped(Credit(owed.insurances, owed.funds) - counted)
+                    taken = dataclasses.replace(taken, health=min(over.health, taken.social + taken.funds))
+                    left[source] = over - taken
+                    counted += taken
+
+            by_month[month] = counted
+
+    return by_month
+
+
+def overpaid(seller: Seller, *, entered_by: datetime.date | None = None) -> dict[datetime.date, Credit]:
+    """What is left to use of each month's overpayment for zasiłek chorobowy, oldest month first: what it
+    was overpaid less what the payments recorded for later months used. Of the days entered by
+    `entered_by` alone where that is given, as a payment made before then was made in full.
+
+    None for a month handled elsewhere, as the payments of those are recorded at what was transferred.
+    """
+    first = seller.taxes_from
+    leaves = [
+        leave
+        for leave in (() if first is None else seller.sick_leaves.filter(month__gte=first).order_by("month"))
+        if entered_by is None or leave.entered_at.astimezone(POLAND_TZ).date() <= entered_by
+    ]
+    if not leaves:
+        return {}
+
+    payments = list(seller.contribution_payments.filter(covers__gt=leaves[0].month).order_by("covers"))
+    left = {leave.month: _overpaid_in(seller, leave) for leave in leaves}
+    for payment in payments:
+        used = _stored(payment)
+        for month, over in left.items():
+            if month < payment.covers:  # ty: ignore[unsupported-operator]
+                taken = used.capped(over)
+                left[month] = over - taken
+                used -= taken
+
+    return {month: over for month, over in left.items() if over.social + over.funds}
+
+
+def _overpaid_in(seller: Seller, leave: SickLeave) -> Credit:
+    """What the month was overpaid because its days were entered after it was paid. Składki that fell for
+    another reason, such as chorobowe turned off since, were not overpaid.
+
+    Health the month's DRA declares over what was paid is settled from it first (§ 14 and 18 of the
+    settlement regulation, `credited`)."""
+    payments = list(seller.contribution_payments.filter(covers=leave.month))
+    published = Year.read(seller, leave.month.year)
+    owed = social(seller, leave.month.year, leave.month.month, published)
+    whole = social(seller, leave.month.year, leave.month.month, dataclasses.replace(published, sick_days={}))
+    if owed is None or whole is None or not payments or any(each.created_at > leave.entered_at for each in payments):
+        return NO_CREDIT
+
+    paid = sum((Credit(each.social, each.funds) + _stored(each) for each in payments), NO_CREDIT)
+    reduced = Credit(owed.insurances, owed.funds)
+    over = (Credit(whole.insurances, whole.funds) - reduced).capped(paid - reduced)
+
+    declared = seller.contribution_declarations.filter(month=leave.month).values_list("health", flat=True).first()
+    unpaid = max((declared or ZERO) - sum((each.health - each.credited_health for each in payments), ZERO), ZERO)
+
+    return dataclasses.replace(over, health=min(unpaid, over.social + over.funds))
+
+
+def _stored(payment: ContributionPayment) -> Credit:
+    return Credit(payment.credited_social, payment.credited_funds, payment.credited_health)
 
 
 def _insured_days(seller: Seller, month: datetime.date) -> int | None:

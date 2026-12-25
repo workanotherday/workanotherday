@@ -18,7 +18,7 @@ the filed PIT-28 settled it.
     {% elif transfer.settled_in_return %}
     <div class="text-sm mt-1 text-subtle">settled in PIT-28</div>
     {% elif transfer.amount %}
-    <div class="money text-sm mt-1">{{ transfer.amount|money }}</div>
+    <div class="money text-sm mt-1">{{ transfer.to_transfer|money }}</div>
     {% elif transfer.amount is None %}
     <div class="text-sm mt-1 text-subtle">&mdash;</div>
     {% else %}

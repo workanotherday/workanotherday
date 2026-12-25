@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING
 from allauth.account.models import EmailAddress
 from django.db import transaction
 
-from wad import addons, jpk, jpk_v7m, pit28, purchases, vatue
+from wad import addons, contributions, jpk, jpk_v7m, pit28, purchases, vatue
 from wad.calendar_utils import POLAND_TZ, now_in_poland
 from wad.documents import invoice_pdf
 
@@ -438,6 +438,7 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
             {"month": holiday.month, "with_december_payment": holiday.with_december_payment}
             for holiday in seller.contribution_holidays.all()
         ],
+        "sick_leaves": [{"month": month, "days": days} for month, days in contributions.sick_days(seller).items()],
         **{
             kind: [{**each, "files": files[each["id"]]} for each in filings[kind]]
             for kind in ("filings", "tax_returns", "vat_ue_returns", "vat_returns")

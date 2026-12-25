@@ -13,10 +13,18 @@ What the application does not do, where that is not obvious. The README lists th
   calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
   not count towards the health contribution. Here every month is counted as active, so the dues and the health
   settlement of a suspended business come out too high.
-- **Zasiłek chorobowy does not reduce the składki społeczne.** By law its days reduce the lowest base in proportion
-  (art. 18 ust. 9 and 10 of the social insurance act). Here the month and its DRA file keep the full base, and the
-  payment can be recorded only at the full amount. If less was paid, too much is deducted from revenue: the ryczałt
-  comes out too low, and the health contribution can land in too low a band. The guide says what to work out by hand.
+- **Zasiłek opiekuńczy does not reduce the składki społeczne.** Art. 18 ust. 10 of the social insurance act reduces the
+  base for the insured person's own incapacity for work. No official text says whether care of a family member counts.
+- **A month entirely on zasiłek chorobowy has no DRA file.** ZUS's guides show no such DRA, so it is filled in by hand,
+  as a corrected DRA is.
+- **An overpayment for zasiłek chorobowy comes off only the same kind of składki.** Społeczne lower later społeczne, and
+  FP and FS later FP and FS. If they are no longer owed, for example after a job starts, the rest never comes off the
+  składka zdrowotna, and the transfer shown is higher than ZUS needs.
+- **An overpayment for zasiłek chorobowy only lowers the transfers of later months.** A refund by ZUS is not recorded.
+  If the days are lowered, or the month's składka zdrowotna is raised, once the overpayment has come off a payment, what
+  ZUS is then owed is not added to the next transfer. A payment made before the days were last changed, but recorded
+  after it, is recorded in full. Nothing comes off for a month before the first month here, and December of the year
+  before takes no days.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.

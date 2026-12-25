@@ -68,6 +68,12 @@ SOCIAL_FIELDS: Final = 37
 # ubezpieczenia, whose fifth digit is the right to a pension.
 TWO_TITLES: Final = "The kod tytułu ubezpieczenia changes during the month. Fill in the DRA with ePłatnik's wizard."
 
+# Why a month on zasiłek from its first day insured to its last has no file: ZUS's guides show no
+# such DRA. A month on it in part needs no more than the reduced base: a payer insuring only
+# themselves sends the DRA alone (art. 47 ust. 2 ustawy o sus), which has no field for zasiłek or
+# przerwy, those being the ZUS RSA's (art. 41 ust. 3 pkt 7).
+WHOLE_MONTH_SICK: Final = "The whole month is on zasiłek. Fill in the DRA with ePłatnik's wizard."
+
 # Why April's DRA has no file where the year before has no przychód recorded to settle it from.
 UNSETTLED: Final = "April's DRA includes the rozliczenie składki zdrowotnej. Fill it in with ePłatnik's wizard."
 
@@ -234,6 +240,9 @@ def _uncovered(month: Month, seller: Seller, settlement: Settlement | str) -> st
 
     if month.social.exempt:
         return "This month needs two ZUS RCA. Fill in the DRA with ePłatnik's wizard."
+
+    if month.social.sick_days and not month.social.base:
+        return WHOLE_MONTH_SICK
 
     if not month.social.code:
         return TWO_TITLES

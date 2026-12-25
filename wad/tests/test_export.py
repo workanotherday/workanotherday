@@ -53,6 +53,7 @@ from wad.models import (
     PurchaseFile,
     RegisterEntry,
     Seller,
+    SickLeave,
     TaxPayment,
     TaxReturn,
     TimeOff,
@@ -149,6 +150,7 @@ STATED: dict[type[Model], Callable[[dict], int]] = {
     Contract: lambda records: len(records["contracts"]),
     ContributionDeclaration: lambda records: len(_sellers_lists(records, "contribution_declarations")),
     ContributionHoliday: lambda records: len(_sellers_lists(records, "contribution_holidays")),
+    SickLeave: lambda records: len(_sellers_lists(records, "sick_leaves")),
     ContributionPayment: lambda records: len(_sellers_lists(records, "contributions")),
     Delivery: lambda records: sum(len(invoice["deliveries"]) for invoice in _invoices(records)),
     PaymentReminder: lambda records: sum(len(invoice["reminders"]) for invoice in _invoices(records)),
@@ -640,6 +642,7 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     PaymentReminder: {"id": INTERNAL_KEY},
     ContributionPayment: {"created_at": WRITTEN},
     ContributionHoliday: {"id": INTERNAL_KEY, "created_at": WRITTEN},
+    SickLeave: {"id": INTERNAL_KEY, "entered_at": WRITTEN},
     ContributionDeclaration: {
         "id": INTERNAL_KEY,
         "created_at": WRITTEN,
