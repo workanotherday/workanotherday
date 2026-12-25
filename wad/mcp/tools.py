@@ -1576,6 +1576,7 @@ def _vat_return(document: VatReturn) -> dict:
         "output_vat": document.output_vat,
         "input_vat": document.input_vat,
         "to_pay": document.to_pay,
+        "refund": document.refund,
         "carried_in": document.carried_in,
         "carried_over": document.carried_over,
         "reference_number": document.reference_number,
@@ -2406,8 +2407,9 @@ TOOLS: tuple[Tool, ...] = (
             "as they stood after it, and are null for a return filed elsewhere after which the "
             "month is no longer tracked. A JPK_V7M (vat_returns, of an active VAT payer) is for a "
             "month, with the month's VAT in whole zloty as it stood after the file: output_vat due, "
-            "input_vat deducted, carried_in from the month before included, to_pay, and carried_over "
-            "to the next month. output_vat, input_vat and purpose are null for one filed elsewhere."
+            "input_vat deducted, carried_in from the month before included, to_pay, refund asked back "
+            "to the bank account, and carried_over to the next month. output_vat, input_vat and purpose "
+            "are null for one filed elsewhere."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=list_filings,

@@ -5717,9 +5717,12 @@ def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
     _month_exists(month)
     page: dict[str, Any] = {"pk": seller.pk, "year": year, "month": month}
 
-    typed = {name: str(request.POST.get(name, "")).strip() for name in ("excess", "asked_back", "complete")}
-    refund = _whole_zlote(typed["asked_back"]) if typed["excess"] == "refund" else 0
-    if refund is None or (typed["excess"] == "refund" and not refund):
+    # Only what was sent: the hidden amount is not, and keeps what it holds.
+    fields = ("excess", "asked_back", "complete")
+    typed = {name: str(request.POST[name]).strip() for name in fields if name in request.POST}
+    asks_refund = typed.get("excess") == "refund"
+    refund = _whole_zlote(typed.get("asked_back", "")) if asks_refund else 0
+    if refund is None or (asks_refund and not refund):
         return feedback.refuse(request, vat.REFUND_REFUSAL, "vat_month", **page, field="asked_back", typed=typed)
 
     release_lapsed_claims(VatReturn, seller.pk)
@@ -5734,7 +5737,7 @@ def vat_create(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             year,
             month,
             drawn_beside=str(request.POST.get("after", "")).strip(),
-            complete=bool(typed["complete"]),
+            complete="complete" in typed,
             refund=refund,
         )
     except SchemaValidationError as error:
