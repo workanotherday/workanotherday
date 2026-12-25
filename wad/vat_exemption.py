@@ -10,6 +10,8 @@ import datetime
 import decimal
 from typing import TYPE_CHECKING, NamedTuple
 
+from django.db.models import Q
+
 from wad.ksef.invoice import VatTreatment
 from wad.models import POLAND, Invoice, RegisterEntry
 
@@ -23,6 +25,9 @@ GROSZ = decimal.Decimal("0.01")
 
 # The share of the limit from which the bell says how much of it is used.
 NEAR = decimal.Decimal("0.8")
+
+# What an invoice stores of KSeF, too large to load for a sum on every page (the bell).
+DOCUMENTS = ("xml", "upo", "session_state")
 
 REGISTER = "Register for VAT, then enter the date on the seller's page."
 OVER = f"This invoice takes your sales in Poland over the VAT exemption limit. {REGISTER}"
@@ -92,11 +97,17 @@ def _in_proportion(full: decimal.Decimal, started: datetime.date | None, of: int
 def _sold(seller: Seller, of: int, without: Invoice | None) -> decimal.Decimal:
     """The year's exempt invoices and their corrections, those being sent included, and the documents in the
     register whose buyer is in Poland, those since the seller was registered for VAT left out, as taxed."""
-    invoices = Invoice.objects.filter(
-        seller=seller,
-        vat_treatment=VatTreatment.EXEMPT,
-        state__in=(*Invoice.ISSUED_STATES, Invoice.State.SENDING),
-    ).select_related("corrects")
+    # A correction may count in another year than its period's (`Invoice.revenue_date`).
+    invoices = (
+        Invoice.objects.filter(
+            Q(period_end__year=of) | Q(corrects__isnull=False),
+            seller=seller,
+            vat_treatment=VatTreatment.EXEMPT,
+            state__in=(*Invoice.ISSUED_STATES, Invoice.State.SENDING),
+        )
+        .select_related("corrects")
+        .defer(*DOCUMENTS, *(f"corrects__{field}" for field in DOCUMENTS))
+    )
     amounts = [
         invoice.revenue_pln or decimal.Decimal(0)
         for invoice in invoices

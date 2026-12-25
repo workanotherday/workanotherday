@@ -231,7 +231,7 @@ def missing_for_issue(
     number, and one outside it may have none. Each is named, being something its owner can go and add.
 
     `start_date_missing` is whether an exempt sale lacks the day the business started, which the
-    provision it states follows from (`exemption_basis`), and its limit (`vat_exemption.limit`).
+    provision it states follows from (`exemption_basis`), and its limit (`vat_exemption.year`).
 
     A correction is not held to the VAT number: it restates the buyer of the invoice it corrects,
     which may have been issued without one.

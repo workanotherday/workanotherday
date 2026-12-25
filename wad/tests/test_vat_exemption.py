@@ -16,6 +16,7 @@ from wad.ksef import submission
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
+from wad.tests.factories import store_correction
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_vat_treatment import PolishSaleTestCase
 
@@ -119,6 +120,14 @@ class LimitTests(ExemptSaleTestCase):
 
         self._corrected(issued, "0", "1000.00")
         assert self._refused(self._draft()) == ""
+
+    def test_a_correction_for_a_later_event_counts_in_the_year_it_is_issued(self) -> None:
+        """Not in the year of the period it restates."""
+        issued = self._issue(self._draft())
+        day = datetime.date(YEAR + 1, 1, 15)
+        store_correction(issued, "500.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=day)
+
+        assert [vat_exemption.year(self.seller, of).sold for of in (YEAR, YEAR + 1)] == [D(10000), D(500)]
 
     def test_an_invoice_being_sent_counts_so_two_cant_pass_together(self) -> None:
         """Both were checked while there was room for either."""
