@@ -15,8 +15,8 @@ What the application does not do, where that is not obvious. The README lists th
   settlement of a suspended business come out too high.
 - **Zasiłek chorobowy does not reduce the składki społeczne.** By law its days reduce the lowest base in proportion
   (art. 18 ust. 9 and 10 of the social insurance act). Here the month and its DRA file keep the full base, and the
-  payment can be recorded only at the full amount. Too much is then deducted from revenue: the ryczałt comes out too low,
-  and the health contribution can land in too low a band. The guide says what to work out by hand.
+  payment can be recorded only at the full amount. If less was paid, too much is deducted from revenue: the ryczałt
+  comes out too low, and the health contribution can land in too low a band. The guide says what to work out by hand.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.

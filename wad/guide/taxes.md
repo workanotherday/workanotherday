@@ -229,12 +229,13 @@ These DRAs cannot be imported:
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
 - a month in which [a pension](#insured-elsewhere) starts or ends part way through, because the kod tytułu changes;
+- a month with [zasiłek chorobowy](#not-covered), as its file has the full amounts;
 - a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
 **Obsługa rozliczenia**, **Nowy komplet rozliczeniowy**, then **Weryfikuj** and **Wyślij i zakończ**. The figures are on
-the month's page, except April's rozliczenie składki zdrowotnej, which you work out from the year before's przychód
-yourself.
+the month's page, except two you work out yourself: April's rozliczenie składki zdrowotnej, from the year before's
+przychód, and the [składki społeczne, FP and FS of a month with zasiłek chorobowy](#not-covered).
 Amounts take a comma and no spaces: 1234,50. Then record the filing on the month's page, with the składka zdrowotna
 you entered.
 
@@ -835,9 +836,9 @@ page.
   - Divide the month's podstawa by its days and multiply by the days without zasiłek. Work out the składki from that,
     [fill in the DRA by hand](#dra-by-hand) and pay its total. If ZUS has not granted the zasiłek by the due date, file
     and pay in full, then [correct the DRA](https://www.biznes.gov.pl/pl/portal/00289).
-  - The month's page records the payment at the full amount, so too much comes off your przychód. Work out
-    yourself the ryczałt for the month you paid in, and the [składka zdrowotna](#health) if your
-    przychód is close to a threshold.
+  - A month's page records the payment at the full amount. If you pay less, for this month or for a later one after a
+    correction, too much comes off your przychód. Work out yourself the ryczałt for the month you paid in, and the
+    [składka zdrowotna](#health) if your przychód is close to a threshold.
 - Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
@@ -891,7 +892,7 @@ page.
   - the cash method;
   - selling business assets;
   - składki ZUS refunded to you;
-  - składki paid for a month with zasiłek chorobowy;
+  - składki paid at a lower amount because of zasiłek chorobowy;
   - składki paid in the year for a month taxed another way;
   - a refund account;
   - a business suspended or closed during the year.
