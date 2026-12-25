@@ -9,12 +9,26 @@ from __future__ import annotations
 import datetime
 import decimal
 import importlib
+from unittest import mock
 
+import pytest
 from django.apps import apps
 from django.urls import reverse
+from lxml import etree
 
 from wad import contract_page, dashboard, ewidencja
-from wad.invoicing import record_payment, record_revenue, refresh_drafts, restate_payment, vat_treatment
+from wad.invoicing import (
+    record_payment,
+    record_revenue,
+    refresh_drafts,
+    restate_payment,
+    to_domain,
+    vat_treatment,
+)
+from wad.ksef import fa3
+from wad.ksef.invoice import UnsupportedSaleError
+from wad.ksef.submission import freeze
+from wad.ksef.validation import validate
 from wad.mcp import tools
 from wad.models import Buyer, Invoice, InvoiceLine, Seller
 from wad.tests.factories import draft_form, store_correction, store_invoice
@@ -32,6 +46,9 @@ class PolishSaleTestCase(TaxpayerTestCase):
     def _registered(self, day: datetime.date | None) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=day)
         self.seller.refresh_from_db()
+
+    def _started(self, day: datetime.date | None) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(business_started_on=day)
 
     def _buyer_in(self, country: str, tax_id: str = "", *, business: bool | None = None) -> None:
         Buyer.objects.filter(pk=self.buyer.pk).update(country=country, tax_id=tax_id, is_business=business)
@@ -164,6 +181,76 @@ class AmountTests(PolishSaleTestCase):
         second = self._corrected(first, "1", "0.00")
         for field in ("vat_pln", "revenue_pln"):
             assert sum(getattr(document, field) for document in (record, first, second)) == 0
+
+    def _file(self, record: Invoice) -> etree._Element:
+        """The invoice's FA(3) XML, checked against the schema, as if one to a buyer in Poland could be
+        issued here."""
+        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
+            xml = fa3.render(to_domain(record), datetime.datetime(YEAR + 1, 4, 1, tzinfo=datetime.UTC))
+        validate(xml)
+
+        return etree.fromstring(xml)
+
+    def test_the_file_states_the_vat_in_pln_as_the_invoice_has_it(self) -> None:
+        """A correction from 33.33 to 10.40 takes the VAT from 7.67 to 2.39: from 33.14 PLN to 10.33. The
+        difference of 5.28 converted on its own would be 22.82."""
+        self._rate(last_day(MARCH), "4.3211")
+        record = self._issue(self._draft(("1", "33.33"), currency="CHF"))
+        correction = self._corrected(record, "1", "10.40")
+
+        assert (record.vat_pln, correction.vat_pln) == (D("33.14"), D("-22.81"))
+        for document in (record, correction):
+            file = self._file(document)
+            assert file.findtext(f".//{{{fa3.NAMESPACE}}}P_14_1W") == str(document.vat_pln)
+            assert file.findtext(f".//{{{fa3.NAMESPACE}}}KursWaluty") == "4.321100"
+            total = document.gross_difference if document.is_correction else document.gross_total
+            assert file.findtext(f".//{{{fa3.NAMESPACE}}}P_15") == str(total)
+
+    def test_an_exempt_sale_states_the_provision_of_its_year(self) -> None:
+        """Art. 113 ust. 9 in the year the business started, other than on 1 January."""
+        self._registered(None)
+        record = self._draft()
+
+        for started, paragraph in (
+            (datetime.date(YEAR, 1, 2), 9),
+            (datetime.date(YEAR, 1, 1), 1),
+            (datetime.date(YEAR - 1, 5, 4), 1),
+        ):
+            with self.subTest(started=started):
+                self._started(started)
+                record = Invoice.objects.get(pk=record.pk)
+
+                stated = self._file(record).findtext(f".//{{{fa3.NAMESPACE}}}P_19A")
+                assert stated == f"art. 113 ust. {paragraph} ustawy o VAT"
+
+    def test_no_file_is_made_of_an_exempt_sale_while_the_business_start_date_is_unknown(self) -> None:
+        """The provision follows from it."""
+        self._registered(None)
+        self._started(None)
+
+        record = Invoice.objects.get(pk=self._draft().pk)
+
+        with pytest.raises(UnsupportedSaleError, match="provision"):
+            self._file(record)
+
+    def test_a_correction_states_the_provision_of_the_invoice_it_corrects(self) -> None:
+        """Whatever day the seller says the business started on now."""
+        self._registered(None)
+        self._started(datetime.date(YEAR, 1, 2))
+        record = Invoice.objects.get(pk=self._draft().pk)
+        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
+            freeze(record)
+        record = self._issue(record)
+        first = self._corrected(record, "1", "10.40")
+        self._started(None)
+
+        for correction in (first, self._corrected(first, "1", "9.40")):
+            stated = self._file(correction).findtext(f".//{{{fa3.NAMESPACE}}}P_19A")
+            assert stated == "art. 113 ust. 9 ustawy o VAT"
+
+    def test_no_file_is_made_while_a_sale_in_poland_is_refused(self) -> None:
+        with pytest.raises(UnsupportedSaleError, match="buyers in Poland"):
+            to_domain(self._draft())
 
     def test_a_correction_takes_the_treatment_of_the_invoice_it_corrects(self) -> None:
         """Not the one an invoice to that buyer would have now."""

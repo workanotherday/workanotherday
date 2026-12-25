@@ -16,9 +16,11 @@ from django.template.loader import render_to_string
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
+from wad import invoicing
 from wad.calendar_utils import WorkedDay, compute_monthly_summary, days_in, logged_days, worked_days
 from wad.countries import EU_COUNTRY_CODES, VAT_FORMATTING, country_name, eu_vat_number, vat_prefix
 from wad.ksef import fa3, verification
+from wad.ksef.invoice import VatTreatment
 from wad.models import POLAND, Contract, Invoice
 
 if TYPE_CHECKING:
@@ -49,15 +51,24 @@ class RenderError(Exception):
 def reverse_charge(record: Invoice) -> bool:
     """Whether a stored invoice bears the reverse-charge annotation.
 
-    Read from the invoice's own copy of the two countries, the same values the frozen XML
-    was rendered from. Asking the contract would let editing it afterwards redraw a
-    document that has already been issued - dropping the annotation art. 106e requires,
-    on a record whose party snapshots and XML have not changed at all.
-
-    None for a private person, who settles no tax for the seller. An invoice issued before buyers
-    were asked about keeps the annotation it was issued with.
+    Read from the invoice's own VAT treatment, the same value the frozen XML was rendered from.
+    Asking the contract would let editing it afterwards redraw a document that has already been
+    issued - dropping the annotation art. 106e requires, on a record whose party snapshots and
+    XML have not changed at all.
     """
-    return record.seller_country == POLAND and not record.unissuable
+    return bool(record.vat_treatment) and VatTreatment(record.vat_treatment).reverse_charged
+
+
+def exemption_basis(record: Invoice) -> str:
+    """The provision the invoice says its sale is exempt from VAT under (`invoicing.exemption_basis`).
+
+    An invoice sent states what its file does, as with the seller's prefix (`_seller_prefixed`):
+    the provision worked out follows the seller's details, which can change afterwards.
+    """
+    if record.vat_treatment == VatTreatment.EXEMPT and record.xml and record.keeps_file:
+        return fa3.exemption_basis(bytes(record.xml))
+
+    return invoicing.exemption_basis(record)
 
 
 def verification_url(record: Invoice) -> str:
@@ -108,7 +119,7 @@ def _seller_prefixed(record: Invoice) -> bool:
     if record.xml and record.keeps_file:
         return fa3.states_seller_prefix(bytes(record.xml))
 
-    return record.goes_to_ksef and not record.domestic and record.buyer_country in EU_COUNTRY_CODES
+    return record.goes_to_ksef and record.vat_treatment == VatTreatment.EU_SERVICES
 
 
 def buyer_tax_number(record: Invoice) -> str:
@@ -183,6 +194,9 @@ def document_context(record: Invoice) -> dict[str, object]:
         # leaves for the difference between them to be readable. Empty for an invoice.
         "before_lines": list(record.corrects.lines.all()) if record.corrects else [],
         "reverse_charge": reverse_charge(record),
+        "vat_rate": record.vat_rate,
+        "exempt": record.vat_treatment == VatTreatment.EXEMPT,
+        "exemption_basis": exemption_basis(record),
         # The country each party is established in, which the address fields do not carry:
         # it is stored beside them as a code, sent to KSeF as structured data, and decides
         # whether the sale is reverse-charged. Read from the invoice's own snapshots, so it
@@ -195,6 +209,7 @@ def document_context(record: Invoice) -> dict[str, object]:
         "net_total": record.net_total,
         "vat_total": record.vat_total,
         "gross_total": record.gross_total,
+        "vat_difference": record.vat_total - record.corrects.vat_total if record.corrects else None,
         "verification": (
             {"verification_url": verification_url(record)} if record.state == Invoice.State.ACCEPTED else None
         ),

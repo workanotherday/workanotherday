@@ -420,7 +420,9 @@ class RehearsalTests(TestCase):
 
     def test_a_draft_whose_file_is_made_again_is_not_reported_accepted_for_the_last_one(self) -> None:
         """Rehearsed before a release that changes what files state, and again after it, unedited."""
-        Invoice.objects.filter(pk=self.record.pk).update(buyer_country="DE", buyer_tax_id="123456789")
+        Invoice.objects.filter(pk=self.record.pk).update(
+            buyer_country="DE", buyer_tax_id="123456789", vat_treatment="np II"
+        )
         self.record.refresh_from_db()
         render = fa3.render
 

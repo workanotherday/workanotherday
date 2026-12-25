@@ -174,7 +174,6 @@ def draft_form(record: Invoice, **changes: object) -> dict[str, object]:
         "quantity": [str(line.quantity) for line in lines],
         "unit": [line.unit for line in lines],
         "price": [str(line.unit_net_price) for line in lines],
-        "vat_rate": "0",
         "vat_note": record.vat_note,
         "account_holder": record.account_holder,
         # In fours, as the form shows it.

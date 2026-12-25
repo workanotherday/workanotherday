@@ -6,8 +6,9 @@
 {% comment %}
 A draft's form, opened by Edit on its page and saving back to it (wad/views.py, invoice_edit).
 It holds what is the invoice's own; the parties are the seller's and the buyer's, shown on the
-invoice's page and changed on their own. Lines are added and removed, the total and the due date
-following what is typed (static/js/invoice-form.js); the server works out what is stored. The
+invoice's page and changed on their own. Lines are added and removed, the total, with
+any VAT, and the due date following what is typed (static/js/invoice-form.js); the server works out
+what is stored. The VAT rate follows from the parties, so it is shown and not asked for. The
 IBAN field is as wide as the longest IBAN, 34 characters, written in groups of four.
 {% endcomment %}
 {% block body %}
@@ -64,18 +65,20 @@ IBAN field is as wide as the longest IBAN, 34 characters, written in groups of f
                 {% field_error "lines" %}
                 <template data-line-template>{% include "wad/_invoice_line.html" with line=None %}</template>
                 <button type="button" class="btn btn-secondary self-start gap-2" data-adds-line>{% icon "plus" %}Add line</button>
-                <div class="border-t border-line pt-3 flex justify-end gap-6 text-sm"><span class="text-muted">Total</span><span class="money font-semibold" data-total>{{ invoice.currency }} {{ total|money }}</span></div>
+                <div class="border-t border-line pt-3 grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-right text-sm" data-vat-rate="{{ invoice.vat_rate|default:'0' }}">
+                    {% if invoice.vat_rate %}
+                    <span class="text-muted">Net</span><span class="money" data-net>{{ invoice.currency }} {{ invoice.net_total|money }}</span>
+                    <span class="text-muted">VAT {{ invoice.vat_rate }}%</span><span class="money" data-vat>{{ invoice.currency }} {{ invoice.vat_total|money }}</span>
+                    {% endif %}
+                    <span class="text-muted">Total</span><span class="money font-semibold" data-total>{{ invoice.currency }} {{ invoice.gross_total|money }}</span>
+                </div>
             </div></div>
         </section>
 
         <div class="grid gap-x-6 gap-y-8 lg:grid-cols-2">
             <section>
                 <div class="card"><div class="card-head"><h2>VAT</h2></div><div class="p-5 flex flex-col gap-5">
-                    <div class="max-w-48">
-                        <div class="field-head"><label for="vat_rate">VAT rate</label></div>
-                        <div class="flex"><input id="vat_rate" name="vat_rate" class="field field-joined min-w-0 flex-1 figures text-right" value="{% kept 'vat_rate' '0' %}" inputmode="decimal" {% invalid "vat_rate" %}><span class="field-addon">%</span></div>
-                        {% field_error "vat_rate" %}
-                    </div>
+                    <dl class="flex gap-6 text-sm"><dt class="text-muted">VAT rate</dt><dd>{% if invoice.vat_rate %}{{ invoice.vat_rate }}%{% elif reverse_charge %}Reverse charge{% elif invoice.vat_treatment == 'zw' %}Exempt{% else %}0%{% endif %}</dd></dl>
                     <div>
                         <div class="field-head"><label for="vat_note">Note</label>{% hint "vat-note-hint" about="About the note" %}Printed on the invoice.{% endhint %}</div>
                         <textarea id="vat_note" name="vat_note" rows="2" maxlength="{{ max_note_length }}" class="field w-full" {% invalid "vat_note" %}>{% kept "vat_note" invoice.vat_note %}</textarea>

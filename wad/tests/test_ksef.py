@@ -30,6 +30,9 @@ CREATED_AT = datetime.datetime(2026, 8, 12, 9, 30, tzinfo=datetime.UTC)
 
 SELLER = Seller(nip="5206611611", name="Sarniecki Software", address="ul. Przykladowa 1, 00-001 Warszawa")
 SWISS_BUYER = Buyer(name="Example AG", country="CH", address="Bahnhofstrasse 1, 8001 Zurich", tax_id="CHE-123.456.789")
+POLISH_BUYER = Buyer(
+    name="Przyklad sp. z o.o.", country="PL", address="ul. Dluga 5, 00-238 Warszawa", tax_id="5261040828"
+)
 GERMAN_BUYER = Buyer(name="Beispiel GmbH", country="DE", address="Hauptstrasse 1, 10115 Berlin", tax_id="123456789")
 
 
@@ -48,6 +51,7 @@ PAYMENT = Payment(
     account_number="PL61109010140000071219812874",
     bic="BREXPLPW",
 )
+EXEMPTION = "art. 113 ust. 1 ustawy o VAT"
 NOTE = "Reverse charge under art. 28b of the Polish VAT Act."
 
 
@@ -69,6 +73,8 @@ def _invoice(
         buyer=buyer,
         lines=lines,
         currency="CHF",
+        vat_treatment=tax_treatment(buyer.country) if buyer.country != "PL" else VatTreatment.EXEMPT,
+        exemption_basis=EXEMPTION if buyer.country == "PL" else "",
         service_period=(datetime.date(2026, 7, 1), datetime.date(2026, 7, 31)),
         payment=payment,
         note=note,
@@ -126,7 +132,7 @@ class TaxTreatmentTests(TestCase):
         assert VatTreatment.EU_SERVICES.value == "np II"
 
     def test_polish_buyer_is_rejected(self) -> None:
-        """A domestic sale is taxed in Poland and needs a VAT rate this module has none of."""
+        """A sale in Poland is taxed there, as its seller's VAT registration decides."""
         with pytest.raises(UnsupportedSaleError, match="Invoices to buyers in Poland can't be issued here"):
             tax_treatment("PL")
 
@@ -287,7 +293,9 @@ class RenderEuInvoiceTests(TestCase):
         assert fa3.states_seller_prefix(self.xml)
 
     def test_a_correction_states_the_prefix_too(self) -> None:
-        xml = fa3.render(dataclasses.replace(_correction(), buyer=GERMAN_BUYER), CREATED_AT)
+        xml = fa3.render(
+            dataclasses.replace(_correction(), buyer=GERMAN_BUYER, vat_treatment=VatTreatment.EU_SERVICES), CREATED_AT
+        )
 
         validate(xml)
         assert _text(xml, "fa:Podmiot1/fa:PrefiksPodatnika") == "PL"
@@ -295,7 +303,7 @@ class RenderEuInvoiceTests(TestCase):
     def test_a_correction_that_adds_the_prefix_states_the_seller_as_it_was(self) -> None:
         """The FA(3) handbook, 2.13.8: the seller in full as the corrected invoice stated it, where
         that changed even in part."""
-        correction = dataclasses.replace(_correction(), buyer=GERMAN_BUYER)
+        correction = dataclasses.replace(_correction(), buyer=GERMAN_BUYER, vat_treatment=VatTreatment.EU_SERVICES)
         xml = fa3.render(correction, CREATED_AT)
 
         validate(xml)
@@ -355,6 +363,120 @@ class RenderBuyerWithoutANumberTests(TestCase):
                     assert _text(xml, "fa:Podmiot2/fa:Adres/fa:KodKraju") == buyer.country
                     assert _text(xml, "fa:Fa/fa:FaWiersz/fa:P_12") == designation
                     assert _text(xml, "fa:Fa/fa:Adnotacje/fa:P_18") == "1"
+
+
+def _taxed(*lines: tuple[str, str, str]) -> tuple[InvoiceLine, ...]:
+    """Lines of so many days at a net price, each stating its VAT."""
+    return tuple(
+        InvoiceLine("Development", decimal.Decimal(days), "day", decimal.Decimal(price), decimal.Decimal(vat))
+        for days, price, vat in lines
+    )
+
+
+class RenderPolishSaleTests(TestCase):
+    """A sale to a business in Poland: exempt from VAT, or taxed at 23%."""
+
+    # Net 20.20. 23% of each line is 2.323, rounded to 2.32, and of the whole 4.646, to 4.65.
+    LINES = _taxed(("1", "10.10", "2.32"), ("1", "10.10", "2.32"))
+
+    def _summary(self, xml: bytes) -> dict[str, str | None]:
+        """The totals the file states, by field, with the VAT rate's own and the exempt one."""
+        validate(xml)
+        fields = ("P_13_1", "P_14_1", "P_14_1W", "P_13_7", "P_13_8", "P_13_9", "P_15")
+        stated = {field: _text(xml, f"fa:Fa/fa:{field}") for field in fields}
+
+        return {field: value for field, value in stated.items() if value is not None}
+
+    def _rows(self, xml: bytes, field: str) -> list[str | None]:
+        rows = etree.fromstring(xml).findall("fa:Fa/fa:FaWiersz", NS)
+
+        return [row.findtext(f"fa:{field}", namespaces=NS) for row in rows]
+
+    def _standard(self, currency: str = "PLN", **changes: object) -> Invoice:
+        in_pln = (
+            {}
+            if currency == "PLN"
+            else {"vat_pln": decimal.Decimal("19.71"), "exchange_rate": decimal.Decimal("4.2471")}
+        )
+        fields = {"vat_treatment": VatTreatment.STANDARD, "exemption_basis": "", "currency": currency, **in_pln}
+
+        return dataclasses.replace(_invoice(buyer=POLISH_BUYER, lines=self.LINES), **{**fields, **changes})
+
+    def test_the_buyer_is_identified_by_its_nip_and_the_seller_has_no_prefix(self) -> None:
+        for invoice in (_invoice(buyer=POLISH_BUYER), self._standard()):
+            with self.subTest(invoice.vat_treatment):
+                xml = fa3.render(invoice, CREATED_AT)
+
+                identity = _find(xml, "fa:Podmiot2/fa:DaneIdentyfikacyjne")
+                assert identity is not None
+                assert [(etree.QName(child).localname, child.text) for child in identity] == [
+                    ("NIP", POLISH_BUYER.tax_id),
+                    ("Nazwa", POLISH_BUYER.name),
+                ]
+                assert not fa3.states_seller_prefix(xml)
+                assert _text(xml, "fa:Fa/fa:Adnotacje/fa:P_18") == "2"
+
+    def test_an_exempt_invoice_states_the_provision(self) -> None:
+        xml = fa3.render(_invoice(buyer=POLISH_BUYER), CREATED_AT)
+
+        assert self._summary(xml) == {"P_13_7": "14400.00", "P_15": "14400.00"}
+        assert self._rows(xml, "P_12") == ["zw"]
+        assert self._rows(xml, "P_11Vat") == [None]
+        assert _text(xml, ".//fa:Zwolnienie/fa:P_19") == "1"
+        assert _text(xml, ".//fa:Zwolnienie/fa:P_19A") == fa3.exemption_basis(xml) == EXEMPTION
+
+    def test_a_correction_of_an_exempt_invoice_states_it_too(self) -> None:
+        invoice = dataclasses.replace(_invoice(buyer=POLISH_BUYER, lines=_days(16)), correction=CORRECTION)
+        xml = fa3.render(invoice, CREATED_AT)
+
+        assert self._summary(xml) == {"P_13_7": "-1600.00", "P_15": "-1600.00"}
+        assert fa3.exemption_basis(xml) == EXEMPTION
+        assert _find(xml, "fa:Fa/fa:Podmiot1K") is None
+
+    def test_a_taxed_invoice_states_the_vat_of_each_line_and_their_sum(self) -> None:
+        xml = fa3.render(self._standard(), CREATED_AT)
+
+        assert self._summary(xml) == {"P_13_1": "20.20", "P_14_1": "4.64", "P_15": "24.84"}
+        assert self._rows(xml, "P_12") == ["23", "23"]
+        assert self._rows(xml, "P_11Vat") == ["2.32", "2.32"]
+        assert self._rows(xml, "KursWaluty") == [None, None]
+        assert _text(xml, ".//fa:Zwolnienie/fa:P_19N") == "1"
+        assert fa3.exemption_basis(xml) == ""
+
+    def test_a_taxed_invoice_in_another_currency_states_its_vat_in_pln(self) -> None:
+        """The rate is each line's: the invoice's own field for one is for advance payments."""
+        xml = fa3.render(self._standard("EUR"), CREATED_AT)
+
+        assert self._summary(xml) == {"P_13_1": "20.20", "P_14_1": "4.64", "P_14_1W": "19.71", "P_15": "24.84"}
+        assert self._rows(xml, "KursWaluty") == ["4.2471", "4.2471"]
+        assert _find(xml, "fa:Fa/fa:KursWalutyZ") is None
+
+    def test_a_correction_of_a_taxed_invoice_states_the_difference(self) -> None:
+        """In PLN the difference as given: 2.32 at 4.2471 would be 9.85."""
+        after = self.LINES[:1]
+        correction = dataclasses.replace(CORRECTION, before=self.LINES)
+
+        in_pln = fa3.render(self._standard(lines=after, correction=correction), CREATED_AT)
+        assert self._summary(in_pln) == {"P_13_1": "-10.10", "P_14_1": "-2.32", "P_15": "-12.42"}
+
+        in_euro = self._standard("EUR", lines=after, correction=correction, vat_pln=decimal.Decimal("-9.86"))
+        xml = fa3.render(in_euro, CREATED_AT)
+        assert self._summary(xml) == {"P_13_1": "-10.10", "P_14_1": "-2.32", "P_14_1W": "-9.86", "P_15": "-12.42"}
+        assert self._rows(xml, "KursWaluty") == ["4.2471"] * 3
+
+        withdrawn = self._standard("EUR", lines=(), correction=correction, vat_pln=decimal.Decimal("-19.71"))
+        assert self._summary(fa3.render(withdrawn, CREATED_AT)) == {
+            "P_13_1": "-20.20",
+            "P_14_1": "-4.64",
+            "P_14_1W": "-19.71",
+            "P_15": "-24.84",
+        }
+
+    def test_what_the_law_wants_on_it_cannot_be_left_out(self) -> None:
+        with pytest.raises(UnsupportedSaleError, match="provision"):
+            dataclasses.replace(_invoice(buyer=POLISH_BUYER), exemption_basis="")
+        with pytest.raises(UnsupportedSaleError, match="in PLN"):
+            self._standard("EUR", vat_pln=None)
 
 
 class CorrectionTests(TestCase):
@@ -427,7 +549,13 @@ class RenderCorrectionTests(TestCase):
         lines = tuple(dataclasses.replace(line, description="Consulting services") for line in CORRECTION.before)
 
         for name, invoice, summary in (
-            ("EU", dataclasses.replace(_correction(lines=lines), buyer=GERMAN_BUYER), "P_13_9"),
+            (
+                "EU",
+                dataclasses.replace(
+                    _correction(lines=lines), buyer=GERMAN_BUYER, vat_treatment=VatTreatment.EU_SERVICES
+                ),
+                "P_13_9",
+            ),
             ("outside the EU", _correction(lines=lines), "P_13_8"),
         ):
             with self.subTest(name):
@@ -596,6 +724,7 @@ class ValidationTests(TestCase):
             buyer=SWISS_BUYER,
             lines=DEFAULT_LINES,
             currency="CHF",
+            vat_treatment=VatTreatment.OUTSIDE_EU,
         )
 
         with pytest.raises(ValueError, match="10 digits"):
