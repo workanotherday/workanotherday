@@ -17,6 +17,9 @@ What the application does not do, where that is not obvious. The README lists th
   base for the insured person's own incapacity for work. No official text says whether care of a family member counts.
 - **A month entirely on zasiłek chorobowy has no DRA file.** ZUS's guides show no such DRA, so it is filled in by hand,
   as a corrected DRA is.
+- **An overpayment for zasiłek chorobowy comes off only the same kind of składki.** Społeczne lower later społeczne, and
+  FP and FS later FP and FS. If they are no longer owed, for example after a job starts, the rest never comes off the
+  składka zdrowotna, and the transfer shown is higher than ZUS needs.
 - **An overpayment for zasiłek chorobowy only lowers the transfers of later months.** A refund by ZUS is not recorded.
   If the days are lowered, or the month's składka zdrowotna is raised, once the overpayment has come off a payment, what
   ZUS is then owed is not added to the next transfer. A payment made before the days were last changed, but recorded
