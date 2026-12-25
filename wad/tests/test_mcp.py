@@ -1150,6 +1150,24 @@ class TaxToolTests(CallerMixin, TaxpayerTestCase):
         month = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 3})
         assert month["social"]["sick_days"] == 10
 
+    def test_a_month_states_what_to_transfer_after_an_overpayment(self) -> None:
+        """March paid in full, its days entered after: what they take off is credited to April's składki."""
+        march = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 3})
+        social = D(str(march["social"]["total"]))
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=datetime.date(YEAR, 3, 1),
+            paid_on=datetime.date(YEAR, 4, 20),
+            social=social - D(str(march["social"]["funds"])),
+            funds=march["social"]["funds"],
+        )
+        self.seller.sick_leaves.create(month=datetime.date(YEAR, 3, 1), days=31)
+
+        april = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 4})
+        skladki = april["obligations"][1]
+        assert D(str(skladki["credited"])) == social
+        assert D(str(skladki["to_transfer"])) == D(str(skladki["amount"])) - social
+
     def test_a_pit28_payment_is_listed_under_the_year_it_settles(self) -> None:
         """It covers no month, so the year it settles is what places it, as the return's own year."""
         TaxPayment.objects.create(

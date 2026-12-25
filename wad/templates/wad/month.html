@@ -307,13 +307,13 @@ month kept here does.
             {% if sick_leave_offered %}
             <section>
                 <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Zasiłek chorobowy</h2>
-                    {% hint "hint-sick-leave" about="About zasiłek chorobowy" guide=guide_taxes|add:"#zasilek-chorobowy" %}Enter the calendar days ZUS pays you zasiłek chorobowy or świadczenie rehabilitacyjne for, weekends included. They reduce the składki społeczne.{% endhint %}</div></div>
+                    {% hint "hint-sick-leave" about="About zasiłek chorobowy" guide=guide_taxes|add:"#zasilek-chorobowy" %}Enter the calendar days ZUS pays you zasiłek chorobowy or świadczenie rehabilitacyjne for, weekends included. They reduce the składki społeczne. If you paid the month in full, record that payment first.{% endhint %}</div></div>
                     <form method="post" action="{% url 'sick_leave_save' pk=seller.pk year=month.year month=month.month %}" class="px-5 py-4 flex flex-wrap items-end gap-3" novalidate>
                         {% csrf_token %}
                         <div>
                             <label for="sick_days" class="form-label">Days in {{ month.date|date:"F" }}</label>
                             <input type="text" id="sick_days" name="days" inputmode="numeric" autocomplete="off" placeholder="0"
-                                   value="{% typed "sick_days" sick_leave.days %}" class="field w-20 figures" {% invalid "sick_days" %}>
+                                   value="{% typed "sick_days" sick_days %}" class="field w-20 figures" {% invalid "sick_days" %}>
                             {% field_error "sick_days" %}
                         </div>
                         <button type="submit" class="btn btn-secondary">Save</button>

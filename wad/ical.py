@@ -433,7 +433,7 @@ def month_note(month: obligations.Month) -> str:
             nothing.append(f"{capfirst(label)} {'to correct' if obligation.awaits_correction else 'settled'} in PIT-28")
             continue
 
-        if obligation.amount is None:
+        if obligation.amount is None or obligation.to_transfer is None:
             continue
 
         if not obligation.amount and not obligation.paid:
@@ -441,10 +441,10 @@ def month_note(month: obligations.Month) -> str:
             continue
 
         if not obligation.is_settled:
-            to_pay.append(f"{label} {money(obligation.amount)}")
+            to_pay.append(f"{label} {money(obligation.to_transfer)}")
             continue
 
-        paid.append(f"{label} {money(obligation.paid)}")
+        paid.append(f"{label} {money(obligation.transferred)}")
         if obligation.rest:
             to_pay.append(f"{label} {money(obligation.rest)}")
 

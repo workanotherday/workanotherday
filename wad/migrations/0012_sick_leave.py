@@ -29,10 +29,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             options={
-                "ordering": ["-month"],
-                "constraints": [
-                    models.UniqueConstraint(fields=("seller", "month"), name="unique_sick_leave_per_month")
-                ],
+                "ordering": ["-month", "-created_at"],
             },
         ),
     ]

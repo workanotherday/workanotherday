@@ -311,6 +311,10 @@ class Obligation:
     # right (`Deadline.corrects`). Never for a return recorded by hand, which states nothing.
     restated: bool = False
 
+    # What ZUS counts towards it from months overpaid for zasiłek chorobowy, which is not transferred
+    # (`contributions.credited`). `amount` and `paid` count it.
+    credited: decimal.Decimal = ZERO
+
     @property
     def is_settled(self) -> bool:
         """Whether a payment has been recorded against this."""
@@ -345,6 +349,20 @@ class Obligation:
         """Whether it is owed here and not what the year's filed PIT-28 states, paid or not, so that it
         goes into a correction rather than being settled by that return."""
         return self.restated and self.owed
+
+    @property
+    def to_transfer(self) -> decimal.Decimal | None:
+        """What the transfer still to make comes to: the figure less what is counted towards it, or,
+        once one is recorded, the rest. Nothing where there is no figure."""
+        if self.amount is None:
+            return None
+
+        return self.rest if self.is_settled else self.amount - self.credited
+
+    @property
+    def transferred(self) -> decimal.Decimal:
+        """What the transfers recorded came to."""
+        return self.paid - self.credited if self.is_settled else self.paid
 
     @property
     def shortfall(self) -> decimal.Decimal:
@@ -459,6 +477,9 @@ class Month:
     # (`CORRECTION_DUE`), or None once it has passed.
     correct_by: datetime.date | None = None
 
+    # What ZUS counts towards the month's składki from other months overpaid for zasiłek chorobowy.
+    credited: contributions.Parts = contributions.NOTHING
+
     @property
     def base(self) -> decimal.Decimal:
         """The podstawa this month's ryczałt is worked out from: `taxable` to whole złote.
@@ -561,6 +582,7 @@ class Month:
                 paid_on=self.contributions_paid_on,
                 owed=not self.handled_elsewhere,
                 month_only=self.contributions_month_only,
+                credited=self.credited.total,
             ),
         )
 
@@ -726,7 +748,7 @@ class Schedule:
     contributions_paid: tuple[ContributionPayment, ...]
     # What ZUS counted towards those payments from a month overpaid for zasiłek chorobowy, which they
     # are recorded with and did not transfer (`contributions.credited`).
-    credited: contributions.Credit
+    credited: contributions.Parts
     # Every ryczałt payment recorded against a month of this year, whether or not the month
     # is one this schedule lists, and, in the first month's year, the total Ryczałt paid stores
     # for the months handled elsewhere (`Seller.earlier_ryczalt_paid`).
@@ -1098,6 +1120,7 @@ def schedule(
                 returned=tax_return is not None and (day > due_on or _return_paid_up(seller, year, tax_return)),
                 restated=stated is not None and tax != stated.get(month, ZERO),
                 correct_by=correct_by if day <= correct_by else None,
+                credited=credited.by_month.get(datetime.date(year, month, 1), contributions.NOTHING),
             )
         )
 
@@ -1114,7 +1137,7 @@ def schedule(
         mixed_rates=len(rates) > 1,
         register=register,
         contributions_paid=tuple(contributions_paid),
-        credited=credited,
+        credited=credited.of(contributions_paid),
         paid=sum(settled.values(), _earlier_paid(seller, year)),
         deadlines=(),
         holiday_application=None,
@@ -1962,8 +1985,8 @@ def bracket_at(brackets: tuple[Bracket, ...], revenue: decimal.Decimal, *, reach
 def _contributions(
     seller: Seller,
     year: int,
-) -> tuple[list[ContributionPayment], contributions.Credit, dict[int, decimal.Decimal], dict[int, decimal.Decimal]]:
-    """A year's contribution payments, what ZUS counted towards them, and what they come to by the month they
+) -> tuple[list[ContributionPayment], contributions.Credits, dict[int, decimal.Decimal], dict[int, decimal.Decimal]]:
+    """A year's contribution payments, what ZUS counts towards them, and what they come to by the month they
     were paid in.
 
     The first grouping is the social contributions alone, which art. 81 ust. 2g takes off the
@@ -1980,8 +2003,8 @@ def _contributions(
     """
     payments = list(ContributionPayment.objects.filter(seller=seller, paid_on__year=year))
 
-    credited = contributions.credited(seller, payments)
-    paid = {payment.pk: payment.social - credited[payment.pk].social for payment in payments}
+    credited = contributions.credited(seller, year)
+    paid = {payment.pk: payment.social - credited.of([payment]).social for payment in payments}
     social = _grouped((payment.paid_on.month, paid[payment.pk]) for payment in payments)
     deductible = _grouped(
         (
@@ -1991,12 +2014,7 @@ def _contributions(
         for payment in payments
     )
 
-    total = contributions.Credit(
-        sum((credit.social for credit in credited.values()), ZERO),
-        sum((credit.funds for credit in credited.values()), ZERO),
-    )
-
-    return payments, total, social, deductible
+    return payments, credited, social, deductible
 
 
 def dra_reason(

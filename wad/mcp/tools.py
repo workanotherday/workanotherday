@@ -891,6 +891,10 @@ def _month_state(month: obligations.Month) -> dict:
                 "label": obligation.kind.label,
                 "amount": obligation.amount,
                 "unknown_because": obligation.reason,
+                # What of the figure ZUS counts towards it from a month overpaid for zasiłek chorobowy, and
+                # what is left to transfer.
+                "credited": obligation.credited,
+                "to_transfer": obligation.to_transfer,
                 # Not owed here for a month handled elsewhere, whose figure is still stated.
                 "owed": obligation.owed,
                 "paid": obligation.paid,
@@ -1548,7 +1552,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
     taxes_paid = TaxPayment.objects.filter(seller=seller)
     vat_paid = seller.vat_payments.all()
     granted = seller.contribution_holidays.all()
-    sick_leaves = seller.sick_leaves.all()
+    sick_days = contributions.sick_days(seller)
 
     if arguments.get("year") is not None:
         year = _year(arguments)
@@ -1559,7 +1563,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
         # answer reads as this year's contribution having been waived, which is a month the
         # taxpayer would then not pay.
         granted = granted.filter(month__year=year)
-        sick_leaves = sick_leaves.filter(month__year=year)
+        sick_days = {month: days for month, days in sick_days.items() if month.year == year}
 
     return {
         "seller_id": seller.id,
@@ -1593,7 +1597,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
             for payment in vat_paid
         ],
         "contribution_holidays": [{"month": holiday.month} for holiday in granted],
-        "sick_leaves": [{"month": leave.month, "days": leave.days} for leave in sick_leaves],
+        "sick_leaves": [{"month": month, "days": days} for month, days in sick_days.items()],
     }
 
 
@@ -2244,6 +2248,8 @@ TOOLS: tuple[Tool, ...] = (
             + VAT_FIELDS
             + " "
             + SETTLED_IN_RETURN
+            + " Pay to_transfer, not amount: it is lower by credited, what an earlier month overpaid for zasilek "
+            "chorobowy, which ZUS counts towards this one."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR, "month": MONTH}, required=["seller_id", "month"]),
         answer=get_month,

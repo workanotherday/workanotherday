@@ -16,7 +16,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final
 
 from wad import parties
 from wad.calendar_utils import POLAND_TZ
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Iterable
 
-    from wad.models import ContributionPayment
+    from wad.models import ContributionPayment, SickLeave
 
 # Art. 22 ust. 1 pkt 1 and 2: emerytalne and rentowe, as percentages of the base. Both are
 # split between payer and insured for an employee, and borne whole by a sole trader insuring
@@ -599,7 +599,7 @@ class Year:
         return cls(
             announced=SocialContributionYear.objects.filter(year=year).first(),
             granted=frozenset(seller.contribution_holidays.filter(month__year=year).values_list("month", flat=True)),
-            sick_days=dict(seller.sick_leaves.filter(month__year=year).values_list("month", "days")),
+            sick_days=sick_days(seller),
         )
 
 
@@ -754,17 +754,62 @@ def insured_days(seller: Seller, month: datetime.date) -> int:
     return calendar.monthrange(month.year, month.month)[1] if days is None else days
 
 
-class Credit(NamedTuple):
-    """What ZUS counted towards a payment from a month overpaid for zasiłek chorobowy: the social
-    insurances, and FP and FS."""
+def sick_days(seller: Seller) -> dict[datetime.date, int]:
+    """The days on zasiłek chorobowy by the first of their month, as entered last (`SickLeave`), for the
+    months that have any."""
+    entered = seller.sick_leaves.order_by("created_at").values_list("month", "days")
 
-    social: decimal.Decimal
-    funds: decimal.Decimal
+    return {month: days for month, days in dict(entered).items() if days}
 
 
-def credited(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uuid.UUID, Credit]:
-    """What each payment is recorded with that it did not transfer, which the ryczałt's deduction and the
-    health band leave out.
+@dataclasses.dataclass(frozen=True)
+class Parts:
+    """The two parts of a month's składki that fall with zasiłek chorobowy: the social insurances, and FP
+    and FS."""
+
+    social: decimal.Decimal = ZERO
+    funds: decimal.Decimal = ZERO
+
+    @property
+    def total(self) -> decimal.Decimal:
+        """Both parts together."""
+        return self.social + self.funds
+
+    def __add__(self, other: Parts) -> Parts:
+        return Parts(self.social + other.social, self.funds + other.funds)
+
+    def __sub__(self, other: Parts) -> Parts:
+        return Parts(self.social - other.social, self.funds - other.funds)
+
+    def capped(self, most: Parts) -> Parts:
+        """Each part up to that of `most`, and never less than nothing."""
+        return Parts(max(min(self.social, most.social), ZERO), max(min(self.funds, most.funds), ZERO))
+
+
+NOTHING: Final = Parts()
+
+
+@dataclasses.dataclass(frozen=True)
+class Credits:
+    """What ZUS counts towards a taxpayer's składki from months overpaid for zasiłek chorobowy
+    (`credited`)."""
+
+    # What each payment recorded did not transfer, for those anything was counted towards.
+    by_payment: dict[uuid.UUID, Parts] = dataclasses.field(default_factory=dict)
+    # The same by the month whose składki it is: of the payments recorded for it, or, for a month not
+    # paid yet, what its transfer is less by.
+    by_month: dict[datetime.date, Parts] = dataclasses.field(default_factory=dict)
+    # What no payment recorded has used yet.
+    left: Parts = NOTHING
+
+    def of(self, payments: Iterable[ContributionPayment]) -> Parts:
+        """What was counted towards `payments`, together."""
+        return sum((self.by_payment.get(payment.pk, NOTHING) for payment in payments), NOTHING)
+
+
+def credited(seller: Seller, year: int) -> Credits:
+    """What ZUS counts towards each month's składki, to the end of `year` or to the last month paid where
+    that is later. The transfers, the ryczałt's deduction and the health band leave it out.
 
     A month on zasiłek chorobowy paid before its days were entered was paid in full, as ZUS asks until
     it grants the zasiłek. That month counts all it paid, in the month it was paid: the deduction is of
@@ -772,49 +817,112 @@ def credited(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uu
     health act for the band), and one given back later is added in the year it comes back, not taken out
     of the year it was paid (art. 21 ust. 2a of the ryczałt act). ZUS counts what is over the reduced
     składki towards later ones (art. 24 ust. 6a ustawy o sus), so less is transferred for those. They are
-    recorded in full, so it comes off here, from the first payment made once the days are entered.
+    recorded in full, so it comes off here.
+
+    It goes to the months after the one overpaid, in their order, paid or not, and what a month's składki
+    can't take goes on to the next. An earlier month not recorded as paid takes none: ZUS would have
+    settled it from the payment of the month overpaid. A payment takes what was overpaid by the days
+    entered when it was made, so entering others later changes no payment already recorded.
 
     A payment for a month handled elsewhere is recorded at what was transferred, so nothing comes off
     it, nor off any other for its zasiłek.
     """
-    nothing = Credit(decimal.Decimal(0), decimal.Decimal(0))
-    credit = {payment.pk: nothing for payment in payments}
-
     first = seller.taxes_from
-    leaves = [] if first is None else list(seller.sick_leaves.filter(month__gte=first).order_by("created_at"))
-    if not leaves:
-        return credit
+    entered: dict[datetime.date, list[SickLeave]] = {}
+    if first is not None:
+        for leave in seller.sick_leaves.filter(month__gte=first).order_by("month", "created_at"):
+            entered.setdefault(leave.month, []).append(leave)
+    if first is None or not entered:
+        return Credits()
 
-    made = list(seller.contribution_payments.filter(covers__gte=first).order_by("paid_on", "created_at"))
-    insurances = {payment.pk: payment.social for payment in made}
-    funds = {payment.pk: payment.funds for payment in made}
-    for leave in leaves:
-        owed = social(seller, leave.month.year, leave.month.month)
-        if owed is None or not owed.sick_days:
-            continue
+    made: dict[datetime.date, list[ContributionPayment]] = {}
+    for payment in seller.contribution_payments.filter(covers__gte=first).order_by("paid_on", "created_at"):
+        made.setdefault(payment.covers, []).append(payment)  # ty: ignore[no-matching-overload]
 
-        paid = [payment for payment in made if payment.covers == leave.month]
-        entered = leave.created_at.astimezone(POLAND_TZ).date()
-        later = [payment.pk for payment in made if payment.covers != leave.month and payment.paid_on >= entered]
-        _take_off(insurances, later, sum((payment.social for payment in paid), -owed.insurances))
-        _take_off(funds, later, sum((payment.funds for payment in paid), -owed.funds))
+    overpaid = _Overpaid(seller, entered, made)
+    used = dict.fromkeys(entered, NOTHING)
+    by_payment: dict[uuid.UUID, Parts] = {}
+    by_month: dict[datetime.date, Parts] = {}
+    left = NOTHING
 
-    for payment in made:
-        if payment.pk in credit:
-            credit[payment.pk] = Credit(payment.social - insurances[payment.pk], payment.funds - funds[payment.pk])
+    month = min(entered)
+    while month <= max([datetime.date(year, 12, 1), *made]):
+        for payment in made.get(month, [None]):
+            room = overpaid.owed(month) if payment is None else Parts(payment.social, payment.funds)
+            taken = NOTHING
+            for source in entered:
+                if source < month:
+                    counted = (overpaid.when(source, payment) - used[source]).capped(room - taken)
+                    used[source] += counted
+                    taken += counted
 
-    return credit
+            by_month[month] = by_month.get(month, NOTHING) + taken
+            if payment is None:
+                left += taken
+            else:
+                by_payment[payment.pk] = taken
+
+        month = _shifted(month, 1)
+
+    for source in entered:
+        over = overpaid.when(source)
+        left += (over - used[source]).capped(over)
+
+    return Credits(by_payment, by_month, left)
 
 
-def _take_off(transferred: dict[uuid.UUID, decimal.Decimal], later: list[uuid.UUID], over: decimal.Decimal) -> None:
-    """Take what a month was overpaid off what the payments `later` transferred, the first of them first."""
-    for payment in later:
-        if over <= 0:
-            break
+class _Overpaid:
+    """What each month on zasiłek chorobowy was paid over its reduced składki, by the days `entered` for
+    it, oldest first, and the payments `made` for each month (`credited`)."""
 
-        taken = min(over, transferred[payment])
-        transferred[payment] -= taken
-        over -= taken
+    def __init__(
+        self,
+        seller: Seller,
+        entered: dict[datetime.date, list[SickLeave]],
+        made: dict[datetime.date, list[ContributionPayment]],
+    ) -> None:
+        self.seller = seller
+        self.entered = entered
+        self.made = made
+        self.years: dict[int, Year] = {}
+
+    def owed(self, month: datetime.date, days: int | None = None) -> Parts:
+        """What the month owes with `days` on zasiłek, those entered last where none are given. Nothing
+        where it cannot be worked out."""
+        if month.year not in self.years:
+            self.years[month.year] = Year.read(self.seller, month.year)
+
+        published = self.years[month.year]
+        if days is not None:
+            published = dataclasses.replace(published, sick_days={month: days})
+
+        owed = social(self.seller, month.year, month.month, published)
+
+        return NOTHING if owed is None else Parts(owed.insurances, owed.funds)
+
+    def when(self, month: datetime.date, payment: ContributionPayment | None = None) -> Parts:
+        """How much `month` was overpaid by the days entered when `payment` was made, or by those entered
+        last where it is one still to make.
+
+        Only what the days took off after the month was paid: składki that differ for another reason, such
+        as chorobowe turned off since, were not overpaid."""
+        paid = self.made.get(month)
+        if paid is None:
+            return NOTHING
+
+        leaves = self.entered[month]
+        stated = [leave.days for leave in leaves if leave.created_at < paid[-1].created_at]
+        known = [leave.days for leave in leaves if payment is None or _entered_by(leave, payment)]
+        owed = self.owed(month, known[-1] if known else 0)
+        paid_over = sum((Parts(each.social, each.funds) for each in paid), NOTHING) - owed
+
+        return (self.owed(month, stated[-1] if stated else 0) - owed).capped(paid_over)
+
+
+def _entered_by(leave: SickLeave, payment: ContributionPayment) -> bool:
+    """Whether the days were entered when the payment was made, so that it was made at the amount they
+    leave: by the day it was made, and before it was recorded."""
+    return leave.created_at.astimezone(POLAND_TZ).date() <= payment.paid_on and leave.created_at < payment.created_at
 
 
 def _insured_days(seller: Seller, month: datetime.date) -> int | None:

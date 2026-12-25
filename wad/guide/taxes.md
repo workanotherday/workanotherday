@@ -201,22 +201,27 @@ Days of zasiłek chorobowy or świadczenie rehabilitacyjne reduce the podstawa o
 FS in proportion (art. 18 ust. 10 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)). With 10 such days
 in November, you pay for the other 20. The składka zdrowotna is still due in full.
 
-1. If ZUS has not granted the zasiłek by the due date, file the month's DRA and pay it in full.
+1. If ZUS has not granted the zasiłek by the due date, file the month's DRA and pay it in full. Record the payment
+   before you enter the days: it is recorded at the amount the month's page shows.
 2. Once ZUS grants it, enter the days under **Zasiłek chorobowy** on the month's page. Count calendar days, weekends
    included.
 3. If you have already filed the DRA, [correct it](https://www.biznes.gov.pl/pl/portal/00289) in ePłatnik's wizard within
    7 days (art. 47 ust. 3 and 3b). The month's page has the new figures.
-4. The month's page also shows what you overpaid. ZUS counts it towards later składki (art. 24 ust. 6a), so transfer
-   that much less for the next month. You can claim a refund instead.
+4. The month's page also shows what you overpaid. ZUS counts it towards later składki (art. 24 ust. 6a), so the page of
+   the next month you pay shows a lower amount to transfer. What that month can't take goes on to the one after it. You
+   can claim a refund instead.
 
 Składki come off your przychód as you pay them (art. 11 ust. 1 of the
 [ryczałt act](https://eli.gov.pl/eli/DU/2025/843)). So the month you paid in full keeps its deduction, and less comes off
 for the next payment:
 
-- Record the next payment on its month's page as usual. Work Another Day takes the overpayment off its deduction if the
-  payment was made on the day you entered the days or later, so enter them before you transfer less.
+- Record the next payment on its month's page as usual. If you made it on the day you entered the days or later, it
+  counts as the lower amount. If you made it earlier, it counts in full, and the month after shows the lower amount.
+- If you entered the days before you recorded the full payment, set them to 0, record the payment and enter them again.
+- If you lower the days once the overpayment has come off a payment, ZUS is owed the difference. Work Another Day doesn't
+  add it to your next transfer.
 - If ZUS refunds the overpayment, you add it to your przychód in the PIT-28 of the year you get it (art. 21 ust. 2a).
-  Work Another Day [doesn't cover that PIT-28](#not-covered), and still takes the overpayment off your next payment.
+  Work Another Day [doesn't cover that PIT-28](#not-covered), and still takes the overpayment off your next transfer.
 
 If the whole month is on zasiłek, no składki społeczne are due. [Fill in its DRA by hand](#dra-by-hand).
 

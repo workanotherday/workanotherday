@@ -863,6 +863,9 @@ class SickLeave(models.Model):
     Entered rather than worked out: only ZUS says which days it pays for, after the 90 days of
     waiting (art. 4 ust. 1 pkt 2 ustawy zasiłkowej) and its other conditions. Calendar days, as the
     base is divided by them, so days off booked in a contract, which are working days, are not these.
+
+    A row for each number entered, the last one standing, 0 taking the days off: a payment made before
+    then keeps what it was made at (`contributions.credited`).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -875,10 +878,7 @@ class SickLeave(models.Model):
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
 
     class Meta:
-        ordering: ClassVar = ["-month"]
-        constraints: ClassVar = [
-            models.UniqueConstraint(fields=["seller", "month"], name="unique_sick_leave_per_month"),
-        ]
+        ordering: ClassVar = ["-month", "-created_at"]
 
     def __str__(self) -> str:
         return f"Zasiłek {self.month:%Y-%m}: {self.days}"

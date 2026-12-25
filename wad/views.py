@@ -5882,7 +5882,9 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             "ryczalt_symbol": tax_payments.RYCZALT_SYMBOL,
             "ryczalt_title": tax_payments.transfer_title(seller, due.date, tax_payments.RYCZALT_SYMBOL),
             "transfer_amounts": {
-                obligation.kind.value: f"{obligation.amount:.2f}" for obligation in due.obligations if obligation.amount
+                obligation.kind.value: f"{obligation.to_transfer:.2f}"
+                for obligation in due.obligations
+                if obligation.amount
             },
             # Wakacje składkowe, for a month under a regime that owes składki społeczne at all, or one
             # recorded as granted before the seller's page said it owes none, to take it off again.
@@ -5892,7 +5894,7 @@ def month_view(request: AuthenticatedHttpRequest, pk: str, year: int, month: int
             # The days on zasiłek chorobowy, for a month owing składki społeczne, which they reduce: not
             # one under wakacje składkowe, whose base they don't (art. 18d ustawy o sus).
             "sick_leave_offered": not granted and regime is not None and regime.owes_social,
-            "sick_leave": seller.sick_leaves.filter(month=due.date).first(),
+            "sick_days": contributions.sick_days(seller).get(due.date, ""),
             "holiday_claimable": obligations.is_claimable(seller, due.date),
             "vat_ue": (
                 _month_chip(vat_ue, today, correction="VAT-UEK due")
@@ -6113,8 +6115,8 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
     days are taken at any time, and a DRA already filed is then to be corrected. A payment recorded
     keeps what was transferred and its deduction: the page shows it as overpaid, and the overpayment
     comes off the payments made next (`contributions.credited`). One for a month handled elsewhere
-    that was not the whole DRA as worked out before is divided again, its DRA having declared the
-    reduced składki.
+    that was not the whole DRA without zasiłek is divided again, its DRA having declared the reduced
+    składki.
     """
     typed = {"sick_days": str(request.POST.get("days", "")).strip()}
 
@@ -6132,14 +6134,10 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
             refusal = f"Enter a number of days from 0 to {most}."
             return feedback.refuse(request, refusal, "month", **page, field="sick_days", typed=typed)
 
-        held = seller.sick_leaves.filter(month=before.date).first()
-        if days == (held.days if held else 0):
+        if days == contributions.sick_days(seller).get(before.date, 0):
             return redirect("month", pk=seller.pk, year=year, month=month)
 
-        if days:
-            SickLeave.objects.update_or_create(seller=seller, month=before.date, defaults={"days": days})
-        else:
-            seller.sick_leaves.filter(month=before.date).delete()
+        SickLeave.objects.create(seller=seller, month=before.date, days=days)
 
         after = _taxpayer_month(seller, year, month)
         if (
@@ -6147,20 +6145,34 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
             and after.contributions_paid_on is not None
             and after.social is not None
             and after.health is not None
-            and before.contributions_paid != before.dra_total
+            and not _paid_without_sick_leave(seller, after)
         ):
             obligations.resplit(seller, after.date, after.social, after.health)
 
-    _, skladki = after.obligations
+        left = contributions.credited(seller, year).left.total
+
     said = []
     if after.is_declared:
         said.append(f"If {after.date:%B}'s DRA was filed with other składki, correct it in ePłatnik.")
-    if skladki.owed and skladki.overpayment:
-        said.append(f"You overpaid {money(skladki.overpayment)}: transfer that much less for your next składki.")
+    if left:
+        said.append(f"You overpaid {money(left)}. It comes off the next składki you pay.")
     if said:
         feedback.notice(request, " ".join(["Saved.", *said]))
 
     return redirect("month", pk=seller.pk, year=year, month=month)
+
+
+def _paid_without_sick_leave(seller: Seller, paid: obligations.Month) -> bool:
+    """Whether a month was paid the whole DRA it owes without its days on zasiłek chorobowy, with or
+    without the FP and FS its payer's age leaves off (`contributions.Social.funds_past_age`)."""
+    published = dataclasses.replace(contributions.Year.read(seller, paid.year), sick_days={})
+    owed = contributions.social(seller, paid.year, paid.month, published)
+    if owed is None or paid.health is None:
+        return False
+
+    whole = owed.total + paid.health
+
+    return paid.contributions_paid in {whole, whole + owed.funds_past_age}
 
 
 def _holiday_taken(seller: Seller, granted: datetime.date) -> str:

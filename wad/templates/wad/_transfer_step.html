@@ -16,6 +16,9 @@ PIT-28 settles is not due (`returned`): a fold records it where it was paid befo
 (`ryczalt_until`). One that return states otherwise, paid or not, goes into a correction
 (`awaits_correction`).
 
+Składki that ZUS counts an overpayment for zasiłek chorobowy towards (`credited`) are transferred less by
+it, and the step says so.
+
 What was paid can differ from the figure: one that moved since, or, for the ryczałt of a year at
 several rates, one paid when it had no figure here and its payer worked the amount out.
 {% endcomment %}
@@ -23,10 +26,10 @@ several rates, one paid when it had no figure here and its payer worked the amou
     <div>
         <div class="flex items-baseline justify-between gap-3">
             <h2 class="font-semibold leading-7">{{ name }}</h2>
-            {% if obligation.amount is not None %}<span class="money text-sm">{{ obligation.amount|money }}</span>{% endif %}
+            {% if obligation.amount is not None %}<span class="money text-sm">{% if obligation.is_settled %}{{ obligation.amount|money }}{% else %}{{ obligation.to_transfer|money }}{% endif %}</span>{% endif %}
         </div>
         <p class="text-sm {% if state == 'waiting' %}text-subtle{% else %}text-muted{% endif %}">
-            {% if state == "done" %}{% if not obligation.owed or obligation.amount is None %}Paid <span class="money">{{ obligation.paid|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% else %}Paid {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% endif %}{% if obligation.awaits_correction %} {% include "wad/_correct_pit28.html" %}{% endif %}
+            {% if state == "done" %}{% if not obligation.owed or obligation.amount is None %}Paid <span class="money">{{ obligation.paid|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% elif obligation.credited %}Paid <span class="money">{{ obligation.transferred|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}: <span class="money">{{ obligation.paid|money }}</span> less <span class="money">{{ obligation.credited|money }}</span> overpaid for zasiłek.{% else %}Paid {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% endif %}{% if obligation.awaits_correction %} {% include "wad/_correct_pit28.html" %}{% endif %}
             {% elif state == "open" %}{{ payee }}, by {{ month.due_on|date:"j M" }}.
             {% elif state == "elsewhere" or state == "unstated" or state == "ryczalt_paid" %}Before your first month in Work Another Day.{% if state == "ryczalt_paid" %} Enter what you paid in <a href="{% url 'joining_ryczalt' seller.pk %}" class="link">Ryczałt paid</a>.{% endif %}
             {% elif obligation.awaits_correction %}{% include "wad/_correct_pit28.html" %}
@@ -36,6 +39,9 @@ several rates, one paid when it had no figure here and its payer worked the amou
             {% elif obligation.amount is None %}{{ obligation.reason|default:"No figure." }}
             {% else %}Nothing to pay.{% endif %}
         </p>
+        {% if obligation.credited and not obligation.is_settled %}
+        <p class="text-sm text-muted"><span class="money">{{ obligation.amount|money }}</span> less <span class="money">{{ obligation.credited|money }}</span> overpaid for zasiłek.</p>
+        {% endif %}
     </div>
     {% if state == "done" %}
     {% if obligation.owed and obligation.paid != obligation.amount and obligation.amount is not None %}

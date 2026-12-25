@@ -17,10 +17,9 @@ What the application does not do, where that is not obvious. The README lists th
   base for the insured person's own incapacity for work. No official text says whether care of a family member counts.
 - **A month entirely on zasiłek chorobowy has no DRA file.** ZUS's guides show no such DRA, so it is filled in by hand,
   as a corrected DRA is.
-- **An overpayment for zasiłek chorobowy is taken off the next payments by date.** It comes off the deduction of the first
-  payments made once the days are entered, as ZUS counts it towards later składki, but the amount to transfer is not
-  lowered. A refund by ZUS is not recorded. Nothing comes off for a month before the first month here, and December
-  of the year before takes no days.
+- **An overpayment for zasiłek chorobowy only lowers the transfers of later months.** A refund by ZUS is not recorded.
+  If the days are lowered once the overpayment has come off a payment, what ZUS is then owed is not added to the next
+  transfer. Nothing comes off for a month before the first month here, and December of the year before takes no days.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
