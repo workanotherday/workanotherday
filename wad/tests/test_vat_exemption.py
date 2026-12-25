@@ -196,9 +196,9 @@ class DraftTests(ExemptSaleTestCase):
         with pytest.raises(drafting.InvoiceInputError, match="is already in the register"):
             drafting.create(contract, YEAR, MARCH)
 
-    def test_entries_naming_poland_and_no_nip_are_shared_with_the_private_persons_there(self) -> None:
-        """One is this client's, entered before its NIP was, unless a private person is to be invoiced
-        elsewhere for the month: it is then theirs, and a second one is the client's."""
+    def test_an_entry_naming_poland_and_no_nip_is_the_client_s_unless_a_private_person_s(self) -> None:
+        """It may have been entered before the client's NIP was. With a private person's contract that
+        month, invoiced here or not, each such entry may be theirs, however many there are."""
         contract = Contract.objects.get(pk=self.contract.pk)
         self._entry(500, last_day(MARCH), tax_id="")
         assert drafting.invoiced_elsewhere(contract, month(MARCH))
@@ -208,13 +208,14 @@ class DraftTests(ExemptSaleTestCase):
         private = make_contract(
             self.user, seller=self.seller, buyer=person, start_date=month(MARCH), end_date=last_day(MARCH)
         )
-        private = Contract.objects.get(pk=private.pk)
-        assert not drafting.invoiced_elsewhere(contract, month(MARCH))
-        assert drafting.in_register(private, month(MARCH))
-        assert drafting.create(contract, YEAR, MARCH).vat_treatment == "zw"
-
         self._entry(500, last_day(MARCH), tax_id="")
-        assert drafting.invoiced_elsewhere(contract, month(MARCH))
+        for invoicing in (True, False):
+            with self.subTest(invoicing=invoicing):
+                Contract.objects.filter(pk=private.pk).update(invoicing_enabled=invoicing)
+                assert not drafting.invoiced_elsewhere(contract, month(MARCH))
+
+        assert drafting.in_register(Contract.objects.get(pk=private.pk), month(MARCH))
+        assert drafting.create(contract, YEAR, MARCH).vat_treatment == "zw"
 
     def test_an_entry_naming_no_buyer_may_be_the_client_s(self) -> None:
         self._entry(500, last_day(MARCH), country="", tax_id="")

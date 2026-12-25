@@ -299,9 +299,11 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
     and one naming no buyer, by number or country, for each with a buyer that has a tax number.
 
     An entry naming a country and no number may be any buyer's there: a private person's, or a
-    business's entered before its number was. So such entries count for the contract once the month has
-    more of them than there are other buyers in the country without a number to be invoiced elsewhere
-    for it: each with work in it, or whose time is not tracked, and no invoice here."""
+    business's entered before its number was. For a buyer that has a number since, it counts unless
+    another buyer there without one had a contract that month, invoiced here or not. A buyer without
+    one can't be told from the others, so its invoice counts as entered once the month has as many such
+    entries as such buyers are to be invoiced elsewhere for it: this one, and each other with work in
+    it, or whose time is not tracked, and no invoice here."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
@@ -309,30 +311,37 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
         buyer_country__in=("", country),
         revenue_date__year=month.year,
         revenue_date__month=month.month,
-    )
-
-    if contract.buyer.tax_id:
-        number = bare_vat_number(country, contract.buyer.tax_id)
-        for named, tax_id in entered.values_list("buyer_country", "buyer_tax_id"):
-            if (number and bare_vat_number(country, tax_id) == number) or not (named or tax_id):
-                return True
-
-    ran = contract.seller.contracts.filter(
-        invoicing_enabled=True,
+    ).values_list("buyer_country", "buyer_tax_id")
+    unnumbered = [named for named, tax_id in entered if named and not tax_id]
+    unnumbered_buyers = contract.seller.contracts.filter(
         start_date__lte=month_end(month.year, month.month),
         end_date__gte=month,
         buyer__country=country,
         buyer__tax_id="",
-    )
+    ).exclude(buyer=contract.buyer)
+
+    if contract.buyer.tax_id:
+        number = bare_vat_number(country, contract.buyer.tax_id)
+        if any(
+            (number and bare_vat_number(country, tax_id) == number) or not (named or tax_id)
+            for named, tax_id in entered
+        ):
+            return True
+
+        return bool(unnumbered) and not unnumbered_buyers.exists()
+
+    if not unnumbered:
+        return False
+
     others = {
         each.buyer_id
-        for each in ran.exclude(buyer=contract.buyer).select_related("seller", "buyer")
+        for each in unnumbered_buyers.filter(invoicing_enabled=True).select_related("seller", "buyer")
         if (each.unissuable or each.domestic)
         and month_invoice(each, month) is None
         and (not each.tracks_time or worked_in(each, month.year, month.month))
     }
 
-    return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
+    return len(unnumbered) > len(others)
 
 
 def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], dict[str, str]]:
