@@ -472,8 +472,8 @@ class ProduceTests(PageTestCase):
 
         link = f'<a href="{reverse("purchase_edit", kwargs={"pk": purchase.pk})}" class="link figures">'
         supplier = "<span data-unmarked>Example Cloud Ireland Ltd</span>"
-        named = f"No payment date for {link}{purchase.invoice_number}</a> from {supplier}."
-        assert f"{named} Enter it if you paid by 30 November 2026." in page
+        named = f"Enter the payment date of {link}{purchase.invoice_number}</a> from {supplier}"
+        assert f"{named} if you paid it by 30 November 2026." in page
         assert "Nothing else to report for November" in page
         assert refused(response, to=self._url(), field="complete") == vat.UNCONFIRMED_REFUSAL
         assert self._documents() == []
@@ -487,7 +487,7 @@ class ProduceTests(PageTestCase):
 
         page = self._page()
 
-        assert "No payment date for" not in page
+        assert "Enter the payment date of" not in page
         assert self._chip(page) == "Filed 12 Jan"
 
     def test_a_second_press_makes_no_second_file(self) -> None:
