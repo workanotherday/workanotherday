@@ -28,7 +28,7 @@ do, and the imported purchases to answer, come before the table, whatever their 
     {% include "wad/_purchases_left_by_import.html" %}
 
     <div class="mt-6 flex flex-wrap items-start justify-end gap-3">
-        <form method="post" action="{% url 'purchases_import' pk=seller.pk year=year %}">{% csrf_token %}<button type="submit" class="btn btn-secondary"{% if not seller.ksef_token_sealed %} disabled{% endif %}>Import from KSeF</button><span class="reason">Requires a KSeF token.</span></form>
+        <form method="post" action="{% url 'purchases_import' pk=seller.pk year=year %}" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary"{% if not seller.ksef_token_sealed %} disabled{% endif %}>Import from KSeF</button><span class="reason">Requires a KSeF token.</span></form>
         <a href="{% url 'purchase_create' pk=seller.pk %}?year={{ year }}" class="btn btn-secondary">Add purchase</a>
     </div>
 
