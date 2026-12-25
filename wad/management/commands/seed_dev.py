@@ -151,9 +151,7 @@ CALENDAR_SELLER_ADDRESS = "Vesterbrogade 932\n1620 København V"
 CALENDAR_BUYER_ADDRESS = "Hohlstrasse 216\n8004 Zürich"
 
 # A second contract routed through KSeF, under the taxpayer of wad/seeding.py. The seller is
-# established in Poland and the buyer in another member state, which is the only shape the
-# FA(3) renderer accepts: a sale to a Polish buyer is taxed in Poland and needs VAT rates it
-# does not express.
+# established in Poland and the buyer in another member state, so its sales are on the VAT-UE.
 KSEF_CONTRACT_NAME = "Kernfeld Systeme"
 BUYER_NAME = "Kernfeld Systeme GmbH"
 BUYER_ADDRESS = "Ritterstraße 12\n10969 Berlin"
@@ -516,9 +514,11 @@ class Command(BaseCommand):
 
         Last month rather than this one so that one month is over and nothing records its DRA
         as filed: it is the month whose DRA the page offers as a file, whatever day the seed
-        is run on.
+        is first run on. A later run keeps the start, as the first month is invoiced.
         """
-        started = (self.today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+        seeded = Seller.objects.filter(user=user, name=RELIEF_SELLER_NAME).first()
+        last_month = (self.today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+        started = (seeded and seeded.business_started_on) or last_month
 
         seller, _ = Seller.objects.update_or_create(
             user=user,
@@ -692,8 +692,8 @@ class Command(BaseCommand):
         return contract
 
     def _relief_invoice(self, seller: Seller, data_key: bytes) -> None:
-        """That taxpayer's client in Poland, billed exempt from VAT for last month and waiting to be paid,
-        so its year has sales under the exemption's limit."""
+        """That taxpayer's client in Poland, billed exempt from VAT for its first month and waiting to be
+        paid, so its year has sales under the exemption's limit."""
         self._fake_token(seller, data_key)
         started = seller.business_started_on or self.today.replace(day=1)
         contract = self._domestic_contract(seller, RELIEF_DOMESTIC_BUYER, started)
