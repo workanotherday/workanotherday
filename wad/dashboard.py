@@ -444,7 +444,12 @@ def _with_corrections(card: Card, invoice: Invoice) -> Card:
 
     correction = corrections[-1]
 
-    return replace(card, total=correction.net_total, correction=correction, correction_difference=correction.difference)
+    return replace(
+        card,
+        total=correction.gross_total,
+        correction=correction,
+        correction_difference=correction.gross_difference,
+    )
 
 
 def _terms(contract: Contract, today: datetime.date, sellers: int) -> tuple[Term, ...]:
@@ -509,7 +514,7 @@ def _estimate(contract: Contract, worked: float) -> decimal.Decimal | None:
 
 def _invoiced(base: Card, invoice: Invoice, today: datetime.date) -> Card:
     page = reverse("invoice_detail", kwargs={"pk": invoice.pk})
-    base = replace(base, invoice=invoice, worked=_first_line(invoice, base.contract), total=invoice.net_total)
+    base = replace(base, invoice=invoice, worked=_first_line(invoice, base.contract), total=invoice.gross_total)
 
     if invoice.state == Invoice.State.DRAFT:
         missing = tuple(draft_missing(invoice))

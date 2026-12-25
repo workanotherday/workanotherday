@@ -27,24 +27,29 @@ class UnsupportedSaleError(Exception):
     """Raised for a sale this module cannot express as an invoice."""
 
 
-class TaxTreatment(enum.Enum):
-    """How a sale taxed outside Poland is designated on an FA(3) invoice.
+class VatTreatment(enum.StrEnum):
+    """How a sale is treated for VAT, as P_12 of an FA(3) invoice designates it.
 
     Two details have to agree with one another: the designation in P_12 and the way the
     buyer is identified. Both follow from whether the buyer is established in another EU
     member state, so they live on a single object to stop them drifting apart.
     """
 
+    # Taxed where the buyer is established, outside Poland.
     OUTSIDE_EU = "np I"
     EU_SERVICES = "np II"
+    # Taxed in Poland: exempt (art. 113 of the VAT act), or at the standard rate (art. 41 ust. 1 in
+    # connection with art. 146ef).
+    EXEMPT = "zw"
+    STANDARD = "23"
 
     @property
     def identifies_buyer_by_eu_vat_number(self) -> bool:
         """Whether the buyer is identified by an EU VAT number rather than a local one."""
-        return self is TaxTreatment.EU_SERVICES
+        return self is VatTreatment.EU_SERVICES
 
 
-def tax_treatment(buyer_country: str) -> TaxTreatment:
+def tax_treatment(buyer_country: str) -> VatTreatment:
     """Determine how a sale of services to a business in buyer_country is designated.
 
     Services supplied to a business are taxed where that business is established
@@ -59,9 +64,9 @@ def tax_treatment(buyer_country: str) -> TaxTreatment:
         raise UnsupportedSaleError(POLISH_BUYER_REFUSAL)
 
     if buyer_country in EU_COUNTRY_CODES:
-        return TaxTreatment.EU_SERVICES
+        return VatTreatment.EU_SERVICES
 
-    return TaxTreatment.OUTSIDE_EU
+    return VatTreatment.OUTSIDE_EU
 
 
 @dataclasses.dataclass(frozen=True)
@@ -194,7 +199,7 @@ class Invoice:
             raise UnsupportedSaleError("An invoice needs at least one line.")
 
     @property
-    def tax_treatment(self) -> TaxTreatment:
+    def tax_treatment(self) -> VatTreatment:
         return tax_treatment(self.buyer.country)
 
     @property

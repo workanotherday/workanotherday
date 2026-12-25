@@ -22,6 +22,8 @@ from wad.ksef.invoice import (
     Payment,
     Seller,
     UnsupportedSaleError,
+    VatTreatment,
+    tax_treatment,
 )
 from wad.models import POLAND, RegisterEntry
 from wad.models import Buyer as BuyerRecord
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from django.contrib.auth.models import User
+    from django.db.models import QuerySet
 
     from wad.models import Contract
 
@@ -130,6 +133,26 @@ def sale_refusal(sale: Contract | InvoiceRecord) -> str:
 def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, object]:
     """Copy the parties onto the invoice as they stand right now."""
     return _seller_snapshot(seller) | _buyer_snapshot(buyer)
+
+
+def vat_treatment(record: InvoiceRecord) -> str:
+    """How this invoice is treated for VAT, one of `VatTreatment`, from its own copy of the parties and
+    its seller's VAT registration as stored now. Empty for a seller outside Poland and for a private
+    person.
+
+    A sale in Poland is taxed from the day the seller is registered on, and exempt before it (art. 113
+    of the VAT act), by the day its period ends, when its VAT falls due (art. 19a ust. 3). A correction
+    is not asked about: it takes the treatment of the document it corrects, whatever the seller is now.
+    """
+    if record.seller_country != POLAND or record.to_private_person:
+        return ""
+    if not record.domestic:
+        return tax_treatment(record.buyer_country)
+
+    registered = SellerRecord.objects.values_list("vat_registered_from", flat=True).get(pk=record.seller_id)
+    taxed = registered is not None and registered <= record.period_end
+
+    return VatTreatment.STANDARD if taxed else VatTreatment.EXEMPT
 
 
 class Missing(NamedTuple):
@@ -367,8 +390,11 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     store bytes for a copy this has replaced: landing first, it leaves the freeze rendering to
     other bytes, which it refuses; landing after, it finds the bytes and leaves the draft alone.
 
-    Gives back the drafts whose seller moved country, whose revenue is to be converted again
-    once the caller's transaction is over, that asking NBP.
+    Each draft's VAT treatment then follows (`_refresh_treatments`), a frozen one's included, as the
+    seller's VAT registration is in no copy.
+
+    Gives back the drafts whose seller moved country or whose VAT came or went, whose revenue is to
+    be converted again once the caller's transaction is over, that asking NBP.
     """
     waiting = InvoiceRecord.objects.filter(state=InvoiceRecord.State.DRAFT)
     drafts = waiting.filter(corrects__isnull=True, xml_sha256="")
@@ -382,13 +408,37 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
         waiting.filter(buyer=party, buyer_tax_id="", corrects__buyer_is_business__isnull=True).update(
             buyer_is_business=party.business
         )
-        return []
+        return _refresh_treatments(waiting.filter(buyer=party, corrects__isnull=True))
 
     drafts = drafts.filter(seller=party)
     moved = list(drafts.exclude(seller_country=party.country).values_list("pk", flat=True))
     drafts.update(**_seller_snapshot(party))
+    taxed = _refresh_treatments(waiting.filter(seller=party, corrects__isnull=True))
 
-    return list(InvoiceRecord.objects.filter(pk__in=moved))
+    return list(InvoiceRecord.objects.filter(pk__in=[*moved, *(record.pk for record in taxed)]))
+
+
+def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
+    """Work out these drafts' VAT treatment again, and discard the frozen bytes of each it changes on,
+    as they state the old one.
+
+    Gives back those whose VAT came or went. Their PLN figures are cleared, so that one NBP can't be
+    asked for now is converted when its page is opened, as any draft without them is.
+    """
+    taxed = []
+    for record in drafts:
+        treatment = vat_treatment(record)
+        if treatment == record.vat_treatment:
+            continue
+
+        fields: dict[str, object] = {"vat_treatment": treatment, "xml": None, "xml_sha256": "", "frozen_at": None}
+        if VatTreatment.STANDARD in (treatment, record.vat_treatment):
+            fields |= {name: "" if name == "revenue_rate_table" else None for name in REVENUE_FIELDS}
+            taxed.append(record)
+        InvoiceRecord.objects.filter(pk=record.pk).update(**fields)
+        record.refresh_from_db()
+
+    return taxed
 
 
 def refresh_draft_rates(contract: Contract) -> None:
@@ -402,22 +452,22 @@ def refresh_draft_rates(contract: Contract) -> None:
     ).update(**contract.rate_fields)
 
 
-REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_rate_date")
+REVENUE_FIELDS = ("revenue_pln", "revenue_rate", "revenue_rate_table", "revenue_rate_date", "vat_pln")
 PAYMENT_FIELDS = ("paid_on", "payment_pln", "payment_rate", "payment_rate_table", "payment_rate_date")
 
 
 def record_revenue(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None] | None = None) -> None:
-    """Freeze what this invoice's revenue is worth in PLN.
+    """Freeze what this invoice's revenue, and its VAT, are worth in PLN.
 
     Art. 11a ust. 1 PIT converts it at the rate for the last working day before the revenue
     date, and the figure is frozen rather than recomputed on demand for the same reason the
     XML is: one invoice has one revenue, and deriving it twice is two chances to derive it
     differently.
 
-    The four fields are the whole conversion or none of it, so an NBP that could not be
+    The five fields are the whole conversion or none of it, so an NBP that could not be
     reached leaves the invoice stored and the figure missing rather than half stated. Nothing
-    is lost by that, because the conversion is a pure function of the net total, the currency
-    and the revenue date: a later attempt reaches the same answer.
+    is lost by that, because the conversion is a pure function of the net total, the VAT, the
+    currency and the revenue date: a later attempt reaches the same answer.
 
     A seller established outside Poland has no PLN revenue for any provision to count, so a
     draft repointed at one loses the figure rather than keeping one that no longer describes
@@ -433,6 +483,7 @@ def record_revenue(record: InvoiceRecord, convert: Callable[..., nbp.Conversion 
     prefetch_related_objects([record], "lines")
     basis = _revenue_basis(record)
     conversion = _revenue_conversion(record, convert or converted) if record.converts_to_pln else None
+    vat_pln = _vat_in_pln(record, conversion) if conversion else None
 
     with transaction.atomic():
         if _revenue_basis(InvoiceRecord.objects.get(pk=record.pk)) != basis:
@@ -442,12 +493,20 @@ def record_revenue(record: InvoiceRecord, convert: Callable[..., nbp.Conversion 
         record.revenue_rate = conversion.rate if conversion else None
         record.revenue_rate_table = conversion.table if conversion else ""
         record.revenue_rate_date = conversion.effective_date if conversion else None
+        record.vat_pln = vat_pln
         record.save(update_fields=REVENUE_FIELDS)
 
 
 def _revenue_basis(record: InvoiceRecord) -> tuple[object, ...]:
-    """What the PLN figure is worked out from: whether there is one, how much, in what, as of when."""
-    return (record.converts_to_pln, record.net_total, record.currency, record.revenue_date)
+    """What the PLN figures are worked out from: whether there are any, how much, in what, as of when."""
+    return (
+        record.converts_to_pln,
+        record.net_total,
+        record.vat_treatment,
+        record.vat_total,
+        record.currency,
+        record.revenue_date,
+    )
 
 
 def _revenue_conversion(record: InvoiceRecord, convert: Callable[..., nbp.Conversion | None]) -> nbp.Conversion | None:
@@ -477,13 +536,9 @@ def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
     difference to be a difference from.
     """
     corrected = record.corrects
-    booked = decimal.Decimal(0)
-    document = corrected
-    while document is not None:
-        if document.revenue_pln is None:
-            return None
-        booked += document.revenue_pln
-        document = document.corrects
+    booked = _booked(record, "revenue_pln")
+    if booked is None:
+        return None
 
     if corrected is None or corrected.revenue_rate is None:
         # The corrected invoice was issued in PLN, so it was converted at no rate and neither
@@ -496,6 +551,40 @@ def _correction_conversion(record: InvoiceRecord) -> nbp.Conversion | None:
     # One that moves no amount books none, though corrections converted each on its own may have
     # left what is booked a grosz off.
     return after._replace(amount=after.amount - booked if record.difference else decimal.Decimal(0))
+
+
+def _vat_in_pln(record: InvoiceRecord, conversion: nbp.Conversion) -> decimal.Decimal | None:
+    """The VAT of this document in PLN, at the rate its revenue was converted at: NBP's of the last
+    working day before the VAT fell due (art. 31a ust. 1 of the VAT act), the day the revenue arose. A
+    correction's is the VAT after it less what is booked, as its revenue is. Nothing where none is
+    charged."""
+    if record.vat_treatment != VatTreatment.STANDARD:
+        return None
+
+    booked = _booked(record, "vat_pln")
+    if booked is None:
+        return None
+
+    vat = record.vat_total
+    if conversion.rate is not None and conversion.effective_date is not None:
+        vat = nbp.at_rate(vat, nbp.Rate(conversion.rate, conversion.table, conversion.effective_date)).amount
+
+    return vat - booked
+
+
+def _booked(record: InvoiceRecord, field: str) -> decimal.Decimal | None:
+    """What the documents a correction follows come to in a PLN figure of theirs: 0 for an invoice, and
+    nothing where one of them has no figure."""
+    booked = decimal.Decimal(0)
+    document = record.corrects
+    while document is not None:
+        figure = getattr(document, field)
+        if figure is None:
+            return None
+        booked += figure
+        document = document.corrects
+
+    return booked
 
 
 def record_ryczalt_rate(record: InvoiceRecord) -> None:
@@ -666,8 +755,9 @@ def record_payment(record: InvoiceRecord, paid_on: datetime.date | None) -> None
 
     The amount converted is what the invoice comes to after every correction issued against
     it, because that is what the buyer owes and, net of anything refunded, what they will have
-    transferred. A correction issued after a payment was recorded therefore moves this figure,
-    which is why issuing one converts the payment again (`restate_payment`).
+    transferred. It is taken before VAT, which is no revenue and so has no exchange difference. A
+    correction issued after a payment was recorded therefore moves this figure, which is why
+    issuing one converts the payment again (`restate_payment`).
 
     Where NBP cannot be reached the date is recorded without the conversion, and the register
     names the invoice until it is filled in (`fill_gaps`).
@@ -686,7 +776,7 @@ def _payment_conversion(
     if paid_on is None:
         return None
 
-    total = record.total_after_corrections
+    total = record.net_after_corrections
     if paid_on == record.paid_on and record.payment_rate is not None and record.payment_rate_date is not None:
         return nbp.at_rate(total, nbp.Rate(record.payment_rate, record.payment_rate_table, record.payment_rate_date))
 
@@ -712,8 +802,8 @@ def convert_payment(record: InvoiceRecord, convert: Callable[..., nbp.Conversion
 
 
 def _payment_basis(record: InvoiceRecord) -> tuple[object, ...]:
-    """What a payment's PLN figure is worked out from: the day, and how much was owed."""
-    return (record.paid_on, record.total_after_corrections)
+    """What a payment's PLN figure is worked out from: the day, and the revenue it settled."""
+    return (record.paid_on, record.net_after_corrections)
 
 
 def _store_payment(record: InvoiceRecord, paid_on: datetime.date | None, conversion: nbp.Conversion | None) -> None:
