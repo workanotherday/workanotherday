@@ -684,9 +684,10 @@ class Command(BaseCommand):
 
     def _import_purchase(self, seller: Seller, issued: datetime.date) -> None:
         """A supplier's invoice, sent to the fake KSeF and imported, with its VAT still to be decided on. One
-        the fake holds from an earlier database is not sent again."""
+        the fake holds from an earlier database seeded the same day is not sent again."""
+        number = f"FV/{issued:%Y/%m/%d}"
         xml = fake_fa3.invoice(
-            f"FV/{issued:%Y/%m/%d}",
+            number,
             issued=issued,
             period=None,
             seller=VAT_KSEF_SUPPLIER,
@@ -696,7 +697,8 @@ class Command(BaseCommand):
             service="Phone",
         )
         with _accepting() as fake:
-            if not any(held.nip == VAT_KSEF_SUPPLIER.tax_id for held in fake.invoices(seller.user_id)):
+            sent = {(held.nip, held.number) for held in fake.invoices(seller.user_id)}
+            if (VAT_KSEF_SUPPLIER.tax_id, number) not in sent:
                 fake_fa3.issued_elsewhere(fake, seller.user_id, xml, nip=VAT_KSEF_SUPPLIER.tax_id)
             purchase_import.import_from_ksef(seller, FAKE_KSEF_TOKEN, self.today.year)
 

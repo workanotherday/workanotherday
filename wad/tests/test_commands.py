@@ -745,6 +745,16 @@ class SeedDevSubmissionsTests(SubmissionsTestCase):
         assert len(self._sent_to_ksef()) == 4
         assert len(self.gateway.documents()) == 4
 
+    def test_a_database_seeded_again_from_nothing_months_later_has_a_purchase_to_answer(self) -> None:
+        """The invoice the fake KSeF holds from May is from before the new seller was an active VAT payer."""
+        self._seed(on=datetime.date(2026, 5, 11))
+        call_command("flush", interactive=False, verbosity=0)
+
+        self._seed()
+
+        waiting = purchases.to_answer(Seller.objects.get(name=seed_dev.VAT_SELLER_NAME))
+        assert [purchase.supplier_name for purchase, _ in waiting] == [seed_dev.VAT_KSEF_SUPPLIER.name]
+
     def test_a_file_of_another_year_held_by_the_fake_leaves_last_years_corrections_to_send(self) -> None:
         """Seeded first with the fakes off, then this year's file sent to the fake gateway."""
         with override_settings(FAKE_SUBMISSIONS=False):
