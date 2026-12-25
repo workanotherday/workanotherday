@@ -112,7 +112,10 @@ among a contract's records, so the document is defined once.
         </div>
         {% endif %}
 
-        <table class="w-full border-collapse mb-5">
+        {% comment %}
+        One charging VAT has a column more, so its lines leave the currency to the totals: with it
+        in each cell the table outgrows a narrow screen.
+        {% endcomment %}<table class="w-full border-collapse mb-5">
             <thead>
                 <tr>
                     <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%]{% else %}w-[55%]{% endif %}">Description</th>
@@ -136,9 +139,9 @@ among a contract's records, so the document is defined once.
                 <tr class="border-b border-[#eee] text-[#888]">
                     <td class="py-3 px-3 align-top"><div class="line-through">{{ line.description }}</div></td>
                     <td class="py-3 px-3 text-right align-top line-through"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
-                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
-                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.net_value|money }}</td>{% if vat_rate %}
-                    <td class="py-3 px-3 text-right align-top money line-through">{{ invoice.currency }} {{ line.vat|money }}</td>{% endif %}
+                    <td class="py-3 px-3 text-right align-top money line-through">{% if not vat_rate %}{{ invoice.currency }} {% endif %}{{ line.unit_net_price|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money line-through">{% if not vat_rate %}{{ invoice.currency }} {% endif %}{{ line.net_value|money }}</td>{% if vat_rate %}
+                    <td class="py-3 px-3 text-right align-top money line-through">{{ line.vat|money }}</td>{% endif %}
                 </tr>
                 {% endfor %}
                 <tr>
@@ -158,9 +161,9 @@ among a contract's records, so the document is defined once.
                 <tr class="border-b border-[#eee]">
                     <td class="py-3 px-3 align-top"><div class="font-semibold">{{ line.description }}</div></td>
                     <td class="py-3 px-3 text-right align-top"><span class="money">{{ line.quantity|quantity }}</span>&nbsp;{{ line|unit }}</td>
-                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.unit_net_price|money }}</td>
-                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.net_value|money }}</td>{% if vat_rate %}
-                    <td class="py-3 px-3 text-right align-top money">{{ invoice.currency }} {{ line.vat|money }}</td>{% endif %}
+                    <td class="py-3 px-3 text-right align-top money">{% if not vat_rate %}{{ invoice.currency }} {% endif %}{{ line.unit_net_price|money }}</td>
+                    <td class="py-3 px-3 text-right align-top money">{% if not vat_rate %}{{ invoice.currency }} {% endif %}{{ line.net_value|money }}</td>{% if vat_rate %}
+                    <td class="py-3 px-3 text-right align-top money">{{ line.vat|money }}</td>{% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
@@ -183,20 +186,20 @@ among a contract's records, so the document is defined once.
                 </tr>
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.net_total|money }}</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.vat_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.corrects.net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.corrects.vat_total|money }}</td>
                     <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ invoice.corrects.gross_total|money }}</td>
                 </tr>
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">After correction</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ net_total|money }}</td>
-                    <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ vat_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ net_total|money }}</td>
+                    <td class="py-1.5 px-3 text-right text-sm money">{{ vat_total|money }}</td>
                     <td class="py-1.5 px-3 text-right text-sm money">{{ invoice.currency }} {{ gross_total|money }}</td>
                 </tr>
                 <tr>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] border-t-2 border-[#333]">Difference</td>
-                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if invoice.difference > 0 %}+{% endif %}{{ invoice.difference|money }}</td>
-                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if vat_difference > 0 %}+{% endif %}{{ vat_difference|money }}</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{% if invoice.difference > 0 %}+{% endif %}{{ invoice.difference|money }}</td>
+                    <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{% if vat_difference > 0 %}+{% endif %}{{ vat_difference|money }}</td>
                     <td class="pt-3 px-3 text-right font-semibold text-[15px] money border-t-2 border-[#333]">{{ invoice.currency }} {% if invoice.gross_difference > 0 %}+{% endif %}{{ invoice.gross_difference|money }}</td>
                 </tr>
             </table>

@@ -429,8 +429,8 @@ class VatTests(DocumentTestCase):
 
         assert "NIP 5261040828" in printed
         assert "NET PRICE NET VAT 23%" in printed
-        assert "PLN 33.33 PLN 50.00 PLN 11.50" in printed
-        assert "PLN 1 000.00 PLN 1 000.00 PLN 230.00" in printed
+        assert "33.33 50.00 11.50" in printed
+        assert "1 000.00 1 000.00 230.00" in printed
         assert "Net PLN 1 050.00 VAT 23% PLN 241.50 Total due PLN 1 291.50" in printed
         for absent in ("in PLN", "odwrotne", "zwolnienie", "N/A"):
             assert absent not in printed
@@ -474,9 +474,9 @@ class VatTests(DocumentTestCase):
 
         printed = self._figures(correction)
 
-        assert "Net VAT 23% Total Before correction EUR 1 050.00 EUR 241.50 EUR 1 291.50" in printed
-        assert "After correction EUR 1 000.00 EUR 230.00 EUR 1 230.00" in printed
-        assert "Difference EUR -50.00 EUR -11.50 EUR -61.50" in printed
+        assert "Net VAT 23% Total Before correction 1 050.00 241.50 EUR 1 291.50" in printed
+        assert "After correction 1 000.00 230.00 EUR 1 230.00" in printed
+        assert "Difference -50.00 -11.50 EUR -61.50" in printed
         # 230.00 is 993.85 PLN, less the 1043.55 already stated.
         assert "VAT difference in PLN -49.70 NBP rate 4.3211" in printed
 
