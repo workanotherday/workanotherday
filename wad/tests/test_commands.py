@@ -599,9 +599,9 @@ class SeededSubmissionsTests(SubmissionsTestCase):
     def test_the_active_vat_payer_has_one_month_filed_and_paid_and_one_open(self) -> None:
         """Registered in September, with two purchases a month: the German supplier's VAT is deducted,
         with the invoice's PDF kept, and the American's is to pay, 23% of USD 24 at 3.60, beside the
-        PLN 3450 on each month's invoice to a client in Poland. October
-        has three purchases in Poland too, and one from KSeF waits to be answered. The
-        American's latest, billed ahead, misses its payment date. Seeded again, it is as it was."""
+        PLN 3450 on each month's invoice to a client in Poland. October has three purchases in Poland
+        too, and one from KSeF waits to be answered. The American's latest, billed ahead, misses its
+        payment date. Seeded again, it is as it was."""
         call_command("seed_dev", stdout=StringIO())
 
         seller = Seller.objects.get(name=seed_dev.VAT_SELLER_NAME)

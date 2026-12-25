@@ -608,8 +608,8 @@ class Command(BaseCommand):
     def _vat_seller(self, user: User, data_key: bytes) -> None:
         """An active VAT payer with two months of purchases and of a client in Poland: the first month's
         invoice paid, its JPK_V7M filed and its VAT paid on the 20th, and last month's invoice waiting
-        to be paid and its JPK_V7M to produce, with purchases in Poland too. The
-        latest purchase from abroad, billed for a month ahead, misses its payment date.
+        to be paid and its JPK_V7M to produce, with purchases in Poland too. The latest purchase from
+        abroad, billed for a month ahead, misses its payment date.
 
         Its ZUS and ryczałt are paid for each month whose 20th has come. All of it or nothing is kept, so a run cut
         short, or one NBP had no rate for, leaves it to the next.
