@@ -11,7 +11,7 @@ import wad.calendar_utils
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("wad", "0011_contract_time_not_tracked"),
+        ("wad", "0012_vat_on_invoices"),
     ]
 
     operations = [
