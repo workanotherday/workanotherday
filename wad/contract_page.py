@@ -574,9 +574,9 @@ def _amount(invoice: Invoice) -> decimal.Decimal:
     A correction's lines add up to the corrected invoice's new total, and printing that would read
     as a second invoice for the same month.
     """
-    difference = invoice.difference
+    difference = invoice.gross_difference
 
-    return invoice.net_total if difference is None else difference
+    return invoice.gross_total if difference is None else difference
 
 
 def _invoice_row(invoice: Invoice, corrected: set, today: datetime.date) -> Row:
@@ -673,7 +673,7 @@ def _owed(invoice: Invoice, corrections: dict) -> decimal.Decimal:
     while current.pk in corrections:
         current = corrections[current.pk]
 
-    return current.net_total
+    return current.gross_total
 
 
 def _sums(amounts: list[tuple[str, decimal.Decimal]]) -> tuple[tuple[str, decimal.Decimal], ...]:

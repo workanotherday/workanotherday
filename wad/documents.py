@@ -193,6 +193,8 @@ def document_context(record: Invoice) -> dict[str, object]:
         "buyer_tax_number": buyer_tax_number(record),
         "service_period": service_period(record.period_start, record.period_end),
         "net_total": record.net_total,
+        "vat_total": record.vat_total,
+        "gross_total": record.gross_total,
         "verification": (
             {"verification_url": verification_url(record)} if record.state == Invoice.State.ACCEPTED else None
         ),

@@ -217,7 +217,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
                     <div>
                         <div class="flex justify-between gap-3">
                             <a href="{% url 'invoice_detail' pk=correction.pk %}" class="link figures">{{ correction.number }}</a>
-                            <span class="money">{{ correction.currency }} {% if correction.difference > 0 %}+{% endif %}{{ correction.difference|money }}</span>
+                            <span class="money">{{ correction.currency }} {% if correction.gross_difference > 0 %}+{% endif %}{{ correction.gross_difference|money }}</span>
                         </div>
                         <div class="mt-0.5 text-xs text-subtle">{{ correction.get_state_display }} &middot; {{ correction.correction_reason }}</div>
                     </div>
