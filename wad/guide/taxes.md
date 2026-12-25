@@ -830,6 +830,14 @@ page.
   - a renta z tytułu niezdolności do pracy, which has another kod tytułu, so don't import the DRA file;
   - a second job or pension after a break, or a pension that starts while you have a job. Its dates replace the first's,
     whose months are then worked out with składki społeczne.
+- Zasiłek chorobowy. Its days reduce the podstawa of your składki społeczne, FP and FS in proportion (art. 18 ust. 9 and
+  10 of the social insurance act), but not the składka zdrowotna. The month's page and DRA file show the full amounts:
+  - Divide the month's podstawa by its days and multiply by the days without zasiłek. Work out the składki from that,
+    [fill in the DRA by hand](#dra-by-hand) and pay its total. If ZUS has not granted the zasiłek by the due date, file
+    and pay in full, then [correct the DRA](https://www.biznes.gov.pl/pl/portal/00289).
+  - The month's page records the payment at the full amount, so too much comes off your przychód. Work out
+    yourself the ryczałt for the month you paid in, and the [składka zdrowotna](#health) if your
+    przychód is close to a threshold.
 - Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
@@ -883,6 +891,7 @@ page.
   - the cash method;
   - selling business assets;
   - składki ZUS refunded to you;
+  - składki paid for a month with zasiłek chorobowy;
   - składki paid in the year for a month taxed another way;
   - a refund account;
   - a business suspended or closed during the year.
