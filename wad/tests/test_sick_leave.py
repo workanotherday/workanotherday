@@ -315,6 +315,30 @@ class PaidInFullTests(SickLeaveTestCase):
         assert self._month().obligations[1].overpayment == D("642.24")
         assert self._month(12).credited.total == D("642.24")
 
+    def test_a_payment_made_before_the_full_one_was_recorded_was_whole(self) -> None:
+        """December is paid while November has no payment here, so in full. November's, recorded after it
+        and overpaid by the days entered again, is all left to come off a later month's."""
+        self._save("10")
+        self._paid_later(datetime.date(2026, 12, 21))
+        self._save("0")
+        self._paid_in_full()
+        self._save("10")
+
+        assert self._month(12).credited.total == D(0)
+        assert contributions.credited(self.seller, 2026).left.total == D("642.24")
+
+    def test_health_still_owed_comes_out_of_the_overpayment(self) -> None:
+        """The corrected DRA declares 332.23 more health than was paid. November is then overpaid by
+        642.24 - 332.23 = 310.01, 263.86 of it insurances."""
+        paid = self._paid_in_full()
+        ContributionDeclaration.objects.create(
+            seller=self.seller, month=NOVEMBER, filed_on=PAID_ON, health=paid.health + D("332.23")
+        )
+        self._save("10")
+
+        assert self._month().obligations[1].overpayment == D("310.01")
+        assert self._month(12).credited == contributions.Parts(D("263.86"), D("46.15"))
+
     def test_the_health_band_counts_what_was_transferred(self) -> None:
         """Art. 81 ust. 2g of the health act takes off the składki paid: January 2027 has 1192.20 of
         them, which its przychód so far of nothing is less by."""

@@ -20,6 +20,9 @@ What the application does not do, where that is not obvious. The README lists th
 - **An overpayment for zasiłek chorobowy only lowers the transfers of later months.** A refund by ZUS is not recorded.
   If the days are lowered once the overpayment has come off a payment, what ZUS is then owed is not added to the next
   transfer. Nothing comes off for a month before the first month here, and December of the year before takes no days.
+  What came off a payment is worked out from the records, not kept with it. If the overpaid month's payment is deleted
+  and recorded again, or its składka zdrowotna is raised, after a later payment was made lower, that payment is shown as
+  made in full or at a higher amount.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.

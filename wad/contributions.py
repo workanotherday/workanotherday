@@ -821,8 +821,10 @@ def credited(seller: Seller, year: int) -> Credits:
 
     It goes to the months after the one overpaid, in their order, paid or not, and what a month's składki
     can't take goes on to the next. An earlier month not recorded as paid takes none: ZUS would have
-    settled it from the payment of the month overpaid. A payment takes what was overpaid by the days
-    entered when it was made, so entering others later changes no payment already recorded.
+    settled it from the payment of the month overpaid, as a payment goes to the oldest debt first (§ 12
+    ust. 2, 4 and 5 of the settlement regulation, Dz.U. 2022 poz. 1771). A payment takes what was
+    overpaid by the days entered, and the month's payments recorded, when it was made, so entering
+    others later changes no payment already recorded.
 
     A payment for a month handled elsewhere is recorded at what was transferred, so nothing comes off
     it, nor off any other for its zasiłek.
@@ -885,6 +887,12 @@ class _Overpaid:
         self.entered = entered
         self.made = made
         self.years: dict[int, Year] = {}
+        # The health contribution each DRA recorded declared, by the first of its month.
+        self.declared = dict(
+            seller.contribution_declarations.filter(month__in=entered, health__isnull=False).values_list(
+                "month", "health"
+            )
+        )
 
     def owed(self, month: datetime.date, days: int | None = None) -> Parts:
         """What the month owes with `days` on zasiłek, those entered last where none are given. Nothing
@@ -902,12 +910,14 @@ class _Overpaid:
 
     def when(self, month: datetime.date, payment: ContributionPayment | None = None) -> Parts:
         """How much `month` was overpaid by the days entered when `payment` was made, or by those entered
-        last where it is one still to make.
+        last where it is one still to make. Nothing where the month's own payment was recorded only after
+        `payment`, which was then made in full.
 
         Only what the days took off after the month was paid: składki that differ for another reason, such
-        as chorobowe turned off since, were not overpaid."""
+        as chorobowe turned off since, were not overpaid. Health the month's DRA declares over what was
+        paid is settled from it first (§ 14 and 18 of the settlement regulation, `credited`)."""
         paid = self.made.get(month)
-        if paid is None:
+        if paid is None or (payment is not None and payment.created_at < paid[-1].created_at):
             return NOTHING
 
         leaves = self.entered[month]
@@ -916,7 +926,12 @@ class _Overpaid:
         owed = self.owed(month, known[-1] if known else 0)
         paid_over = sum((Parts(each.social, each.funds) for each in paid), NOTHING) - owed
 
-        return (self.owed(month, stated[-1] if stated else 0) - owed).capped(paid_over)
+        over = (self.owed(month, stated[-1] if stated else 0) - owed).capped(paid_over)
+
+        health = max(self.declared.get(month, ZERO) - sum((each.health for each in paid), ZERO), ZERO)
+        from_social = min(health, over.social)
+
+        return (over - Parts(from_social, health - from_social)).capped(over)
 
 
 def _entered_by(leave: SickLeave, payment: ContributionPayment) -> bool:
