@@ -2048,7 +2048,7 @@ TOOLS: tuple[Tool, ...] = (
             "its PLN conversion with the NBP rate and table used, the exchange difference once "
             "it has been paid, any corrections issued against it, delivery attempts, payment "
             "reminders sent and its KSeF number. " + INVOICE_VAT_FIELDS + " total_after_corrections is what "
-            "the buyer owes, with VAT. The difference of a correction and all revenue are without it."
+            "the buyer owes, with VAT. The difference of a correction, all revenue and payment_pln are without it."
         ),
         schema=input_schema({"invoice_id": INVOICE_ID}, required=["invoice_id"]),
         answer=get_invoice,
@@ -2066,13 +2066,12 @@ TOOLS: tuple[Tool, ...] = (
             "Where the contract's time is not tracked, every line is carried over whole. A contract's "
             "first invoice has one line without a description, which update_invoice_draft has to give "
             "before it can be issued. A month that already has a draft returns that draft. Refused "
-            "for a contract with invoicing off, a contract of an active VAT payer in Poland with a buyer there, a "
-            "Polish seller's with a private person, a month invoiced elsewhere before the seller's first "
-            "month here, a month whose invoice to a buyer in Poland is already in the register, a "
-            "month the contract was not running in, and a month with working days still to come: one "
-            "can be invoiced from its last working day, or for an active VAT payer or a Polish "
-            "taxpayer's buyer in the EU from the last day it bills. Answers with "
-            "get_invoice for the draft and the url of its page, where it is checked and issued; "
+            "for a contract with invoicing off, a Polish seller's contract with a private person, "
+            "a month invoiced elsewhere before the seller's first month here, a month whose invoice to a "
+            "buyer in Poland is already in the register, a month the contract was not running in, and a "
+            "month with working days still to come: one can be invoiced from its last working day, "
+            "or for an active VAT payer or a Polish taxpayer's buyer in the EU from the last day it bills. "
+            "Answers with get_invoice for the draft and the url of its page, where it is checked and issued; "
             "nothing is issued or sent."
         ),
         schema=input_schema(

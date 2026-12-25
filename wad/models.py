@@ -1104,7 +1104,7 @@ class RegisterEntry(models.Model):
     # upload still replaces it with the other tool's row, which is what was filed.
     changed = models.BooleanField(default=False)
     # A document typed in on the Register tab dated in a month kept here: an invoice issued outside
-    # Work Another Day, such as one to a buyer in Poland. It stays one wherever the first month
+    # Work Another Day, such as one to a private person. It stays one wherever the first month
     # moves, where an earlier entry the first month passes over would repeat an invoice issued here
     # (`entries.stranding`).
     issued_elsewhere = models.BooleanField(default=False)

@@ -85,7 +85,8 @@
             {% comment %}
             The reason above is free text and says what happened; this says which of the two
             art. 14 ust. 1m dates apart it was. Each answer says which month it puts the figure
-            in, because that is the whole of what the answer decides here. The labels are
+            in, because that is the whole of what the answer decides here. VAT charged goes by
+            whether the price goes down too (Invoice.vat_date). The labels are
             Invoice.CorrectionCause's.
             {% endcomment %}
             <fieldset>
@@ -101,7 +102,13 @@
                         <span class="text-sm">
                             {{ causes.MISTAKE.label }}
                             <span class="block text-xs text-subtle mt-0.5">
+                                {% if corrected.vat_rate %}
+                                Przych&#243;d counts in {{ corrected.revenue_date|date:"F Y" }}. VAT counts in
+                                {{ corrected.vat_date|date:"F Y" }} or, if the price goes down, in the month of the issue
+                                date.
+                                {% else %}
                                 Counts in {{ corrected.revenue_date|date:"F Y" }}.
+                                {% endif %}
                             </span>
                         </span>
                     </label>

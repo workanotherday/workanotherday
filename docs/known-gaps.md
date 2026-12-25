@@ -28,8 +28,8 @@ What the application does not do, where that is not obvious. The README lists th
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
-- **VAT covers only services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods, credit notes,
-  partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **VAT covers only invoices and services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods,
+  credit notes, partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
 - **The DRA is not sent.** ZUS's web service takes only a qualified signature or a Polish e-dowód's, and Profil
   Zaufany signs only inside eZUS. Sending from here would need one of those for every DRA.
 - **April's DRA has not been compared with a real one.** Its blok XII, the rozliczenie składki zdrowotnej, follows ZUS's

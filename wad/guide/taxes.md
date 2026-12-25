@@ -8,7 +8,7 @@ For a seller in Poland on ryczałt with **Enable taxes** on, Work Another Day:
 - works out the rozliczenie składki zdrowotnej;
 - sends the year's PIT-28 and JPK_EWP;
 - produces each month's VAT-UE, for services to businesses in other EU countries;
-- works out an active VAT payer's VAT on services bought abroad, and sends each month's JPK_V7M.
+- works out an active VAT payer's VAT on sales in Poland and services bought abroad, and sends each month's JPK_V7M.
 
 You pay and file the rest, and record each step on the month's or the year's page.
 
@@ -427,11 +427,10 @@ go on the [VAT-UE](#vat-ue).
 ### Each month {#vat-month}
 
 File a JPK_V7M for every month from the one your registration took effect in, even with nothing to report. It lists your
-invoices to buyers abroad and your purchases. It is due by the 25th of the next month. A correction that changes no
-amount is left out of it.
+invoices and your purchases. It is due by the 25th of the next month. A correction that changes no amount is left out of
+it.
 
-If a client has its seat in Poland or is a private person, you issue its invoices elsewhere. Add them to the register
-before you file.
+If a client is a private person, you issue its invoices elsewhere. Add them to the register before you file.
 
 If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
@@ -900,7 +899,7 @@ page.
   - an invoice issued or paid before the end of the period it bills. If you were paid in an earlier month, file that
     month elsewhere too;
   - a correction raising the price because of a later event;
-  - an invoice to a buyer in Poland or one without a tax number;
+  - an invoice to a buyer without a tax number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
   - a VAT registration that took effect after the 1st of the month.

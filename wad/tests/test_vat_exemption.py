@@ -23,6 +23,7 @@ from wad.tests.test_vat_treatment import PolishSaleTestCase
 D = decimal.Decimal
 MARCH = 3
 NIP = "5261040828"
+OVER = f"{vat_exemption.OVER} {vat_exemption.REGISTER}"
 LIMIT = vat_exemption.LIMIT if YEAR >= 2026 else vat_exemption.LIMIT_BEFORE_2026
 
 
@@ -74,7 +75,19 @@ class LimitTests(ExemptSaleTestCase):
         assert self._refused(record) == ""
 
         self._entry("0.01", month(1))
-        assert self._refused(record) == vat_exemption.OVER
+        assert self._refused(record) == OVER
+
+    def test_a_seller_registered_from_a_later_day_is_sent_to_check_it(self) -> None:
+        """The sale that crosses the limit is taxed already, so the registration should be dated by it."""
+        self._registered(month(MARCH + 1))
+        self._entry(LIMIT, month(1))
+        check = "Check the VAT registration date on the seller's page."
+        assert self._refused(self._draft()) == f"{vat_exemption.OVER} {check}"
+
+        self._entry(LIMIT + 1, datetime.date(YEAR - 1, 5, 31))
+        assert self._refused(self._draft()) == (
+            f"Your sales in Poland in {YEAR - 1} went over the VAT exemption limit. {check}"
+        )
 
     def test_only_sales_in_poland_of_the_year_count(self) -> None:
         self._entry(LIMIT, month(1), country="DE")
@@ -94,7 +107,7 @@ class LimitTests(ExemptSaleTestCase):
         most = (LIMIT * 184 / days).quantize(D("0.01"), rounding=decimal.ROUND_DOWN)
 
         assert self._refused(self._draft(("1", str(most)), number=7)) == ""
-        assert self._refused(self._draft(("1", str(most + D("0.01"))), number=7)) == vat_exemption.OVER
+        assert self._refused(self._draft(("1", str(most + D("0.01"))), number=7)) == OVER
 
     def test_a_year_over_the_limit_takes_the_next_one_too(self) -> None:
         """Sales of 2025 are held to the limit of 2026 there."""
@@ -111,12 +124,12 @@ class LimitTests(ExemptSaleTestCase):
         self._entry(LIMIT, month(1))
 
         assert self._refused(self._corrected(issued, "9", "1000.00")) == ""
-        assert self._refused(self._draft()) == vat_exemption.OVER
+        assert self._refused(self._draft()) == OVER
 
     def test_a_correction_gives_its_part_of_the_limit_back(self) -> None:
         self._entry(LIMIT - 10000, month(1))
         issued = self._issue(self._draft())
-        assert self._refused(self._draft()) == vat_exemption.OVER
+        assert self._refused(self._draft()) == OVER
 
         self._corrected(issued, "0", "1000.00")
         assert self._refused(self._draft()) == ""

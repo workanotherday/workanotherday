@@ -379,6 +379,49 @@ class TaxedSaleTests(PolishSaleTestCase):
         assert (correction.vat_treatment, correction.revenue_pln, correction.vat_pln) == ("23", D(-2000), D(-460))
         assert 'data-opens="send-dialog"' in self._page(correction)
 
+    def test_the_correction_form_says_where_the_przychod_and_the_vat_count(self) -> None:
+        """They part where the price goes down (`Invoice.vat_date`), and may start apart: here at a mistake
+        in a correction that lowered the price itself."""
+
+        def says(record: Invoice, number: int) -> None:
+            page = self.client.get(reverse("invoice_correct", kwargs={"pk": record.pk})).content.decode()
+            assert (
+                f"Przychód counts in {month(MARCH):%B %Y}. VAT counts in {month(number):%B %Y} or, if the price "
+                "goes down, in the month of the issue date."
+            ) in " ".join(page.split())
+
+        issued = self._issue(self._draft())
+        says(issued, MARCH)
+
+        lowered = self._corrected(issued, "8", "1000.00")
+        Invoice.objects.filter(pk=lowered.pk).update(issue_date=last_day(MARCH + 2))
+        says(lowered, MARCH + 2)
+
+    def test_a_payment_in_pln_is_stated_without_its_vat(self) -> None:
+        """It is what the exchange difference compares. The buyer paid the VAT on top."""
+        self._rate(last_day(MARCH), "4.0000")
+        self._rate(PAID_ON, "4.1000")
+        record = self._draft(currency="CHF")
+        record_revenue(record)
+        paid = self._issue(record)
+        record_payment(paid, PAID_ON)
+
+        assert '<dt class="text-muted">Paid without VAT</dt><dd class="money">PLN 41\u2009000.00</dd>' in self._page(
+            paid
+        )
+        with today_is(PAID_ON):
+            assert "without VAT at NBP rate 4.1" in self.client.get(reverse("index")).content.decode()
+
+    def test_a_test_in_ksef_demo_says_the_buyer_can_see_it(self) -> None:
+        """Only a buyer in Poland, by its NIP."""
+        line = "The buyer can see the test invoice in KSeF demo."
+        assert line in self._page(self._ready(self._draft()))
+
+        self._buyer_in("US", "12-3456789")
+        page = self._page(self._ready(self._draft()))
+        assert "Test in KSeF demo" in page
+        assert line not in page
+
     def test_one_from_before_its_vat_was_stored_is_not_corrected_here(self) -> None:
         issued = self._issue(self._draft())
         Invoice.objects.filter(pk=issued.pk).update(vat_treatment="")

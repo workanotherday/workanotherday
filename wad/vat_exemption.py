@@ -29,8 +29,10 @@ NEAR = decimal.Decimal("0.8")
 # What an invoice stores of KSeF, too large to load for a sum on every page (the bell).
 DOCUMENTS = ("xml", "upo", "session_state")
 
+OVER = "This invoice takes your sales in Poland over the VAT exemption limit."
 REGISTER = "Register for VAT, then enter the date on the seller's page."
-OVER = f"This invoice takes your sales in Poland over the VAT exemption limit. {REGISTER}"
+# Of a seller registered already, from a day after the invoice's period.
+CHECK_REGISTRATION = "Check the VAT registration date on the seller's page."
 NO_RATE = "NBP's rate for this invoice is not available yet."
 
 
@@ -73,13 +75,14 @@ def refusal(record: Invoice) -> str:
     if record.revenue_pln <= 0:
         return ""
 
+    remedy = REGISTER if record.seller.vat_registered_from is None else CHECK_REGISTRATION
     of = record.revenue_date.year
     if year(record.seller, of - 1, judged_in=of).is_over:
-        return f"Your sales in Poland in {of - 1} went over the VAT exemption limit. {REGISTER}"
+        return f"Your sales in Poland in {of - 1} went over the VAT exemption limit. {remedy}"
 
     sold, limit = year(record.seller, of, without=record)
 
-    return OVER if sold + record.revenue_pln > limit else ""
+    return f"{OVER} {remedy}" if sold + record.revenue_pln > limit else ""
 
 
 def _in_proportion(full: decimal.Decimal, started: datetime.date | None, of: int) -> decimal.Decimal:

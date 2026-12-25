@@ -5,7 +5,7 @@ A taxpayer who joins mid-year brings the entries of the months before the first 
 the records they are (`RegisterEntry`), so the year's register is one register again: the health
 band, each month's ryczałt, the PIT-28, the settlement and the JPK_EWP read them as they read the
 invoices issued here (`wad.ewidencja.register`). An invoice issued elsewhere from
-the first month on, such as one to a buyer in Poland, which no invoice here can be, is typed into
+the first month on, such as one to a private person, which no invoice here can be, is typed into
 the Register tab's form, dated in the month it is for (`typed_in`).
 
 What may be entered follows from what the other tool kept. A document is dated in the first
