@@ -224,6 +224,23 @@ class DraftsFollowTests(PolishSaleTestCase):
         record_revenue(back)
         assert (back.vat_treatment, back.revenue_pln, back.vat_pln) == ("zw", D("10000.00"), None)
 
+    def test_a_frozen_draft_that_loses_its_file_states_its_parties_as_they_are_now(self) -> None:
+        """It kept its copies of them for the file's sake alone."""
+        self._buyer_in("PL", "5261040828")
+        draft = self._draft()
+        Invoice.objects.filter(pk=draft.pk).update(xml=b"<exempt/>", xml_sha256="a" * 64)
+        Buyer.objects.filter(pk=self.buyer.pk).update(address="ul. Nowa 1, 00-001 Warszawa")
+        Seller.objects.filter(pk=self.seller.pk).update(address="ul. Nowa 2, 00-002 Warszawa")
+        self._registered(month(1))
+
+        [moved] = refresh_drafts(self.seller)
+
+        assert (moved.vat_treatment, moved.xml_sha256) == ("23", "")
+        assert (moved.buyer_address, moved.seller_address) == (
+            "ul. Nowa 1, 00-001 Warszawa",
+            "ul. Nowa 2, 00-002 Warszawa",
+        )
+
     def test_a_buyer_moved_moves_its_drafts(self) -> None:
         """Between two countries abroad the PLN figure stands, with nothing to convert again."""
         draft = self._draft()

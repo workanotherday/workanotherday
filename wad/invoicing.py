@@ -380,6 +380,7 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
     draft again is what discards them and copies the parties afresh. A buyer said to be a private
     person does the same, as the bytes name the business it was, and nothing can be issued to it here.
+    So does a change of its VAT treatment, which the bytes state (`_refresh_treatments`).
     A correction keeps the parties of the document it corrects, which is what it restates.
 
     Whether a buyer without a tax number is a business reaches all of these drafts, as it decides
@@ -390,8 +391,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     store bytes for a copy this has replaced: landing first, it leaves the freeze rendering to
     other bytes, which it refuses; landing after, it finds the bytes and leaves the draft alone.
 
-    Each draft's VAT treatment then follows (`_refresh_treatments`), a frozen one's included, as the
-    seller's VAT registration is in no copy.
+    Each draft's VAT treatment then follows, a frozen one's included, as the seller's VAT registration is
+    in no copy.
 
     Gives back the drafts whose seller moved country or whose VAT came or went, whose revenue is to
     be converted again once the caller's transaction is over, that asking NBP.
@@ -420,19 +421,26 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
 
 def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     """Work out these drafts' VAT treatment again, and discard the frozen bytes of each it changes on,
-    as they state the old one.
+    as they state the old one. The copies of the parties it kept for them are taken afresh, as saving it
+    does.
 
-    Gives back those whose VAT came or went. Their PLN figures are cleared, so that one NBP can't be
-    asked for now is converted when its page is opened, as any draft without them is.
+    Gives back those whose VAT came or went, or whose seller is abroad by that fresh copy. Their PLN
+    figures are cleared, so that one NBP can't be asked for now is converted when its page is opened, as
+    any draft without them is.
     """
     taxed = []
-    for record in drafts:
-        treatment = vat_treatment(record)
-        if treatment == record.vat_treatment:
+    for record in drafts.select_related("seller", "buyer"):
+        before = record.vat_treatment
+        if vat_treatment(record) == before:
             continue
 
-        fields: dict[str, object] = {"vat_treatment": treatment, "xml": None, "xml_sha256": "", "frozen_at": None}
-        if VatTreatment.STANDARD in (treatment, record.vat_treatment):
+        parties = party_snapshot(record.seller, record.buyer)  # ty: ignore[invalid-argument-type]
+        for name, value in parties.items():
+            setattr(record, name, value)
+        treatment = vat_treatment(record)
+
+        fields = {**parties, "vat_treatment": treatment, "xml": None, "xml_sha256": "", "frozen_at": None}
+        if VatTreatment.STANDARD in (treatment, before) or not record.converts_to_pln:
             fields |= {name: "" if name == "revenue_rate_table" else None for name in REVENUE_FIELDS}
             taxed.append(record)
         InvoiceRecord.objects.filter(pk=record.pk).update(**fields)
