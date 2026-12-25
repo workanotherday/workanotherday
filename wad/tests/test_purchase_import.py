@@ -594,8 +594,7 @@ class PageTests(PurchaseImportTestCase):
         self.assertRedirects(response, self._url("purchase_list"))
         self.assertContains(response, "Added 1 purchase.")
         self.assertContains(response, "Deduct VAT?")
-        self.assertContains(response, "Deducted in November 2026.")
-        self.assertNotContains(response, "enter the payment date")
+        self.assertNotContains(response, "Deducted in")
 
         self.assertContains(self._press(), "Nothing new in KSeF.")
         assert Purchase.objects.count() == 1

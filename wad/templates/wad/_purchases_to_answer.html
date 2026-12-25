@@ -1,8 +1,8 @@
 {% load hint money %}
 {% comment %}
 The purchases imported from KSeF whose VAT is still to be decided on, of every year, on the Purchases tab
-(wad/purchase_list.html): each with the answer last given for its supplier, and one Save for all. One left
-without an answer stays here.
+(wad/purchase_list.html): each with the answer last given for its supplier, the month where that is not the
+invoice's own, and one Save for all. One left without an answer stays here.
 {% endcomment %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
 <section class="mt-6">
@@ -14,17 +14,17 @@ without an answer stays here.
             {% for each in to_answer %}
             {% with purchase=each.purchase %}
             <li class="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-line px-5 py-4">
-                <div class="min-w-0 basis-80 grow">
+                <div class="min-w-0 flex-1 basis-64">
                     <p class="font-semibold" data-unmarked>{{ purchase.supplier_name }}</p>
                     {% if purchase.description %}<p class="line-clamp-2" data-unmarked>{{ purchase.description }}</p>{% endif %}
                     <p class="mt-1 text-muted">{% if purchase.lowers_vat %}Correction {% endif %}<a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a>, {{ purchase.invoice_date|date:"j F Y" }}</p>
                     <p class="text-muted"><span class="money">{{ purchase.currency }} {{ purchase.amount|money }}</span>, VAT <span class="money">PLN {{ purchase.vat_charged_pln|money }}</span></p>
                 </div>
-                <div class="flex flex-col items-start gap-2">
+                <div class="flex w-full flex-col items-start gap-2 md:w-[26rem]">
                     <input type="hidden" id="deduct-{{ purchase.pk }}" name="deduct-{{ purchase.pk }}" value="{{ each.answer }}">
                     <div class="segmented" role="group" aria-label="Deduct VAT on {{ purchase.invoice_number }}" data-sets="deduct-{{ purchase.pk }}"><button type="button" data-value="yes"{% if each.answer %} aria-current="{% if each.answer == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="half"{% if each.answer %} aria-current="{% if each.answer == 'half' %}true{% else %}false{% endif %}"{% endif %}>Half for a car</button><button type="button" data-value="no"{% if each.answer %} aria-current="{% if each.answer == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
                     <label class="choice"><input type="checkbox" class="check" name="fixed_asset-{{ purchase.pk }}" value="1">Equipment or a vehicle, bought to use for more than a year</label>
-                    <p class="text-muted">Deducted in {{ each.month|date:"F Y" }}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>
+                    {% if each.later_month %}<p>Deducted in {{ each.later_month|date:"F Y" }}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>{% endif %}
                 </div>
             </li>
             {% endwith %}

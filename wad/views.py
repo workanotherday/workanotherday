@@ -4518,14 +4518,7 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
             "months": months[::-1],
             "unconverted": [purchase for purchase in bought if purchase.amount_pln is None],
             "today": today_in_poland(),
-            "to_answer": [
-                {
-                    "purchase": purchase,
-                    "answer": _deduct_answer(last) if last else "",
-                    "month": purchases.month_deducted_in(purchase),
-                }
-                for purchase, last in purchases.to_answer(seller)
-            ],
+            "to_answer": [_to_answer(purchase, last) for purchase, last in purchases.to_answer(seller)],
             **_left_by_import(request, seller),
             **_tax_year_header(request, seller, year, "purchase_list"),
         },
@@ -4535,6 +4528,18 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
 # What the list of imported purchases sends for each: whether its VAT is deducted, and whether by half,
 # for a car.
 DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, False)}
+
+
+def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
+    """A purchase in the list of those to answer, with the answer of the last from its supplier, and the
+    month it would be deducted in where that is not its invoice's, which is easily missed."""
+    month = purchases.month_deducted_in(purchase)
+
+    return {
+        "purchase": purchase,
+        "answer": _deduct_answer(last) if last else "",
+        "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
+    }
 
 
 def _deduct_answer(purchase: Purchase) -> str:
