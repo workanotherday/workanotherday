@@ -63,7 +63,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                     {% field_error "supplier_country" %}
                 </div>
                 <div>
-                    <div class="field-head"><label for="supplier_vat_number"><span data-asked="abroad"{% if from_poland %} hidden{% endif %}>VAT number</span><span data-asked="poland"{% if not from_poland %} hidden{% endif %}>NIP <span class="text-red-600" aria-hidden="true">*</span></span></label><span data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-supplier_vat_number" about="About the VAT number" %}Required for a supplier in the EU.{% endhint %}</span></div>
+                    <div class="field-head"><label for="supplier_vat_number"><span data-asked="abroad"{% if from_poland %} hidden{% endif %}>VAT number</span><span data-asked="poland"{% if not from_poland %} hidden{% endif %}>NIP <span class="text-red-600" aria-hidden="true">*</span></span></label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-supplier_vat_number" about="About the VAT number" %}Required for a supplier in the EU.{% endhint %}</span></div>
                     <input type="text" id="supplier_vat_number" name="supplier_vat_number" maxlength="30" value="{% kept "supplier_vat_number" purchase.supplier_vat_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "supplier_vat_number" %}>
                     {% field_error "supplier_vat_number" %}
                 </div>
@@ -89,7 +89,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                     {% field_error "ksef_number" %}
                 </div>
                 <div>
-                    <div class="field-head"><label for="amount">Total <span class="text-red-600" aria-hidden="true">*</span></label><span data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-amount" about="About the total" %}If the invoice charges VAT, ask for one without it. Until you have it, include the supplier's own VAT, but leave out Polish VAT.{% endhint %}</span><span data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-amount-poland" about="About the total" %}With VAT. For a correction, enter the differences, with a minus where it lowers the invoice.{% endhint %}</span></div>
+                    <div class="field-head"><label for="amount">Total <span class="text-red-600" aria-hidden="true">*</span></label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-amount" about="About the total" %}If the invoice charges VAT, ask for one without it. Until you have it, include the supplier's own VAT, but leave out Polish VAT.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-amount-poland" about="About the total" %}With VAT. For a correction, enter the differences, with a minus where it lowers the invoice.{% endhint %}</span></div>
                     <div class="flex gap-2">
                         <input type="text" id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "amount" purchase.amount %}" required class="field min-w-0 flex-1 figures" {% invalid "amount" %}>
                         <div class="w-28">
@@ -134,7 +134,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                     {% field_error "service_end" %}
                 </div>
                 <div data-asked="paid">
-                    <div class="field-head"><label for="paid_on">Paid on</label><span data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</span><span data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-paid_on-poland" about="About the payment date" %}Once you have paid, you don't have to wait for the period to end to deduct the VAT.{% endhint %}</span></div>
+                    <div class="field-head"><label for="paid_on">Paid on</label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-paid_on-poland" about="About the payment date" %}Once you have paid, you don't have to wait for the period to end to deduct the VAT.{% endhint %}</span></div>
                     <input type="date" id="paid_on" name="paid_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "paid_on" purchase.paid_on|date:'Y-m-d' %}" class="field w-full" {% invalid "paid_on" %}>
                     {% if purchase.payment_date_missing and not form_data.paid_on %}<p class="field-note">Payment date missing. Enter it if the invoice is paid.</p>{% endif %}
                     {% field_error "paid_on" %}
