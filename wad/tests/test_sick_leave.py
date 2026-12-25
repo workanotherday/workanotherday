@@ -192,194 +192,9 @@ class MonthPageTests(SickLeaveTestCase):
 
 
 class PaidInFullTests(SickLeaveTestCase):
-    """November paid in full on 18 December, before its 10 days are entered on 21 December: 1788.29 of
-    insurances for the 1192.20 owed, 596.09 too much."""
-
-    def _paid_later(self, paid_on: datetime.date, covers: datetime.date = datetime.date(2026, 12, 1)) -> None:
-        """A later month's składki, recorded in full: 1788.29 of insurances and 138.47 of FP and FS."""
-        ContributionPayment.objects.create(
-            seller=self.seller, covers=covers, paid_on=paid_on, social=D("1788.29"), funds=D("138.47"), health=D(0)
-        )
-
-    def test_the_month_paid_keeps_its_deduction(self) -> None:
-        """What was paid comes off in the month it was paid (art. 26 ust. 1 pkt 2 lit. a of the PIT
-        act), so entering the days changes nothing already deducted. November shows 642.24 overpaid:
-        596.09 of insurances and 46.15 of FP and FS."""
-        payment = self._paid_in_full()
-        paid = D("1788.29") + (payment.health / 2).quantize(D("0.01"))
-        assert self._month(12).deductible == paid
-
-        self._save("10")
-        payment.refresh_from_db()
-
-        assert payment.social == D("1788.29")
-        assert self._month(12).deductible == paid
-        assert ewidencja.register(self.seller, 2026).social_paid == D("1788.29")
-        skladki = self._month().obligations[1]
-        assert (skladki.overpayment, skladki.is_payable) == (D("642.24"), False)
-
-    def test_saving_the_days_says_to_transfer_less(self) -> None:
-        self._paid_in_full()
-
-        said = f"You overpaid {money(D('642.24'))}. It comes off the next składki you pay."
-        assert said in self._save("10").content.decode()
-        assert "You overpaid" not in self._save("0").content.decode()
-
-    def test_the_overpayment_comes_off_the_next_payment(self) -> None:
-        """December's składki, paid on 20 January 2027 less the overpayment (art. 24 ust. 6a ustawy o
-        sus): 1788.29 - 596.09 = 1192.20 deducted of them, and all of January's a month later."""
-        self._paid_in_full()
-        self._save("10")
-        self._paid_later(datetime.date(2027, 1, 20))
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1192.20")
-
-        self._paid_later(datetime.date(2027, 2, 20), datetime.date(2027, 1, 1))
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1192.20") + D("1788.29")
-        assert ewidencja.register(self.seller, 2026).social_paid == D("1788.29")
-
-    def test_an_overpayment_larger_than_a_payment_goes_on_to_the_next(self) -> None:
-        """A whole month on zasiłek overpays all 1788.29. The next payment, of 1000.00, is used up, and
-        788.29 comes off the one after it: 1000.00."""
-        self._paid_in_full()
-        self._save("30")
-        self._paid_later(datetime.date(2027, 1, 20))
-        self.seller.contribution_payments.filter(paid_on__year=2027).update(social=D("1000.00"))
-        self._paid_later(datetime.date(2027, 2, 20), datetime.date(2027, 1, 1))
-
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1000.00")
-
-    def test_a_payment_made_before_the_days_were_entered_keeps_its_deduction(self) -> None:
-        self._paid_in_full()
-        self._paid_later(datetime.date(2026, 12, 20), datetime.date(2026, 10, 1))
-        self._save("10")
-
-        assert ewidencja.register(self.seller, 2026).social_paid == D("1788.29") * 2
-
-    def test_the_days_taken_off_count_the_next_payment_whole(self) -> None:
-        self._paid_in_full()
-        self._save("10")
-        self._save("0")
-        self._paid_later(datetime.date(2027, 1, 20))
-
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1788.29")
-
-    def test_days_changed_after_a_payment_leave_what_it_was_made_at(self) -> None:
-        """5 days leave 4710.00 of the base and 1490.25 of insurances, so 298.04 was overpaid, and comes
-        off December's payment: 1490.25. With 10 days, the other 298.05 of the 596.09 comes off January's,
-        1490.24, and December's stays. Taking the days off after it changes neither."""
-        self._paid_in_full()
-        self._save("5")
-        self._paid_later(datetime.date(2027, 1, 20))
-        self.enterContext(today_is(datetime.date(2027, 1, 25)))
-        self._save("10")
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1490.25")
-
-        self._paid_later(datetime.date(2027, 2, 20), datetime.date(2027, 1, 1))
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1490.25") + D("1490.24")
-
-        self.enterContext(today_is(datetime.date(2027, 2, 25)))
-        self._save("0")
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1490.25") + D("1490.24")
-
-    def test_the_notice_states_only_what_is_left(self) -> None:
-        """Of the 642.24 overpaid with 10 days, 321.11 came off December's payment while 5 were entered.
-        With 9 days, 578.00 is overpaid, less than the 642.24 used by then, so nothing is left."""
-        self._paid_in_full()
-        self._save("5")
-        self._paid_later(datetime.date(2026, 12, 21))
-        assert f"You overpaid {money(D('321.13'))}." in self._save("10").content.decode()
-
-        self._paid_later(datetime.date(2026, 12, 21), datetime.date(2027, 1, 1))
-        assert "You overpaid" not in self._save("9").content.decode()
-
-    def test_a_setting_changed_later_overpays_nothing(self) -> None:
-        """November paid at its reduced składki, then chorobowe turned off: its insurances fall to 1099.88,
-        but not for the zasiłek, so nothing comes off December's payment."""
-        self._save("10")
-        ContributionPayment.objects.create(
-            seller=self.seller, covers=NOVEMBER, paid_on=PAID_ON, social=D("1192.20"), funds=D("92.32")
-        )
-        Seller.objects.filter(pk=self.seller.pk).update(chorobowe=False)
-        self.seller.refresh_from_db()
-        self._paid_later(datetime.date(2026, 12, 21))
-
-        assert ewidencja.register(self.seller, 2026).social_paid == D("1192.20") + D("1788.29")
-
-    def test_a_full_payment_recorded_after_the_days(self) -> None:
-        """Set to 0, November's payment is recorded in full, and the days entered again overpay it."""
-        self._save("10")
-        self._save("0")
-        self._paid_in_full()
-        self._save("10")
-
-        assert self._month().obligations[1].overpayment == D("642.24")
-        assert self._month(12).credited.total == D("642.24")
-
-    def test_a_payment_made_before_the_full_one_was_recorded_was_whole(self) -> None:
-        """December is paid while November has no payment here, so in full. November's, recorded after it
-        and overpaid by the days entered again, is all left to come off a later month's."""
-        self._save("10")
-        self._paid_later(datetime.date(2026, 12, 21))
-        self._save("0")
-        self._paid_in_full()
-        self._save("10")
-
-        assert self._month(12).credited.total == D(0)
-        assert contributions.credited(self.seller, 2026).left.total == D("642.24")
-
-    def test_health_still_owed_comes_out_of_the_overpayment(self) -> None:
-        """The corrected DRA declares 332.23 more health than was paid. November is then overpaid by
-        642.24 - 332.23 = 310.01, 263.86 of it insurances."""
-        paid = self._paid_in_full()
-        ContributionDeclaration.objects.create(
-            seller=self.seller, month=NOVEMBER, filed_on=PAID_ON, health=paid.health + D("332.23")
-        )
-        self._save("10")
-
-        assert self._month().obligations[1].overpayment == D("310.01")
-        assert self._month(12).credited == contributions.Parts(D("263.86"), D("46.15"))
-
-    def test_the_health_band_counts_what_was_transferred(self) -> None:
-        """Art. 81 ust. 2g of the health act takes off the składki paid: January 2027 has 1192.20 of
-        them, which its przychód so far of nothing is less by."""
-        self._paid_in_full()
-        self._save("10")
-        self._paid_later(datetime.date(2027, 1, 20))
-
-        assert obligations.schedule(self.seller, 2027, set()).months[0].cumulative == -D("1192.20")
-
-    def test_the_overview_states_what_came_off(self) -> None:
-        """The year's ZUS payments list December's in full, then the overpayment of 596.09 insurances and
-        46.15 FP and FS, which the totals are less by: 1192.20 and 92.32."""
-        self._paid_in_full()
-        self._save("10")
-        self._paid_later(datetime.date(2027, 1, 20))
-        self.enterContext(today_is(datetime.date(2027, 2, 1)))
-
-        page = self.client.get(reverse("obligations", args=[self.seller.pk, 2027])).content.decode()
-
-        assert "From an overpayment for zasiłek" in page
-        assert f"-{money(D('596.09'))}" in page
-        assert f"-{money(D('46.15'))}" in page
-        built = obligations.schedule(self.seller, 2027, set())
-        assert (built.register.social_paid, built.funds_paid) == (D("1192.20"), D("92.32"))
-
-    def test_what_a_month_paid_at_its_reduced_contributions_deducts(self) -> None:
-        """Days entered before the payment: 1192.20 is paid, and nothing is overpaid."""
-        self._save("10")
-        ContributionPayment.objects.create(
-            seller=self.seller, covers=NOVEMBER, paid_on=PAID_ON, social=D("1192.20"), funds=D("92.32")
-        )
-        self._paid_later(datetime.date(2026, 12, 21))
-
-        assert ewidencja.register(self.seller, 2026).social_paid == D("1192.20") + D("1788.29")
-
-
-class NextTransferTests(SickLeaveTestCase):
-    """What the first month paid after an overpayment says to transfer, and that its payment deducts the
-    same. December owes 1788.29 of insurances, 138.47 of FP and FS and 498.35 of health: 2425.11.
-    November, paid in full before its 10 days are entered, is overpaid by 642.24, 596.09 of it
-    insurances, so 1782.87 is left to transfer."""
+    """November paid in full on 18 December, before its 10 days are entered on 21 December: 642.24 too
+    much, 1788.29 - 1192.20 = 596.09 of it insurances and 138.47 - 92.32 = 46.15 FP and FS. December
+    owes 1788.29 of insurances, 138.47 of FP and FS and 498.35 of health: 2425.11."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -389,7 +204,7 @@ class NextTransferTests(SickLeaveTestCase):
         HealthContributionYear.objects.update_or_create(
             year=2027, defaults={"lower_base": D("5537.18"), "middle_base": D("9228.64"), "upper_base": D("16611.55")}
         )
-        self._paid_in_full()
+        self.november = self._paid_in_full()
 
     def _in_january(self) -> None:
         """15 January 2027, with December's DRA filed."""
@@ -412,13 +227,44 @@ class NextTransferTests(SickLeaveTestCase):
 
         return next(each for each in built.months if each.month == month).obligations[1]
 
-    def _record(self, paid_on: str, year: int = 2026, month: int = 12) -> None:
+    def _record(self, paid_on: str, year: int = 2026, month: int = 12) -> ContributionPayment:
         url = reverse("payments_record", args=[self.seller.pk, year, month, "skladki"])
         self.client.post(url, {"paid_on": paid_on})
 
+        return self.seller.contribution_payments.get(covers=datetime.date(year, month, 1))
+
+    def _unpaid(self, month: int) -> None:
+        self.client.post(reverse("payments_remove", args=[self.seller.pk, 2026, month, "skladki"]))
+
+    def _parts(self, year: int = 2026, month: int = 12) -> tuple[D, ...]:
+        """What the month's payment is stored with: the insurances, FP and FS and health transferred, then
+        what the overpayment covered of the first two."""
+        payment = self.seller.contribution_payments.get(covers=datetime.date(year, month, 1))
+
+        return payment.social, payment.funds, payment.health, payment.credited_social, payment.credited_funds
+
+    def test_the_month_paid_keeps_its_deduction(self) -> None:
+        """What was paid comes off in the month it was paid (art. 26 ust. 1 pkt 2 lit. a of the PIT
+        act), so entering the days changes nothing already deducted: 1788.29 and half of 498.35."""
+        assert self._month(12).deductible == D("2037.47")
+
+        self._save("10")
+
+        assert self._parts(month=11)[0] == D("1788.29")
+        assert self._month(12).deductible == D("2037.47")
+        assert ewidencja.register(self.seller, 2026).social_paid == D("1788.29")
+        skladki = self._month().obligations[1]
+        assert (skladki.overpayment, skladki.is_payable) == (D("642.24"), False)
+
+    def test_saving_the_days_says_to_transfer_less(self) -> None:
+        said = f"You overpaid {money(D('642.24'))}. It comes off the next składki you pay."
+        assert said in self._save("10").content.decode()
+        assert "You overpaid" not in self._save("0").content.decode()
+
     def test_december_says_what_to_transfer_and_deducts_it(self) -> None:
-        """The page and the transfer details state 1782.87 and where it comes from, the DRA's total
-        standing. Recorded, the payment deducts 1788.29 - 596.09 = 1192.20."""
+        """The page and the transfer details state 2425.11 - 642.24 = 1782.87 and where it comes from, the
+        DRA's total standing. The payment is stored with 1788.29 - 596.09 = 1192.20 of insurances, which
+        it deducts, and 138.47 - 46.15 = 92.32 of FP and FS. January's is whole again."""
         self._save("10")
         self._in_january()
         before = self._transfer(2026, 12)
@@ -432,21 +278,52 @@ class NextTransferTests(SickLeaveTestCase):
 
         self._record("2027-01-15")
 
-        assert "Paid 1 782.87 on 15 Jan: 2 425.11 less 642.24 overpaid for zasiłek." in self._page()
+        assert self._parts() == (D("1192.20"), D("92.32"), D("498.35"), D("596.09"), D("46.15"))
+        page = self._page()
+        assert f"1 782.87 Paid on 15 Jan. {less}" in page
+        assert "New total" not in page
         after = self._transfer(2026, 12)
-        assert (after.transferred, after.to_transfer, after.is_payable) == (D("1782.87"), D(0), False)
+        assert (after.paid, after.to_transfer, after.is_payable) == (D("1782.87"), D("1782.87"), False)
         assert ewidencja.register(self.seller, 2027).social_paid == D("1192.20")
+        assert self._transfer(2027, 1).credited == D(0)
 
     def test_the_dashboard_and_the_calendar_state_the_transfer(self) -> None:
         self._save("10")
         self._in_january()
 
         assert money(D("1782.87")) in self.client.get(reverse("index")).content.decode()
-        month = self._month(12)
-        assert f"składki {ical.money(D('1782.87'))}" in ical.month_note(month)
+        assert f"składki {ical.money(D('1782.87'))}" in ical.month_note(self._month(12))
 
         self._record("2027-01-15")
         assert f"Paid: składki {ical.money(D('1782.87'))}" in ical.month_note(self._month(12))
+
+    def test_the_overview_and_the_health_band_count_what_was_transferred(self) -> None:
+        """The year's ZUS payments come to 1192.20 of insurances and 92.32 of FP and FS. Art. 81 ust. 2g of
+        the health act takes the insurances paid off January's przychód so far, which is nothing."""
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+
+        page = self.client.get(reverse("obligations", args=[self.seller.pk, 2027])).content.decode()
+        payments = page[page.index("ZUS payments") :]
+        assert (payments.count(money(D("1192.20"))), payments.count(money(D("92.32")))) == (2, 2)
+        built = obligations.schedule(self.seller, 2027, set())
+        assert (built.register.social_paid, built.funds_paid) == (D("1192.20"), D("92.32"))
+        assert built.months[0].cumulative == -D("1192.20")
+
+    def test_a_payment_marked_unpaid_gives_its_part_back(self) -> None:
+        """December is to transfer 1782.87 again, and is stored as before once it is recorded again."""
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+        stored = self._parts()
+
+        self._unpaid(12)
+
+        assert self._transfer(2026, 12).to_transfer == D("1782.87")
+        assert contributions.overpaid(self.seller)[NOVEMBER].total == D("642.24")
+        self._record("2027-01-15")
+        assert self._parts() == stored
 
     def test_a_payment_made_before_the_days_were_entered_was_whole(self) -> None:
         """December paid on 20 December and recorded after the days are entered on the 21st: 2425.11 was
@@ -455,12 +332,105 @@ class NextTransferTests(SickLeaveTestCase):
         self._in_january()
         self._record("2026-12-20")
 
-        assert self._transfer(2026, 12).transferred == D("2425.11")
+        assert self._transfer(2026, 12).paid == D("2425.11")
         assert self._transfer(2027, 1).credited == D("642.24")
+
+    def test_days_entered_later_change_no_payment_recorded(self) -> None:
+        """December is recorded, whole, before November's days are entered, so January's is less."""
+        self._in_january()
+        self._record("2027-01-15")
+        self._save("10")
+
+        assert self._parts() == (D("1788.29"), D("138.47"), D("498.35"), D(0), D(0))
+        assert self._transfer(2027, 1).credited == D("642.24")
+
+    def test_days_changed_after_a_payment_leave_it_as_it_was(self) -> None:
+        """5 days leave 4710.00 of the base, 1490.25 of insurances and 115.40 of FP and FS, so 298.04 and
+        23.07 come off December's payment. With 10 days, the other 298.05 and 23.08 of the 642.24, 321.13,
+        come off January's. Taking the days off after it changes neither."""
+        self._save("5")
+        self._in_january()
+        self._record("2027-01-15")
+        december = (D("1490.25"), D("115.40"), D("498.35"), D("298.04"), D("23.07"))
+        assert self._parts() == december
+
+        assert f"You overpaid {money(D('321.13'))}." in self._save("10").content.decode()
+        self.enterContext(today_is(datetime.date(2027, 2, 20)))
+        self._record("2027-02-20", 2027, 1)
+        january = (D("1490.24"), D("115.39"), D("498.35"), D("298.05"), D("23.08"))
+
+        for days in ("10", "0"):
+            with self.subTest(days=days):
+                self._save(days)
+                assert (self._parts(), self._parts(2027, 1)) == (december, january)
+
+    def test_fewer_days_than_a_payment_used_leave_nothing(self) -> None:
+        """9 days overpay 578.00, less than the 642.24 December's payment used."""
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+
+        assert "You overpaid" not in self._save("9").content.decode()
+        assert self._transfer(2027, 1).credited == D(0)
+
+    def test_the_overpaid_month_recorded_again_leaves_the_later_payment(self) -> None:
+        """November is marked unpaid and recorded again, at the 1192.20 it owes with its days, and then in
+        full with the days entered after it. December's payment keeps the 642.24 either way, and none of
+        it is left for January's."""
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+        stored = self._parts()
+
+        self._unpaid(11)
+        assert self._parts() == stored
+        self._record("2026-12-18", month=11)
+        assert self._parts(month=11)[0] == D("1192.20")
+        assert (self._parts(), self._transfer(2027, 1).credited) == (stored, D(0))
+
+        self._save("0")
+        self._unpaid(11)
+        self._record("2026-12-18", month=11)
+        self._save("10")
+        assert self._parts(month=11)[0] == D("1788.29")
+        assert (self._parts(), self._transfer(2027, 1).credited) == (stored, D(0))
+
+    def test_health_raised_later_leaves_the_later_payment(self) -> None:
+        """November's corrected DRA declares 332.23 more health once December's payment used the 642.24."""
+        self._save("10")
+        self._in_january()
+        self._record("2027-01-15")
+        stored = self._parts()
+
+        ContributionDeclaration.objects.create(seller=self.seller, month=NOVEMBER, filed_on=PAID_ON, health=D("830.58"))
+
+        assert self._parts() == stored
+        assert self._transfer(2026, 12).to_transfer == D("1782.87")
+        assert self._transfer(2027, 1).credited == D(0)
+
+    def test_health_still_owed_comes_out_of_the_overpayment(self) -> None:
+        """The corrected DRA declares 332.23 more health than was paid: 830.58. November is then overpaid by
+        642.24 - 332.23 = 310.01, so December's transfer is 2425.11 - 310.01 = 2115.10. All 596.09 comes off
+        its insurances, 1192.20, so that the two months deduct the 1192.20 + 1788.29 = 2980.49 they owe, and
+        the 332.23 is counted as health, deducted by half: 498.35 + 332.23 = 830.58."""
+        ContributionDeclaration.objects.create(seller=self.seller, month=NOVEMBER, filed_on=PAID_ON, health=D("830.58"))
+        self._save("10")
+        assert self._month().obligations[1].overpayment == D("310.01")
+
+        self._in_january()
+        assert self._transfer(2026, 12).to_transfer == D("2115.10")
+        payment = self._record("2027-01-15")
+
+        assert self._parts() == (D("1192.20"), D("92.32"), D("830.58"), D("596.09"), D("46.15"))
+        assert (payment.credited_health, payment.total) == (D("332.23"), D("2115.10"))
+        assert self.november.social + payment.social == D("2980.49")
+        assert obligations.schedule(self.seller, 2027, set()).months[0].deductible == D("1607.49")
+        assert not self._transfer(2026, 12).is_payable
+        assert self._transfer(2027, 1).credited == D(0)
 
     def test_an_overpayment_larger_than_a_month_goes_on_to_the_next(self) -> None:
         """October and November, wholly on zasiłek, are overpaid by 1926.76 each: December's transfer is
-        its 498.35 of health, and so is January's."""
+        its 498.35 of health, and so is January's, December's recorded or not."""
         ContributionPayment.objects.create(
             seller=self.seller,
             covers=datetime.date(2026, 10, 1),
@@ -470,11 +440,16 @@ class NextTransferTests(SickLeaveTestCase):
         )
         self._save("31", 10)
         self._save("30")
+        self._in_january()
 
-        for year, month in ((2026, 12), (2027, 1)):
-            transfer = self._transfer(year, month)
-            assert (transfer.credited, transfer.to_transfer) == (D("1926.76"), D("498.35"))
-        assert self._transfer(2027, 2).credited == D(0)
+        for recorded in (False, True):
+            with self.subTest(recorded=recorded):
+                if recorded:
+                    self._record("2027-01-15")
+                for year, month in ((2026, 12), (2027, 1)):
+                    transfer = self._transfer(year, month)
+                    assert (transfer.credited, transfer.to_transfer) == (D("1926.76"), D("498.35"))
+                assert self._transfer(2027, 2).credited == D(0)
 
     def test_a_later_month_paid_first_is_paid_whole(self) -> None:
         """December's page keeps stating the lower transfer while January, whose page states all of it, is
@@ -483,9 +458,21 @@ class NextTransferTests(SickLeaveTestCase):
         self.enterContext(today_is(datetime.date(2027, 2, 1)))
         self._record("2027-02-01", 2027, 1)
 
-        assert self._transfer(2027, 1).transferred == D("2425.11")
+        assert self._transfer(2027, 1).paid == D("2425.11")
         assert self._transfer(2026, 12).to_transfer == D("1782.87")
-        assert ewidencja.register(self.seller, 2027).social_paid == D("1788.29")
+
+    def test_a_month_paid_at_its_reduced_contributions_overpays_nothing(self) -> None:
+        """Paid after its days were entered, at 1192.20 and 92.32. Chorobowe turned off since lowers its
+        insurances to 1099.88, but not for the zasiłek."""
+        self._save("10")
+        self._unpaid(11)
+        self._record("2026-12-21", month=11)
+        assert self._parts(month=11)[:2] == (D("1192.20"), D("92.32"))
+
+        Seller.objects.filter(pk=self.seller.pk).update(chorobowe=False)
+        self.seller.refresh_from_db()
+
+        assert self._month(12).credited == D(0)
 
 
 class HandledElsewhereTests(SickLeaveTestCase):

@@ -639,7 +639,7 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     PaymentReminder: {"id": INTERNAL_KEY},
     ContributionPayment: {"created_at": WRITTEN},
     ContributionHoliday: {"id": INTERNAL_KEY, "created_at": WRITTEN},
-    SickLeave: {"id": INTERNAL_KEY, "created_at": WRITTEN},
+    SickLeave: {"id": INTERNAL_KEY, "entered_at": WRITTEN},
     ContributionDeclaration: {
         "id": INTERNAL_KEY,
         "created_at": WRITTEN,

@@ -217,9 +217,10 @@ for the next payment:
 
 - Record the next payment on its month's page as usual. If you made it on the day you entered the days or later, it
   counts as the lower amount. If you made it earlier, it counts in full, and the month after shows the lower amount.
+- Before you change the days, record the payments you have already made.
 - If you entered the days before you recorded the full payment, set them to 0, record the payment and enter them again.
-- If you lower the days once the overpayment has come off a payment, ZUS is owed the difference. Work Another Day doesn't
-  add it to your next transfer.
+- If you lower the days or raise the month's składka zdrowotna once the overpayment has come off a payment, ZUS is owed
+  the difference. Work Another Day doesn't add it to your next transfer.
 - If ZUS refunds the overpayment, you add it to your przychód in the PIT-28 of the year you get it (art. 21 ust. 2a).
   Work Another Day [doesn't cover that PIT-28](#not-covered), and still takes the overpayment off your next transfer.
 

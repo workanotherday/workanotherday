@@ -1168,6 +1168,15 @@ class TaxToolTests(CallerMixin, TaxpayerTestCase):
         assert D(str(skladki["credited"])) == social
         assert D(str(skladki["to_transfer"])) == D(str(skladki["amount"])) - social
 
+        ApiToken.objects.update(can_write=True)
+        paid = {"seller_id": str(self.seller.id), "year": YEAR, "month": 4, "kind": "skladki"}
+        self.found("record_tax_payment", {**paid, "paid_on": today_in_poland().isoformat()})
+        listed = self.found("list_payments", {"seller_id": str(self.seller.id)})["contributions"]
+        april = next(each for each in listed if each["covers"] == f"{YEAR}-04-01")
+        assert D(str(april["credited_social"])) + D(str(april["credited_funds"])) == social
+        assert (D(str(april["social"])), D(str(april["credited_health"]))) == (D(0), D(0))
+        assert D(str(april["total"])) == D(str(skladki["to_transfer"]))
+
     def test_a_pit28_payment_is_listed_under_the_year_it_settles(self) -> None:
         """It covers no month, so the year it settles is what places it, as the return's own year."""
         TaxPayment.objects.create(

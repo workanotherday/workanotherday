@@ -892,7 +892,7 @@ def _month_state(month: obligations.Month) -> dict:
                 "amount": obligation.amount,
                 "unknown_because": obligation.reason,
                 # What of the figure ZUS counts towards it from a month overpaid for zasiłek chorobowy, and
-                # what is left to transfer.
+                # what the transfer comes to without it.
                 "credited": obligation.credited,
                 "to_transfer": obligation.to_transfer,
                 # Not owed here for a month handled elsewhere, whose figure is still stated.
@@ -1579,6 +1579,11 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
                 "funds": payment.funds,
                 "health": payment.health,
                 "total": payment.total,
+                # What an overpayment for zasiłek chorobowy covered besides, and how much of health is
+                # the overpaid month's.
+                "credited_social": payment.credited_social,
+                "credited_funds": payment.credited_funds,
+                "credited_health": payment.credited_health,
             }
             for payment in contributions_made
         ],
@@ -2337,7 +2342,8 @@ TOOLS: tuple[Tool, ...] = (
             "VAT payer's VAT payments against the months they cover (vat), any wakacje skladkowe month "
             "ZUS has granted, and the months with days on zasilek chorobowy (sick_leaves). Where a month was "
             "paid before those days lowered it, ZUS counts the overpayment towards the next contributions. They "
-            "are listed in full, and get_register's social_paid is lower by it. A contribution with month_only "
+            "are listed as transferred, without credited_social and credited_funds, which it covered of them; "
+            "credited_health is how much of their health was the overpaid month's. A contribution with month_only "
             "true was recorded by the month it was paid in alone, and its paid_on is the first of that month."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),

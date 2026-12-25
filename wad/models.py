@@ -804,6 +804,14 @@ class ContributionPayment(models.Model):
     funds = models.DecimalField(max_digits=12, decimal_places=2, default=decimal.Decimal(0))
     health = models.DecimalField(max_digits=12, decimal_places=2, default=decimal.Decimal(0))
 
+    # What an earlier month's overpayment for zasiłek chorobowy covered of the month's składki społeczne,
+    # and of its FP and FS, so that less of each was transferred (`contributions.credited`). Where part of
+    # that overpayment paid the earlier month's own składka zdrowotna, credited_health is that part, which
+    # this payment's health is more by.
+    credited_social = models.DecimalField(max_digits=12, decimal_places=2, default=decimal.Decimal(0))
+    credited_funds = models.DecimalField(max_digits=12, decimal_places=2, default=decimal.Decimal(0))
+    credited_health = models.DecimalField(max_digits=12, decimal_places=2, default=decimal.Decimal(0))
+
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
 
     class Meta:
@@ -863,9 +871,6 @@ class SickLeave(models.Model):
     Entered rather than worked out: only ZUS says which days it pays for, after the 90 days of
     waiting (art. 4 ust. 1 pkt 2 ustawy zasiłkowej) and its other conditions. Calendar days, as the
     base is divided by them, so days off booked in a contract, which are working days, are not these.
-
-    A row for each number entered, the last one standing, 0 taking the days off: a payment made before
-    then keeps what it was made at (`contributions.credited`).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -875,10 +880,15 @@ class SickLeave(models.Model):
     month = models.DateField()
     days = models.PositiveSmallIntegerField()
 
-    created_at = models.DateTimeField(default=now_in_poland, editable=False)
+    # When this number of days was entered: a payment recorded or made before then was made without them
+    # (`contributions.overpaid`).
+    entered_at = models.DateTimeField(default=now_in_poland, editable=False)
 
     class Meta:
-        ordering: ClassVar = ["-month", "-created_at"]
+        ordering: ClassVar = ["-month"]
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["seller", "month"], name="unique_sick_leave_per_month"),
+        ]
 
     def __str__(self) -> str:
         return f"Zasiłek {self.month:%Y-%m}: {self.days}"

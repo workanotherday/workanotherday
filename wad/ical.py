@@ -444,7 +444,7 @@ def month_note(month: obligations.Month) -> str:
             to_pay.append(f"{label} {money(obligation.to_transfer)}")
             continue
 
-        paid.append(f"{label} {money(obligation.transferred)}")
+        paid.append(f"{label} {money(obligation.paid)}")
         if obligation.rest:
             to_pay.append(f"{label} {money(obligation.rest)}")
 

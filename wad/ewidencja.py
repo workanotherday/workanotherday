@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Q
 
-from wad import contributions
 from wad.countries import EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal
 from wad.models import POLAND, RISING_RATE, Invoice, RegisterEntry, Seller
 from wad.nip import valid_nip
@@ -433,14 +432,13 @@ def register(seller: Seller, year: int) -> Year:
     )
     entries = tuple(_numbered(over_limit(unnumbered)))
 
-    payments = list(seller.contribution_payments.filter(paid_on__year=year))
-    credited = contributions.credited(seller, year).of(payments)
+    payments = seller.contribution_payments.filter(paid_on__year=year)
 
     return Year(
         seller=seller,
         year=year,
         entries=entries,
-        social_paid=sum((payment.social for payment in payments), -credited.social),
+        social_paid=sum((payment.social for payment in payments), decimal.Decimal(0)),
         health_paid=sum((payment.health for payment in payments), decimal.Decimal(0)),
     )
 

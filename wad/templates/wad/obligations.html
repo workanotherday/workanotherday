@@ -382,14 +382,6 @@ in the guide, behind each card's mark.
                             <td class="py-2.5 px-5 text-right money">{{ payment.health|money }}</td>
                         </tr>
                         {% endfor %}
-                        {% if schedule.credited.total %}
-                        <tr class="border-b border-line">
-                            <td class="py-2.5 px-5 text-muted" colspan="2">From an overpayment for zasiłek</td>
-                            <td class="py-2.5 px-5 text-right money">-{{ schedule.credited.social|money }}</td>
-                            <td class="py-2.5 px-5 text-right money">-{{ schedule.credited.funds|money }}</td>
-                            <td></td>
-                        </tr>
-                        {% endif %}
                     </tbody>
                     <tfoot>
                         <tr class="bg-hover/60 font-semibold"><td class="py-2.5 px-5" colspan="2">{{ year }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.register.social_paid|money }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.funds_paid|money }}</td><td class="py-2.5 px-5 text-right money">{{ schedule.register.health_paid|money }}</td></tr>

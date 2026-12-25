@@ -6114,7 +6114,7 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
     ZUS often grants the zasiłek after the month's DRA is filed and its składki paid in full, so the
     days are taken at any time, and a DRA already filed is then to be corrected. A payment recorded
     keeps what was transferred and its deduction: the page shows it as overpaid, and the overpayment
-    comes off the payments made next (`contributions.credited`). One for a month handled elsewhere
+    comes off the payments recorded next (`contributions.credited`). One for a month handled elsewhere
     that was not the whole DRA without zasiłek is divided again, its DRA having declared the reduced
     składki.
     """
@@ -6137,7 +6137,11 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
         if days == contributions.sick_days(seller).get(before.date, 0):
             return redirect("month", pk=seller.pk, year=year, month=month)
 
-        SickLeave.objects.create(seller=seller, month=before.date, days=days)
+        if days:
+            entered = {"days": days, "entered_at": now_in_poland()}
+            SickLeave.objects.update_or_create(seller=seller, month=before.date, defaults=entered)
+        else:
+            seller.sick_leaves.filter(month=before.date).delete()
 
         after = _taxpayer_month(seller, year, month)
         if (
@@ -6149,7 +6153,7 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
         ):
             obligations.resplit(seller, after.date, after.social, after.health)
 
-        left = contributions.credited(seller, year).left.total
+        left = sum(max(each.total, decimal.Decimal(0)) for each in contributions.overpaid(seller).values())
 
     said = []
     if after.is_declared:
