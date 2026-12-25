@@ -22,7 +22,7 @@ among a contract's records, so the document is defined once.
             <div class="text-[11px]">This is not {% if invoice.is_correction %}a correction invoice{% else %}an invoice{% endif %}.</div>
         </div>
         {% endif %}
-        <div class="flex items-start justify-between pb-5 border-b border-[#eee] gap-6">
+        <div class="flex max-md:flex-wrap items-start justify-between pb-5 border-b border-[#eee] gap-6">
             {% comment %}
             The name takes whatever width the dates leave. Sized to its content instead, it
             breaks onto two lines in the PDF: WeasyPrint measures text under the heading's
@@ -31,7 +31,7 @@ among a contract's records, so the document is defined once.
             <div class="grow">
                 <h2 class="text-[24px] font-bold tracking-tight leading-tight" data-part="issuer">{{ invoice.seller_name }}</h2>
             </div>
-            <div class="text-right">
+            <div class="text-right max-md:text-left">
                 {% comment %}
                 What the document is. A correction says so in both languages, because it is the
                 Polish name that identifies the document to a Polish authority and the English
@@ -116,7 +116,7 @@ among a contract's records, so the document is defined once.
         One charging VAT has a column more, so its lines leave the currency to the totals and stand
         closer together. On a phone the lines, and totals too wide for it, scroll sideways from their
         left edge.
-        {% endcomment %}<div class="mb-5 overflow-x-auto"><table class="w-full border-collapse{% if vat_rate %} [&_td+td]:pl-1 [&_th+th]:pl-1{% endif %}">
+        {% endcomment %}<div class="mb-5 overflow-x-auto" data-part="lines"><table class="w-full border-collapse{% if vat_rate %} [&_td+td]:pl-1 [&_th+th]:pl-1{% endif %}">
             <thead>
                 <tr>
                     <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%] max-md:min-w-[11rem]{% else %}w-[55%]{% endif %}">Description</th>
@@ -278,7 +278,7 @@ among a contract's records, so the document is defined once.
             <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">Payment details</div>
             <div class="space-y-1 text-sm">
                 <div class="flex"><span class="w-[110px] text-[#888]">Account holder</span><span>{{ invoice.account_holder }}</span></div>
-                <div class="flex"><span class="w-[110px] text-[#888]">IBAN</span><span class="money">{{ invoice.iban|iban }}</span></div>
+                <div class="flex flex-wrap"><span class="w-[110px] text-[#888]">IBAN</span><span class="money">{{ invoice.iban|iban }}</span></div>
                 {% if invoice.bic %}<div class="flex"><span class="w-[110px] text-[#888]">BIC / SWIFT</span><span class="money">{{ invoice.bic }}</span></div>{% endif %}
                 <div class="flex"><span class="w-[110px] text-[#888]">Reference</span><span>{% firstof invoice.payment_reference invoice.number '' %}</span></div>
             </div>

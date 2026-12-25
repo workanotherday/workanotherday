@@ -666,6 +666,23 @@ class PrintedLayoutTests(DocumentTestCase):
 
             assert right <= self._box(**{"data-part": beside}).content_box_x()
 
+    def test_lines_too_many_for_one_sheet_start_on_the_first(self) -> None:
+        line = self.invoice.lines.get()
+        InvoiceLine.objects.bulk_create(
+            InvoiceLine(
+                invoice=self.invoice,
+                position=position,
+                description=line.description,
+                quantity=line.quantity,
+                unit=line.unit,
+                unit_net_price=line.unit_net_price,
+            )
+            for position in range(2, 60)
+        )
+        self.invoice = Invoice.objects.get(pk=self.invoice.pk)
+
+        assert any(box.element_tag == "th" for box in self._boxes())
+
     def test_the_document_starts_at_the_page_margin(self) -> None:
         """The stylesheet's reset zeroes every margin, the body's included. WeasyPrint drops it
         for its ::backdrop selector, and the body's default margin then sets the whole document
