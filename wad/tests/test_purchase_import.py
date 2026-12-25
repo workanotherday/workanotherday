@@ -830,29 +830,33 @@ class PeriodEndTests(PurchaseImportTestCase):
         correction.refresh_from_db()
         assert correction.vat_month == self.NOVEMBER
 
-    def test_a_correction_raising_the_vat_is_dated_alike(self) -> None:
-        """Whether it was answered before with the invoice, is answered with it now, or comes in later."""
+    def test_a_correction_raising_the_vat_is_asked_about(self) -> None:
+        """Whether it came with the invoice or later, as it has a period's end of its own."""
+        bought = self._bought()
+        added = []
+        for number in ("KOR/1", "KOR/2"):
+            self._taken(number, AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
+            added += self._import().added
+            self._dated_as_invoiced(bought)
+            assert purchases.to_answer(self.seller) == [(each, bought) for each in added]
+
+        self._dated_as_invoiced(bought, service_end="2027-03-31")
+
+        assert purchases.to_answer(self.seller) == []
+        for correction in added:
+            correction.refresh_from_db()
+            assert (correction.deduct, correction.vat_month) == (True, self.MARCH)
+
+    def test_a_correction_raising_the_vat_answered_before_keeps_its_date(self) -> None:
         bought = self._bought()
         self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
-        (before,) = self._import().added
+        (correction,) = self._import().added
         purchases.answer(bought, deduct=True)
-        before.refresh_from_db()
-        assert before.vat_month == self.MARCH
 
-        for deduct in (True, None):
-            with self.subTest(deduct=deduct):
-                Purchase.objects.update(deduct=deduct, service_end=datetime.date(2027, 3, 31))
-                bought.refresh_from_db()
+        self._dated_as_invoiced(bought)
 
-                self._dated_as_invoiced(bought)
-
-                before.refresh_from_db()
-                assert (before.service_end, before.vat_month) == (ISSUED, self.NOVEMBER)
-
-        self._file(11)
-        self._taken("KOR/2", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
-        (later,) = self._import().added
-        assert (later.deduct, later.vat_month) == (True, datetime.date(2026, 12, 1))
+        correction.refresh_from_db()
+        assert (correction.deduct, correction.vat_month) == (True, self.MARCH)
 
     def test_the_rate_is_of_another_day_only_where_the_invoice_states_none(self) -> None:
         """NBP's is of the day before the earlier of the invoice's date and the period's end."""

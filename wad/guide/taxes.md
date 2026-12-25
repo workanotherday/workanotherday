@@ -438,6 +438,8 @@ A supplier's correction is a purchase of its own.
 
 - A correction imported from KSeF gets the same answer as the invoice it corrects. If it corrects several invoices, or
   one that is not in your purchases, choose the answer yourself.
+- If a correction raises the VAT on [phone, energy, rent or leasing](#vat-by-invoice), tick it for the correction too, or
+  enter the correction's date in its **Service period ends**.
 - If you add one yourself, enter the differences, with a minus where it lowers the invoice.
 
 A correction that lowers the VAT counts in the month you received it, or in the month you deduct the invoice if that is
