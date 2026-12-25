@@ -27,8 +27,9 @@
     the two answers below rather than here.
     {% endcomment %}
     <div class="notice mt-4">
-        If the month this correction counts in already has its rycza&#322;t paid, or the year's
-        JPK_EWP is filed, you will need to correct them.
+        If the month this correction counts in already has its rycza&#322;t
+        paid{% if vat_of_either_month %} or its JPK_V7M filed{% endif %}, or the year's JPK_EWP is filed, you
+        will need to correct them.
     </div>
 
     <div class="card-heading">
@@ -85,7 +86,8 @@
             {% comment %}
             The reason above is free text and says what happened; this says which of the two
             art. 14 ust. 1m dates apart it was. Each answer says which month it puts the figure
-            in, because that is the whole of what the answer decides here. The labels are
+            in, because that is the whole of what the answer decides here. VAT charged goes by
+            whether the price goes down too (Invoice.vat_date). The labels are
             Invoice.CorrectionCause's.
             {% endcomment %}
             <fieldset>
@@ -101,7 +103,13 @@
                         <span class="text-sm">
                             {{ causes.MISTAKE.label }}
                             <span class="block text-xs text-subtle mt-0.5">
+                                {% if corrected.vat_rate %}
+                                Przych&#243;d counts in {{ corrected.revenue_date|date:"F Y" }}. VAT counts in
+                                {{ corrected.vat_date|date:"F Y" }} or, if the price goes down, in the month of the issue
+                                date.
+                                {% else %}
                                 Counts in {{ corrected.revenue_date|date:"F Y" }}.
+                                {% endif %}
                             </span>
                         </span>
                     </label>
@@ -113,6 +121,7 @@
                             <span class="block text-xs text-subtle mt-0.5">
                                 For example a discount, or work returned or refused.
                                 Counts in the month of its issue date, which is the day you last saved it.
+                                {% if vat_of_issue_month %}If the price goes up, file that month's JPK_V7M elsewhere.{% endif %}
                             </span>
                         </span>
                     </label>

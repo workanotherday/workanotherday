@@ -1,22 +1,19 @@
 """How a sale is treated for VAT, and the amounts that follow: the net an invoice's revenue is counted
-from, and the gross its buyer owes.
-
-No invoice with Polish VAT can be issued here, so these store the ones they need as issued.
-"""
+from, and the gross its buyer owes."""
 
 from __future__ import annotations
 
 import datetime
 import decimal
 import importlib
-from unittest import mock
 
 import pytest
 from django.apps import apps
+from django.test import override_settings
 from django.urls import reverse
 from lxml import etree
 
-from wad import contract_page, dashboard, ewidencja
+from wad import contract_page, dashboard, drafting, ewidencja, vat_exemption
 from wad.invoicing import (
     record_payment,
     record_revenue,
@@ -27,11 +24,13 @@ from wad.invoicing import (
 )
 from wad.ksef import fa3
 from wad.ksef.invoice import UnsupportedSaleError
-from wad.ksef.submission import freeze
+from wad.ksef.submission import claim_for_sending, freeze
 from wad.ksef.validation import validate
 from wad.mcp import tools
-from wad.models import Buyer, Invoice, InvoiceLine, Seller
+from wad.models import Buyer, Contract, Invoice, InvoiceLine, Seller, VatReturn
+from wad.tests.clock import today_is
 from wad.tests.factories import draft_form, store_correction, store_invoice
+from wad.tests.pages import said
 from wad.tests.taxpayer import TODAY, YEAR, TaxpayerTestCase, last_day, month
 
 D = decimal.Decimal
@@ -183,10 +182,8 @@ class AmountTests(PolishSaleTestCase):
             assert sum(getattr(document, field) for document in (record, first, second)) == 0
 
     def _file(self, record: Invoice) -> etree._Element:
-        """The invoice's FA(3) XML, checked against the schema, as if one to a buyer in Poland could be
-        issued here."""
-        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
-            xml = fa3.render(to_domain(record), datetime.datetime(YEAR + 1, 4, 1, tzinfo=datetime.UTC))
+        """The invoice's FA(3) XML, checked against the schema."""
+        xml = fa3.render(to_domain(record), datetime.datetime(YEAR + 1, 4, 1, tzinfo=datetime.UTC))
         validate(xml)
 
         return etree.fromstring(xml)
@@ -238,8 +235,7 @@ class AmountTests(PolishSaleTestCase):
         self._registered(None)
         self._started(datetime.date(YEAR, 1, 2))
         record = Invoice.objects.get(pk=self._draft().pk)
-        with mock.patch("wad.invoicing.sale_refusal", return_value=""):
-            freeze(record)
+        freeze(record)
         record = self._issue(record)
         first = self._corrected(record, "1", "10.40")
         self._started(None)
@@ -248,8 +244,10 @@ class AmountTests(PolishSaleTestCase):
             stated = self._file(correction).findtext(f".//{{{fa3.NAMESPACE}}}P_19A")
             assert stated == "art. 113 ust. 9 ustawy o VAT"
 
-    def test_no_file_is_made_while_a_sale_in_poland_is_refused(self) -> None:
-        with pytest.raises(UnsupportedSaleError, match="Polish VAT"):
+    def test_no_file_is_made_of_a_sale_to_a_private_person(self) -> None:
+        self._buyer_in("PL", business=False)
+
+        with pytest.raises(UnsupportedSaleError, match="private persons"):
             to_domain(self._draft())
 
     def test_a_correction_takes_the_treatment_of_the_invoice_it_corrects(self) -> None:
@@ -288,6 +286,246 @@ class AmountTests(PolishSaleTestCase):
         stated = tools.get_invoice(self.user, {"invoice_id": str(record.pk)})
         assert (stated["net_total"], stated["total_after_corrections"]) == (D("10000.00"), D("6150.00"))
         assert stated["corrections"][0]["difference"] == D("-5000.00")
+
+
+class TaxedSaleTests(PolishSaleTestCase):
+    """Drawing up, issuing and correcting an invoice with 23% VAT."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._registered(month(MARCH))
+        self._buyer_in("PL", "5261040828")
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+        self.contract = Contract.objects.get(pk=self.contract.pk)
+
+    def _ready(self, record: Invoice) -> Invoice:
+        """The draft with an account to pay into, which a first invoice lacks."""
+        Invoice.objects.filter(pk=record.pk).update(account_holder="X", iban="PL61109010140000071219812874")
+
+        return Invoice.objects.get(pk=record.pk)
+
+    def _page(self, record: Invoice) -> str:
+        return self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+
+    def _send(self, record: Invoice) -> str:
+        """Its page after Send is refused."""
+        self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+        assert Invoice.objects.get(pk=record.pk).state == Invoice.State.DRAFT
+
+        return self._page(record)
+
+    def test_a_month_before_the_registration_is_exempt_and_one_from_it_taxed(self) -> None:
+        """Registered on 1 March. The later month is drawn up first, as the order decides nothing."""
+        drawn = {number: drafting.create(self.contract, YEAR, number) for number in (MARCH, MARCH - 1)}
+
+        assert [drawn[number].vat_treatment for number in (MARCH - 1, MARCH)] == ["zw", "23"]
+        assert (drawn[MARCH].currency, drawn[MARCH].vat_total) == ("PLN", drawn[MARCH].vat_pln)
+
+    def test_one_can_be_sent(self) -> None:
+        record = self._ready(self._draft())
+        assert 'data-opens="send-dialog"' in self._page(record)
+
+        freeze(record)
+        claim_for_sending(record)
+
+        assert record.state == Invoice.State.SENDING
+
+    def test_one_waits_for_the_end_of_its_period_wherever_the_taxes_are_kept(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=False)
+        waits = f"his invoice can be issued from {last_day(MARCH):%-d %B %Y}."
+        taxed, exempt = self._ready(self._draft()), self._ready(self._draft(number=MARCH - 1))
+
+        with override_settings(DEBUG=False):
+            with today_is(last_day(MARCH) - datetime.timedelta(days=1)):
+                assert f"T{waits}" in self._page(taxed)
+                assert f"Not sent: t{waits}" in self._send(taxed)
+            with today_is(last_day(MARCH)):
+                assert waits not in self._page(taxed)
+            with today_is(last_day(MARCH - 1) - datetime.timedelta(days=1)):
+                assert "can be issued from" not in self._page(exempt)
+
+    def test_one_in_another_currency_waits_for_nbp(self) -> None:
+        """Its VAT is stated in PLN too (art. 106e ust. 11 of the VAT act)."""
+        record = self._ready(self._draft(currency="CHF"))
+        assert record.vat_pln is None
+
+        assert vat_exemption.NO_RATE in self._page(record)
+        assert f"Not sent: {vat_exemption.NO_RATE}" in self._send(record)
+
+        self._rate(last_day(MARCH), "4.0000")
+        assert vat_exemption.NO_RATE not in self._page(record)
+        assert Invoice.objects.get(pk=record.pk).vat_pln == D("9200.00")
+
+    def _correct(self, record: Invoice):  # noqa: ANN202
+        return self.client.post(
+            reverse("invoice_correct", kwargs={"pk": record.pk}),
+            {
+                "reason": "Wrong number of days",
+                "cause": Invoice.CorrectionCause.MISTAKE,
+                "position": ["1"],
+                "description": ["Work"],
+                "days": ["8"],
+                "rate": ["1000.00"],
+            },
+        )
+
+    def test_one_is_corrected_from_its_page(self) -> None:
+        issued = self._issue(self._draft())
+        self._registered(None)
+
+        self._correct(issued)
+
+        correction = Invoice.objects.get(corrects=issued)
+        assert (correction.vat_treatment, correction.revenue_pln, correction.vat_pln) == ("23", D(-2000), D(-460))
+        assert 'data-opens="send-dialog"' in self._page(correction)
+
+    def test_the_correction_form_says_where_the_przychod_and_the_vat_count(self) -> None:
+        """They part where the price goes down (`Invoice.vat_date`), and may start apart: here at a mistake
+        in a correction that lowered the price itself."""
+
+        def says(record: Invoice, number: int) -> None:
+            page = self.client.get(reverse("invoice_correct", kwargs={"pk": record.pk})).content.decode()
+            assert (
+                f"Przychód counts in {month(MARCH):%B %Y}. VAT counts in {month(number):%B %Y} or, if the price "
+                "goes down, in the month of the issue date."
+            ) in " ".join(page.split())
+
+        issued = self._issue(self._draft())
+        says(issued, MARCH)
+
+        lowered = self._corrected(issued, "8", "1000.00")
+        Invoice.objects.filter(pk=lowered.pk).update(issue_date=last_day(MARCH + 2))
+        says(lowered, MARCH + 2)
+
+    def test_the_correction_form_names_the_jpk_v7m_where_it_is_kept_here(self) -> None:
+        """From the month of the VAT registration on."""
+        issued = self._issue(self._draft())
+        registered = self.seller.vat_registered_from
+        to_come = TODAY + datetime.timedelta(days=31)
+
+        for taxes, since, kept in ((True, registered, True), (True, to_come, False), (False, registered, False)):
+            Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=taxes, vat_registered_from=since)
+            page = self.client.get(reverse("invoice_correct", kwargs={"pk": issued.pk})).content.decode()
+            page = " ".join(page.split())
+            with self.subTest(taxes=taxes, since=since):
+                assert ("ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page) is kept
+                assert ("If the price goes up, file that month's JPK_V7M elsewhere." in page) is kept
+
+    def test_the_correction_form_names_the_filed_jpk_v7m_of_a_month_the_registration_moved_past(self) -> None:
+        """A price raised because of a mistake changes it. The month of the issue date has none."""
+        issued = self._issue(self._draft())
+        filed = {"state": VatReturn.State.FILED, "filed_on": TODAY, "to_pay": 2300, "carried_over": 0, "carried_in": 0}
+        VatReturn.objects.create(seller=self.seller, year=YEAR, month=MARCH, **filed)
+        self._registered(TODAY + datetime.timedelta(days=31))
+
+        page = self.client.get(reverse("invoice_correct", kwargs={"pk": issued.pk})).content.decode()
+        page = " ".join(page.split())
+
+        assert "ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page
+        assert "If the price goes up, file that month's JPK_V7M elsewhere." not in page
+
+    def test_a_payment_in_pln_is_stated_without_its_vat(self) -> None:
+        """It is what the exchange difference compares. The buyer paid the VAT on top."""
+        self._rate(last_day(MARCH), "4.0000")
+        self._rate(PAID_ON, "4.1000")
+        record = self._draft(currency="CHF")
+        record_revenue(record)
+        paid = self._issue(record)
+        record_payment(paid, PAID_ON)
+
+        assert '<dt class="text-muted">Paid without VAT</dt><dd class="money">PLN 41\u2009000.00</dd>' in self._page(
+            paid
+        )
+        with today_is(PAID_ON):
+            assert "without VAT at NBP rate 4.1" in self.client.get(reverse("index")).content.decode()
+
+    def test_a_paid_invoice_in_pln_states_no_exchange_difference(self) -> None:
+        """Its payment is worth what the invoice is, and the buyer paid more than the net amount."""
+        paid = self._issue(self._draft())
+        record_payment(paid, PAID_ON)
+        page = self._page(paid)
+
+        assert "Przychód in PLN" in page
+        assert "Paid without VAT" not in page
+        assert "FX difference" not in page
+
+    def test_a_test_in_ksef_demo_says_the_buyer_can_see_it(self) -> None:
+        """Only a buyer in Poland, by its NIP."""
+        line = "The buyer can see the test invoice in KSeF demo."
+        assert line in self._page(self._ready(self._draft()))
+
+        self._buyer_in("US", "12-3456789")
+        page = self._page(self._ready(self._draft()))
+        assert "Test in KSeF demo" in page
+        assert line not in page
+
+    def test_one_from_before_its_vat_was_stored_is_not_corrected_here(self) -> None:
+        issued = self._issue(self._draft())
+        Invoice.objects.filter(pk=issued.pk).update(vat_treatment="")
+
+        self._correct(issued)
+
+        assert not Invoice.objects.filter(corrects=issued).exists()
+        assert (
+            "Invoices that state no VAT rate or exemption can&#x27;t be corrected here. To correct this one, "
+            "issue the correction elsewhere, then add it on the Register tab."
+        ) in self._page(issued)
+
+    def _save_seller(self, registered: datetime.date | None, **fields: str):  # noqa: ANN202
+        """The answer to the seller's form saved with a VAT registration, or without one."""
+        return self.client.post(
+            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
+            {
+                "name": self.seller.name,
+                "address": self.seller.address,
+                "country": "PL",
+                "nip": self.seller.nip,
+                "invoicing_enabled": "1",
+                "vat_registered": "1" if registered else "",
+                "vat_registered_from": registered.isoformat() if registered else "",
+                "email": "me@example.com",
+                **fields,
+            },
+        )
+
+    def test_a_registration_moved_past_an_issued_invoice_says_its_vat_is_stated_nowhere(self) -> None:
+        """Said as it moves, for a seller whose JPK_V7M is kept here."""
+        issued = self._issue(self._draft())
+        taxes = {
+            "taxes_enabled": "1",
+            "first_name": "Tomasz",
+            "last_name": "Sarniecki",
+            "date_of_birth": "1985-03-14",
+            "kod_urzedu": "0225",
+            "business_started_on": f"{YEAR - 1}-01-01",
+            "first_month_month": "1",
+            "first_month_year": str(YEAR - 1),
+        }
+        stated_nowhere = (
+            f"VAT on invoice {issued.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+        )
+
+        assert said(self._save_seller(last_day(MARCH), **taxes)) == ["Seller saved."]
+        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved."]
+        assert said(self._save_seller(None, **taxes)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(month(MARCH + 1))) == ["Seller saved."]
+
+    def test_registering_for_vat_on_the_sellers_page_discards_the_file_of_a_tested_draft(self) -> None:
+        """It states the sale as exempt, and a send would go out with it."""
+        self._registered(None)
+        tested, before = self._ready(self._draft()), self._ready(self._draft(number=MARCH - 1))
+        for record in (tested, before):
+            freeze(record)
+
+        self._save_seller(month(MARCH))
+
+        tested.refresh_from_db()
+        before.refresh_from_db()
+        assert (tested.vat_treatment, tested.xml, tested.xml_sha256) == ("23", None, "")
+        assert (tested.revenue_pln, tested.vat_pln) == (D("10000.00"), D("2300.00"))
+        assert (before.vat_treatment, bool(before.xml)) == ("zw", True)
 
 
 class DraftsFollowTests(PolishSaleTestCase):

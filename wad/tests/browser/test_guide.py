@@ -58,6 +58,8 @@ def test_at_the_foot_the_last_section_is_marked(guide: Page) -> None:
 
 
 def test_at_the_foot_the_section_a_link_led_to_is_marked(guide: Page) -> None:
+    # Tall enough that the section can't reach the top.
+    guide.set_viewport_size({"width": 1280, "height": 1200})
     _sections(guide).get_by_role("link", name="Payment reminders").click()
 
     expect(_marked(guide)).to_have_text("Payment reminders")

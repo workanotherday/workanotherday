@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 from lxml import etree
 
-from wad import jpk_v7m, obligations, submission, vat, vatue
+from wad import ewidencja, jpk_v7m, obligations, submission, vat, vatue
 from wad.mcp import tools
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatReturn, ViesResult
 from wad.tests.clock import today_is
@@ -38,12 +38,18 @@ NAMESPACES = {"v7m": jpk_v7m.NAMESPACE}
 AMERICAN = ("US", "12-3456789")
 SWISS = ("CH", "CHE-123.456.789")
 GERMAN = ("DE", "253821484")
+POLISH = ("PL", "5261040828")
 AUSTRIAN = ("AT", "U12345675")
 
 
 def last_day(number: int) -> datetime.date:
     """The last day of a month of 2026."""
     return (datetime.date(2026, number, 1) + datetime.timedelta(days=31)).replace(day=1) - datetime.timedelta(days=1)
+
+
+def vat_on(pln: str) -> decimal.Decimal:
+    """23% of an amount, to the grosz."""
+    return (D(pln) * D("0.23")).quantize(D("0.01"), rounding=decimal.ROUND_HALF_UP)
 
 
 class VatTestCase(TaxpayerTestCase):
@@ -101,6 +107,8 @@ class VatTestCase(TaxpayerTestCase):
             currency="EUR",
         )
         stored = {"state": Invoice.State.ISSUED, "issue_date": last_day(month), **fields}
+        if pln is not None and record.vat_rate:
+            stored = {"vat_pln": vat_on(pln), **stored}
         Invoice.objects.filter(pk=record.pk).update(revenue_pln=None if pln is None else D(pln), **stored)
 
         return Invoice.objects.get(pk=record.pk)
@@ -317,6 +325,142 @@ class DeclarationTests(VatTestCase):
         store_correction(invoice, pln, cause=cause, issued_on=datetime.date(2026, DECEMBER, 10))
 
 
+class PolishSaleTests(VatTestCase):
+    """Sales in Poland with 23% VAT."""
+
+    @staticmethod
+    def corrected(
+        invoice: Invoice,
+        pln: str,
+        *,
+        cause: str = Invoice.CorrectionCause.MISTAKE,
+        issued_on: datetime.date = datetime.date(2026, DECEMBER, 10),
+    ) -> Invoice:
+        """An issued correction of the invoice, by an amount in PLN before VAT."""
+        correction = store_correction(invoice, pln, cause=cause, issued_on=issued_on)
+        if correction.vat_rate:
+            Invoice.objects.filter(pk=correction.pk).update(vat_pln=vat_on(pln))
+
+        return Invoice.objects.get(pk=correction.pk)
+
+    def test_a_month_with_every_kind_of_sale_and_a_purchase(self) -> None:
+        """23% of 1000.50 is 230.12. The file is checked against the schema as it is produced."""
+        for party, pln in ((POLISH, "1000.50"), (GERMAN, "2000.00"), (AMERICAN, "3000.00")):
+            self._sale(party, pln)
+        self._purchase("1000.00")
+
+        month = self._month()
+        assert month.declaration == {
+            "P_11": 5000,
+            "P_12": 2000,
+            "P_19": 1001,
+            "P_20": 230,
+            "P_29": 1000,
+            "P_30": 230,
+            "P_37": 7001,
+            "P_38": 460,
+            "P_42": 1000,
+            "P_43": 230,
+            "P_48": 230,
+            "P_51": 230,
+        }
+        (polish,) = [row for row in month.sales_rows if row.country == "PL"]
+        assert (polish.number, polish.amounts) == ("5261040828", (("K_19", D("1000.50")), ("K_20", D("230.12"))))
+
+        document = self._produced()
+        file = etree.fromstring(bytes(document.xml))
+        assert file.findtext("v7m:Ewidencja/v7m:SprzedazCtrl/v7m:PodatekNalezny", None, NAMESPACES) == "460.12"
+        assert (document.output_vat, document.to_pay) == (460, 230)
+        assert [line.row.country for line in vatue.month(self.seller, 2026, NOVEMBER).lines] == ["DE"]
+
+    def test_a_price_lowered_by_mistake_is_in_the_month_of_the_correction(self) -> None:
+        """Art. 29a ust. 13 of the VAT act, whatever caused it. For ryczałt it stays in the month of the
+        invoice (art. 14 ust. 1m PIT)."""
+        invoice = self._sale(POLISH, "4000.00")
+        self._filed()
+
+        lowered = self.corrected(invoice, "-1000.00", issued_on=datetime.date(2027, 1, 10))
+
+        assert (lowered.revenue_date, lowered.vat_date) == (last_day(NOVEMBER), datetime.date(2027, 1, 10))
+        assert self._status() is vatue.Status.FILED
+        january = self._month(1, 2027)
+        assert (january.columns["K_19"], january.columns["K_20"]) == (D("-1000.00"), D("-230.00"))
+        register = ewidencja.register(self.seller, 2026)
+        assert sum(entry.amount for entry in register.entries) == D("3000.00")
+
+    def test_a_price_raised_by_mistake_is_in_the_month_of_the_document_corrected(self) -> None:
+        """Art. 29a ust. 17. One raising what a correction lowered too far is in that correction's month."""
+        invoice = self._sale(POLISH, "4000.00")
+        self._filed()
+
+        raised = self.corrected(invoice, "1000.00")
+
+        assert raised.vat_date == last_day(NOVEMBER)
+        assert self._status() is vatue.Status.CORRECTION
+        lowered = self.corrected(raised, "-2000.00", issued_on=datetime.date(2026, DECEMBER, 12))
+        again = self.corrected(lowered, "500.00", issued_on=datetime.date(2027, 1, 10))
+        assert again.vat_date == lowered.vat_date == datetime.date(2026, DECEMBER, 12)
+        assert self._month().columns["K_20"] == D("1150.00")
+        assert self._month(DECEMBER).columns["K_20"] == D("-345.00")
+
+    def test_a_correction_that_moves_the_vat_alone_is_stated(self) -> None:
+        """The VAT is rounded line by line, so lines split otherwise can move it by a grosz."""
+        invoice = self._sale(POLISH, "4000.00")
+        correction = self.corrected(invoice, "0.00")
+        Invoice.objects.filter(pk=correction.pk).update(vat_pln=D("-0.01"))
+
+        assert self._month(DECEMBER).columns["K_20"] == D("-0.01")
+
+    def test_a_month_of_less_vat_than_nothing_carries_it_over(self) -> None:
+        """The month's file is checked against the schema as it is produced, and the next one takes the
+        VAT over."""
+        invoice = self._sale(POLISH, "4000.00")
+        self._filed()
+        self.corrected(invoice, "-1000.00")
+
+        assert self._month(DECEMBER).declaration == {
+            "P_19": -1000,
+            "P_20": -230,
+            "P_37": -1000,
+            "P_38": -230,
+            "P_51": 0,
+            "P_53": 230,
+            "P_62": 230,
+        }
+        filed = self._filed(DECEMBER)
+        assert (filed.output_vat, filed.to_pay, filed.carried_over) == (-230, 0, 230)
+        assert self._month(1, 2027).declaration == {
+            "P_38": 0,
+            "P_39": 230,
+            "P_48": 230,
+            "P_51": 0,
+            "P_53": 230,
+            "P_62": 230,
+        }
+
+    def test_a_registration_during_the_year(self) -> None:
+        """Exempt before it, and taxed from it. An exempt price cut for a later event is stated with no
+        VAT in the month it is issued in."""
+        exempt, taxed = self._sale(POLISH, "1000.00", 10), self._sale(POLISH, "2000.00")
+
+        assert [(each.vat_treatment, each.vat_pln) for each in (exempt, taxed)] == [("zw", None), ("23", D("460.00"))]
+        assert self._month().declaration["P_19"] == 2000
+        self._filed()
+
+        self.corrected(exempt, "-100.00", cause=Invoice.CorrectionCause.LATER_EVENT)
+
+        assert self._month(DECEMBER).declaration == {"P_10": -100, "P_37": -100, "P_38": 0, "P_51": 0}
+        assert parts_of(self._produced(DECEMBER)) == FIRST
+
+    def test_a_contract_is_filed_for_in_the_month_of_its_vat(self) -> None:
+        invoice = self._sale(POLISH, "4000.00", DECEMBER)
+        self._filed()
+        assert not vat.is_filed_for(invoice.contract)
+
+        self._filed(DECEMBER)
+        assert vat.is_filed_for(invoice.contract)
+
+
 class RowTests(VatTestCase):
     def test_tax_numbers_are_stated_as_the_form_takes_them(self) -> None:
         """A member state's as the VAT-UE states it, another's with its prefix and no punctuation."""
@@ -481,12 +625,82 @@ class FiledElsewhereRefusalTests(VatTestCase):
             "File this month's JPK_V7M elsewhere."
         )
 
-    def test_a_buyer_in_poland(self) -> None:
-        invoice = self._sale(("PL", "5206611611"), "100.00")
+    def test_a_buyer_in_poland_whose_invoice_states_no_vat_treatment(self) -> None:
+        invoice = self._sale(POLISH, "100.00", vat_treatment="", vat_pln=None)
 
         assert self._refusal() == (
             f"Invoice {invoice.number} is to a buyer in Poland. File this month's JPK_V7M elsewhere."
         )
+
+    def test_an_exempt_invoice_of_a_month_the_registration_was_dated_back_to(self) -> None:
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        invoice = self._sale(POLISH, "100.00")
+        self._seller(vat_registered_from=REGISTERED)
+
+        assert self._refusal() == (
+            f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. "
+            "File this month's JPK_V7M elsewhere."
+        )
+
+    def test_a_correction_of_an_invoice_with_vat_the_registration_was_dated_past(self) -> None:
+        """November is not kept here any more and was not filed, so no month stated the VAT December would take off."""
+        invoice = self._sale(POLISH, "100.00")
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        lowered = PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
+
+        assert self._refusal(DECEMBER) == (
+            f"Invoice {lowered.number} charges VAT, but you weren't an active VAT payer by then. "
+            "File this month's JPK_V7M elsewhere."
+        )
+
+    def _dated_past_november(self, invoice: Invoice) -> None:
+        """Move the registration past the filed November, and check nothing is left to file or say of its
+        VAT, which December takes off."""
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
+
+        assert self._status() is vatue.Status.FILED
+        assert vat.unstated(self.seller) == ""
+        assert self._month(DECEMBER).elsewhere == ()
+        assert [row.amounts for row in self._month(DECEMBER).sales_rows] == [
+            (("K_19", D("-50.00")), ("K_20", D("-11.50")))
+        ]
+
+    def test_a_registration_dated_past_a_month_filed_here(self) -> None:
+        invoice = self._sale(POLISH, "100.00")
+        self._filed()
+
+        self._dated_past_november(invoice)
+
+    def test_a_registration_dated_past_a_month_recorded_as_filed_elsewhere(self) -> None:
+        invoice = self._sale(POLISH, "100.00")
+        assert self._elsewhere() == ""
+
+        self._dated_past_november(invoice)
+
+    def test_a_registration_dated_past_an_invoice_issued_after_its_month_was_filed(self) -> None:
+        """The file doesn't state it, so its VAT is still stated nowhere, and December can't take it off."""
+        self._filed(filed_on=datetime.date(2026, DECEMBER, 5))
+        late = self._sale(POLISH, "100.00", issue_date=datetime.date(2026, DECEMBER, 6))
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        first = PolishSaleTests.corrected(Invoice.objects.get(pk=late.pk), "-50.00")
+
+        assert vat.unstated(self.seller) == (
+            f"VAT on invoice {late.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+        )
+        assert self._refusal(DECEMBER).startswith(f"Invoice {first.number} charges VAT, but you weren't")
+
+    def test_a_price_raised_with_vat_for_a_later_event(self) -> None:
+        """Its month is the one the event arose in, which nothing here records."""
+        invoice = self._sale(POLISH, "100.00")
+        self._filed()
+        raised = PolishSaleTests.corrected(invoice, "50.00", cause=Invoice.CorrectionCause.LATER_EVENT)
+
+        assert self._refusal(DECEMBER) == (
+            f"Correction {raised.number} raises the price because of a later event. "
+            "File this month's JPK_V7M elsewhere."
+        )
+        assert self._status() is vatue.Status.FILED
 
     def test_a_buyer_in_monaco(self) -> None:
         """Its sale is an EU one (art. 2 pkt 3 lit. a of the VAT act), and the VAT-UE is refused too."""

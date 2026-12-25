@@ -23,6 +23,7 @@ from wad.tests.test_vat_treatment import PolishSaleTestCase
 D = decimal.Decimal
 MARCH = 3
 NIP = "5261040828"
+OVER = f"{vat_exemption.OVER} {vat_exemption.REGISTER}"
 LIMIT = vat_exemption.LIMIT if YEAR >= 2026 else vat_exemption.LIMIT_BEFORE_2026
 
 
@@ -74,7 +75,19 @@ class LimitTests(ExemptSaleTestCase):
         assert self._refused(record) == ""
 
         self._entry("0.01", month(1))
-        assert self._refused(record) == vat_exemption.OVER
+        assert self._refused(record) == OVER
+
+    def test_a_seller_registered_from_a_later_day_is_sent_to_check_it(self) -> None:
+        """The sale that crosses the limit is taxed already, so the registration should be dated by it."""
+        self._registered(month(MARCH + 1))
+        self._entry(LIMIT, month(1))
+        check = "Check the VAT registration date on the seller's page."
+        assert self._refused(self._draft()) == f"{vat_exemption.OVER} {check}"
+
+        self._entry(LIMIT + 1, datetime.date(YEAR - 1, 5, 31))
+        assert self._refused(self._draft()) == (
+            f"Your sales in Poland in {YEAR - 1} went over the VAT exemption limit. {check}"
+        )
 
     def test_only_sales_in_poland_of_the_year_count(self) -> None:
         self._entry(LIMIT, month(1), country="DE")
@@ -94,7 +107,7 @@ class LimitTests(ExemptSaleTestCase):
         most = (LIMIT * 184 / days).quantize(D("0.01"), rounding=decimal.ROUND_DOWN)
 
         assert self._refused(self._draft(("1", str(most)), number=7)) == ""
-        assert self._refused(self._draft(("1", str(most + D("0.01"))), number=7)) == vat_exemption.OVER
+        assert self._refused(self._draft(("1", str(most + D("0.01"))), number=7)) == OVER
 
     def test_a_year_over_the_limit_takes_the_next_one_too(self) -> None:
         """Sales of 2025 are held to the limit of 2026 there."""
@@ -111,12 +124,12 @@ class LimitTests(ExemptSaleTestCase):
         self._entry(LIMIT, month(1))
 
         assert self._refused(self._corrected(issued, "9", "1000.00")) == ""
-        assert self._refused(self._draft()) == vat_exemption.OVER
+        assert self._refused(self._draft()) == OVER
 
     def test_a_correction_gives_its_part_of_the_limit_back(self) -> None:
         self._entry(LIMIT - 10000, month(1))
         issued = self._issue(self._draft())
-        assert self._refused(self._draft()) == vat_exemption.OVER
+        assert self._refused(self._draft()) == OVER
 
         self._corrected(issued, "0", "1000.00")
         assert self._refused(self._draft()) == ""
@@ -154,7 +167,7 @@ class DraftTests(ExemptSaleTestCase):
         contract = Contract.objects.get(pk=self.contract.pk)
 
         assert (sale_refusal(contract), sale_refusal(self._draft())) == ("", "")
-        assert not contract.unissuable
+        assert not contract.invoiced_elsewhere(month(MARCH))
 
     def test_a_first_invoice_is_in_pln(self) -> None:
         Contract.objects.filter(pk=self.contract.pk).update(currency="")
@@ -169,10 +182,27 @@ class DraftTests(ExemptSaleTestCase):
         Invoice.objects.filter(pk=record.pk).update(buyer_tax_id="", buyer_is_business=True)
         record = Invoice.objects.get(pk=record.pk)
 
-        for missing in (contract_missing(Contract.objects.get(pk=self.contract.pk)), draft_missing(record)):
+        for missing in (
+            contract_missing(Contract.objects.get(pk=self.contract.pk), last_day(MARCH)),
+            draft_missing(record),
+        ):
             sentence = missing_sentence(missing)
             assert "business start date" in sentence
             assert "The buyer has no NIP." in sentence
+
+    def test_the_start_date_is_missing_from_a_month_before_the_registration_alone(self) -> None:
+        """The card names it before the draft does, whose sale is exempt."""
+        self._started(None)
+        self._registered(month(MARCH))
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        for number, asked in ((MARCH - 1, True), (MARCH, False)):
+            with self.subTest(number=number):
+                for missing in (
+                    contract_missing(contract, last_day(number)),
+                    draft_missing(self._draft(number=number)),
+                ):
+                    assert ("business start date" in missing_sentence(missing)) is asked
 
     def test_a_start_date_that_changes_the_provision_discards_the_xml_stating_the_old_one(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")

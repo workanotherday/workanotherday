@@ -35,7 +35,7 @@ from wad.invoicing import (
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
 from wad.ksef.invoice import VatTreatment
-from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
+from wad.models import POLAND, Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
 from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
@@ -274,9 +274,9 @@ def invoiced_elsewhere(contract: Contract, month: datetime.date) -> bool:
 def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
     """The latest invoice of the contract's month, if any.
 
-    A contract billing a buyer in Poland or a private person is invoiced elsewhere, so the drafts that
-    bill one too, which can't be issued here (`Invoice.unissuable`), are passed over for an invoice
-    issued before the buyer changed. They stay on the Invoices list.
+    A contract billing a private person is invoiced elsewhere, so the drafts that bill one too, which
+    can't be issued here (`sale_refusal`), are passed over for an invoice issued before the buyer
+    changed. They stay on the Invoices list.
     """
     invoices = contract.invoices.filter(
         corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
@@ -286,7 +286,7 @@ def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
         (
             each
             for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
-            if not (contract.unissuable and each.state == Invoice.State.DRAFT and each.unissuable)
+            if not (contract.to_private_person and each.state == Invoice.State.DRAFT and each.to_private_person)
         ),
         None,
     )
@@ -336,7 +336,7 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
     others = {
         each.buyer_id
         for each in unnumbered_buyers.filter(invoicing_enabled=True).select_related("seller", "buyer")
-        if (each.unissuable or each.domestic)
+        if (each.to_private_person or each.domestic)
         and month_invoice(each, month) is None
         and (not each.tracks_time or worked_in(each, month.year, month.month))
     }
@@ -754,7 +754,7 @@ def work_is_done(contract: Contract, year: int, month: int, today: datetime.date
     starts, ends = max(first, contract.start_date), min(month_end(year, month), contract.end_date)
     if ends <= today:
         return True
-    if first > today or _needs_whole_month(contract.seller, contract.buyer.country, first):
+    if first > today or _needs_whole_month(contract.seller, contract.buyer.country, ends):
         return False
 
     if contract.tracked_in_hours:
@@ -776,19 +776,20 @@ def early_refusal(record: Invoice) -> str:
     if settings.DEBUG or record.is_correction or record.seller is None or record.period_end <= today_in_poland():
         return ""
     unconverted = record.vat_treatment == VatTreatment.EXEMPT and record.currency != DOMESTIC_CURRENCY
-    if not unconverted and not _needs_whole_month(
-        record.seller, record.buyer_country, record.period_end.replace(day=1)
-    ):
+    if not unconverted and not _needs_whole_month(record.seller, record.buyer_country, record.period_end):
         return ""
 
     return f"This invoice can be issued from {record.period_end:%-d %B %Y}."
 
 
-def _needs_whole_month(seller: Seller, buyer_country: str, month: datetime.date) -> bool:
-    """Whether the seller's invoice of `month`, its first day, to a buyer in this country goes into a
-    VAT-UE or a JPK_V7M produced here.
+def _needs_whole_month(seller: Seller, buyer_country: str, ends: datetime.date) -> bool:
+    """Whether the seller's invoice of a period ending on `ends` to a buyer in this country goes into a
+    VAT-UE or a JPK_V7M produced here, or charges VAT, wherever that is filed.
 
     One issued before its period ends is converted for VAT at another day's rate (art. 31a ust. 2
-    of the VAT act), so its month would have to be filed elsewhere (`vatue.filed_elsewhere`).
+    of the VAT act), so its month would have to be filed elsewhere (`vatue.filed_elsewhere`), and it
+    would state its VAT in PLN at a rate not NBP's for that day.
     """
-    return vat.covers(seller, month) or (seller.keeps_taxes and buyer_country in REPORTED)
+    taxed = seller.country == POLAND == buyer_country and seller.charges_vat_on(ends)
+
+    return taxed or vat.covers(seller, ends) or (seller.keeps_taxes and buyer_country in REPORTED)

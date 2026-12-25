@@ -13,13 +13,14 @@ if TYPE_CHECKING:
 SELLER_COUNTRY = "PL"
 CURRENCY_PRECISION = decimal.Decimal("0.01")
 
-# Why an invoice from an active VAT payer to a buyer in Poland is refused, at every step that refuses
-# one (`Contract.unissuable`).
-POLISH_VAT_REFUSAL = "Invoices with Polish VAT can't be issued here."
-
-# The same for a private person anywhere (`Contract.to_private_person`), whose sale is usually taxed
-# in Poland (art. 28c of the VAT act).
+# Why an invoice from a seller in Poland to a private person anywhere is refused, at every step that
+# refuses one (`Contract.to_private_person`): the sale is usually taxed in Poland (art. 28c of the VAT
+# act).
 PRIVATE_BUYER_REFUSAL = "Invoices to private persons can't be issued here."
+
+# Why an invoice to a buyer in Poland from before its VAT was stored (`Invoice.vat_treatment` is empty)
+# is not corrected here: a correction states the same VAT.
+UNKNOWN_VAT_REFUSAL = "Invoices that state no VAT rate or exemption can't be corrected here."
 
 
 class UnsupportedSaleError(Exception):

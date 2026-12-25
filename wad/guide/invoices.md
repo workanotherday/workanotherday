@@ -5,11 +5,11 @@
 A month can be invoiced from its last working day: the last weekday not booked off or, on a contract in hours, the last
 weekday or a later day with hours logged. If the contract's time is not tracked, it is the last weekday.
 
-If your taxes are kept in Work Another Day, these invoices wait for the last day of the month, or of the contract if
-it ends first, as their VAT-UE or JPK_V7M can't include one issued earlier:
+These invoices wait for the last day of the month, or of the contract if it ends first:
 
-- to a buyer in another EU country;
-- any invoice, if you are an active VAT payer.
+- to a buyer in Poland, with VAT or in another currency;
+- if your taxes are kept in Work Another Day, to a buyer in another EU country, and any invoice if you are an active
+  VAT payer. Their VAT-UE or JPK_V7M can't include one issued earlier.
 
 The invoice bills the part of the month inside the contract, for the days worked or the hours logged, at the contract's
 rate. The note, the bank account and the payment terms are copied from the contract's last invoice.
@@ -56,9 +56,11 @@ Services to businesses abroad are taxed in the buyer's country (art. 28b): the i
 [exempt from VAT](/guide/starting-a-jdg/#vat-exempt), an invoice to a business in Poland says **zwolnienie z VAT** and
 the provision (pkt 19).
 
-Work Another Day cannot add Polish VAT yet. A service to a private person is usually taxed in Poland (art. 28c). To
-invoice a private person, or a buyer in Poland as an active VAT payer, use another tool, then
-[add the invoice to your register](/guide/taxes/#register).
+If you are an active VAT payer, an invoice to a business in Poland adds 23% VAT. In another currency, it states the VAT
+in PLN too.
+
+A service to a private person is usually taxed in Poland (art. 28c), and Work Another Day can't invoice it. For one, or
+for another VAT rate, use another tool, then [add the invoice to your register](/guide/taxes/#register).
 
 - If you supply services to businesses in other EU countries,
   [register as a VAT-UE taxpayer](https://www.biznes.gov.pl/pl/portal/ou305) and file a
@@ -88,8 +90,8 @@ An invoice of a seller in Poland in another currency is restated in złote:
 - at the [NBP table A](https://nbp.pl/statystyka-i-sprawozdawczosc/kursy/tabela-a/) rate of the last working day before
   it (art. 11a ust. 1).
 
-The rate is not printed on the invoice. Until NBP publishes it, the invoice's page shows **No NBP rate yet**. A payment
-without its rate shows the same.
+The rate is printed only on an invoice with VAT. Until NBP publishes it, the invoice's page shows **No NBP rate yet**. A
+payment without its rate shows the same.
 
 ## Payments {#payments}
 
@@ -97,10 +99,10 @@ A seller in Poland records one **Paid on** date for an invoice: the day the whol
 in instalments are not tracked. Recording another date replaces the first.
 
 For a seller in Poland, the payment of an invoice in another currency gives an FX (foreign exchange) difference (art. 24c
-of the PIT act). It is the invoice's total, after any corrections, at the NBP rate of the last working day before that day, less
-its przychód after corrections (the **After corrections** figure on the invoice's page, where it has any). A gain adds
-to the year's przychód and a loss reduces it, both on the day of the payment. If the payment arrives before the period
-billed ends, both count on the period's last day.
+of the PIT act). It is the invoice's total without VAT, after any corrections, at the NBP rate of the last working day
+before that day, less its przychód after corrections (the **After corrections** figure on the invoice's page, where it
+has any). A gain adds to the year's przychód and a loss reduces it, both on the day of the payment. If the payment
+arrives before the period billed ends, both count on the period's last day.
 
 ![The Przychód in PLN card after a payment: both rates and the FX difference](screenshot:invoice-pln)
 
@@ -158,7 +160,7 @@ A seller in Poland fixes an issued invoice with a correction.
 
 - A correction shows each line before and after. To cancel the invoice, withdraw every line.
 - If an invoice already has a correction, correct that correction instead.
-- A correction to a private person, or one with Polish VAT, can't be issued here. Issue it elsewhere, then
+- A correction to a private person can't be issued here. Issue it elsewhere, then
   [add it to your register](/guide/taxes/#register).
 
 The month a correction counts in depends on its cause (art. 14 ust. 1m of the PIT act):
@@ -166,3 +168,6 @@ The month a correction counts in depends on its cause (art. 14 ust. 1m of the PI
 - a mistake: the corrected invoice's month;
 - a later event, such as a discount or work returned: the month of the correction's issue date. That date is the day
   you last saved the draft. To change it, edit the draft and save it again.
+
+If the correction lowers the price of an invoice with VAT, its VAT counts in the month of the issue date, whatever the
+cause (art. 29a ust. 13 of the VAT act).

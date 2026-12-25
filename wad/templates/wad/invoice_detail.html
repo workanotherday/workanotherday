@@ -103,6 +103,11 @@ the document alone: the rest is the owner's own business, not the buyer's.
                                     <input id="rehearsal-token" type="password" class="field w-full" autocomplete="off" spellcheck="false">
                                 </div>
                                 <button type="button" class="btn btn-secondary self-start" data-rehearses>Send to {{ rehearsal_environment|lower }}</button>
+                                {% comment %}
+                                A buyer by its NIP, "potencjalny dostęp" (question 6, Zagadnienia techniczne:
+                                https://ksef.podatki.gov.pl/pytania-i-odpowiedzi-ksef-20/).
+                                {% endcomment %}
+                                {% if invoice.domestic %}<p class="text-xs text-subtle">The buyer can see the test invoice in KSeF {{ rehearsal_environment|lower }}.</p>{% endif %}
                                 <div class="notice" data-rehearsal-answer hidden></div>
                             </div>
                         </details>
@@ -179,7 +184,8 @@ the document alone: the rest is the owner's own business, not the buyer's.
             What the invoice's revenue is in PLN, the currency every Polish threshold, rate and
             return is written in: at NBP's rate of the working day before the revenue date and,
             once paid, of the one before the day it was paid, the two apart by the exchange
-            difference. Beside the invoice rather than on it, no element of art. 106e asking for it.
+            difference. An invoice in PLN has none, so its payment is left out. Beside the invoice
+            rather than on it, no element of art. 106e asking for it.
             {% endcomment %}
             {% if invoice.is_issued and invoice.converts_to_pln %}
             {% with issued_corrections=invoice.issued_corrections %}
@@ -194,9 +200,9 @@ the document alone: the rest is the owner's own business, not the buyer's.
                         {% if issued_corrections %}
                         <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">After corrections</dt><dd class="money">PLN {{ invoice.revenue_after_corrections|money }}</dd></div>
                         {% endif %}
-                        {% if invoice.is_paid %}
+                        {% if invoice.is_paid and invoice.currency != "PLN" %}
                         <div class="mt-2.5 pt-2.5 border-t border-line">
-                            <div class="flex justify-between gap-3"><dt class="text-muted">Paid</dt>{% if invoice.payment_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money">PLN {{ invoice.payment_pln|money }}</dd>{% endif %}</div>
+                            <div class="flex justify-between gap-3"><dt class="text-muted">Paid{% if invoice.vat_rate %} without VAT{% endif %}</dt>{% if invoice.payment_pln is None %}<dd class="text-subtle">No NBP rate yet</dd>{% else %}<dd class="money">PLN {{ invoice.payment_pln|money }}</dd>{% endif %}</div>
                             {% if invoice.payment_rate %}<dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ invoice.payment_rate|nbp_rate }} ({{ invoice.payment_rate_date|date:"j M" }})</dd>{% endif %}
                         </div>
                         {% if invoice.exchange_difference is not None %}

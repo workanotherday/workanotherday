@@ -13,8 +13,8 @@ from wad.calendar_utils import today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ksef import fa3
 from wad.ksef.invoice import (
-    POLISH_VAT_REFUSAL,
     PRIVATE_BUYER_REFUSAL,
+    UNKNOWN_VAT_REFUSAL,
     Buyer,
     Correction,
     Invoice,
@@ -124,10 +124,7 @@ def number_taken(user: User, number: str, *, invoice: InvoiceRecord | None = Non
 def sale_refusal(sale: Contract | InvoiceRecord) -> str:
     """Why no invoice of this contract, or this one, can be issued here whatever is added to it.
     Empty when it can be."""
-    if sale.to_private_person:
-        return PRIVATE_BUYER_REFUSAL
-
-    return POLISH_VAT_REFUSAL if sale.unissuable else ""
+    return PRIVATE_BUYER_REFUSAL if sale.to_private_person else ""
 
 
 def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, object]:
@@ -149,8 +146,7 @@ def vat_treatment(record: InvoiceRecord) -> str:
     if not record.domestic:
         return tax_treatment(record.buyer_country)
 
-    registered = SellerRecord.objects.values_list("vat_registered_from", flat=True).get(pk=record.seller_id)
-    taxed = registered is not None and registered <= record.period_end
+    taxed = SellerRecord.objects.get(pk=record.seller_id).charges_vat_on(record.period_end)
 
     return VatTreatment.STANDARD if taxed else VatTreatment.EXEMPT
 
@@ -256,9 +252,10 @@ def missing_for_issue(
     return [detail for detail, missing in needed if missing]
 
 
-def contract_missing(contract: Contract) -> list[Missing]:
-    """What an invoice for this contract would lack, its parties standing as they are now."""
-    exempt = contract.domestic and contract.seller.vat_registered_from is None
+def contract_missing(contract: Contract, ends: datetime.date) -> list[Missing]:
+    """What an invoice for this contract's period ending on `ends` would lack, its parties standing as
+    they are now."""
+    exempt = contract.domestic and not contract.seller.charges_vat_on(ends)
 
     return missing_for_issue(
         party_snapshot(contract.seller, contract.buyer),
@@ -402,7 +399,7 @@ def correction_refusal(corrected: InvoiceRecord) -> str:
     if restated_business(corrected) is False:
         return PRIVATE_BUYER_REFUSAL
 
-    return POLISH_VAT_REFUSAL if corrected.domestic and corrected.vat_treatment != VatTreatment.EXEMPT else ""
+    return UNKNOWN_VAT_REFUSAL if corrected.domestic and not corrected.vat_treatment else ""
 
 
 def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:

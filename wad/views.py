@@ -245,8 +245,8 @@ if TYPE_CHECKING:
 # credentials, fictional invoices, no legal effect. Test is not offered here because its
 # authentication is simulated, which makes it a place to develop against rather than a
 # faithful stand-in for the send it is rehearsing. The Ministry asks that data sent there be
-# fictional, and a rehearsed draft is real. Only the seller can list it: a buyer with no Polish NIP
-# has no access in KSeF, and invoices to buyers in Poland are refused here.
+# fictional, and a rehearsed draft is real. A buyer with no Polish NIP has no access in KSeF. One in
+# Poland can list it there, should it look in the demo.
 REHEARSAL_ENVIRONMENT = KsefEnvironment.DEMO
 # Why a draft dated another day is neither sent nor marked as issued.
 ISSUE_DATE_NOT_TODAY = "The issue date must be today."
@@ -2095,6 +2095,7 @@ def _invoice_unissuable_reason(record: Invoice) -> str:
         missing_sentence(draft_missing(record), unfinished_lines(record))
         or drafting.early_refusal(record)
         or vat_exemption.refusal(record)
+        or (vat_exemption.NO_RATE if record.vat_rate and record.vat_pln is None else "")
     )
 
 
@@ -2105,8 +2106,7 @@ def _invoice_ksef_refusal(record: Invoice) -> str:
     is the taxpayer whose NIP the frozen XML names and whose credential the send will
     authenticate with. Re-pointing the contract afterwards does not change either.
 
-    A draft to a buyer in Poland or a private person is refused for that first, as Mark as issued
-    refuses it.
+    A draft to a private person is refused for that first, as Mark as issued refuses it.
     """
     if refusal := sale_refusal(record):
         return refusal
@@ -2408,6 +2408,11 @@ def _correction_form(
     it has to show is what was typed.
     """
     lines = _submitted_rows(request.POST) if errors else _correction_rows(corrected, editing)
+    seller = corrected.seller
+    # A correction is dated today as it is saved. The other month it may count in is the corrected document's,
+    # which may have been filed before the VAT registration moved past it.
+    issued_into = seller is not None and vat.covers(seller, today_in_poland())
+    corrected_in = seller is not None and vat.has_page(seller, corrected.vat_date.replace(day=1))
 
     return render(
         request,
@@ -2420,6 +2425,8 @@ def _correction_form(
             "reason": request.POST.get("reason", "") if errors else (editing.correction_reason if editing else ""),
             "cause": request.POST.get("cause", "") if errors else (editing.correction_cause if editing else ""),
             "causes": Invoice.CorrectionCause,
+            "vat_of_issue_month": issued_into,
+            "vat_of_either_month": issued_into or corrected_in,
             "lines": lines,
             "max_reason_length": MAX_REASON_LENGTH,
         },
@@ -5304,8 +5311,11 @@ VAT_CORRECTION = "Correction needed"
 
 # The declaration's fields in words, two of them naming the month before and the month after.
 VAT_FIGURES = {
+    "P_10": "VAT-exempt sales in Poland",
     "P_11": "Sales abroad",
     "P_12": "Of which to EU businesses",
+    "P_19": "Sales in Poland with 23% VAT",
+    "P_20": "VAT on sales in Poland",
     "P_27": "Purchases from outside the EU",
     "P_28": "VAT on purchases from outside the EU",
     "P_29": "Purchases from EU businesses",
@@ -5404,6 +5414,7 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
             "lines": vatue.lines(read.invoices),
+            "charges_vat": any(invoice.vat_rate for invoice in read.invoices),
             "vies_url": VIES_URL,
             "asks_carry": vat.asks_carry(seller, read),
             "before": read.date - datetime.timedelta(days=1),
@@ -8885,8 +8896,10 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             party.refresh_from_db()
             return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
+        registered = None
         if stored and isinstance(party, Seller):
             _carry_joining_answers(party)
+            registered = Seller.objects.values_list("vat_registered_from", flat=True).get(pk=party.pk)
         party.save()
         if isinstance(party, Seller):
             parties.follow_switches(party)
@@ -8906,6 +8919,8 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             break
 
     feedback.toast(request, done)
+    if isinstance(party, Seller) and party.vat_registered_from != registered and (unstated := vat.unstated(party)):
+        feedback.warn(request, unstated)
 
     return redirect(f"{kind.lower()}_edit", pk=party.pk)
 
@@ -9714,8 +9729,8 @@ def _issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
 def _draft_issue_step(record: Invoice, today: datetime.date) -> InvoiceStep:
     """A draft's issue step.
 
-    A draft to a buyer in Poland or a private person is held up by that alone, as nothing added to
-    it would get it issued, and says where to issue it instead. Any other is held up by a detail it
+    A draft to a private person is held up by that alone, as nothing added to it would get it issued,
+    and says where to issue it instead. Any other is held up by a detail it
     or one of its lines lacks, each named with where to put it right; by whatever else stops it being
     issued; or by an issue date that has passed, an invoice being dated the day it is issued.
     """

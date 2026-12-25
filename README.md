@@ -18,7 +18,7 @@ This repository holds the core of the application behind <https://workanother.da
 ## What it does not do
 
 - Skala and liniowy: ryczałt is the only tax form.
-- Polish VAT on invoices.
+- VAT rates other than 23% on invoices, and invoices from a seller in Poland to private persons.
 - Sending ZUS documents: it makes the DRA as a file, which you import and sign in ZUS's own system.
 - A year with the business suspended.
 - An active VAT payer's purchases other than services bought abroad and taxed at 23%.

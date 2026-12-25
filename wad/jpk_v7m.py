@@ -203,7 +203,7 @@ def _records(root: etree._Element, month: Month) -> None:
         _sale(part, position, row)
     control = _group(part, "SprzedazCtrl")
     _element(control, "LiczbaWierszySprzedazy", str(len(month.sales_rows)))
-    _element(control, "PodatekNalezny", _amount(columns["K_28"] + columns["K_30"]))
+    _element(control, "PodatekNalezny", _amount(columns["K_20"] + columns["K_28"] + columns["K_30"]))
 
     for position, row in enumerate(month.purchase_rows, start=1):
         _purchase(part, position, row)

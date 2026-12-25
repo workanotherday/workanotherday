@@ -605,7 +605,7 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
 
     A month invoiced elsewhere (`drafting.invoiced_elsewhere`) has none: one before the seller's first
     month in Work Another Day, one whose invoice to a buyer in Poland is in the register, and every month
-    of a contract whose invoices can't be issued here.
+    of a contract with a private person.
     """
     if not contract.invoicing_enabled:
         return []

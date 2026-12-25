@@ -675,6 +675,11 @@ class Seller(models.Model):
         VAT payer, from a day that may still be to come."""
         return self.keeps_taxes and self.vat_registered_from is not None
 
+    def charges_vat_on(self, day: datetime.date) -> bool:
+        """Whether its sale in Poland whose VAT falls due on `day` is taxed: it is registered as an
+        active VAT payer by then. Before that the sale is exempt (art. 113 of the VAT act)."""
+        return self.vat_registered_from is not None and self.vat_registered_from <= day
+
     @property
     def missing_for_jpk(self) -> list[str]:
         """What this seller still needs before a JPK_EWP can name it. Empty when it needs nothing.
@@ -1099,7 +1104,7 @@ class RegisterEntry(models.Model):
     # upload still replaces it with the other tool's row, which is what was filed.
     changed = models.BooleanField(default=False)
     # A document typed in on the Register tab dated in a month kept here: an invoice issued outside
-    # Work Another Day, such as one to a buyer in Poland. It stays one wherever the first month
+    # Work Another Day, such as one to a private person. It stays one wherever the first month
     # moves, where an earlier entry the first month passes over would repeat an invoice issued here
     # (`entries.stranding`).
     issued_elsewhere = models.BooleanField(default=False)
@@ -2031,21 +2036,16 @@ class Contract(models.Model):
 
     @property
     def to_private_person(self) -> bool:
-        """Whether a seller in Poland bills a private person. Such a sale is usually taxed in Poland
-        (art. 28c of the VAT act), and no invoice here states Polish VAT. Some, such as consulting for a
-        person living outside the EU, are not (art. 28l), which nothing here tells apart."""
+        """Whether a seller in Poland bills a private person, whose invoices can't be issued here, so
+        that its months are invoiced elsewhere. Such a sale is usually taxed in Poland (art. 28c of the
+        VAT act). Some, such as consulting for a person living outside the EU, are not (art. 28l), which
+        nothing here tells apart."""
         return self.seller.country == POLAND and self.buyer.business is False
 
-    @property
-    def unissuable(self) -> bool:
-        """Whether its invoices can't be issued here, so that its months are invoiced elsewhere: to a
-        private person, or to a buyer in Poland by an active VAT payer."""
-        return self.to_private_person or (self.domestic and self.seller.vat_registered_from is not None)
-
     def invoiced_elsewhere(self, month: datetime.date) -> bool:
-        """Whether `month`, its first day, is invoiced elsewhere: the contract is `unissuable`, or its
-        seller handled the month elsewhere."""
-        return self.unissuable or self.seller.handled_elsewhere(month)
+        """Whether `month`, its first day, is invoiced elsewhere: the contract is `to_private_person`, or
+        its seller handled the month elsewhere."""
+        return self.to_private_person or self.seller.handled_elsewhere(month)
 
 
 class TimeOff(models.Model):
@@ -2502,6 +2502,30 @@ class Invoice(models.Model):
         return self.period_end
 
     @property
+    def vat_date(self) -> datetime.date:
+        """The day that decides which month's VAT-UE and JPK_V7M states this.
+
+        The revenue date, as VAT too falls due at the end of the period billed (art. 19a ust. 3 of the
+        VAT act), but for a correction of an invoice that charges VAT. One that lowers the price belongs
+        to the month it is issued in, whatever caused it (art. 29a ust. 13 and 14, for a correction
+        through KSeF). One that raises it belongs to the month the cause arose in (ust. 17): for a
+        mistake, the month of the document it corrects. For a later event nothing here records that
+        month, so the month of its issue date is filed elsewhere (`vatue.filed_elsewhere`).
+        """
+        if self.corrects is None or not self.vat_rate:
+            return self.revenue_date
+
+        lowers = self.gross_pln is not None and self.gross_pln < 0
+
+        return self.issue_date if lowers or self.follows_later_event else self.corrects.vat_date
+
+    @property
+    def gross_pln(self) -> decimal.Decimal | None:
+        """Its revenue and its VAT in PLN, or for a correction the difference it makes to them. Nothing
+        until they are converted."""
+        return None if self.revenue_pln is None else self.revenue_pln + (self.vat_pln or 0)
+
+    @property
     def goes_to_ksef(self) -> bool:
         """Whether this invoice is issued through KSeF.
 
@@ -2526,12 +2550,6 @@ class Invoice(models.Model):
         """Whether its own copy of the parties is a seller in Poland billing a private person, as
         `Contract.to_private_person` says of the contract."""
         return self.seller_country == POLAND and not self.buyer_tax_id and self.buyer_is_business is False
-
-    @property
-    def unissuable(self) -> bool:
-        """Whether it is an invoice that can't be issued here, as `Contract.unissuable` says of the
-        contract: to a private person, or with Polish VAT."""
-        return self.to_private_person or (self.domestic and self.vat_treatment != VatTreatment.EXEMPT)
 
     @property
     def converts_to_pln(self) -> bool:

@@ -51,7 +51,7 @@ to put it right. /design/ draws it for contracts never saved, its name leading t
             {% if card.state != "rejected" and card.state != "sending" %}
             <div class="text-xs text-subtle mt-0.5">{% spaceless %}
                 {% if card.state == "draft" %}Saved {{ invoice.created_at|timezone:"Europe/Warsaw"|date:"j M" }}
-                {% elif card.state == "paid" %}Paid {{ invoice.paid_on|date:"j M" }}{% if invoice.payment_pln is not None and invoice.payment_rate %} &middot; <span class="money">PLN {{ invoice.payment_pln|money }}</span> at NBP rate {{ invoice.payment_rate|nbp_rate }}{% endif %}
+                {% elif card.state == "paid" %}Paid {{ invoice.paid_on|date:"j M" }}{% if invoice.payment_pln is not None and invoice.payment_rate %} &middot; <span class="money">PLN {{ invoice.payment_pln|money }}</span>{% if invoice.vat_rate %} without VAT{% endif %} at NBP rate {{ invoice.payment_rate|nbp_rate }}{% endif %}
                 {% else %}
                     {% if invoice.delivered_at %}Emailed {{ invoice.delivered_at|timezone:"Europe/Warsaw"|date:"j M" }}
                     {% else %}{% if invoice.state == "accepted" %}In KSeF{% else %}Issued{% endif %} {{ invoice.issue_date|date:"j M" }}{% endif %}

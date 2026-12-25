@@ -345,3 +345,37 @@ class McpTests(VatDeadlineTestCase):
 
     def test_a_month_before_the_registration_states_neither(self) -> None:
         assert not any(self._stated(10).values())
+
+
+class SaleInPolandTests(VatTestCase):
+    """The same 230 to pay, of an invoice with VAT in place of the purchase."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._sale(("PL", "5261040828"), "1000.00")
+
+    def test_its_vat_is_to_be_paid_wherever_a_month_is_shown(self) -> None:
+        months = obligations.schedule(self.seller, 2026, CHRISTMAS, today=LATE).months
+        [vat] = [each for each in months[NOVEMBER - 1].deadlines if each.kind is VAT]
+        assert (vat.on, vat.left) == (DUE, D(230))
+
+        taxes = dashboard.taxes_due(self.user, SOON)
+        assert taxes is not None
+        assert "VAT for November 2026" in [each.what for each in taxes.dates]
+
+        assert notifications.Kind.VAT in {each.kind for each in notifications.current(self.user, SOON)}
+
+        choice = EmailReminders(user=self.user, tax_dates=True, overdue_invoices=False)
+        emailed = dict(notifications.reminders(self.user, SOON, choice, "https://example.com").sections)["Taxes"]
+        assert ("VAT for November 2026 due 25 December 2026", "To pay: 230.00 PLN.") in [
+            (each.headline, each.details) for each in emailed
+        ]
+
+        feed = "\n".join(ical._deadline_events(self.user, "https://example.com/", SOON))
+        assert "VAT for November 2026\nDESCRIPTION:To pay: 230.00 PLN." in feed
+
+        page = self.client.get(reverse("vat_month", kwargs={"pk": self.seller.pk, "year": 2026, "month": NOVEMBER}))
+        assert 'data-copies="230.00"' in page.content.decode().split('id="vat-transfer-dialog"')[1]
+
+        stated = tools.get_month(self.user, {"seller_id": str(self.seller.pk), "year": 2026, "month": NOVEMBER})
+        assert stated["vat_left_to_pay"] == D(230)

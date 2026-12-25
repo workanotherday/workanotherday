@@ -53,7 +53,7 @@ its correction: the next month takes over the excess it carries.
                             <input type="hidden" name="after" value="{{ document.pk|default:'' }}">
                             {% if uninvoiced or payment_dates_missing %}
                             <div class="notice w-full">
-                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.unissuable %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
+                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.to_private_person %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
                                 {% for purchase, by in payment_dates_missing %}<p>No payment date for <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span>. Enter it if you paid by {{ by|date:"j F Y" }}.</p>{% endfor %}
                             </div>
                             <div>
@@ -239,6 +239,7 @@ its correction: the next month takes over the excess it carries.
                                 <th class="label text-left py-3 px-5">Buyer</th>
                                 <th class="label text-left py-3 px-5">Invoice</th>
                                 <th class="label text-right py-3 px-5">PLN</th>
+                                {% if charges_vat %}<th class="label text-right py-3 px-5">VAT</th>{% endif %}
                             </tr>
                         </thead>
                         <tbody>
@@ -247,6 +248,7 @@ its correction: the next month takes over the excess it carries.
                                 <td class="py-2.5 px-5 max-w-[16rem] truncate" title="{{ invoice.buyer_name }}" data-unmarked>{{ invoice.buyer_name }}</td>
                                 <td class="py-2.5 px-5"><a href="{% url 'invoice_detail' pk=invoice.pk %}" class="link figures">{{ invoice.number }}</a></td>
                                 <td class="py-2.5 px-5 text-right money">{{ invoice.revenue_pln|money }}</td>
+                                {% if charges_vat %}<td class="py-2.5 px-5 text-right money">{% if invoice.vat_rate %}{{ invoice.vat_pln|money }}{% endif %}</td>{% endif %}
                             </tr>
                             {% endfor %}
                         </tbody>
