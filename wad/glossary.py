@@ -305,6 +305,14 @@ SECTIONS: Final = (
                 english="Revenue date",
             ),
             Term(
+                "Środek trwały",
+                "",
+                "Something a business owns and expects to use for more than a year, such as a laptop or a car "
+                "(art. 22a of the PIT act). JPK_V7M states the VAT on these apart from the rest.",
+                english="Fixed asset",
+                forms=("środki trwałe",),
+            ),
+            Term(
                 "Wykaz środków trwałych",
                 "Wykaz środków trwałych oraz wartości niematerialnych i prawnych",
                 "The register of fixed assets and intangibles, kept beside the ewidencja "
@@ -585,6 +593,14 @@ SECTIONS: Final = (
                 "",
                 "Taking the VAT on what a business buys off the VAT it owes. Only an active VAT payer can.",
                 english="VAT deduction",
+            ),
+            Term(
+                "Podatek naliczony",
+                "",
+                "The VAT on what a business buys: charged by a supplier in Poland, or owed by the business itself on "
+                "a service from abroad. An active VAT payer deducts it from the VAT it owes on its sales.",
+                english="Input VAT",
+                forms=("podatku naliczonego",),
             ),
             Term(
                 "VAT-R",

@@ -28,9 +28,28 @@ What the application does not do, where that is not obvious. The README lists th
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
-- **VAT covers only invoices to businesses, and services bought abroad at 23%.** An invoice to a business in Poland is
-  at 23% or exempt under art. 113. Not built: invoices to private persons, other rates, other exemptions (art. 43),
-  purchases in Poland, goods, credit notes, partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **VAT covers only invoices to businesses, purchases in Poland, and services bought abroad at 23%.** An invoice to a
+  business in Poland is at 23% or exempt under art. 113. Not built: invoices to private persons, other rates, other
+  exemptions (art. 43), goods bought abroad, credit notes from abroad, quarterly filing, and the VAT-9M of an exempt
+  seller.
+- **A purchase's VAT is deducted in full, by half for a car, or not at all.** Not built: dividing it between business and
+  private use (art. 86 ust. 2a and 7b of the VAT act), the proportion of a seller with exempt sales too (art. 90), and
+  the later adjustments (art. 90a to 91, K_44 and K_45).
+- **The VAT on an invoice unpaid 90 days after its due date is not taken back** (art. 89b, K_46 and K_47). It is a duty,
+  and nothing here tracks due dates. The guide says to file that month elsewhere.
+- **Some invoices from Poland are named by the import and not added:** reverse charge, margin schemes, cash accounting,
+  and those whose VAT can't be read as it is to be deducted. Each import names them again. Farmers' VAT RR invoices are
+  not covered either.
+- **Phone, energy, rent and leasing are not recognised among imported purchases.** KSeF states their period as it does any
+  other, so their VAT waits for the period to end unless a payment date is entered. An unpaid one whose period ends over
+  three months after it was received is offered months that are too late (art. 86 ust. 11): the guide says to enter the
+  invoice date as the payment date.
+- **A supplier's KSeF number is not compared with its NIP** on a purchase typed by hand.
+- **A purchase answered while a JPK_V7M waits for its UPO** goes in that month, which then asks for a correction, as only
+  a filed month is passed over.
+- **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. The one in 25 days (art. 87 ust. 6)
+  and one put towards other taxes are not offered. A month whose only entries are purchases from abroad gets 180 days, as
+  no ruling was found on whether they count as sales. Whether a refund was paid is not recorded.
 - **Services whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 4 of the VAT act),
   such as rent, leasing, telecommunications, security, and ongoing legal or office services. Their VAT is put in the
   month billed.
