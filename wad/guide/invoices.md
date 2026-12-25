@@ -188,5 +188,6 @@ The VAT of an invoice with 23% VAT can count in another month than its przychód
 For the last one, file the JPK_V7M for the month of the issue date and for the month of the event
 [elsewhere](/guide/taxes/#not-covered).
 
-If you raise a price that an earlier correction lowered, the VAT counts in that correction's month. If the mistake was in
-the invoice itself, the VAT belongs to the invoice's month: file the JPK_V7M for both months elsewhere.
+If an earlier correction lowered the price by mistake and you raise it again, the VAT counts in that correction's month.
+If the mistake was in the invoice itself, the VAT belongs to the invoice's month: file the JPK_V7M for both months
+elsewhere.

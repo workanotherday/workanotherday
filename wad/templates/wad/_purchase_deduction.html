@@ -18,7 +18,7 @@ KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
     {% field_error "deduct" %}
 </div>
 <div data-asked="month" hidden>
-    <div class="field-head"><label for="deducted_in">Deduct in</label>{% hint "hint-deducted_in" about="About the month" guide=guide_taxes|add:"#vat-supplier-corrections" %}The first month you can deduct the VAT in, or one of the three after it.{% endhint %}</div>
+    <div class="field-head"><label for="deducted_in">Deduct in</label>{% hint "hint-deducted_in" about="About the month" guide=guide_taxes|add:"#vat-supplier-corrections" %}The first month you can deduct the VAT in, or one of the three after it. A correction that lowers the VAT goes in the month you got it, or in the month you deduct the invoice it corrects if that is later.{% endhint %}</div>
     <select data-dropdown id="deducted_in" name="deducted_in" data-filed="{{ filed }}" data-in="{{ stated_in }}" data-corrected-in="{{ corrected_in }}" class="field w-full" {% invalid "deducted_in" %}>
         <option value="{{ deducted_in }}" selected>{{ deducted_in }}</option>
     </select>
@@ -26,5 +26,5 @@ KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
 </div>
 <div class="flex flex-col gap-2 md:col-span-2" data-asked="deduct" hidden>
     <label class="choice"><input type="checkbox" class="check" name="car" value="1"{% if car %} checked{% endif %}>For a car you also use privately (half the VAT is deducted)</label>
-    <label class="choice" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}><span>Equipment or a vehicle that goes in your wykaz środków trwałych</span></label>
+    <label class="choice" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}><span>Fixed asset in your wykaz środków trwałych</span></label>
 </div>

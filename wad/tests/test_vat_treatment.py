@@ -512,11 +512,15 @@ class TaxedSaleTests(PolishSaleTestCase):
             f"No JPK_V7M here has the VAT on invoice {issued.number}: its period ended before your VAT registration. "
             "Check the registration date."
         )
+        set_exempt = (
+            f"No JPK_V7M here has the VAT on invoice {issued.number}, as the seller is set to VAT-exempt. "
+            "Check that setting."
+        )
 
         assert said(self._save_seller(last_day(MARCH), **taxes)) == ["Seller saved."]
         assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved.", stated_nowhere]
         assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved."]
-        assert said(self._save_seller(None, **taxes)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(None, **taxes)) == ["Seller saved.", set_exempt]
         assert said(self._save_seller(month(MARCH + 1))) == ["Seller saved."]
 
     def test_registering_for_vat_on_the_sellers_page_discards_the_file_of_a_tested_draft(self) -> None:

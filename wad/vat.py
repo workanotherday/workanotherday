@@ -347,6 +347,9 @@ def unstated(seller: Seller) -> str:
     documents = f"invoice{'s' if several else ''} {listed(numbers)}"
     ended = "their periods" if several else "its period"
 
+    if seller.vat_registered_from is None:
+        return f"No JPK_V7M here has the VAT on {documents}, as the seller is set to VAT-exempt. Check that setting."
+
     return (
         f"No JPK_V7M here has the VAT on {documents}: {ended} ended before your VAT registration. "
         "Check the registration date."

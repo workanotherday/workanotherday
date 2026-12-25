@@ -23,7 +23,7 @@ invoice's own, and one Save for all. One left without an answer stays here.
                 <div class="flex w-full flex-col items-start gap-2 md:w-[26rem]">
                     <input type="hidden" id="deduct-{{ purchase.pk }}" name="deduct-{{ purchase.pk }}" value="{{ each.answer }}">
                     <div class="segmented" role="group" aria-label="Deduct VAT on {{ purchase.invoice_number }}" data-sets="deduct-{{ purchase.pk }}"><button type="button" data-value="yes"{% if each.answer %} aria-current="{% if each.answer == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="half"{% if each.answer %} aria-current="{% if each.answer == 'half' %}true{% else %}false{% endif %}"{% endif %}>Half for a car</button><button type="button" data-value="no"{% if each.answer %} aria-current="{% if each.answer == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
-                    <label class="choice"><input type="checkbox" class="check" name="fixed_asset-{{ purchase.pk }}" value="1"><span>Equipment or a vehicle that goes in your wykaz środków trwałych</span></label>
+                    <label class="choice"><input type="checkbox" class="check" name="fixed_asset-{{ purchase.pk }}" value="1"><span>Fixed asset in your wykaz środków trwałych</span></label>
                     {% if each.later_month %}<p>Deducted in {{ each.later_month|date:"F Y" }}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>{% endif %}
                 </div>
             </li>

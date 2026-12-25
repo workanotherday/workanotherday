@@ -106,6 +106,7 @@ TAXES = Section(
             "obligations",
             "month",
             "ewidencja",
+            "register_entry_create",
             "register_entry_edit",
             "filing_list",
             "tax_return_list",

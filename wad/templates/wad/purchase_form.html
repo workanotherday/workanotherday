@@ -103,7 +103,7 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
                             </select>
                         </div>
                     </div>
-                    {% if purchase.amount_pln is not None and purchase.currency != "PLN" %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.own_rate %} at {{ purchase.rate|nbp_rate }}{% elif purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% endif %}
+                    {% if purchase.amount_pln is not None and purchase.currency != "PLN" %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.own_rate %} at {{ purchase.rate|nbp_rate }}{% elif purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% elif purchase.vat is not None %}<p class="field-note figures">VAT <span class="money">PLN {{ purchase.vat|money }}</span></p>{% endif %}
                     {% field_error "amount" %}
                     {% field_error "currency" %}
                 </div>

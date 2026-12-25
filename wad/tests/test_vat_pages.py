@@ -274,8 +274,8 @@ class MonthPageTests(PageTestCase):
             assert f">{deducted}</td>" in row
         assert self._figures(page) == {
             "P_38": ("Total VAT", "0.00"),
-            "P_40": ("Equipment and vehicles deducted", "2 000.00"),
-            "P_41": ("VAT on equipment and vehicles deducted", "460.00"),
+            "P_40": ("Fixed assets deducted", "2 000.00"),
+            "P_41": ("VAT on fixed assets deducted", "460.00"),
             "P_42": ("Other purchases deducted", "150.00"),
             "P_43": ("VAT on other purchases deducted", "35.00"),
             "P_48": ("Total VAT deducted", "495.00"),

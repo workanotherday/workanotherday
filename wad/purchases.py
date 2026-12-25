@@ -302,7 +302,7 @@ def submitted(
 
     if not errors:
         purchase = Purchase(seller=seller, **fields)
-        errors = tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
+        errors = tax_point_errors(seller, purchase, stored) or _month_errors(seller, purchase, stored)
 
     return fields, errors
 
@@ -331,7 +331,7 @@ def _answers_submitted(
         purchase = copy.copy(stored)
         for name, value in fields.items():
             setattr(purchase, name, value)
-        errors = tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
+        errors = tax_point_errors(seller, purchase, stored) or _month_errors(seller, purchase, stored)
 
     return fields, errors
 
@@ -478,8 +478,10 @@ def _typed(amount: decimal.Decimal | None) -> str:
     return "" if amount is None else str(amount)
 
 
-def tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
-    """Why a purchase's tax point is not one covered here, under the date it comes from."""
+def tax_point_errors(seller: Seller, purchase: Purchase, stored: Purchase | None = None) -> dict[str, str]:
+    """Why a purchase's tax point is not one covered here, under the date it comes from, or, of one from
+    Poland, the first month kept here that its VAT can be deducted in, if any. `stored` is the purchase as
+    it was."""
     field = "paid_on" if purchase.tax_point == purchase.paid_on else "service_end"
     registered = seller.vat_registered_from
     earliest = kept_from(seller)
@@ -489,7 +491,14 @@ def tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
 
     if purchase.vat_month < earliest.replace(day=1):
         if purchase.domestic and purchase.deduct:
-            return {"deducted_in": f"Choose {earliest:%B %Y} or later, or deduct the VAT in a JPK_V7M filed elsewhere."}
+            allowed = _deducted_months(purchase, stored) if purchase.lowers_vat else vat_months(purchase)
+            kept = [month for month in allowed if month >= earliest.replace(day=1)]
+            if kept:
+                message = f"Choose {min(kept):%B %Y}, or deduct the VAT in a JPK_V7M filed elsewhere."
+            else:
+                message = f"Its VAT belongs in a JPK_V7M from before {earliest:%B %Y}, filed elsewhere."
+
+            return {"deducted_in": message}
 
         return {field: f"Purchases before {earliest:%-d %B %Y} aren't kept here."}
 
@@ -507,7 +516,7 @@ def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -
     if purchase.lowers_vat:
         # Taken off in the month it was received in, or together with the invoice it corrects where that
         # is deducted later (art. 86 ust. 19a of the VAT act).
-        if chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored)):
+        if chosen in (None, usual) or (chosen > usual and chosen in _deducted_months(purchase, stored)):
             return {}
 
         return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
@@ -540,14 +549,14 @@ def _filed_errors(
     }
 
 
-def _deducts_from(correction: Purchase, month: datetime.date, stored: Purchase | None) -> bool:
-    """Whether the month deducts another invoice of a correction's supplier, the correction as it was
+def _deducted_months(correction: Purchase, stored: Purchase | None) -> set[datetime.date]:
+    """The months that deduct another invoice of a correction's supplier, the correction as it was
     (`stored`) being none."""
     others = correction.seller.purchases.filter(
         supplier_country=POLAND, supplier_vat_number=correction.supplier_vat_number, deduct=True, vat_charged__gt=0
     ).exclude(pk=stored.pk if stored else None)
 
-    return any(other.vat_month == month for other in others)
+    return {other.vat_month for other in others}
 
 
 def store(purchase: Purchase, fields: Mapping[str, object]) -> None:

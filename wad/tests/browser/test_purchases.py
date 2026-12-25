@@ -422,7 +422,7 @@ def test_a_supplier_in_poland_is_asked_for_more(add_purchase: Page) -> None:
     expect(paid_on).to_be_visible()
     expect(month).to_have_value("")
     enter("service_end", "2026-11-20")
-    page.get_by_label("Equipment or a vehicle").check()
+    page.get_by_label("Fixed asset in your wykaz").check()
     page.get_by_role("button", name="Add purchase").click()
     expect(page.get_by_role("link", name="FV/1")).to_be_visible()
 

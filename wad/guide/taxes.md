@@ -501,10 +501,10 @@ To choose **Yes** for a car, van or motorcycle of up to 3.5 tonnes, you must use
 mileage log (ewidencja przebiegu pojazdu) and report it on [VAT-26](https://eli.gov.pl/eli/DU/2021/1790). VAT-26 is due
 by the 25th of the month after your first expense on it, and no later than the day you send that month's JPK_V7M
 (art. 86a ust. 4 and 12). If you file it late, **Yes** applies only from the 1st of the month you file it in (ust. 13). A
-goods vehicle certified by a vehicle inspection station needs neither (ust. 9 and 10).
+goods vehicle certified by a vehicle inspection station needs neither the log nor VAT-26 (ust. 9 and 10).
 
-If a purchase in Poland goes in your wykaz środków trwałych, tick **Equipment or a vehicle that goes in your wykaz
-środków trwałych**. The JPK_V7M lists the VAT on these separately.
+If a purchase in Poland goes in your wykaz środków trwałych, tick **Fixed asset in your wykaz środków
+trwałych**. The JPK_V7M lists the VAT on these separately.
 
 ### Each month {#vat-month}
 
@@ -1001,7 +1001,7 @@ page.
   - services from abroad with another VAT rate in Poland, such as e-books, or exempt there, such as insurance;
   - services abroad taxed where they take place, such as hotels, restaurants and tickets to events you attend in person;
   - deducting part of a purchase's VAT, other than half for a car. This includes the part you deduct if some of your
-    sales are exempt (art. 90), and later adjustments for equipment (art. 90a and 91);
+    sales are exempt (art. 90), and later adjustments for fixed assets (art. 90a and 91);
   - a purchase with only part of its price paid in advance;
   - a credit note from a supplier abroad, or a discount or refund after the purchase;
   - a VAT refund within 25 days (art. 87 ust. 6 and 6a) or 60 days (ust. 5a), or one put towards other taxes;

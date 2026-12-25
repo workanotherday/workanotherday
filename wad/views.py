@@ -5503,8 +5503,8 @@ VAT_FIGURES = {
     "P_37": "Total net",
     "P_38": "Total VAT",
     "P_39": "Excess carried over from {before}",
-    "P_40": "Equipment and vehicles deducted",
-    "P_41": "VAT on equipment and vehicles deducted",
+    "P_40": "Fixed assets deducted",
+    "P_41": "VAT on fixed assets deducted",
     "P_42": "Purchases deducted",
     "P_43": "VAT on purchases deducted",
     "P_48": "Total VAT deducted",
@@ -5515,8 +5515,8 @@ VAT_FIGURES = {
     "P_58": "Refund due within 180 days",
     "P_62": "Excess carried over to {after}",
 }
-# Beside equipment and vehicles, which P_40 and P_41 state apart.
-VAT_FIGURES_BESIDE_EQUIPMENT = {
+# Beside fixed assets, which P_40 and P_41 state apart.
+VAT_FIGURES_BESIDE_FIXED_ASSETS = {
     "P_42": "Other purchases deducted",
     "P_43": "VAT on other purchases deducted",
 }
@@ -5687,7 +5687,7 @@ def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, st
         in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
         stated = {} if in_the_way else read.declaration
 
-    words = VAT_FIGURES | VAT_FIGURES_BESIDE_EQUIPMENT if "P_40" in stated else VAT_FIGURES
+    words = VAT_FIGURES | VAT_FIGURES_BESIDE_FIXED_ASSETS if "P_40" in stated else VAT_FIGURES
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
     return [
