@@ -794,10 +794,31 @@ class PolishBuyerTests(TestCase):
 
         response = self._new_contract(ryczalt_rate="12.00")
 
-        assert said(response) == [
-            "Contract created.",
-            f"{self.REASON} Issue them elsewhere, then add each on the Register tab.",
-        ]
+        created, elsewhere, employee = said(response)
+        assert created == "Contract created."
+        assert elsewhere == f"{self.REASON} Issue them elsewhere, then add each on the Register tab."
+        assert employee.startswith("If you worked for this client as an employee")
+
+    def test_an_exempt_seller_is_told_what_the_exemption_and_ryczalt_leave_out(self) -> None:
+        """Each links to its part of the guide. What concerns ryczałt only where it is worked out here."""
+        self.seller.vat_registered_from = None
+        self.seller.save()
+        exempt, employee = (
+            f'<a href="/guide/starting-a-jdg/#{part}" class="link">More in the guide</a>'
+            for part in ("vat-exempt", "ryczalt")
+        )
+
+        response = self._new_contract()
+        created = self.client.get(response["Location"]).content.decode()
+        self._keep_taxes()
+        contract = Contract.objects.get()
+        settings = reverse("contract_settings", kwargs={"pk": contract.pk})
+        response = self.client.post(settings, _contract_form(contract, ryczalt_rate="12.00"))
+        saved = self.client.get(response["Location"]).content.decode()
+
+        assert self.REASON not in created + saved
+        assert (exempt in created, employee in created) == (True, False)
+        assert (exempt in saved, employee in saved) == (True, True)
 
     def test_the_dashboard_offers_to_add_the_month_to_the_register_where_taxes_are_kept_here(self) -> None:
         """Its link opens the form naming the contract's buyer, and Cancel goes to the month's year."""

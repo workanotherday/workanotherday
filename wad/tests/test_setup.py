@@ -366,7 +366,10 @@ class CreateTests(SetupTestCase):
         response = self._create(**{"buyer-country": "PL", "buyer-tax_id": "7783142084", "currency": "PLN"})
 
         assert Contract.objects.get(user=self.user).domestic
-        assert said(response) == ["Contract created."]
+        assert [text.partition(". ")[0] for text in said(response)] == [
+            "Contract created.",
+            "The VAT exemption doesn't cover legal or advisory services (doradztwo)",
+        ]
 
     def test_a_business_that_does_not_invoice_keeps_what_it_typed(self) -> None:
         """Its address and NIP are asked for before invoicing is, and kept for when it is turned on.
