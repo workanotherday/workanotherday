@@ -425,8 +425,8 @@ the next three, even if you haven't paid or the period it covers ends later (art
 - If you add the invoice yourself, enter the invoice date in **Service period ends**.
 - If it comes from KSeF, its VAT is deducted in the month its period ends. If you paid before that, enter the day in
   **Paid on** to deduct it sooner.
-- If Work Another Day would deduct it later than those three months, choose **No** and file the JPK_V7M of one of the
-  four months elsewhere, with this VAT.
+- If Work Another Day would deduct it after these four months, choose **No** and file the JPK_V7M of one of them
+  elsewhere, with this VAT.
 
 For anything else you pay in advance, such as a yearly subscription, enter the day you paid in **Paid on**. Until you
 do, the VAT is deducted in the month the period ends.
@@ -556,8 +556,9 @@ JPK_V7M:
 The tax office can take longer if it checks the refund. It pays into the account it has for your business, which must be
 with a bank or SKOK in Poland. You [report your accounts](/guide/starting-a-jdg/#bank) in CEIDG.
 
-Once the JPK_V7M is filed, you can't change the choice in Work Another Day. A correction keeps the refund. If it leaves
-less excess VAT than the refund, file the correction elsewhere.
+If you delete a JPK_V7M that asks for a refund, choose the refund again. Once a JPK_V7M is filed, you can't change the
+choice in Work Another Day. A correction keeps the refund. If it leaves less excess VAT than the refund, file the
+correction elsewhere.
 
 ### GTU_12 {#vat-gtu-12}
 
