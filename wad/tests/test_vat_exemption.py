@@ -187,6 +187,17 @@ class DraftTests(ExemptSaleTestCase):
         with pytest.raises(drafting.InvoiceInputError, match="is already in the register"):
             drafting.create(contract, YEAR, MARCH)
 
+    def test_a_private_person_s_invoice_in_the_register_leaves_the_month_to_a_business(self) -> None:
+        """It names Poland and no NIP, which a business there always has. One naming no country may be any
+        buyer's, until its country is entered."""
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        self._entry(500, last_day(MARCH), tax_id="")
+        assert not drafting.invoiced_elsewhere(contract, month(MARCH))
+
+        self._entry(500, last_day(MARCH), country="", tax_id="")
+        assert drafting.invoiced_elsewhere(contract, month(MARCH))
+
     def test_the_send_refuses_one_over_the_limit(self) -> None:
         self._entry(LIMIT, month(1))
         record = self._draft()

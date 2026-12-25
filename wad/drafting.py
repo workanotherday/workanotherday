@@ -35,7 +35,7 @@ from wad.invoicing import (
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
 from wad.ksef.invoice import VatTreatment
-from wad.models import Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
+from wad.models import POLAND, Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
 from wad.vatue import REPORTED
 
 if TYPE_CHECKING:
@@ -296,7 +296,8 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
     """Whether the month's invoice to the contract's buyer is in the register: a document dated in
     the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
     names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer for each of its contracts invoiced elsewhere.
+    and one naming no buyer, by number or country, for each of its contracts. One naming Poland and no
+    number is a private person's, as a business there always has a NIP.
 
     A buyer without a tax number can't be told from another in its country, so its invoice counts as
     entered once the month has as many entries naming that country and no number as such buyers are to
@@ -309,7 +310,7 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
         buyer_country__in=("", country),
         revenue_date__year=month.year,
         revenue_date__month=month.month,
-    ).values_list("buyer_tax_id", flat=True)
+    )
 
     if not contract.buyer.tax_id:
         ran = contract.seller.contracts.filter(
@@ -330,8 +331,13 @@ def in_register(contract: Contract, month: datetime.date) -> bool:
         return entered.filter(buyer_country=country, buyer_tax_id="").count() > len(others)
 
     number = bare_vat_number(country, contract.buyer.tax_id)
+    if country == POLAND:
+        entered = entered.exclude(buyer_country=POLAND, buyer_tax_id="")
 
-    return any(not tax_id or (number and bare_vat_number(country, tax_id) == number) for tax_id in entered)
+    return any(
+        not tax_id or (number and bare_vat_number(country, tax_id) == number)
+        for tax_id in entered.values_list("buyer_tax_id", flat=True)
+    )
 
 
 def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], dict[str, str]]:
