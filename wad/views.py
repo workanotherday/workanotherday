@@ -6111,9 +6111,10 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
 
     ZUS often grants the zasiłek after the month's DRA is filed and its składki paid in full, so the
     days are taken at any time, and a DRA already filed is then to be corrected. A payment recorded
-    keeps what was transferred, the page showing it as overpaid and the deductions counting what the
-    month owes (`contributions.social_counted`). One for a month handled elsewhere that was not the
-    whole DRA as worked out before is divided again, its DRA having declared the reduced składki.
+    keeps what was transferred and its deduction: the page shows it as overpaid, and the overpayment
+    comes off the payments made next (`contributions.social_paid`). One for a month handled elsewhere
+    that was not the whole DRA as worked out before is divided again, its DRA having declared the
+    reduced składki.
     """
     typed = {"sick_days": str(request.POST.get("days", "")).strip()}
 

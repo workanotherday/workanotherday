@@ -960,6 +960,8 @@ def _social(social: contributions.Social | None) -> dict | None:
         "regime": str(social.regime),
         "regime_label": social.regime.label,
         "base": social.base,
+        # The days on zasiłek chorobowy, which the base is reduced by.
+        "sick_days": social.sick_days,
         "pension": social.pension,
         "disability": social.disability,
         "accident": social.accident,
@@ -1546,6 +1548,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
     taxes_paid = TaxPayment.objects.filter(seller=seller)
     vat_paid = seller.vat_payments.all()
     granted = seller.contribution_holidays.all()
+    sick_leaves = seller.sick_leaves.all()
 
     if arguments.get("year") is not None:
         year = _year(arguments)
@@ -1556,6 +1559,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
         # answer reads as this year's contribution having been waived, which is a month the
         # taxpayer would then not pay.
         granted = granted.filter(month__year=year)
+        sick_leaves = sick_leaves.filter(month__year=year)
 
     return {
         "seller_id": seller.id,
@@ -1589,6 +1593,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
             for payment in vat_paid
         ],
         "contribution_holidays": [{"month": holiday.month} for holiday in granted],
+        "sick_leaves": [{"month": leave.month, "days": leave.days} for leave in sick_leaves],
     }
 
 
@@ -2323,9 +2328,11 @@ TOOLS: tuple[Tool, ...] = (
             "The transfers recorded against a taxpayer: ZUS contributions split into the social "
             "insurances, FP and FS together, and health, ryczalt payments against the months they cover or, "
             "for what a filed PIT-28 left to pay, the year they settle (settles_year), an active "
-            "VAT payer's VAT payments against the months they cover (vat), and any wakacje skladkowe month "
-            "ZUS has granted. A contribution with month_only true was recorded by the month it was paid in "
-            "alone, and its paid_on is the first of that month."
+            "VAT payer's VAT payments against the months they cover (vat), any wakacje skladkowe month "
+            "ZUS has granted, and the months with days on zasilek chorobowy (sick_leaves). Where a month was "
+            "paid before those days lowered it, ZUS counts the overpayment towards the next contributions. They "
+            "are listed in full, and get_register's social_paid is lower by it. A contribution with month_only "
+            "true was recorded by the month it was paid in alone, and its paid_on is the first of that month."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=list_payments,

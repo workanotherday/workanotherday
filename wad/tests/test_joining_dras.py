@@ -300,7 +300,7 @@ class DifferencesTests(DrasTestCase):
         assert (social.what, social.theirs, social.ours) == ("Społeczne + FP + FS", D("1500.00"), SOCIAL_TOTAL)
         assert (
             social.details == "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, "
-            "and wakacje on the month's page."
+            "and wakacje and zasiłek on the month's page."
         )
 
     def test_paid_against_the_dras_total(self) -> None:

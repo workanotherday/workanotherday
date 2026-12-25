@@ -19,6 +19,7 @@ import enum
 from typing import TYPE_CHECKING, Final
 
 from wad import parties
+from wad.calendar_utils import POLAND_TZ
 from wad.models import ACCIDENT_RATE, GROSZ, InsuredElsewhere, Seller, SocialContributionYear
 
 if TYPE_CHECKING:
@@ -753,32 +754,46 @@ def insured_days(seller: Seller, month: datetime.date) -> int:
     return calendar.monthrange(month.year, month.month)[1] if days is None else days
 
 
-def social_counted(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uuid.UUID, decimal.Decimal]:
-    """The social insurances each payment counts for, in the ryczałt's deduction and the health band.
+def social_paid(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uuid.UUID, decimal.Decimal]:
+    """The social insurances each payment paid, as the ryczałt's deduction and the health band count them.
 
-    What was recorded, but for a month on zasiłek chorobowy paid before its days were entered, in full
-    as ZUS asks until it grants the zasiłek. What it paid over the reduced składki is nadpłata, which
-    ZUS counts towards later months' or pays back (art. 24 ust. 6a ustawy o sus), and those
-    months are recorded in full. So the month's payments count, oldest first, up to what it owes.
+    What was recorded, less what ZUS counted towards it from a month on zasiłek chorobowy paid before
+    its days were entered, in full as ZUS asks until it grants the zasiłek. That month counts all
+    it paid, in the month it was paid: the deduction is of the składki paid in the year (art. 26 ust. 1
+    pkt 2 lit. a of the PIT act, art. 81 ust. 2g of the health act for the band), and one given back
+    later is added in the year it comes back, not taken out of the year it was paid
+    (art. 21 ust. 2a of the ryczałt act). ZUS counts what is over the reduced składki towards later
+    ones (art. 24 ust. 6a ustawy o sus), so less is transferred for those. They are recorded in full,
+    so it comes off here, from the first payment made once the days are entered.
+
+    A payment for a month handled elsewhere is recorded at what was transferred, so nothing comes off
+    it, nor off any other for its zasiłek.
     """
-    counted = {payment.pk: payment.social for payment in payments}
-    covered = {payment.covers for payment in payments if payment.covers is not None}
-    if not covered:
-        return counted
+    paid = {payment.pk: payment.social for payment in payments}
 
-    for month in seller.sick_leaves.filter(month__in=covered).values_list("month", flat=True):
-        owed = social(seller, month.year, month.month)
+    first = seller.taxes_from
+    leaves = [] if first is None else list(seller.sick_leaves.filter(month__gte=first).order_by("created_at"))
+    if not leaves:
+        return paid
+
+    made = list(seller.contribution_payments.filter(covers__gte=first).order_by("paid_on", "created_at"))
+    transferred = {payment.pk: payment.social for payment in made}
+    for leave in leaves:
+        owed = social(seller, leave.month.year, leave.month.month)
         if owed is None or not owed.sick_days:
             continue
 
-        left = owed.insurances
-        for payment in seller.contribution_payments.filter(covers=month).order_by("paid_on", "created_at"):
-            counts = min(payment.social, left)
-            left -= counts
-            if payment.pk in counted:
-                counted[payment.pk] = counts
+        over = sum((payment.social for payment in made if payment.covers == leave.month), -owed.insurances)
+        entered = leave.created_at.astimezone(POLAND_TZ).date()
+        for payment in made:
+            if over <= 0:
+                break
+            if payment.covers != leave.month and payment.paid_on >= entered:
+                taken = min(over, transferred[payment.pk])
+                transferred[payment.pk] -= taken
+                over -= taken
 
-    return counted
+    return {pk: transferred.get(pk, recorded) for pk, recorded in paid.items()}
 
 
 def _insured_days(seller: Seller, month: datetime.date) -> int | None:

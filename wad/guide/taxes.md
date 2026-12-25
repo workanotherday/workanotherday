@@ -195,6 +195,31 @@ the social insurance act). The składka zdrowotna is still due.
 - The składki the state pays count as de minimis aid, which is limited to EUR 300&nbsp;000 over any three years.
 - Record the month once ZUS grants it. Its DRA needs two ZUS RCA, so [fill it in by hand](#dra-by-hand).
 
+## Zasiłek chorobowy {#zasilek-chorobowy}
+
+Days of zasiłek chorobowy or świadczenie rehabilitacyjne reduce the podstawa of that month's składki społeczne, FP and
+FS in proportion (art. 18 ust. 10 of the [social insurance act](https://eli.gov.pl/eli/DU/2026/1474)). With 10 such days
+in November, you pay for the other 20. The składka zdrowotna is still due in full.
+
+1. If ZUS has not granted the zasiłek by the due date, file the month's DRA and pay it in full.
+2. Once ZUS grants it, enter the days under **Zasiłek chorobowy** on the month's page. Count calendar days, weekends
+   included.
+3. If you have already filed the DRA, [correct it](https://www.biznes.gov.pl/pl/portal/00289) in ePłatnik's wizard within
+   7 days (art. 47 ust. 3 and 3b). The month's page has the new figures.
+4. The month's page also shows what you overpaid. ZUS counts it towards later składki (art. 24 ust. 6a), so transfer
+   that much less for the next month. You can claim a refund instead.
+
+Składki come off your przychód as you pay them (art. 11 ust. 1 of the
+[ryczałt act](https://eli.gov.pl/eli/DU/2025/843)). So the month you paid in full keeps its deduction, and less comes off
+for the next payment:
+
+- Record the next payment on its month's page as usual. Work Another Day takes the overpayment off its deduction if the
+  payment was made on the day you entered the days or later, so enter them before you transfer less.
+- If ZUS refunds the overpayment, you add it to your przychód in the PIT-28 of the year you get it (art. 21 ust. 2a).
+  Work Another Day [doesn't cover that PIT-28](#not-covered), and still takes the overpayment off your next payment.
+
+If the whole month is on zasiłek, no składki społeczne are due. [Fill in its DRA by hand](#dra-by-hand).
+
 ## Filing the DRA {#dra}
 
 [File it before you pay](https://www.zus.pl/documents/10182/13876255/3913_25+Broszura_Obs%C5%82uga+rozlicze%C5%84_za+siebie_Kpk_WCAG.pdf/37d175c4-889b-d940-7793-0b3c205f70d7):
@@ -229,13 +254,13 @@ These DRAs cannot be imported:
 - April's, if Work Another Day has no przychód for the year before, whose rozliczenie składki zdrowotnej it includes;
 - a month of wakacje składkowe;
 - a month in which [a pension](#insured-elsewhere) starts or ends part way through, because the kod tytułu changes;
-- a month with [zasiłek chorobowy](#not-covered), as its file has the full amounts;
+- a month entirely on [zasiłek chorobowy](#zasilek-chorobowy);
 - a correction.
 
 Fill them in with [ePłatnik's wizard](https://www.zus.pl/documents/10182/167567/poradnik+ZUS+DRA.pdf): **Kreatory**,
 **Obsługa rozliczenia**, **Nowy komplet rozliczeniowy**, then **Weryfikuj** and **Wyślij i zakończ**. The figures are on
-the month's page, except two you work out yourself: April's rozliczenie składki zdrowotnej, from the year before's
-przychód, and the [składki społeczne, FP and FS of a month with zasiłek chorobowy](#not-covered).
+the month's page, except April's rozliczenie składki zdrowotnej, which you work out from the year before's przychód
+yourself.
 Amounts take a comma and no spaces: 1234,50. Then record the filing on the month's page, with the składka zdrowotna
 you entered.
 
@@ -803,6 +828,10 @@ page.
   entry** on the Register tab. For a korekta of a mistake, enter the Data uzyskania przychodu of the invoice it
   corrects.
 - An earlier month's payment made in more than one transfer can't be recorded.
+- Days of [zasiłek chorobowy](#zasilek-chorobowy) can't be entered for December of the year before your first month's
+  year. If you paid less for them, the payment is refused or its składki społeczne come out too high.
+- What you overpaid for zasiłek chorobowy in a month before your first month doesn't come off your later payments. If ZUS
+  counts it towards a payment for your first month or later, too much comes off your przychód.
 - A contract doesn't offer to invoice a month before your first month. Issue that invoice in your previous tool. If its
   **Data uzyskania przychodu** is in your first month's year and before your first month, add it with **Add entry**.
 - **Upload JPK_EWP** and **Import from KSeF** take only rows dated before your first month, and **Earlier revenue**
@@ -831,14 +860,7 @@ page.
   - a renta z tytułu niezdolności do pracy, which has another kod tytułu, so don't import the DRA file;
   - a second job or pension after a break, or a pension that starts while you have a job. Its dates replace the first's,
     whose months are then worked out with składki społeczne.
-- Zasiłek chorobowy. Its days reduce the podstawa of your składki społeczne, FP and FS in proportion (art. 18 ust. 9 and
-  10 of the social insurance act), but not the składka zdrowotna. The month's page and DRA file show the full amounts:
-  - Divide the month's podstawa by its days and multiply by the days without zasiłek. Work out the składki from that,
-    [fill in the DRA by hand](#dra-by-hand) and pay its total. If ZUS has not granted the zasiłek by the due date, file
-    and pay in full, then [correct the DRA](https://www.biznes.gov.pl/pl/portal/00289).
-  - A month's page records the payment at the full amount. If you pay less, for this month or for a later one after a
-    correction, too much comes off your przychód. Work out yourself the ryczałt for the month you paid in, and the
-    [składka zdrowotna](#health) if your przychód is close to a threshold.
+- Zasiłek opiekuńczy. Its days don't reduce the składki here. Ask ZUS whether they reduce yours.
 - Zasiłek macierzyński, during which your business may owe no składki.
 - Paying the składka zdrowotna on the previous year's przychód.
 - JPK_ST, the wykaz środków trwałych, due with JPK_EWP from tax year 2029:
@@ -892,7 +914,6 @@ page.
   - the cash method;
   - selling business assets;
   - składki ZUS refunded to you;
-  - składki paid at a lower amount because of zasiłek chorobowy;
   - składki paid in the year for a month taxed another way;
   - a refund account;
   - a business suspended or closed during the year.

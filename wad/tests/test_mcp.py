@@ -1140,6 +1140,16 @@ class TaxToolTests(CallerMixin, TaxpayerTestCase):
         every = self.found("list_payments", {"seller_id": str(self.seller.id)})
         assert [h["month"] for h in every["contribution_holidays"]] == [datetime.date(YEAR + 1, 5, 1).isoformat()]
 
+    def test_days_on_zasilek_are_listed_and_state_in_their_month(self) -> None:
+        self.seller.sick_leaves.create(month=datetime.date(YEAR, 3, 1), days=10)
+        self.seller.sick_leaves.create(month=datetime.date(YEAR + 1, 5, 1), days=4)
+
+        asked = self.found("list_payments", {"seller_id": str(self.seller.id), "year": YEAR})
+        assert asked["sick_leaves"] == [{"month": f"{YEAR}-03-01", "days": 10}]
+
+        month = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 3})
+        assert month["social"]["sick_days"] == 10
+
     def test_a_pit28_payment_is_listed_under_the_year_it_settles(self) -> None:
         """It covers no month, so the year it settles is what places it, as the return's own year."""
         TaxPayment.objects.create(

@@ -13,10 +13,14 @@ What the application does not do, where that is not obvious. The README lists th
   calendar month of suspension, but a month with one active day owes health in full. Revenue during a suspension does
   not count towards the health contribution. Here every month is counted as active, so the dues and the health
   settlement of a suspended business come out too high.
-- **Zasiłek chorobowy does not reduce the składki społeczne.** By law its days reduce the lowest base in proportion
-  (art. 18 ust. 9 and 10 of the social insurance act). Here the month and its DRA file keep the full base, and the
-  payment can be recorded only at the full amount. If less was paid, too much is deducted from revenue: the ryczałt
-  comes out too low, and the health contribution can land in too low a band. The guide says what to work out by hand.
+- **Zasiłek opiekuńczy does not reduce the składki społeczne.** Art. 18 ust. 10 of the social insurance act reduces the
+  base for the insured person's own incapacity for work. No official text says whether care of a family member counts.
+- **A month entirely on zasiłek chorobowy has no DRA file.** ZUS's guides show no such DRA, so it is filled in by hand,
+  as a corrected DRA is.
+- **An overpayment for zasiłek chorobowy is taken off the next payments by date.** It comes off the deduction of the first
+  payments made once the days are entered, as ZUS counts it towards later składki, but the amount to transfer is not
+  lowered. A refund by ZUS is not recorded. Nothing comes off for a month before the first month here, and December
+  of the year before takes no days.
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.

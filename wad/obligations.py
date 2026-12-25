@@ -749,6 +749,13 @@ class Schedule:
         return sum((payment.funds for payment in self.contributions_paid), ZERO)
 
     @property
+    def social_credited(self) -> decimal.Decimal:
+        """The social insurances ZUS counted towards the year's payments from a month overpaid for
+        zasiłek chorobowy, which they are recorded with and did not transfer
+        (`contributions.social_paid`)."""
+        return sum((payment.social for payment in self.contributions_paid), ZERO) - self.register.social_paid
+
+    @property
     def next_due(self) -> Month | None:
         """The earliest month still open, which is the one to file and pay next.
 
@@ -1967,20 +1974,20 @@ def _contributions(
     contribution under ust. 1a. Neither counts FP and FS, which art. 26 ust. 1 pkt 2 lit. a of
     the PIT act, the provision both point to, leaves out.
 
-    A month on zasiłek chorobowy paid before its days were entered counts what it owes
-    (`contributions.social_counted`).
+    Both count what was transferred, less than recorded where ZUS counted an overpayment towards
+    it (`contributions.social_paid`).
 
     The payments themselves come back too, being what those figures are read off: a year that
     deducts a surprising amount is answered by the transfers it is made of.
     """
     payments = list(ContributionPayment.objects.filter(seller=seller, paid_on__year=year))
 
-    counted = contributions.social_counted(seller, payments)
-    social = _grouped((payment.paid_on.month, counted[payment.pk]) for payment in payments)
+    paid = contributions.social_paid(seller, payments)
+    social = _grouped((payment.paid_on.month, paid[payment.pk]) for payment in payments)
     deductible = _grouped(
         (
             payment.paid_on.month,
-            counted[payment.pk] + (payment.health / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP),
+            paid[payment.pk] + (payment.health / 2).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP),
         )
         for payment in payments
     )

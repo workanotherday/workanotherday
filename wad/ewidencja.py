@@ -439,7 +439,7 @@ def register(seller: Seller, year: int) -> Year:
         seller=seller,
         year=year,
         entries=entries,
-        social_paid=sum(contributions.social_counted(seller, payments).values(), decimal.Decimal(0)),
+        social_paid=sum(contributions.social_paid(seller, payments).values(), decimal.Decimal(0)),
         health_paid=sum((payment.health for payment in payments), decimal.Decimal(0)),
     )
 
