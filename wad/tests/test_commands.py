@@ -423,6 +423,17 @@ class SeedDevTests(TestCase):
             assert dra.refusal(declared, seller, today=january) == ""
             dra.validate(dra.render(declared, seller, produced_on=january))
 
+    def test_seeded_again_in_a_later_month_the_relief_seller_keeps_its_start(self) -> None:
+        """Its invoice stays in the business's first month, so the year's months still count it."""
+        for day in (SEEDED_ON, SEEDED_ON + datetime.timedelta(days=31)):
+            with today_is(day):
+                self._seed()
+
+        seller = Seller.objects.get(name=RELIEF_SELLER_NAME)
+        record = Invoice.objects.get(seller=seller)
+
+        assert record.period_start == seller.business_started_on == seller.first_month == datetime.date(2026, 10, 1)
+
     def test_without_the_fakes_the_vat_ue_is_recorded_as_filed_elsewhere(self) -> None:
         """On the 20th after its month, with the rows the month comes to: there is no Ministry here
         to send it to."""
