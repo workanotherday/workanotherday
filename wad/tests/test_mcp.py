@@ -41,6 +41,7 @@ from wad.models import (
     LoggedHours,
     PaymentReminder,
     Purchase,
+    RegisterEntry,
     Seller,
     SocialContributionYear,
     TaxPayment,
@@ -1793,6 +1794,35 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
         self._refused(self._create(5), "Invoices with Polish VAT can't be issued here. Nothing was saved.")
 
         assert not Invoice.objects.filter(period_start=month(5)).exists()
+
+    def test_an_exempt_seller_s_invoice_to_a_buyer_in_poland_is_drawn_up_with_its_vat(self) -> None:
+        """Without VAT, so what the buyer owes is the net total. A month in the register is refused."""
+        self._rate(last_day(5), "4.0000")
+        self.buyer.country, self.buyer.tax_id = "PL", "5261040828"
+        self.buyer.save()
+
+        draft = self._create(5)["structuredContent"]
+        listed = self.call("list_invoices")["structuredContent"]["invoices"]
+
+        (stated,) = [each for each in listed if each["id"] == draft["id"]]
+        for answer in (draft, stated):
+            assert (answer["vat_treatment"], answer["vat_total"]) == ("zw", "0.00")
+            assert answer["gross_total"] == answer["net_total"] != "0.00"
+            assert "vat_pln" in answer
+        assert draft["total_after_corrections"] == draft["net_total"]
+
+        RegisterEntry.objects.create(
+            seller=self.seller,
+            entered_on=last_day(6),
+            revenue_date=last_day(6),
+            document="6/1",
+            buyer_country="PL",
+            buyer_tax_id="5261040828",
+            amount=D(1000),
+            rate=D(12),
+            issued_elsewhere=True,
+        )
+        self._refused(self._create(6), f"{month(6):%B %Y} is already in the register. Nothing was saved.")
 
     def test_a_month_invoiced_elsewhere_is_refused_here_and_on_the_page(self) -> None:
         """One before the seller's first month here, which Create invoice is never offered for."""

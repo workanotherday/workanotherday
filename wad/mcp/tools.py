@@ -292,6 +292,13 @@ TRANSFER_KIND = {
         "kind, or vat for an active VAT payer's VAT."
     ),
 }
+# What an invoice states of its VAT (`_invoice`).
+INVOICE_VAT_FIELDS = (
+    "vat_treatment is zw for a sale in Poland exempt from VAT, 23 for one taxed there, np II for services "
+    "to a business elsewhere in the EU, np I for a buyer outside it, and empty for a private person or a "
+    "seller outside Poland. net_total is without VAT, vat_total the VAT, gross_total both together, and "
+    "vat_pln the VAT in PLN."
+)
 # What a month states of an active VAT payer's JPK_V7M and VAT (`_monthly_state`).
 VAT_FIELDS = (
     "For an active VAT payer, jpk_v7m_due_on, jpk_v7m_filed_on and jpk_v7m_needs_correction say the "
@@ -1143,11 +1150,15 @@ def _invoice(invoice: Invoice) -> dict:
         "period_end": invoice.period_end,
         "revenue_date": invoice.revenue_date,
         "currency": invoice.currency,
+        "vat_treatment": invoice.vat_treatment,
         "net_total": invoice.net_total,
+        "vat_total": invoice.vat_total,
+        "gross_total": invoice.gross_total,
         "buyer_name": invoice.buyer_name,
         "buyer_country": invoice.buyer_country,
         "buyer_tax_id": invoice.buyer_tax_id,
         "revenue_pln": invoice.revenue_pln,
+        "vat_pln": invoice.vat_pln,
         "paid_on": invoice.paid_on,
         "delivered_at": invoice.delivered_at,
         "ksef_number": invoice.ksef_number,
@@ -1996,8 +2007,8 @@ TOOLS: tuple[Tool, ...] = (
         description=(
             "Invoices on the account, newest first, optionally narrowed by contract, seller, "
             "the year their period ends in, or state (draft, sending, accepted, rejected, "
-            "issued). Each gives its number, dates, period, currency, net total, PLN revenue "
-            "where it has one, and whether it has been paid and delivered."
+            "issued). Each gives its number, dates, period, currency, net total, VAT and gross total, PLN "
+            "revenue where it has one, and whether it has been paid and delivered. " + INVOICE_VAT_FIELDS
         ),
         schema=input_schema(
             {
@@ -2022,7 +2033,8 @@ TOOLS: tuple[Tool, ...] = (
             "One invoice in full: both parties as they stood when it was drawn up, its lines, "
             "its PLN conversion with the NBP rate and table used, the exchange difference once "
             "it has been paid, any corrections issued against it, delivery attempts, payment "
-            "reminders sent and its KSeF number."
+            "reminders sent and its KSeF number. " + INVOICE_VAT_FIELDS + " total_after_corrections is what "
+            "the buyer owes, with VAT. The difference of a correction and all revenue are without it."
         ),
         schema=input_schema({"invoice_id": INVOICE_ID}, required=["invoice_id"]),
         answer=get_invoice,
@@ -2040,8 +2052,9 @@ TOOLS: tuple[Tool, ...] = (
             "Where the contract's time is not tracked, every line is carried over whole. A contract's "
             "first invoice has one line without a description, which update_invoice_draft has to give "
             "before it can be issued. A month that already has a draft returns that draft. Refused "
-            "for a contract with invoicing off, a Polish seller's contract with a buyer in Poland or a "
-            "private person, a month invoiced elsewhere before the seller's first month here, a "
+            "for a contract with invoicing off, a contract of an active VAT payer in Poland with a buyer there, a "
+            "Polish seller's with a private person, a month invoiced elsewhere before the seller's first "
+            "month here, a month whose invoice to a buyer in Poland is already in the register, a "
             "month the contract was not running in, and a month with working days still to come: one "
             "can be invoiced from its last working day, or for an active VAT payer or a Polish "
             "taxpayer's buyer in the EU from the last day it bills. Answers with "
