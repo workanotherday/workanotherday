@@ -1318,7 +1318,9 @@ class Purchase(models.Model):
     @property
     def tax_point(self) -> datetime.date:
         """The day the VAT became due (art. 19a ust. 1, 3 and 8 of the VAT act): the day it was paid
-        where that came before the service ended, and the day the service ended otherwise."""
+        where that came before the service ended, and the day the service ended otherwise. What a
+        supplier in Poland is taxed on as it invoices it, such as phone, energy, rent and leasing
+        (ust. 5 pkt 4), is entered with the invoice's date as that end."""
         return min(self.paid_on, self.service_end) if self.paid_on else self.service_end
 
     @property

@@ -478,7 +478,7 @@ def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -
     if purchase.lowers_vat:
         # Taken off in the month it was received in, or together with the invoice it corrects where that
         # is deducted later (art. 86 ust. 19a of the VAT act).
-        if chosen in (None, usual) or (chosen in after and _deducts_from(purchase, chosen)):
+        if chosen in (None, usual) or (chosen in after and _deducts_from(purchase, chosen, stored)):
             return {}
 
         return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
@@ -511,11 +511,12 @@ def _filed_errors(
     }
 
 
-def _deducts_from(correction: Purchase, month: datetime.date) -> bool:
-    """Whether the month deducts another invoice of a correction's supplier."""
+def _deducts_from(correction: Purchase, month: datetime.date, stored: Purchase | None) -> bool:
+    """Whether the month deducts another invoice of a correction's supplier, the correction as it was
+    (`stored`) being none."""
     others = correction.seller.purchases.filter(
         supplier_country=POLAND, supplier_vat_number=correction.supplier_vat_number, deduct=True, vat_charged__gt=0
-    )
+    ).exclude(pk=stored.pk if stored else None)
 
     return any(other.vat_month == month for other in others)
 

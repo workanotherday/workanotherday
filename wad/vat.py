@@ -312,12 +312,19 @@ def unstated(seller: Seller) -> str:
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
     """The purchases without their payment date that may be taxed in the month, whichever month they are
     listed in. One paid by the month's last day belongs to it or to an earlier month. In the month its
-    period ends in, one paid before that end has another tax point, whose date and rate the month
-    states."""
+    period ends in, one from abroad paid before that end has another tax point, whose date and rate the
+    month states, and one from Poland, of which it states neither, has to be paid before the month to
+    leave it."""
     day = datetime.timedelta(days=1)
 
+    def paid_before(purchase: Purchase) -> datetime.date:
+        if purchase.service_end >= read.ends:
+            return read.ends
+
+        return read.date if purchase.domestic else purchase.service_end
+
     return [
-        PaymentDateMissing(purchase, by=min(read.ends, purchase.service_end) - day)
+        PaymentDateMissing(purchase, by=paid_before(purchase) - day)
         for purchase in purchases.missing_payment_date(seller)
         if (purchase.received if purchase.domestic else purchase.invoice_date) < read.ends
         and read.date <= purchase.service_end
