@@ -44,21 +44,26 @@ class VatTreatment(enum.StrEnum):
     STANDARD = "23"
 
     @property
+    def reverse_charged(self) -> bool:
+        """Whether the buyer settles the tax, in its own country."""
+        return self in (VatTreatment.OUTSIDE_EU, VatTreatment.EU_SERVICES)
+
+    @property
     def identifies_buyer_by_eu_vat_number(self) -> bool:
         """Whether the buyer is identified by an EU VAT number rather than a local one."""
         return self is VatTreatment.EU_SERVICES
 
 
 def tax_treatment(buyer_country: str) -> VatTreatment:
-    """Determine how a sale of services to a business in buyer_country is designated.
+    """Determine how a sale of services to a business abroad, in buyer_country, is designated.
 
     Services supplied to a business are taxed where that business is established
     (art. 28b), so no Polish VAT arises in either case. What separates the two
     designations is that sales within the EU are additionally reported in the VAT-UE
     summary, which the "np II" designation feeds.
 
-    Raises UnsupportedSaleError for a Polish buyer, whose sale is taxed in Poland and
-    needs VAT rates this module does not express.
+    Raises UnsupportedSaleError for a Polish buyer, whose sale is taxed in Poland, as its
+    seller's VAT registration decides (`invoicing.vat_treatment`).
     """
     if buyer_country == SELLER_COUNTRY:
         raise UnsupportedSaleError(POLISH_BUYER_REFUSAL)
@@ -80,11 +85,12 @@ class Seller:
 
 @dataclasses.dataclass(frozen=True)
 class Buyer:
-    """The business being invoiced, established outside Poland.
+    """The business being invoiced.
 
-    tax_id is the buyer's VAT number without its country prefix for an EU business, and
-    whatever identifier its own country issues otherwise. Empty for a business outside the EU
-    without one, and on a correction of an invoice that was issued without one.
+    tax_id is the buyer's NIP for a Polish business, its VAT number without the country prefix
+    for one elsewhere in the EU, and whatever identifier its own country issues otherwise. Empty
+    for a business outside the EU without one, and on a correction of an invoice that was issued
+    without one.
     """
 
     name: str
@@ -122,12 +128,13 @@ class Payment:
 
 @dataclasses.dataclass(frozen=True)
 class InvoiceLine:
-    """A single billed item."""
+    """A single billed item, with the VAT on its net value: 0 where none is charged."""
 
     description: str
     quantity: decimal.Decimal
     unit: str
     unit_net_price: decimal.Decimal
+    vat: decimal.Decimal = decimal.Decimal(0)
 
     @property
     def net_value(self) -> decimal.Decimal:
@@ -168,7 +175,7 @@ class Correction:
 
 @dataclasses.dataclass(frozen=True)
 class Invoice:
-    """An invoice for services taxed outside Poland.
+    """An invoice for services, all of its lines treated alike for VAT.
 
     issue_date has to be the day the invoice is sent to KSeF. Dating it earlier makes
     KSeF treat it as issued in offline24 mode, which in turn demands a second QR code
@@ -181,6 +188,14 @@ class Invoice:
     buyer: Buyer
     lines: tuple[InvoiceLine, ...]
     currency: str
+    vat_treatment: VatTreatment
+    # The provision an exempt sale is exempt under, which its invoice has to state (art. 106e ust. 1
+    # pkt 19 of the VAT act).
+    exemption_basis: str = ""
+    # Where VAT is charged in another currency, the VAT in PLN, which the invoice states as well
+    # (art. 106e ust. 11), and the rate it was converted at. A correction's is the difference it makes.
+    vat_pln: decimal.Decimal | None = None
+    exchange_rate: decimal.Decimal | None = None
     service_period: tuple[datetime.date, datetime.date] | None = None
     # None when the invoice says nothing about how it is to be paid. FA(3) refuses an empty
     # payment block, so the absence has to be tellable from a block with nothing in it.
@@ -197,10 +212,15 @@ class Invoice:
         # looks like: the lines it withdrew are still in the document, as the state before it.
         if not self.lines and self.correction is None:
             raise UnsupportedSaleError("An invoice needs at least one line.")
+        if self.vat_treatment is VatTreatment.EXEMPT and not self.exemption_basis:
+            raise UnsupportedSaleError("An exempt invoice has to state the provision it is exempt under.")
+        if self.states_vat_in_pln and (self.vat_pln is None or self.exchange_rate is None):
+            raise UnsupportedSaleError("An invoice with VAT in another currency has to state it in PLN too.")
 
     @property
-    def tax_treatment(self) -> VatTreatment:
-        return tax_treatment(self.buyer.country)
+    def states_vat_in_pln(self) -> bool:
+        """Whether the VAT is stated in PLN beside the invoice's own currency (art. 106e ust. 11)."""
+        return self.vat_treatment is VatTreatment.STANDARD and self.currency != "PLN"
 
     @property
     def net_total(self) -> decimal.Decimal:

@@ -11,7 +11,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad.tests.browser.conftest import choose, dropdown
-from wad.tests.factories import make_contract, store_invoice
+from wad.tests.factories import make_buyer, make_contract, make_seller, store_invoice
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -69,6 +69,42 @@ def test_lines_added_and_removed_and_the_total_following_them(form: Page) -> Non
     choose(form, "currency", "EUR")
 
     expect(_total(form)).to_have_text("EUR 50.00")
+
+
+def test_the_vat_follows_the_lines_of_a_taxed_draft(logged_in: Page, user: User) -> None:
+    """Rounded half up on each line, as the server stores it: 23% of 0.50 is 0.115, so 0.12, and twice
+    that is 0.24, where 23% of both together would be 0.23."""
+    seller, buyer = make_seller(user, "PL"), make_buyer(user, "PL")
+    seller.vat_registered_from = datetime.date(2025, 1, 1)
+    seller.save()
+    contract = make_contract(
+        user,
+        seller=seller,
+        buyer=buyer,
+        start_date=datetime.date(2025, 1, 1),
+        end_date=datetime.date(2025, 12, 31),
+        max_working_days=200,
+    )
+    invoice = store_invoice(contract, month=datetime.date(2025, 12, 1), currency="PLN")
+    logged_in.goto(reverse("invoice_edit", kwargs={"pk": invoice.pk}))
+    net, vat = logged_in.locator("[data-net]"), logged_in.locator("[data-vat]")
+
+    expect(net).to_have_text(f"PLN 14{GAP}400.00")
+    expect(vat).to_have_text(f"PLN 3{GAP}312.00")
+    expect(_total(logged_in)).to_have_text(f"PLN 17{GAP}712.00")
+
+    logged_in.get_by_role("button", name="Add line").click()
+    _lines(logged_in).nth(1).get_by_label("Description").fill("Travel")
+    for position in (0, 1):
+        _lines(logged_in).nth(position).get_by_label("Quantity").fill("1")
+        _lines(logged_in).nth(position).get_by_label("Price").fill("0.50")
+
+    expect(net).to_have_text("PLN 1.00")
+    expect(vat).to_have_text("PLN 0.24")
+    expect(_total(logged_in)).to_have_text("PLN 1.24")
+
+    logged_in.get_by_role("button", name="Save").click()
+    expect(logged_in.get_by_role("row").filter(has_text="Total due")).to_contain_text("PLN 1.24")
 
 
 def test_an_added_line_starts_as_an_item_and_is_saved_in_the_unit_chosen(form: Page) -> None:

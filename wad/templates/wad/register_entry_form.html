@@ -1,5 +1,5 @@
 {% extends "wad/base.html" %}
-{% load feedback hint money %}
+{% load feedback hint money wad_filters %}
 {% block title %}{% if entry %}Entry {{ entry.document }}{% else %}Add entry{% endif %} - {{ seller.name }} - Work Another Day{% endblock %}
 
 {% comment %}
@@ -76,7 +76,7 @@ out its FX difference.
                                 </select>
                             </div>
                         </div>
-                        {% if entry.currency and entry.revenue_rate %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span> at NBP {{ entry.revenue_rate|floatformat:4 }} ({{ entry.revenue_rate_date|date:"j M" }})</p>{% elif entry.currency %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span></p>{% endif %}
+                        {% if entry.currency and entry.revenue_rate %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span> at NBP {{ entry.revenue_rate|nbp_rate }} ({{ entry.revenue_rate_date|date:"j M" }})</p>{% elif entry.currency %}<p class="field-note figures"><span class="money">PLN {{ entry.amount|money }}</span></p>{% endif %}
                         {% field_error "amount" %}
                         {% field_error "currency" %}
                     </div>
@@ -111,7 +111,7 @@ out its FX difference.
                     {% if entry.payment_pln is not None %}
                     <div class="mt-2.5 pt-2.5 border-t border-line">
                         <div class="flex justify-between gap-3"><dt class="text-muted">Paid</dt><dd class="money">PLN {{ entry.payment_pln|money }}</dd></div>
-                        <dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ entry.payment_rate|floatformat:4 }} ({{ entry.payment_rate_date|date:"j M" }})</dd>
+                        <dd class="text-xs text-subtle figures text-right mt-0.5">NBP {{ entry.payment_rate|nbp_rate }} ({{ entry.payment_rate_date|date:"j M" }})</dd>
                     </div>
                     <div class="mt-2.5 pt-2.5 border-t border-line flex justify-between gap-3"><dt class="text-muted">FX difference</dt><dd class="money">PLN {% if entry.exchange_difference > 0 %}+{% endif %}{{ entry.exchange_difference|money }}</dd></div>
                     {% endif %}

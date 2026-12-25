@@ -1,5 +1,5 @@
 {% extends "wad/base.html" %}
-{% load feedback hint money static %}
+{% load feedback hint money static wad_filters %}
 {% block title %}{% if purchase %}Purchase {{ purchase.invoice_number }}{% else %}Add purchase{% endif %} - {{ seller.name }} - Work Another Day{% endblock %}
 {% block scripts %}{% if not purchase %}<script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/purchase-pdf.js' %}" defer></script>{% endif %}{% endblock %}
 
@@ -93,7 +93,7 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                             </select>
                         </div>
                     </div>
-                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.rate %} at NBP {{ purchase.rate|floatformat:4 }} ({{ purchase.rate_date|date:"j M" }}){% endif %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span></p>{% endif %}
+                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span></p>{% endif %}
                     {% field_error "amount" %}
                     {% field_error "currency" %}
                 </div>

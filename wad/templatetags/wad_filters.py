@@ -49,6 +49,15 @@ def quantity(value: decimal.Decimal) -> str:
 
 
 @register.filter
+def nbp_rate(value: decimal.Decimal) -> str:
+    """An NBP rate with four decimals, or as many more of the six it is kept to as it has: NBP quotes some
+    currencies, such as the forint, per 100."""
+    whole, _, fraction = f"{value.normalize():f}".partition(".")
+
+    return f"{whole}.{fraction.ljust(4, '0')}"
+
+
+@register.filter
 def unit(line: InvoiceLine) -> str:
     """The unit of a line, as a document prints it after the quantity: 18 days, 1 day, 3 items."""
     return f"{line.unit}s" if line.unit in LineUnit and line.quantity != 1 else line.unit

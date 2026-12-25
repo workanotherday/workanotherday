@@ -1259,7 +1259,7 @@ def _delivery(delivery: InvoiceEmail) -> dict:
 
 # The fields of a draft's form update_invoice_draft takes as text, in the order they stand on it.
 # The issue date is not one: saved, a draft is dated today, as the form dates it. Neither are the
-# payment terms, which only move the due date on the form, nor the VAT rate, which is always 0.
+# payment terms, which only move the due date on the form.
 DRAFT_TEXT_FIELDS = ("number", "currency", "due_date", "vat_note", "account_holder", "iban", "bic", "payment_reference")
 
 

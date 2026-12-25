@@ -155,6 +155,31 @@ def vat_treatment(record: InvoiceRecord) -> str:
     return VatTreatment.STANDARD if taxed else VatTreatment.EXEMPT
 
 
+def exemption_basis(record: InvoiceRecord) -> str:
+    """The provision this invoice's sale is exempt from VAT under, which it states (art. 106e ust. 1
+    pkt 19 of the VAT act). Empty where it is not exempt, and while the day the business started, which
+    it follows from, is not known.
+
+    Art. 113 ust. 9 for a sale in the year the business started, unless that was on 1 January: it is
+    for a taxpayer starting during the year. Ust. 1 otherwise. A correction restates the provision of the
+    document it corrects, as it does its treatment, whatever day the seller names now.
+    """
+    if record.vat_treatment != VatTreatment.EXEMPT:
+        return ""
+
+    if record.corrects is not None:
+        corrected = record.corrects
+        return fa3.exemption_basis(bytes(corrected.xml)) if corrected.xml else exemption_basis(corrected)
+
+    started = record.seller.business_started_on if record.seller else None
+    if started is None:
+        return ""
+
+    first_year = started.year == record.period_end.year and (started.month, started.day) != (1, 1)
+
+    return f"art. 113 ust. {9 if first_year else 1} ustawy o VAT"
+
+
 class Missing(NamedTuple):
     """A detail an invoice lacks before it can be issued: one of a party's, or one of its own."""
 
@@ -942,6 +967,7 @@ def _lines(record: InvoiceRecord) -> tuple[InvoiceLine, ...]:
             quantity=line.quantity,
             unit=line.unit,
             unit_net_price=line.unit_net_price,
+            vat=line.vat,
         )
         for line in record.lines.all()
     )
@@ -973,11 +999,13 @@ def _correction(record: InvoiceRecord) -> Correction | None:
 def to_domain(record: InvoiceRecord) -> Invoice:
     """Describe a stored invoice the way the FA(3) serializer expects it.
 
-    Raises UnsupportedSaleError for one to a private person, whose sale is outside KSeF and usually
-    taxed in Poland.
+    Raises UnsupportedSaleError for one that can't be issued here (`sale_refusal`).
     """
-    if record.to_private_person:
-        raise UnsupportedSaleError(PRIVATE_BUYER_REFUSAL)
+    if refusal := sale_refusal(record):
+        raise UnsupportedSaleError(refusal)
+
+    treatment = VatTreatment(record.vat_treatment)
+    taxed = treatment is VatTreatment.STANDARD
 
     return Invoice(
         number=record.number,
@@ -991,6 +1019,10 @@ def to_domain(record: InvoiceRecord) -> Invoice:
         ),
         lines=_lines(record),
         currency=record.currency,
+        vat_treatment=treatment,
+        exemption_basis=exemption_basis(record),
+        vat_pln=record.vat_pln if taxed else None,
+        exchange_rate=record.revenue_rate if taxed else None,
         service_period=(record.period_start, record.period_end),
         payment=_payment(record),
         note=record.vat_note,

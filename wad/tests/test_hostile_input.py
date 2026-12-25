@@ -235,9 +235,6 @@ class InvoiceFormTests(HostileInputTestCase):
         for typed in ("1e3", "1_000", "sNaN", "Infinity", "0,5", "\u0661\u0662"):
             assert self._refused(self._save(price=[typed]), "line-1-price") == "Enter the price as a number."
 
-    def test_a_vat_rate_that_is_no_number_is_refused(self) -> None:
-        assert self._refused(self._save(vat_rate="sNaN"), "vat_rate") == "VAT rate must be 0."
-
     def test_a_figure_finer_than_its_column_is_refused(self) -> None:
         """Stored, it would be rounded into the column, and the document state a total nobody typed."""
         assert self._refused(self._save(price=["100.005"]), "line-1-price") == (
@@ -352,10 +349,11 @@ class InvoiceFormTests(HostileInputTestCase):
     def test_a_line_needs_a_description(self) -> None:
         assert self._refused(self._save(description=[" "]), "line-1-description") == "Enter a description."
 
-    def test_a_vat_rate_is_zero(self) -> None:
-        """These invoices cover services taxed outside Poland, which carry no Polish VAT."""
-        assert self._refused(self._save(vat_rate="23"), "vat_rate") == "VAT rate must be 0."
-        assert self._refused(self._save(vat_rate="NaN?"), "vat_rate") == "VAT rate must be 0."
+    def test_a_vat_rate_sent_is_not_read(self) -> None:
+        """The form asks for none: it follows from the parties."""
+        assert self._save(vat_rate="23").status_code == 302
+        self.record.refresh_from_db()
+        assert self.record.vat_total == 0
 
     def test_a_note_too_long_to_serialize_is_refused(self) -> None:
         """FA(3) caps a description at 256, and the schema rejects the whole invoice over it."""
