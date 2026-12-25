@@ -27,7 +27,7 @@ from wad.ksef.invoice import UnsupportedSaleError
 from wad.ksef.submission import claim_for_sending, freeze
 from wad.ksef.validation import validate
 from wad.mcp import tools
-from wad.models import Buyer, Contract, Invoice, InvoiceLine, Seller
+from wad.models import Buyer, Contract, Invoice, InvoiceLine, Seller, VatReturn
 from wad.tests.clock import today_is
 from wad.tests.factories import draft_form, store_correction, store_invoice
 from wad.tests.pages import said
@@ -411,6 +411,19 @@ class TaxedSaleTests(PolishSaleTestCase):
             with self.subTest(taxes=taxes, since=since):
                 assert ("ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page) is kept
                 assert ("If the price goes up, file that month's JPK_V7M elsewhere." in page) is kept
+
+    def test_the_correction_form_names_the_filed_jpk_v7m_of_a_month_the_registration_moved_past(self) -> None:
+        """A price raised because of a mistake changes it. The month of the issue date has none."""
+        issued = self._issue(self._draft())
+        filed = {"state": VatReturn.State.FILED, "filed_on": TODAY, "to_pay": 2300, "carried_over": 0, "carried_in": 0}
+        VatReturn.objects.create(seller=self.seller, year=YEAR, month=MARCH, **filed)
+        self._registered(TODAY + datetime.timedelta(days=31))
+
+        page = self.client.get(reverse("invoice_correct", kwargs={"pk": issued.pk})).content.decode()
+        page = " ".join(page.split())
+
+        assert "ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page
+        assert "If the price goes up, file that month's JPK_V7M elsewhere." not in page
 
     def test_a_payment_in_pln_is_stated_without_its_vat(self) -> None:
         """It is what the exchange difference compares. The buyer paid the VAT on top."""

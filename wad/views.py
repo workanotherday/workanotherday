@@ -2408,6 +2408,11 @@ def _correction_form(
     it has to show is what was typed.
     """
     lines = _submitted_rows(request.POST) if errors else _correction_rows(corrected, editing)
+    seller = corrected.seller
+    # A correction is dated today as it is saved. The other month it may count in is the corrected document's,
+    # which may have been filed before the VAT registration moved past it.
+    issued_into = seller is not None and vat.covers(seller, today_in_poland())
+    corrected_in = seller is not None and vat.has_page(seller, corrected.vat_date.replace(day=1))
 
     return render(
         request,
@@ -2420,8 +2425,8 @@ def _correction_form(
             "reason": request.POST.get("reason", "") if errors else (editing.correction_reason if editing else ""),
             "cause": request.POST.get("cause", "") if errors else (editing.correction_cause if editing else ""),
             "causes": Invoice.CorrectionCause,
-            # Dated today as it is saved, so an earlier month than today's has a JPK_V7M only if today's has.
-            "keeps_vat": corrected.seller is not None and vat.covers(corrected.seller, today_in_poland()),
+            "vat_of_issue_month": issued_into,
+            "vat_of_either_month": issued_into or corrected_in,
             "lines": lines,
             "max_reason_length": MAX_REASON_LENGTH,
         },
