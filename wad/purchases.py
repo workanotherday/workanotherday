@@ -604,9 +604,13 @@ def _month_to_choose(purchase: Purchase) -> datetime.date | None:
 def answer_as(correction: Purchase, corrected: Purchase) -> None:
     """Answer a correction as the invoice it corrects is. One raising the VAT goes by its own period's end,
     so where that invoice ends its period on its own date, as one whose VAT falls due once invoiced does, it
-    is left to answer in the list, which asks whether its VAT does too (`as_invoiced`)."""
+    is left to answer in the list, which asks whether its VAT does too (`as_invoiced`). One deducted before
+    keeps its date."""
     dated_as_invoiced = corrected.deduct and corrected.service_end == corrected.invoice_date
-    if dated_as_invoiced and correction.deduct is None and as_invoiced(correction):
+    if dated_as_invoiced and not correction.deduct and as_invoiced(correction):
+        # It may have been answered No with that invoice.
+        correction.deduct = None
+        correction.save(update_fields=["deduct"])
         return
 
     answer(correction, deduct=bool(corrected.deduct), car=corrected.car, fixed_asset=corrected.fixed_asset)
@@ -648,13 +652,13 @@ def _month_with_corrected(correction: Purchase) -> datetime.date | None:
 
 def to_answer(seller: Seller) -> list[tuple[Purchase, Purchase | None]]:
     """The seller's invoices from Poland whose VAT is still to be decided on, by invoice date, each with
-    the last one answered from the same supplier, or nothing where there is none. A correction answered
-    with the invoice it names (`answer`) is left out."""
+    the one it is likely answered as: the invoice a correction names, or the last one answered from the same
+    supplier, or nothing where there is none. A correction whose invoice is not answered yet is left out."""
     bought = list(seller.purchases.select_related("corrects").filter(supplier_country=POLAND))
     answered = {purchase.supplier_vat_number: purchase for purchase in bought if purchase.deduct is not None}
 
     return [
-        (purchase, answered.get(purchase.supplier_vat_number))
+        (purchase, purchase.corrects or answered.get(purchase.supplier_vat_number))
         for purchase in bought
         if purchase.deduct is None and (purchase.corrects is None or purchase.corrects.deduct is not None)
     ]

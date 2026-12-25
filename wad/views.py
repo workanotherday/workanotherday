@@ -4531,15 +4531,16 @@ DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, Fals
 
 
 def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
-    """A purchase in the list of those to answer, with the answer of the last from its supplier, the
-    month it would be deducted in where that is not its invoice's, which is easily missed, and the sooner
-    one where its VAT falls due once invoiced."""
+    """A purchase in the list of those to answer, with the answer of the last from its supplier, or of the
+    invoice it corrects, the month it would be deducted in where that is not its invoice's, which is easily
+    missed, and the sooner one where its VAT falls due once invoiced."""
     month = purchases.month_deducted_in(purchase)
     as_invoiced = purchases.as_invoiced(purchase)
 
     return {
         "purchase": purchase,
         "answer": _deduct_answer(last) if last else "",
+        "fixed_asset": purchase.corrects is not None and purchase.corrects.fixed_asset,
         "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
         "month_as_invoiced": purchases.month_deducted_in(as_invoiced) if as_invoiced else None,
     }

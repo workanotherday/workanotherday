@@ -1,8 +1,9 @@
 """Bringing the invoices suppliers in Poland issued to the seller into its purchases, from KSeF.
 
 Every purchase added is what the invoice states, and waits for the user to say whether its VAT is
-deducted (`purchases.to_answer`), but for a correction of an invoice answered already. Nothing is
-fetched by itself: the seller's token is opened only for a request the user makes (`wad.keys`).
+deducted (`purchases.to_answer`), but for most corrections of an invoice answered already
+(`purchases.answer_as`). Nothing is fetched by itself: the seller's token is opened only for a request
+the user makes (`wad.keys`).
 """
 
 from __future__ import annotations

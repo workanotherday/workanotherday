@@ -847,6 +847,17 @@ class PeriodEndTests(PurchaseImportTestCase):
             correction.refresh_from_db()
             assert (correction.deduct, correction.vat_month) == (True, self.MARCH)
 
+    def test_a_correction_answered_no_with_its_invoice_is_asked_about_once_that_is_deducted(self) -> None:
+        bought = self._bought()
+        self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
+        (correction,) = self._import().added
+        self._edit(bought, deduct="no")
+        assert purchases.to_answer(self.seller) == []
+
+        self._dated_as_invoiced(bought)
+
+        assert purchases.to_answer(self.seller) == [(correction, bought)]
+
     def test_a_correction_raising_the_vat_answered_before_keeps_its_date(self) -> None:
         bought = self._bought()
         self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
@@ -1161,6 +1172,22 @@ class PageTests(PurchaseImportTestCase):
             (ISSUED, None),
         ]
         assert (lease.car, lease.vat_month) == (True, datetime.date(2026, 11, 1))
+
+    def test_a_correction_asked_about_comes_with_the_answer_of_its_invoice(self) -> None:
+        """And not of a later invoice from the same supplier."""
+        self._taken("FV/1", dated=QUARTER)
+        (car,) = self._import().added
+        purchases.store(car, {"deduct": True, "car": True, "fixed_asset": True, "service_end": ISSUED})
+        self._taken("FV/2", on=datetime.date(2026, 11, 25))
+        (later,) = self._import().added
+        purchases.answer(later, deduct=False)
+        self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", car.ksef_number)])
+        (correction,) = self._import().added
+
+        (asked,) = self._tab().context["to_answer"]
+
+        assert (asked["purchase"], asked["answer"]) == (correction, "half")
+        self.assertContains(self._tab(), f'name="fixed_asset-{correction.pk}" value="1" checked>')
 
     def test_one_in_another_currency_is_ticked_for_the_month_it_was_received_in(self) -> None:
         self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000", "224/A/NBP/2026")
