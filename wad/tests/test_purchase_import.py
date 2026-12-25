@@ -338,6 +338,15 @@ class ImportTests(PurchaseImportTestCase):
             assert not imported.added
             assert [(same.purchase, same.invoice.number) for same in imported.same] == [(typed, "fv/11/7")]
 
+    def test_one_typed_with_the_number_in_another_year_is_another_invoice(self) -> None:
+        self._added(**POLISH, deduct="yes")
+        self._taken("FV/11/7", on=datetime.date(2027, 1, 5))
+
+        with today_is(datetime.date(2027, 1, 8)):
+            imported = self._import(2027)
+
+        assert ([purchase.invoice_number for purchase in imported.added], imported.same) == (["FV/11/7"], ())
+
     def test_the_same_one_saved_with_its_ksef_number_is_left_alone(self) -> None:
         typed = self._added(**POLISH, deduct="yes")
         ksef_number = self._taken("FV/11/7")
@@ -468,6 +477,31 @@ class CorrectionTests(PurchaseImportTestCase):
 
         assert self._answers(correction) == (False, False, False)
         assert correction.corrects == typed
+
+    def test_one_is_not_linked_to_a_later_invoice_of_the_same_number(self) -> None:
+        """The supplier starts its numbers again each year, and the invoice corrected is not here."""
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("15", KSEF_NUMBER)])
+        self._taken("KOR/2", LESS, kind="KOR", corrects=[("15", "")])
+        corrections = self._import().added
+        for correction in corrections:
+            purchases.answer(correction, deduct=True)
+        self._taken("15", on=datetime.date(2027, 1, 5))
+
+        with today_is(datetime.date(2027, 1, 8)):
+            (later,) = self._import(2027).added
+            purchases.answer(later, deduct=False)
+
+        for correction in corrections:
+            assert self._answers(correction) == (True, False, False)
+            assert correction.corrects is None
+
+    def test_one_is_not_linked_to_an_invoice_imported_under_another_ksef_number(self) -> None:
+        self._taken("15", on=datetime.date(2026, 11, 2))
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("15", KSEF_NUMBER)])
+
+        _, correction = self._import().added
+
+        assert correction.corrects is None
 
     def test_one_naming_another_suppliers_invoice_waits_for_its_answer(self) -> None:
         bought = self._added(**{**POLISH, "supplier_vat_number": "5252248481"}, deduct="yes", ksef_number=KSEF_NUMBER)
