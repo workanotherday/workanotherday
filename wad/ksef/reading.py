@@ -108,13 +108,17 @@ NET_AMOUNT = re.compile(r"P_13_\d+(?:_\d+)?")
 # another currency, that VAT in PLN (P_14_nW). P_14_5 is another member state's VAT.
 RATES = (1, 2, 3, 4)
 
-# Why an invoice from a supplier is left to the user, where its VAT isn't one deducted here as charged.
-MARGIN_SCHEME = "margin scheme"
-REVERSE_CHARGE = "reverse charge"
+# Why an invoice from a supplier is left to the user, where its VAT isn't one deducted here as charged,
+# and what to do about it.
+MARGIN_SCHEME = "Margin scheme (procedura marży). VAT on it can't be deducted here."
+# The buyer states its VAT (art. 106e ust. 1 pkt 18 of the VAT act), so a month without it would be wrong.
+REVERSE_CHARGE = "Reverse charge (odwrotne obciążenie). File that month's JPK_V7M elsewhere."
 # Its VAT falls due, and is deducted, only once it is paid (art. 19a ust. 5 pkt 1, art. 21 ust. 1 and
 # art. 86 ust. 10 of the VAT act), and its row states MK, neither of which is kept here.
-CASH_ACCOUNTING = "cash accounting (metoda kasowa)"
-NO_VAT_IN_PLN = "no VAT in PLN"
+CASH_ACCOUNTING = (
+    "Cash accounting (metoda kasowa). To deduct its VAT, file JPK_V7M elsewhere for the month you pay it in."
+)
+NO_VAT_IN_PLN = "It doesn't state its VAT in PLN. Ask the supplier for it, then add the purchase yourself."
 
 # The most a purchase's amount holds, and the highest rate its PLN amounts have room for at any amount.
 # Anyone can issue an invoice to the seller, stating what they like.

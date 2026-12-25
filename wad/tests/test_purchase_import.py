@@ -13,13 +13,14 @@ from django.urls import reverse
 from django.utils.html import escape
 from ksef2 import ExceptionCode, KSeFApiError, KSeFAuthError, KSeFPermissionDeniedError, KSeFRateLimitError
 
-from wad import nbp, purchase_import, purchases, vat
+from wad import keys, nbp, purchase_import, purchases, vat
 from wad.fakes.ksef import Ksef, Outcome
 from wad.ksef import reading
 from wad.mcp import tools
 from wad.mcp.tools import ToolError
 from wad.models import Purchase, Seller
 from wad.tests.clock import today_is
+from wad.tests.factories import log_in, seal_token
 from wad.tests.http import NBP_API
 from wad.tests.ksef import talking_to
 from wad.tests.supplier_invoices import SUPPLIER, USED_GOODS_MARGIN, supplier_invoice, taken
@@ -27,6 +28,8 @@ from wad.tests.test_purchases import POLISH, PurchaseTestCase
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from django.test.client import _MonkeyPatchedWSGIResponse as HttpResponse
 
 D = decimal.Decimal
 TOKEN = "test-token"
@@ -246,7 +249,7 @@ class ImportTests(PurchaseImportTestCase):
         self._taken("FV/1")
         self._import()
 
-        assert self._import() == purchase_import.Imported((), (), (), (), 0, 0)
+        assert self._import() == purchase_import.NOTHING
         assert Purchase.objects.count() == 1
 
     def test_only_what_suppliers_issued_to_the_seller_is_read(self) -> None:
@@ -313,7 +316,7 @@ class ImportTests(PurchaseImportTestCase):
         ksef_number = self._taken("FV/11/7")
         self._edit(typed, ksef_number=ksef_number)
 
-        assert self._import() == purchase_import.Imported((), (), (), (), 0, 0)
+        assert self._import() == purchase_import.NOTHING
         typed.refresh_from_db()
         assert (typed.ksef_number, typed.from_ksef) == (ksef_number, False)
 
@@ -555,3 +558,217 @@ class ReadErrorTests(PurchaseImportTestCase):
             ),
         ):
             self._import()
+
+
+class PageTests(PurchaseImportTestCase):
+    """The import and the answers on the Purchases tab, and an imported purchase's form."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        log_in(self.client, self.user, seal_token(self.seller, TOKEN))
+
+    def _url(self, name: str, year: int = 2026) -> str:
+        return reverse(name, kwargs={"pk": self.seller.pk, "year": year})
+
+    def _press(self) -> HttpResponse:
+        """Import from KSeF pressed, and the Purchases tab it leads to."""
+        return self.client.post(self._url("purchases_import"), follow=True)
+
+    def _tab(self) -> HttpResponse:
+        return self.client.get(self._url("purchase_list"))
+
+    def _answer(self, answers: Mapping[Purchase, str], *equipment: Purchase) -> HttpResponse:
+        return self.client.post(
+            self._url("purchases_answer"),
+            {f"deduct-{purchase.pk}": answer for purchase, answer in answers.items()}
+            | {f"fixed_asset-{purchase.pk}": "1" for purchase in equipment},
+            follow=True,
+        )
+
+    def test_what_was_added_is_said_and_listed_to_answer(self) -> None:
+        self._taken("FV/1")
+
+        response = self._press()
+
+        self.assertRedirects(response, self._url("purchase_list"))
+        self.assertContains(response, "Added 1 purchase.")
+        self.assertContains(response, "Deduct VAT?")
+        self.assertContains(response, "Deducted in November 2026.")
+        self.assertNotContains(response, "enter the payment date")
+
+        self.assertContains(self._press(), "Nothing new in KSeF.")
+        assert Purchase.objects.count() == 1
+
+    def test_what_was_left_out_is_counted(self) -> None:
+        for number in ("FV/1", "FV/2"):
+            self._taken(number, {"P_13_7": "100.00", "P_15": "100.00"})
+        self._taken("FV/3", on=datetime.date(2026, 9, 30))
+
+        self.assertContains(
+            self._press(),
+            "No purchases added. Left out 2 invoices without VAT. Left out 1 invoice from before 1 October 2026.",
+        )
+
+    def test_an_invoice_not_covered_is_named_once_with_what_to_do(self) -> None:
+        ksef_number = self._taken("FV/1", cash=True)
+
+        response = self._press()
+
+        self.assertContains(response, "Not imported:")
+        self.assertContains(response, reading.CASH_ACCOUNTING)
+        self.assertContains(response, f"KSeF number {ksef_number}")
+        self.assertNotContains(self._tab(), "Not imported:")
+
+    def test_an_invoice_that_could_not_be_read_is_named_by_its_ksef_number(self) -> None:
+        ksef_number = self._taken("FV/1")
+        with mock.patch.object(reading, "LARGEST_AMOUNT", 1):
+            response = self._press()
+
+        self.assertContains(response, "An invoice that couldn't be read. Look it up in KSeF")
+        self.assertContains(response, f"KSeF number {ksef_number}")
+
+    def test_one_typed_before_is_offered_until_it_has_its_ksef_number(self) -> None:
+        typed = self._added(**POLISH, deduct="yes")
+        ksef_number = self._taken("FV/11/7", {"P_13_1": "110.00", "P_14_1": "25.30", "P_15": "135.30"})
+        form = f"{reverse('purchase_edit', kwargs={'pk': typed.pk})}?ksef_number={ksef_number}"
+
+        self._press()
+        response = self._tab()
+
+        self.assertContains(response, f'href="{form}"')
+        self.assertContains(response, "PLN 135.30")
+        self.assertContains(self.client.get(form), f'value="{ksef_number}"')
+
+        self._edit(typed, ksef_number=ksef_number)
+
+        self.assertNotContains(self._tab(), "You added this purchase yourself")
+        self.assertContains(self._press(), "Nothing new in KSeF.")
+
+    def test_only_a_ksef_number_is_offered_and_only_to_a_purchase_without_one(self) -> None:
+        typed = self._added(**POLISH, deduct="yes", ksef_number=KSEF_NUMBER)
+        abroad = self._added()
+        other = KSEF_NUMBER.replace("0100", "0200")
+
+        for purchase, number in ((typed, other), (abroad, other), (typed, "<b>")):
+            page = self.client.get(reverse("purchase_edit", kwargs={"pk": purchase.pk}), {"ksef_number": number})
+
+            self.assertNotContains(page, "From KSeF. Save to keep it.")
+
+    def test_the_answers_are_saved_together(self) -> None:
+        for number in ("FV/1", "FV/2", "FV/3", "FV/4"):
+            self._taken(number)
+        bought = {purchase.invoice_number: purchase for purchase in self._import().added}
+        fuel, laptop, dinner, unsure = (bought[f"FV/{number}"] for number in range(1, 5))
+
+        response = self._answer({fuel: "half", laptop: "yes", dinner: "no", unsure: ""}, laptop, dinner)
+
+        for purchase in bought.values():
+            purchase.refresh_from_db()
+        assert [(each.deduct, each.car, each.fixed_asset) for each in (fuel, laptop, dinner, unsure)] == [
+            (True, True, False),
+            (True, False, True),
+            (False, False, False),
+            (None, False, False),
+        ]
+        assert [each["purchase"] for each in response.context["to_answer"]] == [unsure]
+
+    def test_the_last_answer_for_the_supplier_is_filled_in(self) -> None:
+        last = ""
+        for answer in ("half", "no", "yes", "yes"):
+            self._taken(f"FV/{last}-{answer}")
+            (bought,) = self._import().added
+
+            (listed,) = self._tab().context["to_answer"]
+
+            assert (listed["purchase"], listed["answer"]) == (bought, last)
+            self._answer({bought: answer})
+            last = answer
+
+    def test_no_answer_at_all_is_refused(self) -> None:
+        self._taken("FV/1")
+        (bought,) = self._import().added
+
+        for answer in ("", "maybe"):
+            self.assertContains(self._answer({bought: answer}), "Not saved: choose Yes, Half for a car or No.")
+
+        bought.refresh_from_db()
+        assert bought.deduct is None
+
+    def test_one_answered_meanwhile_keeps_its_answer(self) -> None:
+        self._taken("FV/1")
+        (bought,) = self._import().added
+        purchases.answer(bought, deduct=False)
+
+        self._answer({bought: "yes"})
+
+        bought.refresh_from_db()
+        assert bought.deduct is False
+
+    def test_the_list_names_the_month_after_a_filed_one(self) -> None:
+        self._taken("FV/1")
+        self._file(11)
+        (bought,) = self._import().added
+
+        self.assertContains(self._tab(), "Deducted in December 2026.")
+
+        self._answer({bought: "yes"})
+        bought.refresh_from_db()
+        assert bought.vat_month == datetime.date(2026, 12, 1)
+
+    def test_a_period_ending_after_the_month_asks_for_the_payment_date(self) -> None:
+        """A phone bill for the month ahead: listed whatever the year of the tab."""
+        self._taken("FV/1", dated="<OkresFa><P_6_Od>2026-12-05</P_6_Od><P_6_Do>2027-01-04</P_6_Do></OkresFa>")
+        self._import()
+
+        response = self._tab()
+
+        self.assertContains(response, "Deducted in January 2027.")
+        self.assertContains(response, "enter the payment date</a> to deduct it sooner.")
+
+    def test_an_imported_purchase_shows_its_invoice_as_text(self) -> None:
+        self._taken("FV/1")
+        (bought,) = self._import().added
+
+        page = self.client.get(reverse("purchase_edit", kwargs={"pk": bought.pk}))
+
+        self.assertContains(page, "Invoice in KSeF")
+        self.assertContains(page, "PLN 123.00")
+        for left_out in ('id="supplier_name"', 'id="amount"', 'id="file"', "Delete purchase"):
+            self.assertNotContains(page, left_out)
+        for asked in ('id="paid_on"', 'id="deduct"', 'id="deducted_in"', 'name="car"', 'name="fixed_asset"'):
+            self.assertContains(page, asked)
+
+    def test_a_seller_without_a_token_is_told_to_add_one(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"")
+
+        self.assertContains(self._press(), escape("Not imported: add a KSeF token on the seller's page."))
+        self.assertContains(self._tab(), 'class="btn btn-secondary" disabled>Import from KSeF</button>')
+
+    def test_a_session_without_the_data_key_logs_in_again(self) -> None:
+        del self.client.cookies[keys.COOKIE_NAME]
+
+        self.assertContains(self._press(), "Log in again to import from KSeF.")
+
+    def test_what_kept_ksef_from_being_read_is_said(self) -> None:
+        self._taken("FV/1")
+        with mock.patch.object(reading, "LARGEST_PACKAGE", 1):
+            self.assertContains(self._press(), "Not imported: KSeF holds too many invoices to import.")
+
+    def test_what_one_sellers_import_left_is_not_on_anothers_tab(self) -> None:
+        self._taken("FV/1", cash=True)
+        other = Seller.objects.create(
+            user=self.user,
+            name="Other",
+            country="PL",
+            nip="5252248481",
+            business_started_on=self.seller.business_started_on,
+            taxes_enabled=True,
+            vat_registered_from=self.seller.vat_registered_from,
+        )
+        self.client.post(self._url("purchases_import"))
+
+        page = self.client.get(reverse("purchase_list", kwargs={"pk": other.pk, "year": 2026}))
+
+        self.assertNotContains(page, "Not imported:")
+        self.assertContains(self._tab(), "Not imported:")

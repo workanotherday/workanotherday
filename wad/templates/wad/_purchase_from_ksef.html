@@ -1,0 +1,36 @@
+{% load money wad_filters %}
+{% comment %}
+A purchase imported from KSeF in its form (wad/purchase_form.html): what the invoice states, as text, as
+KSeF holds it, and the fields that can be changed. What static/js/purchase-form.js reads of the invoice is
+in hidden fields, which the server ignores.
+{% endcomment %}
+<section>
+    <div class="card"><div class="card-head"><h2>Invoice in KSeF</h2></div>
+    <div class="p-5">
+        <dl class="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt class="text-muted">Supplier</dt><dd data-unmarked>{{ purchase.supplier_name }}</dd>
+            <dt class="text-muted">NIP</dt><dd class="figures">{{ purchase.supplier_vat_number }}</dd>
+            {% if purchase.description %}<dt class="text-muted">Description</dt><dd data-unmarked>{{ purchase.description }}</dd>{% endif %}
+            {% if purchase.corrects %}<dt class="text-muted">Corrects</dt><dd><a href="{% url 'purchase_edit' pk=purchase.corrects.pk %}" class="link figures">{{ purchase.corrects.invoice_number }}</a></dd>{% endif %}
+            <dt class="text-muted">KSeF number</dt><dd class="figures break-all">{{ purchase.ksef_number }}</dd>
+            <dt class="text-muted">Invoice date</dt><dd>{{ purchase.invoice_date|date:"j F Y" }}</dd>
+            <dt class="text-muted">Received on</dt><dd>{{ purchase.received|date:"j F Y" }}</dd>
+            <dt class="text-muted">Service period ends</dt><dd>{{ purchase.service_end|date:"j F Y" }}</dd>
+            <dt class="text-muted">Net</dt><dd class="money">{{ purchase.currency }} {{ purchase.net|money }}{% if purchase.currency != "PLN" and purchase.net_pln is not None %} (PLN {{ purchase.net_pln|money }} at {% if purchase.rate_table %}NBP {% endif %}{{ purchase.rate|nbp_rate }}){% endif %}</dd>
+            <dt class="text-muted">VAT</dt><dd class="money">{{ purchase.currency }} {{ purchase.vat_charged|money }}{% if purchase.currency != "PLN" %} (PLN {{ purchase.vat_charged_pln|money }}){% endif %}</dd>
+            <dt class="text-muted">Total</dt><dd class="money">{{ purchase.currency }} {{ purchase.amount|money }}</dd>
+        </dl>
+        <input type="hidden" name="supplier_country" value="{{ purchase.supplier_country }}">
+        <input type="hidden" name="currency" value="{{ purchase.currency }}">
+        <input type="hidden" name="vat_charged" value="{{ purchase.vat_charged }}">
+        <input type="hidden" name="ksef_number" value="{{ purchase.ksef_number }}">
+        <input type="hidden" name="service_end" value="{{ purchase.service_end|date:'Y-m-d' }}">
+    </div></div>
+</section>
+
+<section>
+    <div class="card"><div class="card-head"><h2>VAT</h2></div>
+    <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+        {% include "wad/_purchase_deduction.html" %}
+    </div></div>
+</section>

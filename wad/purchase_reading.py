@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 
 UNREADABLE = "The details can't be read from this PDF. Enter them below."
 BUSY = "The site is busy. Choose the PDF again, or enter the details below."
-POLISH_SUPPLIER = "Invoices from Polish suppliers can't be read. Enter the details below."
+POLISH_SUPPLIER = (
+    "PDFs from Polish suppliers can't be read. Import the invoice from KSeF on the Purchases tab, or enter "
+    "the details below."
+)
 SEVERAL_PERIODS = "The invoice bills several periods. Add a purchase for each, with its own total."
 WITHOUT_POLISH_VAT = "Enter the total without any Polish VAT."
 

@@ -9,10 +9,10 @@ invoice, the days its tax point follows from, what it cost and whether its VAT i
 supplier in Poland is asked for more, each field with when it is shown in data-asked
 (static/js/purchase-form.js). A PDF chosen while adding one fills in the rest where it can be read
 (static/js/purchase-pdf.js), and the notice under it says what to know of the invoice. The PLN amount
-and the VAT are worked out once it is saved. Deleting it asks first.
+and the VAT are worked out once it is saved. Deleting it asks first. One imported from KSeF shows its
+invoice as text and has only the last fields, and no Delete, as it would come back.
 {% endcomment %}
 {% block body %}
-{% url 'guide_chapter' 'taxes' as guide_taxes %}
 <div class="page py-6 md:py-8">
     <h1 class="text-[28px] font-bold tracking-tight leading-tight">{% if purchase %}Purchase {{ purchase.invoice_number }}{% else %}Add purchase{% endif %}</h1>
     <p class="text-sm text-subtle mt-1" data-unmarked>{{ seller.name }}</p>
@@ -21,6 +21,9 @@ and the VAT are worked out once it is saved. Deleting it asks first.
 
     <form method="post" action="{% if purchase %}{% url 'purchase_edit' pk=purchase.pk %}{% else %}{% url 'purchase_create' pk=seller.pk %}?year={{ back_year }}{% endif %}" enctype="multipart/form-data" class="mt-6 flex flex-col gap-8" novalidate>
         {% csrf_token %}
+        {% if purchase.from_ksef %}
+        {% include "wad/_purchase_from_ksef.html" %}
+        {% else %}
         <section>
             <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2 id="file-label">PDF</h2>{% if not purchase %}{% hint "hint-file" about="About the PDF" %}Some PDFs fill in the fields below.{% endhint %}{% endif %}</div></div>
             <div class="p-5">
@@ -85,7 +88,8 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                 </div>
                 <div data-asked="poland"{% if not from_poland %} hidden{% endif %}>
                     <div class="field-head"><label for="ksef_number">KSeF number</label>{% hint "hint-ksef_number" about="About the KSeF number" %}Leave empty if the invoice has none.{% endhint %}</div>
-                    <input type="text" id="ksef_number" name="ksef_number" maxlength="50" value="{% kept "ksef_number" purchase.ksef_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "ksef_number" %}>
+                    <input type="text" id="ksef_number" name="ksef_number" maxlength="50" value="{% kept "ksef_number" purchase.ksef_number|default:offered_ksef_number %}" spellcheck="false" autocomplete="off" class="field w-full figures" {% invalid "ksef_number" %}>
+                    {% if offered_ksef_number %}<p class="field-note">From KSeF. Save to keep it.</p>{% endif %}
                     {% field_error "ksef_number" %}
                 </div>
                 <div>
@@ -133,43 +137,21 @@ and the VAT are worked out once it is saved. Deleting it asks first.
                     <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
                     {% field_error "service_end" %}
                 </div>
-                <div data-asked="paid">
-                    <div class="field-head"><label for="paid_on">Paid on</label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-paid_on-poland" about="About the payment date" %}Once you have paid, you don't have to wait for the period to end to deduct the VAT.{% endhint %}</span></div>
-                    <input type="date" id="paid_on" name="paid_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "paid_on" purchase.paid_on|date:'Y-m-d' %}" class="field w-full" {% invalid "paid_on" %}>
-                    {% if purchase.payment_date_missing and not form_data.paid_on %}<p class="field-note">Payment date missing. Enter it if the invoice is paid.</p>{% endif %}
-                    {% field_error "paid_on" %}
-                </div>
-                <div>
-                    <div class="field-head"><span id="deduct-label">Deduct VAT <span class="text-red-600" aria-hidden="true">*</span></span>{% hint "hint-deduct" about="About deducting VAT" guide=guide_taxes|add:"#vat-deduct" %}Only for purchases used for the business alone, or for a car.{% endhint %}</div>
-                    <input type="hidden" id="deduct-value" name="deduct" value="{{ deduct }}">
-                    <div id="deduct" class="segmented" role="group" aria-labelledby="deduct-label" data-sets="deduct-value" {% invalid "deduct" %}><button type="button" data-value="yes"{% if deduct %} aria-current="{% if deduct == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="no"{% if deduct %} aria-current="{% if deduct == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
-                    <p class="field-note" data-asked="poland"{% if not from_poland %} hidden{% endif %}>Not for hotels or restaurants.</p>
-                    {% field_error "deduct" %}
-                </div>
-                <div data-asked="month" hidden>
-                    <div class="field-head"><label for="deducted_in">Deduct in</label>{% hint "hint-deducted_in" about="About the month" %}The first month you can deduct the VAT in, or one of the three after it. A correction that lowers the VAT goes in the month you got it, or in the month you deduct the invoice it corrects if that is later.{% endhint %}</div>
-                    <select data-dropdown id="deducted_in" name="deducted_in" data-filed="{{ filed }}" data-in="{{ stated_in }}" class="field w-full" {% invalid "deducted_in" %}>
-                        <option value="{{ deducted_in }}" selected>{{ deducted_in }}</option>
-                    </select>
-                    {% field_error "deducted_in" %}
-                </div>
-                <div class="flex flex-col gap-2 md:col-span-2" data-asked="deduct" hidden>
-                    <label class="choice"><input type="checkbox" class="check" name="car" value="1"{% if car %} checked{% endif %}>For a car you also use privately (half the VAT is deducted)</label>
-                    <label class="choice" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}>Equipment or a vehicle, bought to use for more than a year</label>
-                </div>
+                {% include "wad/_purchase_deduction.html" %}
             </div></div>
         </section>
+        {% endif %}
 
         <div class="flex flex-wrap gap-3">
             <button type="submit" class="btn btn-primary">{% if purchase %}Save{% else %}Add purchase{% endif %}</button>
             <a href="{{ back }}" class="btn btn-secondary">Cancel</a>
-            {% if purchase %}
+            {% if purchase and not purchase.from_ksef %}
             <button type="button" class="btn btn-danger ml-auto" data-opens="delete-dialog">Delete purchase</button>
             {% endif %}
         </div>
     </form>
 </div>
-{% if purchase %}
+{% if purchase and not purchase.from_ksef %}
 {% url 'purchase_delete' pk=purchase.pk as delete_purchase_url %}
 {% include "wad/_dialog.html" with dialog_id="delete-dialog" dialog_title="Delete purchase "|add:purchase.invoice_number|add:"?" content_template="wad/_confirm.html" text="Its PDF is deleted too." action=delete_purchase_url confirm="Delete" %}
 {% endif %}

@@ -180,6 +180,8 @@ REACHED_BY_ID = {
     "purchase_list",
     "purchase_pdf",
     "purchase_read",
+    "purchases_answer",
+    "purchases_import",
     "register_entry_create",
     "register_entry_delete",
     "register_entry_edit",

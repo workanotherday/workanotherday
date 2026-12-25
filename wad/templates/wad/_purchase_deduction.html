@@ -1,0 +1,30 @@
+{% load feedback hint wad_filters %}
+{% comment %}
+The last fields of a purchase's form (wad/purchase_form.html), the only ones for a purchase imported from
+KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
+{% endcomment %}
+{% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div data-asked="paid">
+    <div class="field-head"><label for="paid_on">Paid on</label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-paid_on-poland" about="About the payment date" %}Once you have paid, you don't have to wait for the period to end to deduct the VAT.{% endhint %}</span></div>
+    <input type="date" id="paid_on" name="paid_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "paid_on" purchase.paid_on|date:'Y-m-d' %}" class="field w-full" {% invalid "paid_on" %}>
+    {% if purchase.payment_date_missing and not form_data.paid_on %}<p class="field-note">Payment date missing. Enter it if the invoice is paid.</p>{% endif %}
+    {% field_error "paid_on" %}
+</div>
+<div>
+    <div class="field-head"><span id="deduct-label">Deduct VAT <span class="text-red-600" aria-hidden="true">*</span></span>{% hint "hint-deduct" about="About deducting VAT" guide=guide_taxes|add:"#vat-deduct" %}Only for purchases used for the business alone, or for a car.{% endhint %}</div>
+    <input type="hidden" id="deduct-value" name="deduct" value="{{ deduct }}">
+    <div id="deduct" class="segmented" role="group" aria-labelledby="deduct-label" data-sets="deduct-value" {% invalid "deduct" %}><button type="button" data-value="yes"{% if deduct %} aria-current="{% if deduct == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="no"{% if deduct %} aria-current="{% if deduct == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
+    <p class="field-note" data-asked="poland"{% if not from_poland %} hidden{% endif %}>Not for hotels or restaurants.</p>
+    {% field_error "deduct" %}
+</div>
+<div data-asked="month" hidden>
+    <div class="field-head"><label for="deducted_in">Deduct in</label>{% hint "hint-deducted_in" about="About the month" %}The first month you can deduct the VAT in, or one of the three after it. A correction that lowers the VAT goes in the month you got it, or in the month you deduct the invoice it corrects if that is later.{% endhint %}</div>
+    <select data-dropdown id="deducted_in" name="deducted_in" data-filed="{{ filed }}" data-in="{{ stated_in }}" class="field w-full" {% invalid "deducted_in" %}>
+        <option value="{{ deducted_in }}" selected>{{ deducted_in }}</option>
+    </select>
+    {% field_error "deducted_in" %}
+</div>
+<div class="flex flex-col gap-2 md:col-span-2" data-asked="deduct" hidden>
+    <label class="choice"><input type="checkbox" class="check" name="car" value="1"{% if car %} checked{% endif %}>For a car you also use privately (half the VAT is deducted)</label>
+    <label class="choice" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}>Equipment or a vehicle, bought to use for more than a year</label>
+</div>

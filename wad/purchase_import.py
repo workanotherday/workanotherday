@@ -51,6 +51,10 @@ class Imported:
     too_early: int
 
 
+# What an import with nothing to say did.
+NOTHING = Imported((), (), (), (), 0, 0)
+
+
 def import_from_ksef(seller: Seller, ksef_token: str, year: int) -> Imported:
     """Add the invoices suppliers issued to the seller that KSeF took in `year`, or in the days before it
     (`IN_ADVANCE`), and that are not among its purchases yet.

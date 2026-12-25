@@ -550,16 +550,24 @@ def answer(purchase: Purchase, *, deduct: bool, car: bool = False, fixed_asset: 
     """
     if not deduct:
         purchase.deducted_in = None
-    elif purchase.lowers_vat:
-        purchase.deducted_in = _month_with_corrected(purchase)
-    elif not purchase.deduct:
-        purchase.deducted_in = _first_not_filed(purchase)
+    elif purchase.lowers_vat or not purchase.deduct:
+        purchase.deducted_in = _month_to_choose(purchase)
 
     purchase.deduct = deduct
     purchase.car = deduct and car
     purchase.fixed_asset = deduct and fixed_asset
     purchase.save(update_fields=["deduct", "car", "fixed_asset", "deducted_in"])
     _answer_corrections(purchase)
+
+
+def month_deducted_in(purchase: Purchase) -> datetime.date:
+    """The first of the month a purchase not answered yet is deducted in once it is (`answer`)."""
+    return _month_to_choose(purchase) or purchase.usual_vat_month
+
+
+def _month_to_choose(purchase: Purchase) -> datetime.date | None:
+    """The month to deduct a purchase in where that is not its usual one."""
+    return _month_with_corrected(purchase) if purchase.lowers_vat else _first_not_filed(purchase)
 
 
 def _answer_corrections(purchase: Purchase) -> None:
