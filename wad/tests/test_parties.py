@@ -175,6 +175,26 @@ class SellerFormTests(SellerFormTestCase):
 
         assert (seller.pesel, seller.regon, seller.short_name) == ("", "", "")
 
+    def test_the_start_date_is_asked_for_and_kept_without_taxes(self) -> None:
+        """An invoice without VAT to a client in Poland needs it, whoever keeps the taxes."""
+        without = {"name": "Sarniecki Software", "address": "ul. X 1", "country": "PL", "nip": NIP}
+        without |= {"invoicing_enabled": "1", "vat_registered": ""}
+
+        page = self.client.get(reverse("seller_create")).content.decode()
+        taxes = page.index("<h2>Taxes</h2>")
+        assert page.index('id="business_started_on"') < taxes < page.index('id="first_month_year"')
+
+        response = self.client.post(reverse("seller_create"), {**without, "business_started_on": "2020-13-01"})
+        assert response.context["errors"] == {"business_started_on": "Enter a valid date."}
+
+        self.client.post(reverse("seller_create"), {**without, "business_started_on": ""})
+        seller = Seller.objects.get()
+        assert seller.business_started_on is None
+
+        self.client.post(reverse("seller_edit", args=[seller.pk]), {**without, "business_started_on": STARTED})
+        seller.refresh_from_db()
+        assert (str(seller.business_started_on), seller.taxes_enabled) == (STARTED, False)
+
     def test_the_pkd_codes_find_my_business_put_in_are_stored(self) -> None:
         """Only what is a PKD code, in a version of PKD there is."""
         self._post(reverse("seller_create"), pkd_codes="6210B  7022Z", pkd_version="2025")

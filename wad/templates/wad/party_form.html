@@ -6,7 +6,7 @@
 {% comment %}
 A seller or a buyer: one form makes one and changes one. What any party has comes first, then what
 invoicing it needs. A seller's NIP, VAT, KSeF token and Taxes are Poland's, shown only for a seller
-established there. What is not built yet (the VAT exemption, the other tax forms) is a choice tagged Soon.
+established there. The tax forms not built yet are choices tagged Soon.
 {% endcomment %}
 {% block body %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
@@ -48,14 +48,13 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                 {% include "wad/_party_fields.html#nip" %}
                 {% include "wad/_party_fields.html#tax-ids" %}
                 {% comment %}
-                Whether the seller is an active VAT payer (czynny), and since when. Exempt is named so what
-                applies reads plainly, and cannot be chosen.
+                Whether the seller is an active VAT payer (czynny), and since when, or exempt from VAT.
                 {% endcomment %}
                 {% if party.vat_registered_from %}{% kept "vat_registered" "1" as vat_registered %}{% else %}{% kept "vat_registered" "" as vat_registered %}{% endif %}
                 <div data-polish>
                     <div class="field-head"><span id="vat-label">VAT</span></div>
                     <input type="hidden" id="vat_registered" name="vat_registered" value="{{ vat_registered }}">
-                    <div class="segmented" role="group" aria-labelledby="vat-label" data-sets="vat_registered"><button type="button" data-value="" aria-current="{% if vat_registered %}false{% else %}true{% endif %}">Not registered</button><button type="button" aria-disabled="true">Exempt<span class="soon">Soon</span></button><button type="button" data-value="1" aria-current="{% if vat_registered %}true{% else %}false{% endif %}">Active VAT payer</button></div>
+                    <div class="segmented" role="group" aria-labelledby="vat-label" data-sets="vat_registered"><button type="button" data-value="" aria-current="{% if vat_registered %}false{% else %}true{% endif %}">VAT-exempt</button><button type="button" data-value="1" aria-current="{% if vat_registered %}true{% else %}false{% endif %}">Active VAT payer</button></div>
                     {% field_error "vat_registered" %}
                     <div data-vat-payer class="mt-5"{% if not vat_registered %} hidden{% endif %}>
                         <div class="field-head"><label for="vat_registered_from">From <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-vat_registered_from" about="About VAT registration" %}The day your registration took effect.{% endhint %}</div>
@@ -65,6 +64,11 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                         {% field_error "vat_registered_from" %}
                     </div>
                 </div>
+                {% comment %}
+                Asked of every Polish seller, as an exempt invoice needs it (`invoicing.exemption_basis`), and
+                required while taxes are kept here: contributions are owed from the month the business started.
+                {% endcomment %}
+                <div data-polish>{% include "wad/_party_fields.html#business-started-on" with required_with_taxes=True %}</div>
                 {% include "wad/_party_fields.html#ksef-token" %}
             </div></div>
         </div></div></section>
@@ -92,11 +96,9 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                 by name and date of birth rather than by the trading name on the document, and a DRA
                 names the payer as ZUS registered them. Not required to save, because a seller
                 exists long before it files anything; the register says what is still missing. The
-                start date is required: contributions are owed from the month it started, whether
-                or not anything was billed in them. So is the first month in Work Another Day,
-                before which nothing is listed as owing anything: this month for a seller turning
-                taxes on, or the month the business starts where that is later, which
-                static/js/taxpayer.js keeps it at as the start date moves.
+                first month in Work Another Day is required, as nothing before it is listed as owing
+                anything: this month for a seller turning taxes on, or the month the business starts
+                where that is later, which static/js/taxpayer.js keeps it at as the start date moves.
                 {% endcomment %}
                 <div class="border-t border-line pt-5 flex flex-col gap-5">
                     <h3 class="label">Taxpayer</h3>
@@ -104,7 +106,6 @@ established there. What is not built yet (the VAT exemption, the other tax forms
                         {% include "wad/_party_fields.html#first-name" %}
                         {% include "wad/_party_fields.html#last-name" %}
                         {% include "wad/_party_fields.html#date-of-birth" %}
-                        {% include "wad/_party_fields.html#business-started-on" %}
                         {% include "wad/_party_fields.html#first-month" %}
                         {% include "wad/_party_fields.html#tax-office" %}
                         <div>
@@ -221,6 +222,7 @@ established there. What is not built yet (the VAT exemption, the other tax forms
     const taxes = document.getElementById('taxes_enabled');
     const vat = document.getElementById('vat_registered');
     const insured = document.getElementById('insured');
+    const started = document.getElementById('business_started_on');
 
     // A NIP, VAT, a KSeF token and taxes are Polish, so for a seller established elsewhere they
     // are absent rather than shown as something that does not apply. What issuing needs shows
@@ -243,6 +245,7 @@ established there. What is not built yet (the VAT exemption, the other tax forms
             field.disabled = field.closest('[hidden]') !== null;
         }
         taxes.disabled ||= !invoicing.checked;
+        started.required = taxes.checked;
     }
 
     for (const control of [country, invoicing, taxes, vat, insured]) control.addEventListener('change', sync);

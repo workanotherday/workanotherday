@@ -417,7 +417,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
     bytes were rendered from that copy, and a send or a rehearsal goes out with them; saving the
     draft again is what discards them and copies the parties afresh. A buyer said to be a private
     person does the same, as the bytes name the business it was, and nothing can be issued to it here.
-    So does a change of its VAT treatment, which the bytes state (`_refresh_treatments`).
+    So does a change of its VAT treatment, or of the provision it is exempt under, which the bytes state
+    (`_refresh_treatments`).
     A correction keeps the parties of the document it corrects, which is what it restates.
 
     Whether a buyer without a tax number is a business reaches all of these drafts, as it decides
@@ -458,8 +459,8 @@ def refresh_drafts(party: SellerRecord | BuyerRecord) -> list[InvoiceRecord]:
 
 def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     """Work out these drafts' VAT treatment again, and discard the frozen bytes of each it changes on,
-    as they state the old one. The copies of the parties it kept for them are taken afresh, as saving it
-    does.
+    as they state the old one, and of each whose provision the seller's start date changed. The copies of
+    the parties it kept for them are taken afresh, as saving it does.
 
     Gives back those whose VAT came or went, or whose seller is abroad by that fresh copy. Their PLN
     figures are cleared, so that one NBP can't be asked for now is converted when its page is opened, as
@@ -468,7 +469,12 @@ def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     taxed = []
     for record in drafts.select_related("seller", "buyer"):
         before = record.vat_treatment
-        if vat_treatment(record) == before:
+        restated = (
+            before == VatTreatment.EXEMPT
+            and bool(record.xml)
+            and fa3.exemption_basis(bytes(record.xml)) != exemption_basis(record)
+        )
+        if vat_treatment(record) == before and not restated:
             continue
 
         parties = party_snapshot(record.seller, record.buyer)  # ty: ignore[invalid-argument-type]

@@ -10,7 +10,7 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 
 from wad import drafting, vat_exemption
-from wad.invoicing import contract_missing, draft_missing, missing_sentence, sale_refusal
+from wad.invoicing import contract_missing, draft_missing, missing_sentence, refresh_drafts, sale_refusal
 from wad.ksef import submission
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.tests.taxpayer import YEAR, last_day, month
@@ -161,6 +161,19 @@ class DraftTests(ExemptSaleTestCase):
             sentence = missing_sentence(missing)
             assert "business start date" in sentence
             assert "The buyer has no NIP." in sentence
+
+    def test_a_start_date_that_changes_the_provision_discards_the_xml_stating_the_old_one(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+        record = Invoice.objects.get(pk=self._draft().pk)
+        submission.freeze(record)
+
+        for started, kept in ((datetime.date(YEAR - 2, 5, 1), True), (datetime.date(YEAR, 2, 3), False)):
+            with self.subTest(started=started):
+                self._started(started)
+                self.seller.refresh_from_db()
+                refresh_drafts(self.seller)
+
+                assert bool(Invoice.objects.get(pk=record.pk).xml) is kept
 
     def test_a_month_in_the_register_is_not_invoiced_again(self) -> None:
         self._entry(5000, last_day(MARCH))

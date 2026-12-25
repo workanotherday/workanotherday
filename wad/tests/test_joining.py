@@ -450,6 +450,17 @@ class FormLeftOpenTests(SellerFormTestCase):
         assert response.context["form_data"]["business_started_on"] == "2020-03-05"
         assert self._stored().business_started_on == datetime.date(2020, 3, 5)
 
+    def test_a_start_date_changed_since_is_not_undone_with_taxes_off(self) -> None:
+        """The first month, which the form then sends none of, stays as stored."""
+        self._move(business_started_on=datetime.date(2020, 3, 5), first_month=datetime.date(2020, 9, 1))
+        sent = {"name": "Renamed", "address": "ul. X 1", "country": "PL", "nip": self.seller.nip}
+        sent |= {"invoicing_enabled": "1", "business_started_on": "2020-01-01", **self.drawn}
+
+        response = self.client.post(self.url, sent)
+
+        assert response.context["errors"] == {"business_started_on": views.DATE_MOVED}
+        assert self._stored().business_started_on == datetime.date(2020, 3, 5)
+
     def test_a_form_shown_again_with_an_error_still_carries_the_dates_it_was_drawn_with(self) -> None:
         """Its first month is still the one sent, so saving it would undo the change unseen."""
         self._move(first_month=datetime.date(2020, 9, 1))

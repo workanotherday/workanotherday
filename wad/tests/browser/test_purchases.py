@@ -28,7 +28,7 @@ pytestmark = pytest.mark.browser
 
 
 def test_a_seller_becomes_an_active_vat_payer_and_adds_a_purchase(logged_in: Page, user: User) -> None:
-    """Choosing Active VAT payer shows its date, which is sent; Not registered hides it again. The
+    """Choosing Active VAT payer shows its date, which is sent; VAT-exempt hides it again. The
     purchase's form then sends the country chosen and the answer pressed."""
     page = logged_in
     seller = Seller.objects.create(
@@ -47,7 +47,7 @@ def test_a_seller_becomes_an_active_vat_payer_and_adds_a_purchase(logged_in: Pag
     expect(since).to_be_hidden()
     page.get_by_role("button", name="Active VAT payer").click()
     expect(since).to_be_visible()
-    page.get_by_role("button", name="Not registered").click()
+    page.get_by_role("button", name="VAT-exempt").click()
     expect(since).to_be_hidden()
     page.get_by_role("button", name="Active VAT payer").click()
     since.fill("2026-03-01")

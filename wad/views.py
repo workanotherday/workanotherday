@@ -8846,18 +8846,20 @@ DATE_MOVED = "Changed since you opened this page. Check it and save again."
 def _moved_dates(post_data: QueryDict, party: Seller | Buyer) -> tuple[dict[str, str], QueryDict]:
     """The seller form's errors where its start date or first month changed since it was drawn, in
     another tab or in Joining mid-year, and saving the one it was sent would undo that, with the
-    form to show again: what was sent, but for those dates, shown as they are stored now. Nothing
-    for a seller whose taxes are off, whose form keeps neither, or for a buyer."""
-    if not isinstance(party, Seller) or not parties.seller_fields(post_data).get("taxes_enabled"):
+    form to show again: what was sent, but for those dates, shown as they are stored now. Neither
+    is asked about where the form keeps it as stored, as the first month with taxes off. Nothing for
+    a seller moved abroad, which has neither, or for a buyer."""
+    if not isinstance(party, Seller) or party.country != POLAND:
         return {}, post_data
 
     stored = Seller.objects.get(pk=party.pk)
+    sent = parties.seller_fields(post_data)
     errors: dict[str, str] = {}
     shown = post_data.copy()
     for field, shown_under in (("business_started_on", "business_started_on"), ("first_month", "first_month_month")):
         now = getattr(stored, field)
         now_drawn = now.isoformat() if now else ""
-        if post_data.get(f"{field}_drawn", now_drawn) == now_drawn or getattr(party, field) == now:
+        if field not in sent or post_data.get(f"{field}_drawn", now_drawn) == now_drawn or sent[field] == now:
             continue
 
         errors[shown_under] = DATE_MOVED

@@ -178,14 +178,14 @@ class SellerInvoicingOffTests(TestCase):
 
     def test_the_form_disables_what_a_switch_hides(self) -> None:
         """A field out of sight is disabled rather than only hidden, so its constraints cannot stop
-        the form; the computed mikrorachunek is no field at all, and the VAT exemption and the tax
-        forms not built are choices tagged Soon that cannot be made."""
+        the form; the computed mikrorachunek is no field at all, and the tax forms not built are
+        choices tagged Soon that cannot be made."""
         body = self.client.get(reverse("seller_create")).content.decode()
 
         assert "field.disabled = field.closest('[hidden]') !== null;" in body
         assert 'name="mikrorachunek"' not in body
-        assert body.count('aria-disabled="true">') == 3
-        assert body.count('<span class="soon">Soon</span>') == 3
+        assert body.count('aria-disabled="true">') == 2
+        assert body.count('<span class="soon">Soon</span>') == 2
 
     def test_a_refused_save_shows_the_elections_it_did_not_send_as_stored(self) -> None:
         """With taxes off the form sends no elections, so a refused save must not show them unticked."""
