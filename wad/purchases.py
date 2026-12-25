@@ -82,8 +82,9 @@ ONLY_FROM_POLAND: dict[str, object] = {
     "deducted_in": None,
 }
 
-# What changes of a purchase imported from KSeF, the rest being what the invoice states.
-ANSWERS = frozenset({"deduct", "car", "fixed_asset", "paid_on", "deducted_in"})
+# What changes of a purchase imported from KSeF, the rest being what the invoice states. The period's end
+# does as an invoice doesn't say whether its VAT falls due once invoiced (`Purchase.tax_point`).
+ANSWERS = frozenset({"deduct", "car", "fixed_asset", "service_end", "paid_on", "deducted_in"})
 # Deleted, it would come back at the next import.
 KEPT_FROM_KSEF = "A purchase imported from KSeF can't be deleted. Choose No under Deduct VAT instead."
 # What to do about one that keeps the VAT registration or the first month from being moved.
@@ -245,7 +246,7 @@ def submitted(
     fields |= _charged(data, fields, errors) if from_poland else ONLY_FROM_POLAND
 
     invoice_date = entries.submitted_date(data, "invoice_date", errors, "Enter the invoice date.")
-    service_end = entries.submitted_date(data, "service_end", errors, "Enter the date.")
+    service_end = _service_end(data, errors)
     # An invoice in KSeF is received on the day it gets its KSeF number (art. 106na ust. 3 of the VAT
     # act), which is in the number.
     taken_on = ksef_day(str(fields["ksef_number"]))
@@ -261,8 +262,6 @@ def submitted(
     for field, day in (("invoice_date", invoice_date), (received_field, received_on), ("paid_on", paid_on)):
         if day is not None and day > today:
             errors[field] = "Enter a valid KSeF number." if field == "ksef_number" else "Enter today or earlier."
-    if service_end is not None and service_end.year > LAST_YEAR:
-        errors["service_end"] = f"Enter 31 December {LAST_YEAR} or earlier."
     if received_on is not None and invoice_date is not None and received_on < invoice_date:
         errors[received_field] = (
             f"This number is from {received_on:%-d %B %Y}, before the invoice date."
@@ -285,12 +284,13 @@ def submitted(
 def _answers_submitted(
     seller: Seller, data: QueryDict | Mapping[str, str], stored: Purchase
 ) -> tuple[dict[str, object], dict[str, str]]:
-    """What the form changes of a purchase imported from KSeF: the answers about its VAT, the payment date
-    and the month. The rest is what KSeF holds."""
+    """What the form changes of a purchase imported from KSeF: the answers about its VAT, the period's end,
+    the payment date and the month. The rest is what KSeF holds."""
     errors: dict[str, str] = {}
     deduct = DEDUCT.get(str(data.get("deduct", "")))
     if deduct is None:
         errors["deduct"] = "Choose Yes or No."
+    service_end = _service_end(data, errors)
     paid_on = _optional_date(data, "paid_on", errors)
     if paid_on is not None and paid_on > today_in_poland():
         errors["paid_on"] = "Enter today or earlier."
@@ -299,6 +299,7 @@ def _answers_submitted(
         "deduct": deduct,
         "car": bool(deduct and data.get("car")),
         "fixed_asset": bool(deduct and data.get("fixed_asset")),
+        "service_end": service_end,
         "paid_on": paid_on,
         "deducted_in": _month_sent(data, errors) if deduct else None,
     }
@@ -394,6 +395,15 @@ def _text(data: QueryDict | Mapping[str, str], field: str, errors: dict[str, str
         errors[field] = f"Enter at most {longest} characters."
 
     return value
+
+
+def _service_end(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> datetime.date | None:
+    """The day the period billed ends, which may be ahead."""
+    day = entries.submitted_date(data, "service_end", errors, "Enter the date.")
+    if day is not None and day.year > LAST_YEAR:
+        errors["service_end"] = f"Enter 31 December {LAST_YEAR} or earlier."
+
+    return day
 
 
 def _optional_date(data: QueryDict | Mapping[str, str], field: str, errors: dict[str, str]) -> datetime.date | None:
@@ -550,8 +560,8 @@ def store(purchase: Purchase, fields: Mapping[str, object]) -> None:
 
 
 def answer(purchase: Purchase, *, deduct: bool, car: bool = False, fixed_asset: bool = False) -> None:
-    """Save whether the VAT of an invoice from Poland is deducted, as the list of imported ones asks, and
-    answer the corrections naming it the same.
+    """Save whether the VAT of an invoice from Poland is deducted, as the list of imported ones asks, with
+    the period's end it has (`as_invoiced`), and answer the corrections naming it the same.
 
     It is deducted in its usual month, or in the first of the three after it not filed where that one is.
     One deducted before keeps its month. A correction lowering the VAT goes by the invoice it corrects.
@@ -564,13 +574,26 @@ def answer(purchase: Purchase, *, deduct: bool, car: bool = False, fixed_asset: 
     purchase.deduct = deduct
     purchase.car = deduct and car
     purchase.fixed_asset = deduct and fixed_asset
-    purchase.save(update_fields=["deduct", "car", "fixed_asset", "deducted_in"])
+    purchase.save(update_fields=["deduct", "car", "fixed_asset", "service_end", "deducted_in"])
     _answer_corrections(purchase)
 
 
 def month_deducted_in(purchase: Purchase) -> datetime.date:
     """The first of the month a purchase not answered yet is deducted in once it is (`answer`)."""
     return _month_to_choose(purchase) or purchase.usual_vat_month
+
+
+def as_invoiced(purchase: Purchase) -> Purchase | None:
+    """A purchase not answered yet as it is where its VAT falls due once invoiced, as for phone, energy,
+    rent and leasing (art. 19a ust. 5 pkt 4 of the VAT act): with the invoice's date as its period's end,
+    not saved. Nothing where that deducts it no sooner, or taxes it before the days covered here. Its day
+    at NBP's rate stays, as the invoice's date came first already."""
+    dated = copy.copy(purchase)
+    dated.service_end = purchase.invoice_date
+    if dated.usual_vat_month >= purchase.usual_vat_month or tax_point_errors(purchase.seller, dated):
+        return None
+
+    return dated if month_deducted_in(dated) < month_deducted_in(purchase) else None
 
 
 def _month_to_choose(purchase: Purchase) -> datetime.date | None:

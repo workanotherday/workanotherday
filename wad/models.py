@@ -1238,7 +1238,7 @@ class Purchase(models.Model):
     # The number KSeF gave an invoice from Poland, or nothing for one issued outside it.
     ksef_number = models.CharField(max_length=50, blank=True, default="")
     # Imported from KSeF (`wad/purchase_import.py`), so it stays as the invoice states it: only the
-    # answers about its VAT, the payment date and the month change (`purchases.submitted`).
+    # answers about its VAT, the period's end, the payment date and the month change (`purchases.submitted`).
     from_ksef = models.BooleanField(default=False)
     # The one invoice an imported correction names, where it is here: its VAT is deducted as that
     # invoice's is, in the same month where that is later (`purchases.answer`).

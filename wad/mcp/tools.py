@@ -2524,11 +2524,10 @@ TOOLS: tuple[Tool, ...] = (
             "NBP's rate is known: once tax_point has come, the user opens the year's Purchases tab in the app to "
             "convert the amount. payment_date_missing is true where paid_on is null and paying before service_end "
             "may move the purchase to an earlier month. deduct is null until the user answers it. from_ksef is true "
-            "for one imported from KSeF, of which only deduct, car, fixed_asset, paid_on and deducted_in change, "
-            "and corrects_id is the purchase such a correction corrects, deducted as that one is, null until it is "
-            "here; corrects_date (its issue date), corrects_number and corrects_ksef_number are what the correction "
-            "names it by. pdf is the name "
-            "of the invoice's PDF kept with it, or null. "
+            "for one imported from KSeF, of which only deduct, car, fixed_asset, service_end, paid_on and "
+            "deducted_in change, and corrects_id is the purchase such a correction corrects, deducted as that one "
+            "is, null until it is here; corrects_date (its issue date), corrects_number and corrects_ksef_number are "
+            "what the correction names it by. pdf is the name of the invoice's PDF kept with it, or null. "
             "Refused for a seller whose vat_registered_from is null."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),

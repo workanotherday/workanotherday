@@ -1,4 +1,4 @@
-{% load money wad_filters %}
+{% load feedback money wad_filters %}
 {% comment %}
 A purchase imported from KSeF in its form (wad/purchase_form.html): what the invoice states, as text, as
 KSeF holds it, and the fields that can be changed. What static/js/purchase-form.js reads of the invoice is
@@ -15,7 +15,6 @@ in hidden fields, which the server ignores.
             <dt class="text-muted">KSeF number</dt><dd class="figures break-all">{{ purchase.ksef_number }}</dd>
             <dt class="text-muted">Invoice date</dt><dd>{{ purchase.invoice_date|date:"j F Y" }}</dd>
             <dt class="text-muted">Received on</dt><dd>{{ purchase.received|date:"j F Y" }}</dd>
-            <dt class="text-muted">Service period ends</dt><dd>{{ purchase.service_end|date:"j F Y" }}</dd>
             <dt class="text-muted">Net</dt><dd class="money">{{ purchase.currency }} {{ purchase.net|money }}{% if purchase.currency != "PLN" and purchase.net_pln is not None %} (PLN {{ purchase.net_pln|money }} at {% if purchase.rate_table %}NBP {% endif %}{{ purchase.rate|nbp_rate }}){% endif %}</dd>
             <dt class="text-muted">VAT</dt><dd class="money">{{ purchase.currency }} {{ purchase.vat_charged|money }}{% if purchase.currency != "PLN" %} (PLN {{ purchase.vat_charged_pln|money }}){% endif %}</dd>
             <dt class="text-muted">Total</dt><dd class="money">{{ purchase.currency }} {{ purchase.amount|money }}</dd>
@@ -24,13 +23,18 @@ in hidden fields, which the server ignores.
         <input type="hidden" name="currency" value="{{ purchase.currency }}">
         <input type="hidden" name="vat_charged" value="{{ purchase.vat_charged }}">
         <input type="hidden" name="ksef_number" value="{{ purchase.ksef_number }}">
-        <input type="hidden" name="service_end" value="{{ purchase.service_end|date:'Y-m-d' }}">
     </div></div>
 </section>
 
 <section>
     <div class="card"><div class="card-head"><h2>VAT</h2></div>
     <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+        <div>
+            <label for="service_end" class="form-label">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label>
+            <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
+            <p class="field-note" data-asked="ends-later" hidden>For phone, internet, energy, rent or leasing, enter the invoice date.</p>
+            {% field_error "service_end" %}
+        </div>
         {% include "wad/_purchase_deduction.html" %}
     </div></div>
 </section>
