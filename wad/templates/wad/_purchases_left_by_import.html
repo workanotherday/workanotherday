@@ -5,7 +5,7 @@ didn't add, each saying why, and those typed before without their KSeF number, e
 the number filled in, beside the amounts to check it against.
 {% endcomment %}
 {% if not_imported %}
-<div class="notice mt-6">
+<div class="notice">
     <p>Not imported:</p>
     <ul class="mt-1 flex flex-col gap-1">
         {% for invoice in not_imported %}
@@ -15,7 +15,7 @@ the number filled in, beside the amounts to check it against.
 </div>
 {% endif %}
 {% if same %}
-<div class="notice mt-6">
+<div class="notice">
     <p>You added {{ same|length|pluralize:"this purchase,this" }}{% if same|length > 1 %} purchases{% endif %} yourself, and KSeF has {{ same|length|pluralize:"its invoice,their invoices" }}. Open {{ same|length|pluralize:"it,each" }}, check the amounts and save:</p>
     <ul class="mt-1 flex flex-col gap-1">
         {% for each in same %}

@@ -410,7 +410,10 @@ class TaxedSaleTests(PolishSaleTestCase):
             page = " ".join(page.split())
             with self.subTest(taxes=taxes, since=since):
                 assert ("ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page) is kept
-                assert ("If the price goes up, file that month's JPK_V7M elsewhere." in page) is kept
+                assert (
+                    "If the price goes up, file the JPK_V7M for that month and for the month of the event elsewhere."
+                    in page
+                ) is kept
 
     def test_the_correction_form_names_the_filed_jpk_v7m_of_a_month_the_registration_moved_past(self) -> None:
         """A price raised because of a mistake changes it. The month of the issue date has none."""
@@ -423,7 +426,10 @@ class TaxedSaleTests(PolishSaleTestCase):
         page = " ".join(page.split())
 
         assert "ryczałt paid or its JPK_V7M filed, or the year's JPK_EWP" in page
-        assert "If the price goes up, file that month's JPK_V7M elsewhere." not in page
+        assert (
+            "If the price goes up, file the JPK_V7M for that month and for the month of the event elsewhere."
+            not in page
+        )
 
     def test_a_payment_in_pln_is_stated_without_its_vat(self) -> None:
         """It is what the exchange difference compares. The buyer paid the VAT on top."""
@@ -503,7 +509,8 @@ class TaxedSaleTests(PolishSaleTestCase):
             "first_month_year": str(YEAR - 1),
         }
         stated_nowhere = (
-            f"VAT on invoice {issued.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+            f"No JPK_V7M here has the VAT on invoice {issued.number}: its period ended before your VAT registration. "
+            "Check the registration date."
         )
 
         assert said(self._save_seller(last_day(MARCH), **taxes)) == ["Seller saved."]

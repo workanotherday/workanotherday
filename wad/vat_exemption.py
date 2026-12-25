@@ -32,8 +32,10 @@ DOCUMENTS = ("xml", "upo", "session_state")
 OVER = "This invoice takes your sales in Poland over the VAT exemption limit."
 REGISTER = "Register for VAT, then enter the date on the seller's page."
 # Of a seller registered already, from a day after the invoice's period.
-CHECK_REGISTRATION = "Check the VAT registration date on the seller's page."
-NO_RATE = "NBP's rate for this invoice is not available yet."
+CHECK_REGISTRATION = (
+    "Your VAT registration starts after this invoice's period ends. Check its date on the seller's page."
+)
+NO_RATE = "NBP's rate for this invoice is not available yet. Try again later."
 
 
 class Year(NamedTuple):

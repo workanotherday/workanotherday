@@ -266,6 +266,53 @@ def test_a_currency_chosen_stays(add_purchase: Page) -> None:
     expect(dropdown(page, "currency")).to_contain_text("EUR")
 
 
+def test_the_currency_follows_the_country_until_one_is_chosen(add_purchase: Page) -> None:
+    """PLN from a supplier in Poland and EUR from any other, also after a refused save, but not one the
+    user chose."""
+    page = add_purchase
+    currency = page.locator("#currency")
+    expect(currency).to_have_value("EUR")
+
+    choose(page, "supplier_country", "Poland")
+    expect(currency).to_have_value("PLN")
+    expect(page.get_by_label("VAT in PLN *")).to_be_hidden()
+
+    page.get_by_role("button", name="Add purchase", exact=True).click()
+    expect(page.locator("[data-error-summary]")).to_be_visible()
+    expect(currency).to_have_value("PLN")
+    choose(page, "supplier_country", "Germany")
+    expect(currency).to_have_value("EUR")
+
+    choose(page, "currency", "USD")
+    choose(page, "supplier_country", "Poland")
+    expect(currency).to_have_value("USD")
+
+
+def test_a_pdfs_currency_stays_when_the_country_changes(add_purchase: Page) -> None:
+    page = add_purchase
+    _choose_pdf(page, pdf(cii()))
+    expect(page.locator("#pdf-notice")).to_contain_text("Filled in from the PDF")
+    read = page.locator("#currency").input_value()
+
+    choose(page, "supplier_country", "Poland")
+
+    expect(page.locator("#currency")).to_have_value(read)
+
+
+def test_the_payment_date_is_asked_before_deduct_vat_is_answered(add_purchase: Page) -> None:
+    """Where the period ends in a later month, as the list of imported ones sends the user to enter it."""
+    page = add_purchase
+    choose(page, "supplier_country", "Poland")
+    page.get_by_label("Invoice date *").fill("2026-03-02")
+    page.get_by_label("Service period ends *").fill("2026-03-31")
+    expect(page.get_by_label("Paid on")).to_be_hidden()
+
+    page.get_by_label("Service period ends *").fill("2026-04-30")
+    expect(page.get_by_label("Paid on")).to_be_visible()
+    page.locator("#deduct").get_by_role("button", name="No", exact=True).click()
+    expect(page.get_by_label("Paid on")).to_be_hidden()
+
+
 def test_what_to_know_of_the_invoice_is_listed(add_purchase: Page) -> None:
     """A line each, under the one saying the form was filled in."""
     page = add_purchase
@@ -346,6 +393,8 @@ def test_a_supplier_in_poland_is_asked_for_more(add_purchase: Page) -> None:
     expect(paid_on).to_be_visible()
     choose(page, "supplier_country", "Poland")
     expect(net).to_be_visible()
+    expect(vat_in_pln).to_be_hidden()
+    choose(page, "currency", "EUR")
     expect(vat_in_pln).to_be_visible()
     choose(page, "currency", "PLN")
     expect(vat_in_pln).to_be_hidden()
@@ -450,9 +499,8 @@ def test_purchases_are_imported_from_ksef_and_answered(add_purchase: Page, user:
 
     page.get_by_role("link", name="enter the payment date").click()
     paid_on, month = page.get_by_label("Paid on"), page.locator("#deducted_in")
-    expect(paid_on).to_be_hidden()
-    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
     expect(paid_on).to_be_visible()
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
     expect(month.locator("option:checked")).to_have_text("November 2027")
     paid_on.fill("2026-12-10")
     paid_on.blur()

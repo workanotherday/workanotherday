@@ -66,7 +66,7 @@ its correction: the next month takes over the excess it carries.
                             {% typed "excess" "carry" as excess_choice %}
                             <div class="flex w-full flex-col gap-3">
                                 <div>
-                                    <div class="field-head"><label for="excess">Excess VAT of <span class="money">{{ excess|money }}</span></label></div>
+                                    <div class="field-head"><label for="excess">Excess VAT of <span class="money">PLN {{ excess|money }}</span></label></div>
                                     <select data-dropdown id="excess" name="excess" class="field w-full" autocomplete="off" data-reveals="refund-part" data-reveals-for="refund">
                                         <option value="carry"{% if excess_choice != "refund" %} selected{% endif %}>Carry over to {{ month.ends|date:"F" }}</option>
                                         <option value="refund"{% if excess_choice == "refund" %} selected{% endif %}>Refund to your bank account</option>
@@ -76,7 +76,7 @@ its correction: the next month takes over the excess it carries.
                                 <fieldset id="refund-part" class="m-0 border-0 p-0"{% if excess_choice != "refund" %} hidden disabled{% endif %}>
                                     {% include "wad/_whole_zlote_field.html" with id="asked_back" label="Refund (P_54)" stored=excess %}
                                     <p class="field-note">The rest is carried over to {{ month.ends|date:"F" }}.</p>
-                                    <p class="field-note">Due within {{ month.refund_days }} days of filing, or later if the tax office checks it. It goes to the bank account the tax office has for you.</p>
+                                    <p class="field-note">Paid within {{ month.refund_days }} days of filing, or later if the tax office checks it. It goes to the bank account the tax office has for you.</p>
                                 </fieldset>
                             </div>
                             {% endif %}
@@ -291,7 +291,7 @@ its correction: the next month takes over the excess it carries.
                             <tr class="border-b border-line">
                                 <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Supplier</th>
                                 <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Invoice</th>
-                                <th class="label text-right py-3 px-3 first:pl-5 last:pr-5">PLN</th>
+                                <th class="label text-right py-3 px-3 first:pl-5 last:pr-5">Net PLN</th>
                                 <th class="label text-right py-3 px-3 first:pl-5 last:pr-5">VAT</th>
                                 <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Deducted</th>
                             </tr>

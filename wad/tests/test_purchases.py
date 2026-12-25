@@ -370,10 +370,11 @@ class RefusalTests(PurchaseTestCase):
             "invoice_number": "Enter the invoice number.",
             "amount": "Enter the amount.",
             "currency": "Choose a currency.",
-            "deduct": "Choose Yes or No.",
             "invoice_date": "Enter the invoice date.",
             "service_end": "Enter the date.",
+            "deduct": "Choose whether to deduct the VAT.",
         }
+        assert list(errors) == [field for field in purchases.FORM_ORDER if field in errors]
 
     def test_an_eu_supplier_without_a_vat_number(self) -> None:
         assert self._refused(supplier_vat_number="") == {"supplier_vat_number": "Enter the supplier's VAT number."}
@@ -544,7 +545,7 @@ class KsefNumberTests(PolishTestCase):
 
     def test_a_number_from_before_the_invoice(self) -> None:
         assert self._refused(ksef_number="1234563218-20261119-0100A0C0FFEE-12") == {
-            "ksef_number": "This number is from 19 November 2026, before the invoice date."
+            "ksef_number": "This number is from 19 November 2026. Check it and the invoice date."
         }
 
     def test_the_same_number_twice(self) -> None:
@@ -696,7 +697,9 @@ class PolishMonthTests(PolishTestCase):
         """One supplied before it and received in it is in it."""
         Seller.objects.filter(pk=self.seller.pk).update(first_month=self.DECEMBER)
 
-        assert self._refused() == {"deducted_in": "JPK_V7M before December 2026 isn't kept here."}
+        assert self._refused() == {
+            "deducted_in": "Choose December 2026 or later, or deduct the VAT in a JPK_V7M filed elsewhere."
+        }
         assert self._added(received_on="2026-12-03").vat_month == self.DECEMBER
         assert self._added(deducted_in="2026-12").vat_month == self.DECEMBER
 

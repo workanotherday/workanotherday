@@ -80,7 +80,7 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
 
         <section>
             <div class="card"><div class="card-head"><h2>Invoice</h2></div>
-            <div class="p-5 grid gap-x-6 gap-y-5 md:grid-cols-2">
+            <div class="p-5 grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
                 <div>
                     <label for="invoice_number" class="form-label">Number <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="text" id="invoice_number" name="invoice_number" maxlength="256" value="{% kept "invoice_number" purchase.invoice_number %}" required class="field w-full figures" {% invalid "invoice_number" %}>
@@ -97,13 +97,13 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
                     <div class="flex gap-2">
                         <input type="text" id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "amount" purchase.amount %}" required class="field min-w-0 flex-1 figures" {% invalid "amount" %}>
                         <div class="w-28">
-                            <select data-dropdown id="currency" name="currency" data-default="EUR" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
+                            <select data-dropdown id="currency" name="currency" data-default="{% if from_poland %}PLN{% else %}EUR{% endif %}" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
                                 {% kept "currency" purchase.currency|default:"EUR" as currency %}
                                 {% include "wad/_currency_options.html" with selected=currency short=True %}
                             </select>
                         </div>
                     </div>
-                    {% if purchase.amount_pln is not None %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.own_rate %} at {{ purchase.rate|nbp_rate }}{% elif purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% endif %}
+                    {% if purchase.amount_pln is not None and purchase.currency != "PLN" %}<p class="field-note figures"><span class="money">PLN {{ purchase.amount_pln|money }}</span>{% if purchase.own_rate %} at {{ purchase.rate|nbp_rate }}{% elif purchase.rate %} at NBP {{ purchase.rate|nbp_rate }} ({{ purchase.rate_date|date:"j M" }}){% endif %}{% if purchase.vat is not None %}, VAT <span class="money">PLN {{ purchase.vat|money }}</span>{% endif %}</p>{% endif %}
                     {% field_error "amount" %}
                     {% field_error "currency" %}
                 </div>

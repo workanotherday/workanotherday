@@ -808,7 +808,7 @@ class PageTests(PurchaseImportTestCase):
             "No purchases added. Left out 2 invoices without VAT. Left out 1 invoice from before 1 October 2026.",
         )
 
-    def test_an_invoice_not_covered_is_named_once_with_what_to_do(self) -> None:
+    def test_an_invoice_not_covered_is_named_until_it_is_added(self) -> None:
         ksef_number = self._taken("FV/1", cash=True)
 
         response = self._press()
@@ -816,6 +816,10 @@ class PageTests(PurchaseImportTestCase):
         self.assertContains(response, "Not imported:")
         self.assertContains(response, reading.CASH_ACCOUNTING)
         self.assertContains(response, f"KSeF number {ksef_number}")
+        self.assertContains(self._tab(), reading.CASH_ACCOUNTING)
+
+        self._added(**POLISH, deduct="yes", ksef_number=ksef_number)
+
         self.assertNotContains(self._tab(), "Not imported:")
 
     def test_an_invoice_that_could_not_be_read_is_named_by_its_ksef_number(self) -> None:

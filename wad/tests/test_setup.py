@@ -368,7 +368,7 @@ class CreateTests(SetupTestCase):
         assert Contract.objects.get(user=self.user).domestic
         assert [text.partition(". ")[0] for text in said(response)] == [
             "Contract created.",
-            "The VAT exemption doesn't cover legal or advisory services (doradztwo)",
+            "If your services are legal or advisory (doradztwo), you can't be VAT-exempt",
         ]
 
     def test_a_business_that_does_not_invoice_keeps_what_it_typed(self) -> None:

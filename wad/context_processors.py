@@ -100,7 +100,24 @@ TAXES = Section(
     "Taxes",
     "taxes",
     "percent",
-    frozenset({"taxes", "obligations", "month", "ewidencja", "filing_list"}),
+    frozenset(
+        {
+            "taxes",
+            "obligations",
+            "month",
+            "ewidencja",
+            "register_entry_edit",
+            "filing_list",
+            "tax_return_list",
+            "vat_ue_list",
+            "vat_ue_month",
+            "vat_list",
+            "vat_month",
+            "purchase_list",
+            "purchase_create",
+            "purchase_edit",
+        }
+    ),
     "tax pages",
 )
 # Settings covers what it opens about logging in: allauth's pages for the password and for

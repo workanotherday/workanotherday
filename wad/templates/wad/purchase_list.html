@@ -14,8 +14,9 @@ do, and the imported purchases to answer, come before the table, whatever their 
     {% include "wad/_tax_year_heading.html" %}
     {% include "wad/_notices.html" with class="mt-6" %}
 
+    <div class="notices mt-6">
     {% if unconverted %}
-    <div class="notice mt-6">
+    <div class="notice">
         <p>No PLN amount yet:</p>
         <ul class="mt-1">
             {% for purchase in unconverted %}
@@ -26,6 +27,7 @@ do, and the imported purchases to answer, come before the table, whatever their 
     {% endif %}
 
     {% include "wad/_purchases_left_by_import.html" %}
+    </div>
 
     <div class="mt-6 flex flex-wrap items-start justify-end gap-3">
         <form method="post" action="{% url 'purchases_import' pk=seller.pk year=year %}" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary"{% if not seller.ksef_token_sealed %} disabled{% endif %}>Import from KSeF</button><span class="reason">Requires a KSeF token.</span></form>
@@ -46,7 +48,7 @@ do, and the imported purchases to answer, come before the table, whatever their 
                         <th class="label text-left py-3 px-5">Invoice</th>
                         <th class="label text-left py-3 px-5">Taxed on</th>
                         <th class="label text-right py-3 px-5">Amount</th>
-                        <th class="label text-right py-3 px-5">PLN</th>
+                        <th class="label text-right py-3 px-5">Net PLN</th>
                         <th class="label text-right py-3 px-5">VAT</th>
                         <th class="label text-left py-3 px-5">Deducted</th>
                         <th class="py-3 px-5"><span class="sr-only">PDF</span></th>
@@ -61,7 +63,7 @@ do, and the imported purchases to answer, come before the table, whatever their 
                         <td class="py-2.5 px-5"><a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a></td>
                         <td class="py-2.5 px-5">{{ purchase.tax_point|date:"j M" }}{% if purchase.payment_date_missing %} <span class="chip chip-due ml-2">Payment date missing</span>{% endif %}</td>
                         <td class="py-2.5 px-5 text-right"><span class="money amount"><span>{{ purchase.currency }}</span><span class="money">{{ purchase.amount|money }}</span></span></td>
-                        <td class="py-2.5 px-5 text-right money">{% if purchase.amount_pln is not None %}{{ purchase.amount_pln|money }}{% endif %}</td>
+                        <td class="py-2.5 px-5 text-right money">{% if purchase.amount_pln is not None %}{% if purchase.domestic %}{{ purchase.net_pln|money }}{% else %}{{ purchase.amount_pln|money }}{% endif %}{% endif %}</td>
                         <td class="py-2.5 px-5 text-right money">{% if purchase.domestic %}{{ purchase.vat_charged_pln|money }}{% elif purchase.vat is not None %}{{ purchase.vat|money }}{% endif %}</td>
                         <td class="py-2.5 px-5">{% if purchase.car %}Half{% else %}{{ purchase.deduct|yesno:"Yes,No," }}{% endif %}</td>
                         <td class="py-2.5 px-5 text-right">{% if purchase.file %}<a href="{% url 'purchase_pdf' pk=purchase.pk %}" class="link">PDF</a>{% endif %}</td>

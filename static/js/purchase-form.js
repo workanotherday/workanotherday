@@ -63,7 +63,7 @@
             'poland-currency': poland && value('currency') !== 'PLN',
             received: !(poland && inKsef),
             // Only where the period ends in a later month than the invoice came in can it decide the month.
-            paid: !poland || Boolean(paid) || (deduct && !lowers && dated && monthOf(end) > monthOf(received)),
+            paid: !poland || Boolean(paid) || (value('deduct') !== 'no' && !lowers && dated && monthOf(end) > monthOf(received)),
             month: poland && deduct && dated,
         };
         for (const each of form.querySelectorAll('[data-asked]')) {
