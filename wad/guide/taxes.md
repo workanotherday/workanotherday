@@ -670,6 +670,11 @@ your invoices and the [entries you add](#earlier) from before your first month i
 If you issue an invoice elsewhere, such as to a private person, select **Add entry** on the Register tab and fill in
 each column from the invoice.
 
+For a buyer in Poland, enter both the country and the NIP:
+
+- Without the country, the invoice is not counted towards the [limit of the VAT exemption](/guide/starting-a-jdg/#vat-limit).
+- With your client's NIP, the client's month counts as invoiced, so you are not offered to invoice it again.
+
 Keep the records five years from the end of the year the tax was due (art. 86 &sect; 1 and art. 70 &sect; 1 of the
 Ordynacja podatkowa). KSeF keeps the invoices sent to it, but not the register. For services supplied abroad, also keep
 the contract, the invoices, the bank statements and the PDF from **Download records** on the contract's Invoices tab.
@@ -904,6 +909,9 @@ page.
   - an invoice issued elsewhere;
   - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
     after it;
+  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4): rent, leasing,
+    telecommunications, security, and ongoing legal or office services (stała obsługa prawna i biurowa). Work Another
+    Day can't recognise these and puts their VAT in the month billed;
   - a VAT registration that took effect after the 1st of the month.
 - From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
   [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting

@@ -28,8 +28,14 @@ What the application does not do, where that is not obvious. The README lists th
 - **One job or pension beside the business is kept.** The dates of a second job after a break, or of a pension that
   starts beside a job, take the first's place, which changes the first's months: they are then worked out with składki
   społeczne. What was recorded as paid stays.
-- **VAT covers only invoices and services bought abroad, at 23%.** Not built: purchases in Poland, other rates, goods,
-  credit notes, partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **VAT covers only invoices to businesses, and services bought abroad at 23%.** An invoice to a business in Poland is
+  at 23% or exempt under art. 113. Not built: invoices to private persons, other rates, other exemptions (art. 43),
+  purchases in Poland, goods, credit notes, partial deduction, quarterly filing, and the VAT-9M of an exempt seller.
+- **Services whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 4 of the VAT act):
+  rent, leasing, telecommunications, security, and ongoing legal or office services. Their VAT is put in the month
+  billed.
+- **The limit of the VAT exemption leaves out services to private persons abroad.** They are usually taxed in Poland
+  (art. 28c of the VAT act) and count, but a register entry counts only where its buyer's country is Poland.
 - **A price raised after a correction that lowered it has its VAT in the lowering correction's month**, also where the
   mistake was in the invoice itself, whose month it then belongs to (art. 29a ust. 17 of the VAT act). Nothing asks
   which of the two was wrong.

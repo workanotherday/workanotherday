@@ -187,14 +187,36 @@ Even if you are exempt from Polish VAT, you may have to register for VAT-UE, and
 
 ### Staying exempt {#vat-exempt}
 
-You are exempt while your sales in Poland are not above 240&nbsp;000&nbsp;zł a year (art. 113 of the
-[VAT act](https://eli.gov.pl/eli/DU/2026/1263)). In your first year, the limit is reduced to the part of the year you
-are in business.
+You are exempt while your sales in Poland, this year and last year, are not above 240&nbsp;000&nbsp;zł a year (art. 113
+of the [VAT act](https://eli.gov.pl/eli/DU/2026/1263)). In your first year, the limit is reduced to the part of the year
+you are in business.
 
 - Services to businesses abroad [do not count](/guide/invoices/#vat) towards the limit. Services to clients in Poland do.
 - The exemption is not for everyone: legal services and advisory services (doradztwo) are excluded, whatever you earn
   (art. 113 ust. 13 pkt 2). If your work or your contract is called consulting, ask Krajowa Informacja Skarbowa before
   your first invoice.
+
+### Near the limit {#vat-limit}
+
+The invoice that takes you over the limit already has VAT (art. 113 ust. 5). Register as an active VAT payer on VAT-R
+before the day you go over it (art. 96 ust. 5).
+
+**In Work Another Day:** the bell tells you when you have used 80% of the limit, and when you go over it. With
+**Enable taxes** on, each year's Overview shows your exempt sales in Poland and the limit. An invoice that would go over
+the limit can't be issued.
+
+Once you are registered, set **VAT** to **Active VAT payer** on the seller's page and enter the day your registration
+took effect. Your invoices to clients in Poland have 23% VAT if the period they bill ends on that day or later.
+
+What counts towards the limit:
+
+- your exempt invoices to clients in Poland and their corrections, by the last day of the period billed. A correction
+  for a later event counts on its issue date;
+- with **Enable taxes** on, the invoices in your [register](/guide/taxes/#register) whose buyer's country is Poland. An
+  entry without a country is not counted, so enter it.
+
+A service to a private person abroad usually counts towards the limit too (art. 28c), but Work Another Day doesn't
+count it. Add it up yourself.
 
 ### Registering for VAT-UE {#vat-ue}
 
