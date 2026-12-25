@@ -196,8 +196,10 @@ class Sale:
 
 @dataclasses.dataclass(frozen=True)
 class Corrected:
-    """An invoice a correction names: its number, and its KSeF number, empty for one issued outside KSeF."""
+    """An invoice a correction names: its issue date, its number, and its KSeF number, empty for one issued
+    outside KSeF."""
 
+    issued_on: datetime.date
     number: str
     ksef_number: str
 
@@ -517,6 +519,14 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
         total = _amount(fa, namespace, "P_15")
         rate = None if currency == nbp.PLN else _stated_rate(fa, namespace)
         not_covered = _not_covered(fa, namespace, currency)
+        corrects = tuple(
+            Corrected(
+                datetime.date.fromisoformat(_text(each, namespace, "DataWystFaKorygowanej")),
+                _text(each, namespace, "NrFaKorygowanej"),
+                _text(each, namespace, "NrKSeFFaKorygowanej"),
+            )
+            for each in fa.iterfind(f"{{{namespace}}}DaneFaKorygowanej")
+        )
     except ValueError, decimal.InvalidOperation:
         return unread
 
@@ -542,10 +552,7 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
         total=total,
         rate=rate,
         items=", ".join(dict.fromkeys(item for item in items if item)),
-        corrects=tuple(
-            Corrected(_text(each, namespace, "NrFaKorygowanej"), _text(each, namespace, "NrKSeFFaKorygowanej"))
-            for each in fa.iterfind(f"{{{namespace}}}DaneFaKorygowanej")
-        ),
+        corrects=corrects,
         not_covered=not_covered,
     )
 

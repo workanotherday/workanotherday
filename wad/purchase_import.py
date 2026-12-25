@@ -110,12 +110,13 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
 
 
 class _Known:
-    """The seller's purchases from Poland, found by an invoice's KSeF number, or its supplier and number."""
+    """The seller's purchases from Poland, found by an invoice's KSeF number, or its supplier, number and
+    year, as a supplier can start its numbers again each year."""
 
     def __init__(self, seller: Seller) -> None:
         self._all: list[Purchase] = []
         self.by_ksef_number: dict[str, Purchase] = {}
-        self._by_number: dict[tuple[str, str], list[Purchase]] = {}
+        self._by_number: dict[tuple[str, str, int], list[Purchase]] = {}
         for purchase in seller.purchases.filter(supplier_country=POLAND):
             self.add(purchase)
 
@@ -123,19 +124,14 @@ class _Known:
         self._all.append(purchase)
         if purchase.ksef_number:
             self.by_ksef_number[purchase.ksef_number] = purchase
-        key = _number_key(purchase.supplier_vat_number, purchase.invoice_number)
+        key = _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date)
         self._by_number.setdefault(key, []).append(purchase)
 
     def typed(self, imported: Purchase) -> Purchase | None:
-        """The purchase typed with an imported one's supplier and number and without a KSeF number, or, the
-        total being the same too, with another one, which was mistyped. One of another year is another
-        invoice, as a supplier can start its numbers again each year."""
-        found = self._by_number.get(_number_key(imported.supplier_vat_number, imported.invoice_number), [])
-        typed = [
-            purchase
-            for purchase in found
-            if not purchase.from_ksef and purchase.invoice_date.year == imported.invoice_date.year
-        ]
+        """The purchase typed with an imported one's supplier, number and year and without a KSeF number, or,
+        the total being the same too, with another one, which was mistyped."""
+        key = _number_key(imported.supplier_vat_number, imported.invoice_number, imported.invoice_date)
+        typed = [purchase for purchase in self._by_number.get(key, []) if not purchase.from_ksef]
         without_number = [purchase for purchase in typed if not purchase.ksef_number]
         mistyped = [purchase for purchase in typed if purchase.ksef_number and purchase.amount == imported.amount]
 
@@ -156,19 +152,19 @@ class _Known:
                 )
 
     def _corrected(self, correction: Purchase) -> Purchase | None:
-        """The supplier's invoice a correction names, by its KSeF number, or else by its number, which a
-        later invoice can repeat: not one dated after the correction, nor one imported under another KSeF
-        number than the correction names. Nothing where that is not here, or is itself a correction leading
-        back to this one."""
+        """The supplier's invoice a correction names, by its KSeF number, or else by its number and
+        year, where that was not imported under another KSeF number than the correction names. Nothing where
+        it is not here, or is itself a correction leading back to this one."""
         nip = correction.supplier_vat_number
-        if not correction.corrects_number:
+        if correction.corrects_date is None:
             return None
 
         found = [
             purchase
-            for purchase in self._by_number.get(_number_key(nip, correction.corrects_number), [])
-            if purchase.invoice_date <= correction.invoice_date
-            and not (correction.corrects_ksef_number and purchase.from_ksef)
+            for purchase in self._by_number.get(
+                _number_key(nip, correction.corrects_number, correction.corrects_date), []
+            )
+            if not (correction.corrects_ksef_number and purchase.from_ksef)
         ]
         corrected = self.by_ksef_number.get(correction.corrects_ksef_number) or (found[0] if len(found) == 1 else None)
         if corrected is None or corrected.supplier_vat_number != nip:
@@ -183,14 +179,14 @@ class _Known:
         return corrected
 
 
-def _number_key(nip: str, number: str) -> tuple[str, str]:
-    return nip, number.casefold()
+def _number_key(nip: str, number: str, issued_on: datetime.date) -> tuple[str, str, int]:
+    return nip, number.casefold(), issued_on.year
 
 
 def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
     """An invoice as a purchase, not saved, whose VAT is still to be decided on. Its PLN amounts are there
     where the invoice is in PLN or states its own rate. A correction of several invoices names none."""
-    corrected = invoice.corrects[0] if len(invoice.corrects) == 1 else reading.Corrected("", "")
+    corrected = invoice.corrects[0] if len(invoice.corrects) == 1 else None
     purchase = Purchase(
         seller=seller,
         supplier_name=invoice.supplier_name[: purchases.LONGEST["supplier_name"]],
@@ -203,8 +199,9 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         service_end=invoice.service_end,
         ksef_number=invoice.ksef_number,
         from_ksef=True,
-        corrects_number=corrected.number,
-        corrects_ksef_number=corrected.ksef_number,
+        corrects_date=corrected.issued_on if corrected else None,
+        corrects_number=corrected.number if corrected else "",
+        corrects_ksef_number=corrected.ksef_number if corrected else "",
         amount=invoice.total,
         currency=invoice.currency,
         net=invoice.net,

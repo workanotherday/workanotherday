@@ -38,14 +38,15 @@ def supplier_invoice(  # noqa: PLR0913
     reverse_charge: bool = False,
     margin: str = NO_MARGIN,
     corrects: Sequence[tuple[str, str]] = (),
+    corrected_on: datetime.date | None = None,
     parts: str = "",
     lines: Sequence[str] = ("<P_7>Phone</P_7>",),
 ) -> bytes:
     """An invoice of `kind` with the amounts of `summary`, by the names of their fields. `dated` is its P_6
-    or OkresFa, `corrects` the numbers and KSeF numbers of the invoices it corrects, `parts` its
-    ZaliczkaCzesciowa, and `lines` what each line states."""
+    or OkresFa, `corrects` the numbers and KSeF numbers of the invoices it corrects, issued on
+    `corrected_on` or else the day it is, `parts` its ZaliczkaCzesciowa, and `lines` what each line states."""
     corrected = "".join(
-        f"<DaneFaKorygowanej><DataWystFaKorygowanej>{issued}</DataWystFaKorygowanej>"
+        f"<DaneFaKorygowanej><DataWystFaKorygowanej>{corrected_on or issued}</DataWystFaKorygowanej>"
         f"<NrFaKorygowanej>{named}</NrFaKorygowanej>"
         + (
             f"<NrKSeF>1</NrKSeF><NrKSeFFaKorygowanej>{ksef_number}</NrKSeFFaKorygowanej>"

@@ -163,9 +163,13 @@ class ReadingTests(SimpleTestCase):
                 assert self._read(**invoice).service_end == datetime.date(2026, 11, day)
 
     def test_what_a_correction_corrects(self) -> None:
-        read = self._read(LESS, kind="KOR", corrects=[("FV/0", KSEF_NUMBER), ("FV/9", "")])
+        october = datetime.date(2026, 10, 5)
+        read = self._read(LESS, kind="KOR", corrects=[("FV/0", KSEF_NUMBER), ("FV/9", "")], corrected_on=october)
 
-        assert read.corrects == (reading.Corrected("FV/0", KSEF_NUMBER), reading.Corrected("FV/9", ""))
+        assert read.corrects == (
+            reading.Corrected(october, "FV/0", KSEF_NUMBER),
+            reading.Corrected(october, "FV/9", ""),
+        )
 
     def test_what_is_not_covered_says_why(self) -> None:
         for reason, summary, invoice in (
@@ -494,6 +498,26 @@ class CorrectionTests(PurchaseImportTestCase):
         for correction in corrections:
             assert self._answers(correction) == (True, False, False)
             assert correction.corrects is None
+
+    def test_one_is_not_linked_to_an_invoice_of_the_same_number_from_the_year_it_comes_in(self) -> None:
+        """It corrects one of 2026 that is not here, after the supplier used its number again, both on an
+        invoice from KSeF and on one typed."""
+        self._taken("15", on=datetime.date(2027, 1, 5))
+        with today_is(datetime.date(2027, 3, 8)):
+            again = {"invoice_date": "2027-01-05", "received_on": "", "service_end": "2027-01-05"}
+            ksef_number = KSEF_NUMBER.replace("20261120", "20270105")
+            typed = self._added(**{**POLISH, **again}, deduct="yes", ksef_number=ksef_number)
+            for day, named in ((2, ("15", "")), (3, (typed.invoice_number, KSEF_NUMBER))):
+                on = datetime.date(2027, 3, day)
+                self._taken(f"KOR/{day}", LESS, kind="KOR", on=on, corrected_on=ISSUED, corrects=[named])
+
+            added = self._import(2027).added
+
+        assert [(each.invoice_number, each.corrects, each.deduct) for each in added] == [
+            ("15", None, None),
+            ("KOR/2", None, None),
+            ("KOR/3", None, None),
+        ]
 
     def test_one_is_not_linked_to_an_invoice_imported_under_another_ksef_number(self) -> None:
         self._taken("15", on=datetime.date(2026, 11, 2))
