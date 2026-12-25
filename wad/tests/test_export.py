@@ -429,6 +429,24 @@ class ExportTests(IsolationTestCase):
 
         assert unnamed == [], " ".join(unnamed)
 
+    def test_a_purchase_from_poland_is_stated_as_it_was_entered(self) -> None:
+        (seller,) = self._records()["sellers"]
+        (stated,) = [each for each in seller["purchases"] if each["supplier_country"] == "PL"]
+
+        expected = {
+            "ksef_number": self.stranger.polish_purchase.ksef_number,
+            "net": "100.00",
+            "vat_charged": "23.00",
+            "net_pln": "100.00",
+            "vat_charged_pln": "23.00",
+            "vat": None,
+            "deduct": True,
+            "car": True,
+            "fixed_asset": True,
+            "deducted_in": stated["vat_month"],
+        }
+        assert {name: stated[name] for name in expected} == expected
+
     def test_records_describe_a_record_as_the_mcp_tools_do(self) -> None:
         """The export is built from the tools' own functions, so the two cannot drift apart.
 
@@ -789,7 +807,7 @@ class FieldWalkTests(IsolationTestCase):
         contribution = ContributionPayment.objects.get(seller=self.stranger.seller)
         ryczalt = TaxPayment.objects.get(seller=self.stranger.seller)
         vat = VatPayment.objects.get(seller=self.stranger.seller)
-        bought = Purchase.objects.get(seller=self.stranger.seller)
+        bought = self.stranger.purchase
         self.elsewhere |= {
             ContributionPayment: self.copy(contribution, paid_on=contribution.paid_on + datetime.timedelta(days=1)),
             TaxPayment: self.copy(ryczalt, paid_on=ryczalt.paid_on + datetime.timedelta(days=1)),

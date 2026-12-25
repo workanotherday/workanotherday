@@ -230,7 +230,7 @@ PURCHASE_FIELDS = {
     "supplier_country": {"type": "string", "description": "The supplier's country, as its ISO code, such as IE."},
     "supplier_vat_number": {
         "type": "string",
-        "description": "The supplier's VAT or tax number. Required for a supplier in the EU.",
+        "description": "The supplier's VAT or tax number, in Poland its NIP. Required for a supplier in the EU.",
     },
     "description": {"type": "string", "description": "What was bought."},
     "invoice_number": {"type": "string", "description": "The invoice's number."},
@@ -246,11 +246,51 @@ PURCHASE_FIELDS = {
     "paid_on": {"type": "string", "description": "The day it was paid, as YYYY-MM-DD. Left out until it is paid."},
     "amount": {
         "type": ["number", "string"],
-        "description": "The invoice's total, to 2 decimal places, with any foreign VAT on it but no Polish VAT.",
+        "description": (
+            "The invoice's total, to 2 decimal places. From Poland, with its VAT. From abroad, with any foreign "
+            "VAT on it but no Polish VAT."
+        ),
     },
     "currency": {"type": "string", "description": "The ISO 4217 code, such as USD."},
-    "deduct": {"type": "boolean", "description": "Whether the purchase is used for the business alone."},
+    "deduct": {
+        "type": "boolean",
+        "description": "Whether to deduct its VAT: the purchase is used for the business alone, or for a car.",
+    },
+    "car": {
+        "type": "boolean",
+        "description": "Whether it is for a car also used privately, whose VAT is deducted by half.",
+    },
+    "net": {
+        "type": ["number", "string"],
+        "description": "The net of the lines with VAT, to 2 decimal places. Required for a supplier in Poland.",
+    },
+    "vat_charged": {
+        "type": ["number", "string"],
+        "description": "The VAT on the invoice, to 2 decimal places. Required for a supplier in Poland.",
+    },
+    "vat_charged_pln": {
+        "type": ["number", "string"],
+        "description": "The VAT in PLN, as on the invoice. Required for a supplier in Poland if currency isn't PLN.",
+    },
+    "ksef_number": {
+        "type": "string",
+        "description": "The KSeF number of an invoice from Poland, if it has one. Its date replaces received_on.",
+    },
+    "fixed_asset": {
+        "type": "boolean",
+        "description": "From Poland: whether it is equipment or a vehicle, bought to use for more than a year.",
+    },
+    "deducted_in": {
+        "type": "string",
+        "description": (
+            "The month to deduct the VAT of an invoice from Poland in, as YYYY-MM: one of the three after the "
+            "usual one. Left out for the usual one."
+        ),
+    },
 }
+# How the purchase's form sends its yes/no fields, and which others are amounts.
+PURCHASE_ANSWERS = {"deduct": ("yes", "no"), "car": ("1", ""), "fixed_asset": ("1", "")}
+PURCHASE_AMOUNTS = frozenset({"amount", "net", "vat_charged", "vat_charged_pln"})
 PURCHASE_REQUIRED = (
     "supplier_name",
     "supplier_country",
@@ -1702,7 +1742,7 @@ def _taxpayer_month(user: User, arguments: dict, year: int, month: int) -> tuple
 
 
 def list_purchases(user: User, arguments: dict) -> dict:
-    """A year's purchases from foreign suppliers, by the year each is taxed in."""
+    """A year's purchases, by the year of the JPK_V7M that states each."""
     seller = _vat_payer(_owned_taxpayer(user, arguments))
     year = _year(arguments)
 
@@ -1812,13 +1852,14 @@ def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) ->
     refuse with what to enter in each field."""
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
-        if name == "deduct":
+        if name in PURCHASE_ANSWERS:
             if not isinstance(value, bool):
-                not_boolean = "deduct must be true or false."
+                not_boolean = f"{name} must be true or false."
                 raise ToolError(not_boolean)
-            form[name] = "yes" if value else "no"
+            yes, no = PURCHASE_ANSWERS[name]
+            form[name] = yes if value else no
         else:
-            form[name] = _figure(value, name) if name == "amount" else _text(value, name)
+            form[name] = _figure(value, name) if name in PURCHASE_AMOUNTS else _text(value, name)
 
     fields, errors = purchases.submitted(purchase.seller, form, purchase)
     if errors:
@@ -2442,34 +2483,42 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="list_purchases",
-        title="List purchases from abroad",
+        title="List purchases",
         group=Group.TAXES,
-        summary="A year's purchases from foreign suppliers, with their VAT.",
+        summary="A year's purchases, with their VAT.",
         description=(
-            "The services an active VAT payer bought from suppliers outside Poland, which it accounts for "
-            "the Polish VAT on itself at 23%, by the year of tax_point: paid_on where that is before "
-            "service_end, service_end otherwise. amount_pln is the amount at NBP's rate for the last "
-            "working day before tax_point, and vat is 23% of it. Both are null until the rate is known: once "
-            "tax_point has come, the user opens the year's Purchases tab in the app to convert the amount. With "
-            "deduct true the same VAT is deducted in the same month. payment_date_missing is true where "
-            "paid_on is null and service_end is after invoice_date: paid before service_end, it may belong "
-            "to an earlier month. pdf is the name of the invoice's PDF kept with it, or null. Refused for "
-            "a seller whose vat_registered_from is null."
+            "What an active VAT payer bought, by the year of vat_month, the first of the month whose JPK_V7M "
+            "states it. tax_point is paid_on where that is before service_end, service_end otherwise. "
+            "For services from a supplier outside Poland the seller accounts for the Polish VAT itself: "
+            "amount_pln is the amount at NBP's rate for the last working day before tax_point, vat is 23% of it, "
+            "and with deduct true the same VAT is deducted in the same month. A supplier in Poland charges the "
+            "VAT: net, vat_charged and vat_charged_pln are what the invoice states, net_pln is net at NBP's rate, "
+            "vat is null, and with deduct true vat_charged_pln is deducted in vat_month. That is the later of the "
+            "months of tax_point and received_on, or deducted_in where the user chose one. With car true half "
+            "the VAT is deducted. fixed_asset is stated apart in the JPK_V7M. Negative amounts are a supplier's "
+            "correction. The amounts in PLN are null until NBP's rate is known: once tax_point has come, the user "
+            "opens the year's Purchases tab in the app to convert the amount. payment_date_missing is true where "
+            "paid_on is null and paying before service_end may move the purchase to an earlier month. deduct "
+            "is null until the user answers it. pdf is the name of the invoice's PDF kept with it, or null. "
+            "Refused for a seller whose vat_registered_from is null."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=list_purchases,
     ),
     Tool(
         name="create_purchase",
-        title="Add a purchase from abroad",
+        title="Add a purchase",
         group=Group.TAXES,
-        summary="Add a purchase from a foreign supplier.",
+        summary="Add a purchase.",
         description=(
-            "Adds an active VAT payer's purchase of services from a supplier outside Poland, as Add "
-            "purchase in the app does. Ask the user whether the purchase is used for the business alone "
-            "before giving deduct, and when it was paid where service_end is after invoice_date. A "
-            "supplier in the EU must have a VAT number. A Polish supplier, a negative amount, and a "
-            "purchase taxed before the seller's vat_registered_from or first_month are refused. Each field "
+            "Adds an active VAT payer's purchase, of services from a supplier outside Poland or of anything "
+            "from one in Poland, as Add purchase in the app does. Ask the user whether the purchase is used for "
+            "the business alone, or for a car also used privately, before giving deduct and car, and when it was "
+            "paid where service_end is after invoice_date. The VAT on hotels and restaurants in Poland can't be "
+            "deducted. A supplier in the EU must have a VAT number. From Poland, net and vat_charged are required, "
+            "and a supplier's correction is a purchase with the differences, negative where it lowers the "
+            "invoice. An invoice from Poland without VAT, a negative amount from abroad, and a purchase taxed "
+            "before the seller's vat_registered_from or first_month are refused. Each field "
             "refused is answered with what to enter in it, and nothing saved. "
             "Calling it twice adds two. Answers with the purchase as list_purchases states it, and in "
             "same_invoice_ids the seller's other purchases with the same supplier and invoice number: tell "
@@ -2483,13 +2532,13 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="update_purchase",
-        title="Edit a purchase from abroad",
+        title="Edit a purchase",
         group=Group.TAXES,
-        summary="Edit a purchase from a foreign supplier.",
+        summary="Edit a purchase.",
         description=(
             "Changes the fields given on a purchase list_purchases lists, as Save on its form in the app "
             "does, the fields not given staying as they are. An empty string clears an optional field. A "
-            "change to the amount, the currency or the tax point converts it to PLN again. Refused as "
+            "change to the amount, the net, the currency or the tax point converts it to PLN again. Refused as "
             "create_purchase is, with nothing saved. Answers as create_purchase does: same_invoice_ids lists "
             "every match, those the user knows of already included."
         ),
@@ -2501,9 +2550,9 @@ TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="delete_purchase",
-        title="Delete a purchase from abroad",
+        title="Delete a purchase",
         group=Group.TAXES,
-        summary="Delete a purchase from a foreign supplier.",
+        summary="Delete a purchase.",
         description=(
             "Deletes a purchase with its PDF, as Delete purchase on its form in the app does. Answers with "
             "the id and invoice number deleted."
