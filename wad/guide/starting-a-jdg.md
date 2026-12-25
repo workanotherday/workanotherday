@@ -247,7 +247,7 @@ Some services are taxed where they take place, such as a hotel, a restaurant or 
 ust. 1 lists the exceptions). If that is abroad, you don't owe Polish VAT.
 
 File VAT-9M and pay the VAT by the 25th of the month after the one the purchase counts in (art. 99 ust. 9 and art. 103
-ust. 1). That is [not always the month of its invoice](/guide/taxes/#vat-purchases): API use in April, billed in May,
+ust. 1). That is [not always the month of its invoice](/guide/taxes/#vat-abroad): API use in April, billed in May,
 counts in April. If you stated on VAT-R that you will buy goods from other EU countries, file VAT-8 instead.
 
 **In Work Another Day:** enter the date on the seller's page under **Registered for VAT-UE from**. Each month's

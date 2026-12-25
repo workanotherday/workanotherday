@@ -55,7 +55,7 @@ its correction: the next month takes over the excess it carries.
                             {% typed "complete" as was_complete %}
                             <div class="notice w-full">
                                 {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.to_private_person %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
-                                {% for purchase, by in payment_dates_missing %}<p>No payment date for <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span>. Enter it if you paid by {{ by|date:"j F Y" }}.</p>{% endfor %}
+                                {% for purchase, by in payment_dates_missing %}<p>Enter the payment date of <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span> if you paid it by {{ by|date:"j F Y" }}.</p>{% endfor %}
                             </div>
                             <div>
                                 <label class="choice"><input type="checkbox" id="complete" name="complete" class="check"{% if was_complete %} checked{% endif %} {% invalid "complete" %}>Nothing else to report for {{ month.date|date:"F" }}</label>
@@ -289,21 +289,21 @@ its correction: the next month takes over the excess it carries.
                     <table class="w-full border-collapse text-sm whitespace-nowrap">
                         <thead>
                             <tr class="border-b border-line">
-                                <th class="label text-left py-3 px-5">Supplier</th>
-                                <th class="label text-left py-3 px-5">Invoice</th>
-                                <th class="label text-right py-3 px-5">PLN</th>
-                                <th class="label text-right py-3 px-5">VAT</th>
-                                <th class="label text-left py-3 px-5">Deducted</th>
+                                <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Supplier</th>
+                                <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Invoice</th>
+                                <th class="label text-right py-3 px-3 first:pl-5 last:pr-5">PLN</th>
+                                <th class="label text-right py-3 px-3 first:pl-5 last:pr-5">VAT</th>
+                                <th class="label text-left py-3 px-3 first:pl-5 last:pr-5">Deducted</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for purchase in month.purchases %}
                             <tr{% if not forloop.last %} class="border-b border-line"{% endif %}>
-                                <td class="py-2.5 px-5 max-w-[12rem] truncate" title="{{ purchase.supplier_name }}" data-unmarked>{{ purchase.supplier_name }}</td>
-                                <td class="py-2.5 px-5"><a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a></td>
-                                <td class="py-2.5 px-5 text-right money">{% if purchase.domestic %}{{ purchase.net_pln|money }}{% else %}{{ purchase.amount_pln|money }}{% endif %}</td>
-                                <td class="py-2.5 px-5 text-right money">{% if purchase.domestic %}{{ purchase.vat_charged_pln|money }}{% else %}{{ purchase.vat|money }}{% endif %}</td>
-                                <td class="py-2.5 px-5">{% if purchase.car %}Half{% else %}{{ purchase.deduct|yesno:"Yes,No" }}{% endif %}</td>
+                                <td class="py-2.5 px-3 first:pl-5 last:pr-5 max-w-[12rem] truncate" title="{{ purchase.supplier_name }}" data-unmarked>{{ purchase.supplier_name }}</td>
+                                <td class="py-2.5 px-3 first:pl-5 last:pr-5"><a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a></td>
+                                <td class="py-2.5 px-3 first:pl-5 last:pr-5 text-right money">{% if purchase.domestic %}{{ purchase.net_pln|money }}{% else %}{{ purchase.amount_pln|money }}{% endif %}</td>
+                                <td class="py-2.5 px-3 first:pl-5 last:pr-5 text-right money">{% if purchase.domestic %}{{ purchase.vat_charged_pln|money }}{% else %}{{ purchase.vat|money }}{% endif %}</td>
+                                <td class="py-2.5 px-3 first:pl-5 last:pr-5">{% if purchase.car %}Half{% else %}{{ purchase.deduct|yesno:"Yes,No" }}{% endif %}</td>
                             </tr>
                             {% endfor %}
                         </tbody>

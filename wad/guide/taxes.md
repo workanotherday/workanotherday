@@ -381,15 +381,81 @@ Keep each VAT-UE and its UPO for five years from the end of the year it was due 
 
 For an active VAT payer (czynny podatnik VAT) who files every month.
 
-When you buy a service from a supplier abroad, such as hosting or software, you owe the VAT on it, not the supplier.
-This is import usług (art. 17 ust. 1 pkt 4 of the [VAT act](https://eli.gov.pl/eli/DU/2026/1263)). The VAT is 23% of the
-price. If you use the service for the business alone, you deduct the same amount in the same month, so the VAT costs you
-nothing.
-
 On the seller's page, set **VAT** to **Active VAT payer** and enter the day your registration took effect. Each year's
 taxes then have a **VAT** tab and a **Purchases** tab.
 
-### Purchases {#vat-purchases}
+What you buy for the business counts in one of two ways:
+
+- **From a supplier in Poland**: the supplier charges you VAT (podatek naliczony). You [deduct it](#vat-purchases) from
+  the VAT you owe.
+- **From a supplier abroad**, such as hosting or software: you [owe the VAT yourself](#vat-abroad), and usually deduct
+  the same amount.
+
+### Purchases in Poland {#vat-purchases}
+
+1. Once the month is over, open the year's Purchases tab and select **Import from KSeF**. It adds the invoices your
+   suppliers sent to KSeF. Your [KSeF token](/guide/ksef/#token) needs **Przeglądanie faktur**.
+2. Under **Deduct VAT?**, choose an [answer](#vat-deduct) for each invoice and select **Save**. The answer you last gave
+   for the same supplier is already chosen. You can't produce a month's JPK_V7M until each of its invoices has one.
+3. If an invoice with VAT is not in KSeF, select **Add purchase** and enter it.
+4. [Produce the month's JPK_V7M](#vat-month).
+
+The import leaves out invoices without VAT, as they have nothing to deduct. **Not imported** names each invoice that is
+not covered, such as one with reverse charge (odwrotne obciążenie), cash accounting (metoda kasowa) or a margin scheme
+(procedura marży), and says what to do about it. The list is shown once. To see it again, import again.
+
+You deduct the VAT in the month you received the invoice, or in the month the supplier's VAT fell due if that is later
+(art. 86 ust. 10 and 10b of the [VAT act](https://eli.gov.pl/eli/DU/2026/1263)). You receive an invoice in KSeF on the
+day it gets its KSeF number (art. 106na ust. 3). If that month's JPK_V7M is already filed, the VAT goes in the first of
+the next three months not filed yet (art. 86 ust. 11). To choose the month yourself, open the purchase and use
+**Deduct in**.
+
+From 1 January 2027, a transfer for an invoice in KSeF must state its KSeF number, if you and the supplier are both
+active VAT payers (art. 108g). The number is on the purchase's page.
+
+KSeF keeps an invoice for 10 years from the end of the year it was issued in (art. 112aa). To see it, log in to
+[Aplikacja Podatnika KSeF](https://ap.ksef.mf.gov.pl/), open **Lista faktur**, then **Faktury zakupowe**, and look it up
+by its KSeF number.
+
+#### Phone, energy, rent and leasing {#vat-by-invoice}
+
+You can deduct the VAT on phone, internet, energy, rent and leasing in the month you received the invoice or in one of
+the next three, even if you haven't paid or the period it covers ends later (art. 19a ust. 5 pkt 4 and art. 86 ust. 11).
+
+- If you add the invoice yourself, enter the invoice date in **Service period ends**.
+- If it comes from KSeF, its VAT is deducted in the month its period ends. If you paid before that, enter the day in
+  **Paid on** to deduct it sooner.
+- If Work Another Day would deduct it after these four months, choose **No** and file the JPK_V7M of one of them
+  elsewhere, with this VAT.
+
+For anything else you pay in advance, such as a yearly subscription, enter the day you paid in **Paid on**. Until you
+do, the VAT is deducted in the month the period ends.
+
+#### Corrections from suppliers {#vat-supplier-corrections}
+
+A supplier's correction is a purchase of its own.
+
+- A correction imported from KSeF gets the same answer as the invoice it corrects. If it corrects several invoices, or
+  one that is not in your purchases, choose the answer yourself.
+- If you add one yourself, enter the differences, with a minus where it lowers the invoice.
+
+A correction that lowers the VAT counts in the month you received it, or in the month you deduct the invoice if that is
+later (art. 86 ust. 19a).
+
+#### Invoices unpaid for 90 days {#vat-unpaid}
+
+If you haven't paid a supplier in Poland within 90 days after the due date, you must take back the VAT you deducted. You
+do it in the month the 90th day falls in, unless you pay by the end of that month (art. 89b ust. 1 and 1a). If you paid
+part, you take back the VAT on the rest.
+
+Work Another Day doesn't track this. File that month's JPK_V7M elsewhere. Once you pay, you can deduct the VAT again in
+the month you paid (ust. 4). File that month elsewhere too.
+
+### Purchases from abroad {#vat-abroad}
+
+When you buy a service from a supplier abroad, such as hosting or software, you owe the VAT on it, not the supplier.
+This is import usług (art. 17 ust. 1 pkt 4). The VAT is 23% of the price. If you use the service for the business alone,
+you deduct the same amount in the same month, so the VAT costs you nothing.
 
 If you are not registered as a VAT-UE taxpayer, register on [VAT-R](https://www.biznes.gov.pl/pl/portal/ou305), part
 C.3, before your first purchase of a service such as software from a supplier abroad. Give the supplier your VAT number,
@@ -421,8 +487,18 @@ go on the [VAT-UE](#vat-ue).
 
 ### Deduct VAT {#vat-deduct}
 
-- **Yes**: you use the purchase for the business alone. There is no VAT to pay on it.
-- **No**: you also use it privately. You pay its whole VAT.
+- **Yes**: you use the purchase for the business alone.
+- **Half for a car**: you also use the car privately. It covers buying, leasing, fuel and repairs (art. 86a ust. 1 and
+  2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
+- **No**: you also use the purchase privately, or it is a hotel or a restaurant (art. 88 ust. 1 pkt 4). If the supplier
+  is abroad, you pay its whole VAT.
+
+To choose **Yes** for a passenger car, you must use it for the business alone, keep a mileage log (ewidencja przebiegu
+pojazdu) and report the car on [VAT-26](https://eli.gov.pl/eli/DU/2021/1790). VAT-26 is due by the 25th of the month
+after your first expense on the car, and no later than the day you send that month's JPK_V7M (art. 86a ust. 4 and 12).
+
+For a purchase in Poland such as a laptop or a car, tick **Equipment or a vehicle, bought to use for more than a year**.
+The JPK_V7M lists the VAT on these (środki trwałe) separately.
 
 ### Each month {#vat-month}
 
@@ -434,10 +510,12 @@ If a client is a private person, you issue its invoices elsewhere. Add them to t
 
 If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
-1. Issue the month's invoices and add its purchases, with the payment date of any you paid in advance.
+1. Issue the month's invoices. [Import](#vat-purchases) or add its purchases, with the payment date of any you paid in
+   advance.
 2. Once the month is over, open it on the VAT tab and select **Produce JPK_V7M**. File the months in order.
    - In your first month in Work Another Day, the page may ask for the **Excess VAT carried over** from the month
      before. Enter field P_62 of that month's JPK_V7M, or 0 if it has none.
+   - If you deduct more VAT than you owe, choose whether to carry it over or [ask for a refund](#vat-refund).
 3. Enter the przychód from your PIT return for the year the form names (two years back), or 0 if you filed none. Select
    **Send**.
 4. The answer comes within a few hours. Error 419 means the przychód does not match the tax office's figure.
@@ -462,7 +540,25 @@ On the demo, any przychód works.
 
 If the month's page tells you to file elsewhere, do that, and record the date and the figures under **Filed elsewhere**.
 
-If you deduct more VAT than you owe, the difference is carried over to the next month.
+### Refund {#vat-refund}
+
+If a month deducts more VAT than you owe, its page asks what to do with the **Excess VAT** when you produce its first
+JPK_V7M:
+
+- **Carry over**: it lowers the VAT of the next month.
+- **Refund to your bank account**: enter how much. The rest is carried over.
+
+| The month has                            | The refund is due within                 |
+| ---------------------------------------- | ---------------------------------------- |
+| A sale taxed in Poland, or a sale abroad | 40 days of filing (art. 87 ust. 2 and 5) |
+| No such sale                             | 180 days of filing (ust. 5a)             |
+
+The tax office can take longer if it checks the refund. It pays into the account it has for your business, which must be
+with a bank or SKOK in Poland. You [report your accounts](/guide/starting-a-jdg/#bank) in CEIDG.
+
+If you delete a JPK_V7M that asks for a refund, choose the refund again. Once a JPK_V7M is filed, you can't change the
+choice in Work Another Day. A correction keeps the refund. If it leaves less excess VAT than the refund, file the
+correction elsewhere.
 
 ### GTU_12 {#vat-gtu-12}
 
@@ -500,12 +596,13 @@ If you entered the month's figures yourself under **Filed elsewhere**, correct i
 figures under **Corrected elsewhere**.
 
 If the VAT to pay went up, pay the difference. You may owe interest on it from the day after the month's due date. A
-forgotten purchase with its VAT deducted usually adds nothing to pay.
+forgotten purchase from abroad with its VAT deducted usually adds nothing to pay. A forgotten invoice from a supplier in
+Poland usually needs no correction: its VAT is deducted in the first of the next three months you haven't filed.
 
 A correction can change the VAT carried over to the next month. The next month then asks for a correction too.
 
-Keep each supplier's invoice, each JPK_V7M and its UPO for five years from the end of the year the VAT was due (art.
-112).
+Keep each JPK_V7M and its UPO, and each supplier's invoice that is not in KSeF, for five years from the end of the year
+the VAT was due (art. 112).
 
 ## After the year {#after-the-year}
 
@@ -893,16 +990,21 @@ page.
 - The VAT-9M of a seller exempt from VAT, for services bought from abroad.
 - For an active VAT payer:
   - filing every quarter (JPK_V7K);
-  - purchases from suppliers in Poland;
-  - goods, fixed assets and car expenses;
-  - services with another VAT rate in Poland, such as e-books, or exempt there, such as insurance;
-  - services taxed where they take place, such as hotels, restaurants and tickets to events you attend in person;
-  - deducting part of a purchase's VAT;
-  - a purchase with only part of its price paid in advance;
-  - a supplier's credit note, or a discount or refund after the purchase;
-  - a refund of VAT to your bank account.
+  - goods from abroad;
+  - services from abroad with another VAT rate in Poland, such as e-books, or exempt there, such as insurance;
+  - services abroad taxed where they take place, such as hotels, restaurants and tickets to events you attend in person;
+  - deducting part of a purchase's VAT, other than half for a car. This includes the part you deduct if some of your
+    sales are exempt (art. 90), and later adjustments for equipment (art. 90a and 91);
+  - a purchase from abroad with only part of its price paid in advance;
+  - a credit note from a supplier abroad, or a discount or refund after the purchase;
+  - a VAT refund within 25 days, or one put towards other taxes.
 - A JPK_V7M for a month with any of these. File it elsewhere instead:
   - a purchase from abroad that is not covered above;
+  - an invoice from a supplier in Poland with reverse charge (odwrotne obciążenie);
+  - VAT to deduct on an invoice with cash accounting (metoda kasowa) you paid that month;
+  - VAT to deduct on a [phone, energy, rent or leasing](#vat-by-invoice) invoice whose period ends too late to
+    deduct it here;
+  - VAT to take back on an [invoice unpaid for 90 days](#vat-unpaid), or to deduct again once you pay it;
   - an invoice issued or paid before the end of the period it bills. If you were paid in an earlier month, file that
     month elsewhere too;
   - a correction raising the price because of a later event;

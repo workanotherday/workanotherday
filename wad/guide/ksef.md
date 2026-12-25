@@ -27,7 +27,8 @@ generate a token, and enter it on the seller.
 </div>
 
 Work Another Day sends invoices under your NIP with a KSeF token. With the same token, it
-[imports the invoices](/guide/taxes/#earlier) you issued before your first month in Work Another Day.
+[imports the invoices](/guide/taxes/#earlier) you issued before your first month in Work Another Day and, for an active
+VAT payer, [those of your suppliers](/guide/taxes/#vat-purchases).
 
 1. Log in to [Aplikacja Podatnika KSeF](https://ap.ksef.mf.gov.pl/) with Profil Zaufany, a qualified signature or your
    bank's login.

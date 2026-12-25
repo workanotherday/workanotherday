@@ -599,8 +599,9 @@ class SeededSubmissionsTests(SubmissionsTestCase):
     def test_the_active_vat_payer_has_one_month_filed_and_paid_and_one_open(self) -> None:
         """Registered in September, with two purchases a month: the German supplier's VAT is deducted,
         with the invoice's PDF kept, and the American's is to pay, 23% of USD 24 at 3.60, beside the
-        PLN 3450 on each month's invoice to a client in Poland. The
-        American's latest, billed ahead, misses its payment date. Seeded again, it is as it was."""
+        PLN 3450 on each month's invoice to a client in Poland. October has three purchases in Poland
+        too, and one from KSeF waits to be answered. The American's latest, billed ahead, misses its
+        payment date. Seeded again, it is as it was."""
         call_command("seed_dev", stdout=StringIO())
 
         seller = Seller.objects.get(name=seed_dev.VAT_SELLER_NAME)
@@ -616,15 +617,21 @@ class SeededSubmissionsTests(SubmissionsTestCase):
             (9, "DE", True, True),
             (10, "US", False, False),
             (10, "DE", True, True),
+            (10, "PL", True, True),
+            (10, "PL", True, True),
+            (10, "PL", True, True),
+            (11, "PL", None, False),
             (12, "US", False, False),
         ]
+        assert [each.supplier_name for each, _ in purchases.to_answer(seller)] == [seed_dev.VAT_KSEF_SUPPLIER.name]
         assert [each.invoice_number for each in purchases.missing_payment_date(seller)] == ["US-20261116"]
         assert owed[9].standing.is_settled
         assert (owed[9].to_pay, owed[9].paid_on, owed[9].rest) == (3470, datetime.date(2026, 10, 20), 0)
         filed = seller.vat_returns.get()
         assert filed.filed_on == datetime.date(2026, 10, 20)
         assert b"<DataWytworzeniaJPK>2026-10-20T" in bytes(filed.xml)
-        assert (owed[10].to_pay, owed[10].rest, owed[10].standing.filed) == (3470, 3470, None)
+        # Less 184 of rent, 28.75 for the car and 1380 for the laptop.
+        assert (owed[10].to_pay, owed[10].rest, owed[10].standing.filed) == (1877, 1877, None)
         invoices = Invoice.objects.filter(seller=seller).order_by("period_start")
         assert [(each.vat_treatment, each.gross_total, each.paid_on) for each in invoices] == [
             (VatTreatment.STANDARD, 18450, datetime.date(2026, 10, 29)),
@@ -737,6 +744,16 @@ class SeedDevSubmissionsTests(SubmissionsTestCase):
         ]
         assert len(self._sent_to_ksef()) == 4
         assert len(self.gateway.documents()) == 4
+
+    def test_a_database_seeded_again_from_nothing_months_later_has_a_purchase_to_answer(self) -> None:
+        """The invoice the fake KSeF holds from May is from before the new seller was an active VAT payer."""
+        self._seed(on=datetime.date(2026, 5, 11))
+        call_command("flush", interactive=False, verbosity=0)
+
+        self._seed()
+
+        waiting = purchases.to_answer(Seller.objects.get(name=seed_dev.VAT_SELLER_NAME))
+        assert [purchase.supplier_name for purchase, _ in waiting] == [seed_dev.VAT_KSEF_SUPPLIER.name]
 
     def test_a_file_of_another_year_held_by_the_fake_leaves_last_years_corrections_to_send(self) -> None:
         """Seeded first with the fakes off, then this year's file sent to the fake gateway."""

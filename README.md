@@ -8,6 +8,7 @@ For a sole trader in Poland (JDG) taxed on ryczałt it also:
 - sends invoices to KSeF, Poland's e-invoicing system, and emails them to the buyer
 - converts revenue to PLN at NBP's rates and keeps the revenue register
 - works out each month's ryczałt and ZUS contributions, with the account numbers to pay them to
+- imports an active VAT payer's purchases from KSeF, to deduct their VAT
 - files JPK_EWP, PIT-28, VAT-UE and, for an active VAT payer, JPK_V7M with the Ministry of Finance
 
 A contractor in another country can use the calendar and the invoices. The interface is in English, with the Polish
@@ -21,7 +22,7 @@ This repository holds the core of the application behind <https://workanother.da
 - VAT rates other than 23% on invoices, and invoices from a seller in Poland to private persons.
 - Sending ZUS documents: it makes the DRA as a file, which you import and sign in ZUS's own system.
 - A year with the business suspended.
-- An active VAT payer's purchases other than services bought abroad and taxed at 23%.
+- Goods an active VAT payer buys abroad, and services it buys there at another rate than 23%.
 
 The rest is in [known gaps](docs/known-gaps.md).
 
