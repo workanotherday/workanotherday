@@ -412,6 +412,16 @@ class TaxedSaleTests(PolishSaleTestCase):
         with today_is(PAID_ON):
             assert "without VAT at NBP rate 4.1" in self.client.get(reverse("index")).content.decode()
 
+    def test_a_paid_invoice_in_pln_states_no_exchange_difference(self) -> None:
+        """Its payment is worth what the invoice is, and the buyer paid more than the net amount."""
+        paid = self._issue(self._draft())
+        record_payment(paid, PAID_ON)
+        page = self._page(paid)
+
+        assert "Przychód in PLN" in page
+        assert "Paid without VAT" not in page
+        assert "FX difference" not in page
+
     def test_a_test_in_ksef_demo_says_the_buyer_can_see_it(self) -> None:
         """Only a buyer in Poland, by its NIP."""
         line = "The buyer can see the test invoice in KSeF demo."
