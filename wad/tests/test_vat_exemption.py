@@ -7,7 +7,7 @@ import decimal
 import re
 
 import pytest
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 
 from wad import drafting, notifications, vat_exemption
@@ -15,6 +15,7 @@ from wad.invoicing import contract_missing, draft_missing, missing_sentence, ref
 from wad.ksef import submission
 from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
 from wad.templatetags.money import money
+from wad.tests.clock import today_is
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_vat_treatment import PolishSaleTestCase
 
@@ -261,3 +262,75 @@ class ShownTests(ExemptSaleTestCase):
         self._issue(self._draft(("1", str(LIMIT))))
 
         assert [each.url for each in self._bell()] == [reverse("seller_edit", kwargs={"pk": self.seller.pk})]
+
+
+class PageTests(ExemptSaleTestCase):
+    """What the pages offer for an exempt sale, as they do for any other issued here."""
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+
+    def _page(self, name: str, **kwargs: object) -> str:
+        return self.client.get(reverse(name, kwargs=kwargs)).content.decode()
+
+    def test_an_exempt_invoice_is_corrected_from_its_page(self) -> None:
+        issued = self._issue(self._draft())
+        page = reverse("invoice_correct", kwargs={"pk": issued.pk})
+        assert page in self._page("invoice_detail", pk=issued.pk)
+
+        self.client.post(
+            page,
+            {
+                "reason": "Wrong number of days",
+                "cause": Invoice.CorrectionCause.MISTAKE,
+                "position": ["1"],
+                "description": ["Work"],
+                "days": ["8"],
+                "rate": ["1000.00"],
+            },
+        )
+
+        correction = Invoice.objects.get(corrects=issued)
+        assert (correction.vat_treatment, correction.difference, correction.vat_total) == ("zw", D(-2000), D(0))
+        assert vat_exemption.refusal(correction) == ""
+
+    def test_a_month_in_the_register_is_offered_neither_on_the_dashboard_nor_on_the_contract(self) -> None:
+        """The one before it, which is not there, is offered on the contract's Invoices tab."""
+        february, march = (
+            reverse("invoice_create", kwargs={"pk": self.contract.pk, "year": YEAR, "month": number})
+            for number in (MARCH - 1, MARCH)
+        )
+        with today_is(datetime.date(YEAR, MARCH + 1, 1)):
+            assert march in self._page("index")
+            assert march in self._page("invoice_list", pk=self.contract.pk)
+            self._entry(5000, last_day(MARCH))
+
+            dashboard = self._page("index")
+            listed = self._page("invoice_list", pk=self.contract.pk)
+            summary = self._page("monthly_summary", pk=self.contract.pk)
+
+        assert march not in dashboard
+        assert "In register" in dashboard
+        for page in (listed, summary):
+            assert (february in page, march in page) == (True, False)
+
+    def test_one_in_another_currency_waits_for_the_end_of_its_period(self) -> None:
+        """Its amount in PLN, which counts into the limit, is known only from then. One in PLN doesn't wait,
+        where nothing else makes it."""
+        Seller.objects.filter(pk=self.seller.pk).update(taxes_enabled=False)
+        self.contract.refresh_from_db()
+        waits = f"This invoice can be issued from {last_day(MARCH):%-d %B %Y}."
+
+        drafts = [(self._draft(currency=currency), waiting) for currency, waiting in (("EUR", True), ("PLN", False))]
+
+        with today_is(datetime.date(YEAR, MARCH, 20)), override_settings(DEBUG=False):
+            for record, waiting in drafts:
+                with self.subTest(currency=record.currency):
+                    assert (waits in self._page("invoice_detail", pk=record.pk)) is waiting
+
+                    self.client.post(reverse("invoice_send_stored", kwargs={"pk": record.pk}))
+                    said = self._page("invoice_detail", pk=record.pk)
+                    assert (f"Not sent: t{waits[1:]}" in said) is waiting
+                    assert Invoice.objects.get(pk=record.pk).state == Invoice.State.DRAFT

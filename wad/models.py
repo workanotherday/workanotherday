@@ -2601,7 +2601,7 @@ class InvoiceLine(models.Model):
     def vat(self) -> decimal.Decimal:
         """The VAT on the net value, rounded line by line as KSeF is sent it. 0 where none is charged."""
         if not self.invoice.vat_rate:
-            return decimal.Decimal(0)
+            return decimal.Decimal("0.00")
 
         return (self.net_value * VAT_RATE).quantize(GROSZ, rounding=decimal.ROUND_HALF_UP)
 
