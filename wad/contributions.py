@@ -16,7 +16,7 @@ import dataclasses
 import datetime
 import decimal
 import enum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from wad import parties
 from wad.calendar_utils import POLAND_TZ
@@ -754,46 +754,67 @@ def insured_days(seller: Seller, month: datetime.date) -> int:
     return calendar.monthrange(month.year, month.month)[1] if days is None else days
 
 
-def social_paid(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uuid.UUID, decimal.Decimal]:
-    """The social insurances each payment paid, as the ryczałt's deduction and the health band count them.
+class Credit(NamedTuple):
+    """What ZUS counted towards a payment from a month overpaid for zasiłek chorobowy: the social
+    insurances, and FP and FS."""
 
-    What was recorded, less what ZUS counted towards it from a month on zasiłek chorobowy paid before
-    its days were entered, in full as ZUS asks until it grants the zasiłek. That month counts all
-    it paid, in the month it was paid: the deduction is of the składki paid in the year (art. 26 ust. 1
-    pkt 2 lit. a of the PIT act, art. 81 ust. 2g of the health act for the band), and one given back
-    later is added in the year it comes back, not taken out of the year it was paid
-    (art. 21 ust. 2a of the ryczałt act). ZUS counts what is over the reduced składki towards later
-    ones (art. 24 ust. 6a ustawy o sus), so less is transferred for those. They are recorded in full,
-    so it comes off here, from the first payment made once the days are entered.
+    social: decimal.Decimal
+    funds: decimal.Decimal
+
+
+def credited(seller: Seller, payments: Iterable[ContributionPayment]) -> dict[uuid.UUID, Credit]:
+    """What each payment is recorded with that it did not transfer, which the ryczałt's deduction and the
+    health band leave out.
+
+    A month on zasiłek chorobowy paid before its days were entered was paid in full, as ZUS asks until
+    it grants the zasiłek. That month counts all it paid, in the month it was paid: the deduction is of
+    the składki paid in the year (art. 26 ust. 1 pkt 2 lit. a of the PIT act, art. 81 ust. 2g of the
+    health act for the band), and one given back later is added in the year it comes back, not taken out
+    of the year it was paid (art. 21 ust. 2a of the ryczałt act). ZUS counts what is over the reduced
+    składki towards later ones (art. 24 ust. 6a ustawy o sus), so less is transferred for those. They are
+    recorded in full, so it comes off here, from the first payment made once the days are entered.
 
     A payment for a month handled elsewhere is recorded at what was transferred, so nothing comes off
     it, nor off any other for its zasiłek.
     """
-    paid = {payment.pk: payment.social for payment in payments}
+    nothing = Credit(decimal.Decimal(0), decimal.Decimal(0))
+    credit = {payment.pk: nothing for payment in payments}
 
     first = seller.taxes_from
     leaves = [] if first is None else list(seller.sick_leaves.filter(month__gte=first).order_by("created_at"))
     if not leaves:
-        return paid
+        return credit
 
     made = list(seller.contribution_payments.filter(covers__gte=first).order_by("paid_on", "created_at"))
-    transferred = {payment.pk: payment.social for payment in made}
+    insurances = {payment.pk: payment.social for payment in made}
+    funds = {payment.pk: payment.funds for payment in made}
     for leave in leaves:
         owed = social(seller, leave.month.year, leave.month.month)
         if owed is None or not owed.sick_days:
             continue
 
-        over = sum((payment.social for payment in made if payment.covers == leave.month), -owed.insurances)
+        paid = [payment for payment in made if payment.covers == leave.month]
         entered = leave.created_at.astimezone(POLAND_TZ).date()
-        for payment in made:
-            if over <= 0:
-                break
-            if payment.covers != leave.month and payment.paid_on >= entered:
-                taken = min(over, transferred[payment.pk])
-                transferred[payment.pk] -= taken
-                over -= taken
+        later = [payment.pk for payment in made if payment.covers != leave.month and payment.paid_on >= entered]
+        _take_off(insurances, later, sum((payment.social for payment in paid), -owed.insurances))
+        _take_off(funds, later, sum((payment.funds for payment in paid), -owed.funds))
 
-    return {pk: transferred.get(pk, recorded) for pk, recorded in paid.items()}
+    for payment in made:
+        if payment.pk in credit:
+            credit[payment.pk] = Credit(payment.social - insurances[payment.pk], payment.funds - funds[payment.pk])
+
+    return credit
+
+
+def _take_off(transferred: dict[uuid.UUID, decimal.Decimal], later: list[uuid.UUID], over: decimal.Decimal) -> None:
+    """Take what a month was overpaid off what the payments `later` transferred, the first of them first."""
+    for payment in later:
+        if over <= 0:
+            break
+
+        taken = min(over, transferred[payment])
+        transferred[payment] -= taken
+        over -= taken
 
 
 def _insured_days(seller: Seller, month: datetime.date) -> int | None:

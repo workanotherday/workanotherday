@@ -184,7 +184,10 @@ class MonthPageTests(SickLeaveTestCase):
             seller=self.seller, month=NOVEMBER, filed_on=PAID_ON, health=self._month().health
         )
 
-        assert "Correct November&#x27;s DRA in ePłatnik" in self._save("10").content.decode()
+        page = self._save("10").content.decode()
+
+        assert "If November&#x27;s DRA was filed with other składki, correct it in ePłatnik." in page
+        assert "You overpaid" not in page
 
 
 class PaidInFullTests(SickLeaveTestCase):
@@ -213,6 +216,12 @@ class PaidInFullTests(SickLeaveTestCase):
         assert ewidencja.register(self.seller, 2026).social_paid == D("1788.29")
         skladki = self._month().obligations[1]
         assert (skladki.overpayment, skladki.is_payable) == (D("642.24"), False)
+
+    def test_saving_the_days_says_to_transfer_less(self) -> None:
+        self._paid_in_full()
+
+        assert f"You overpaid {money(D('642.24'))}: transfer that much less" in self._save("10").content.decode()
+        assert "You overpaid" not in self._save("0").content.decode()
 
     def test_the_overpayment_comes_off_the_next_payment(self) -> None:
         """December's składki, paid on 20 January 2027 less the overpayment (art. 24 ust. 6a ustawy o
@@ -262,7 +271,8 @@ class PaidInFullTests(SickLeaveTestCase):
         assert obligations.schedule(self.seller, 2027, set()).months[0].cumulative == -D("1192.20")
 
     def test_the_overview_states_what_came_off(self) -> None:
-        """The year's ZUS payments list December's in full, then the overpayment, which the total is less by."""
+        """The year's ZUS payments list December's in full, then the overpayment of 596.09 insurances and
+        46.15 FP and FS, which the totals are less by: 1192.20 and 92.32."""
         self._paid_in_full()
         self._save("10")
         self._paid_later(datetime.date(2027, 1, 20))
@@ -272,6 +282,9 @@ class PaidInFullTests(SickLeaveTestCase):
 
         assert "From an overpayment for zasiłek" in page
         assert f"-{money(D('596.09'))}" in page
+        assert f"-{money(D('46.15'))}" in page
+        built = obligations.schedule(self.seller, 2027, set())
+        assert (built.register.social_paid, built.funds_paid) == (D("1192.20"), D("92.32"))
 
     def test_what_a_month_paid_at_its_reduced_contributions_deducts(self) -> None:
         """Days entered before the payment: 1192.20 is paid, and nothing is overpaid."""

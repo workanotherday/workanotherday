@@ -311,7 +311,7 @@ month kept here does.
                     <form method="post" action="{% url 'sick_leave_save' pk=seller.pk year=month.year month=month.month %}" class="px-5 py-4 flex flex-wrap items-end gap-3" novalidate>
                         {% csrf_token %}
                         <div>
-                            <label for="sick_days" class="form-label">Days on zasiłek in {{ month.date|date:"F" }}</label>
+                            <label for="sick_days" class="form-label">Days in {{ month.date|date:"F" }}</label>
                             <input type="text" id="sick_days" name="days" inputmode="numeric" autocomplete="off" placeholder="0"
                                    value="{% typed "sick_days" sick_leave.days %}" class="field w-20 figures" {% invalid "sick_days" %}>
                             {% field_error "sick_days" %}

@@ -724,6 +724,9 @@ class Schedule:
     # settling a month, the one settling the year before's health settlement, and any other.
     # Ordered as the model orders them, newest first.
     contributions_paid: tuple[ContributionPayment, ...]
+    # What ZUS counted towards those payments from a month overpaid for zasiłek chorobowy, which they
+    # are recorded with and did not transfer (`contributions.credited`).
+    credited: contributions.Credit
     # Every ryczałt payment recorded against a month of this year, whether or not the month
     # is one this schedule lists, and, in the first month's year, the total Ryczałt paid stores
     # for the months handled elsewhere (`Seller.earlier_ryczalt_paid`).
@@ -746,14 +749,7 @@ class Schedule:
     def funds_paid(self) -> decimal.Decimal:
         """FP and FS of the year's contribution payments, which nothing deducts, but which the
         transfers are made of too."""
-        return sum((payment.funds for payment in self.contributions_paid), ZERO)
-
-    @property
-    def social_credited(self) -> decimal.Decimal:
-        """The social insurances ZUS counted towards the year's payments from a month overpaid for
-        zasiłek chorobowy, which they are recorded with and did not transfer
-        (`contributions.social_paid`)."""
-        return sum((payment.social for payment in self.contributions_paid), ZERO) - self.register.social_paid
+        return sum((payment.funds for payment in self.contributions_paid), -self.credited.funds)
 
     @property
     def next_due(self) -> Month | None:
@@ -988,7 +984,7 @@ def schedule(
     rates = register.rates
 
     revenue = _grouped((entry.revenue_date.month, entry.amount) for entry in register.entries)
-    contributions_paid, social, deductible = _contributions(seller, year)
+    contributions_paid, credited, social, deductible = _contributions(seller, year)
     settled, settled_on = _tax_paid(seller, year)
     contributed, contributed_on, contributed_by_month = _contributions_settled(seller, year)
     declared, health_declared, estimated = _declared(seller, year)
@@ -1118,6 +1114,7 @@ def schedule(
         mixed_rates=len(rates) > 1,
         register=register,
         contributions_paid=tuple(contributions_paid),
+        credited=credited,
         paid=sum(settled.values(), _earlier_paid(seller, year)),
         deadlines=(),
         holiday_application=None,
@@ -1965,8 +1962,9 @@ def bracket_at(brackets: tuple[Bracket, ...], revenue: decimal.Decimal, *, reach
 def _contributions(
     seller: Seller,
     year: int,
-) -> tuple[list[ContributionPayment], dict[int, decimal.Decimal], dict[int, decimal.Decimal]]:
-    """A year's contribution payments, and what they come to by the month they were paid in.
+) -> tuple[list[ContributionPayment], contributions.Credit, dict[int, decimal.Decimal], dict[int, decimal.Decimal]]:
+    """A year's contribution payments, what ZUS counted towards them, and what they come to by the month they
+    were paid in.
 
     The first grouping is the social contributions alone, which art. 81 ust. 2g takes off the
     revenue the health band is read from. The second is what art. 11 deducts from revenue
@@ -1975,14 +1973,15 @@ def _contributions(
     the PIT act, the provision both point to, leaves out.
 
     Both count what was transferred, less than recorded where ZUS counted an overpayment towards
-    it (`contributions.social_paid`).
+    it (`contributions.credited`).
 
     The payments themselves come back too, being what those figures are read off: a year that
     deducts a surprising amount is answered by the transfers it is made of.
     """
     payments = list(ContributionPayment.objects.filter(seller=seller, paid_on__year=year))
 
-    paid = contributions.social_paid(seller, payments)
+    credited = contributions.credited(seller, payments)
+    paid = {payment.pk: payment.social - credited[payment.pk].social for payment in payments}
     social = _grouped((payment.paid_on.month, paid[payment.pk]) for payment in payments)
     deductible = _grouped(
         (
@@ -1992,7 +1991,12 @@ def _contributions(
         for payment in payments
     )
 
-    return payments, social, deductible
+    total = contributions.Credit(
+        sum((credit.social for credit in credited.values()), ZERO),
+        sum((credit.funds for credit in credited.values()), ZERO),
+    )
+
+    return payments, total, social, deductible
 
 
 def dra_reason(

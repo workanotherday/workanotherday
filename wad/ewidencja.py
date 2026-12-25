@@ -434,12 +434,13 @@ def register(seller: Seller, year: int) -> Year:
     entries = tuple(_numbered(over_limit(unnumbered)))
 
     payments = list(seller.contribution_payments.filter(paid_on__year=year))
+    credited = contributions.credited(seller, payments)
 
     return Year(
         seller=seller,
         year=year,
         entries=entries,
-        social_paid=sum(contributions.social_paid(seller, payments).values(), decimal.Decimal(0)),
+        social_paid=sum((payment.social - credited[payment.pk].social for payment in payments), decimal.Decimal(0)),
         health_paid=sum((payment.health for payment in payments), decimal.Decimal(0)),
     )
 

@@ -6112,7 +6112,7 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
     ZUS often grants the zasiłek after the month's DRA is filed and its składki paid in full, so the
     days are taken at any time, and a DRA already filed is then to be corrected. A payment recorded
     keeps what was transferred and its deduction: the page shows it as overpaid, and the overpayment
-    comes off the payments made next (`contributions.social_paid`). One for a month handled elsewhere
+    comes off the payments made next (`contributions.credited`). One for a month handled elsewhere
     that was not the whole DRA as worked out before is divided again, its DRA having declared the
     reduced składki.
     """
@@ -6151,8 +6151,14 @@ def sick_leave_save(request: AuthenticatedHttpRequest, pk: str, year: int, month
         ):
             obligations.resplit(seller, after.date, after.social, after.health)
 
+    _, skladki = after.obligations
+    said = []
     if after.is_declared:
-        feedback.notice(request, f"Saved. Correct {after.date:%B}'s DRA in ePłatnik if it declares other składki.")
+        said.append(f"If {after.date:%B}'s DRA was filed with other składki, correct it in ePłatnik.")
+    if skladki.owed and skladki.overpayment:
+        said.append(f"You overpaid {money(skladki.overpayment)}: transfer that much less for your next składki.")
+    if said:
+        feedback.notice(request, " ".join(["Saved.", *said]))
 
     return redirect("month", pk=seller.pk, year=year, month=month)
 
