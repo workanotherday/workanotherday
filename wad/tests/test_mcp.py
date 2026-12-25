@@ -1141,6 +1141,43 @@ class TaxToolTests(CallerMixin, TaxpayerTestCase):
         every = self.found("list_payments", {"seller_id": str(self.seller.id)})
         assert [h["month"] for h in every["contribution_holidays"]] == [datetime.date(YEAR + 1, 5, 1).isoformat()]
 
+    def test_days_on_zasilek_are_listed_and_state_in_their_month(self) -> None:
+        self.seller.sick_leaves.create(month=datetime.date(YEAR, 3, 1), days=10)
+        self.seller.sick_leaves.create(month=datetime.date(YEAR + 1, 5, 1), days=4)
+
+        asked = self.found("list_payments", {"seller_id": str(self.seller.id), "year": YEAR})
+        assert asked["sick_leaves"] == [{"month": f"{YEAR}-03-01", "days": 10}]
+
+        month = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 3})
+        assert month["social"]["sick_days"] == 10
+
+    def test_a_month_states_what_to_transfer_after_an_overpayment(self) -> None:
+        """March paid in full, its days entered after: what they take off is credited to April's składki."""
+        march = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 3})
+        social = D(str(march["social"]["total"]))
+        ContributionPayment.objects.create(
+            seller=self.seller,
+            covers=datetime.date(YEAR, 3, 1),
+            paid_on=datetime.date(YEAR, 4, 20),
+            social=social - D(str(march["social"]["funds"])),
+            funds=march["social"]["funds"],
+        )
+        self.seller.sick_leaves.create(month=datetime.date(YEAR, 3, 1), days=31)
+
+        april = self.found("get_month", {"seller_id": str(self.seller.id), "year": YEAR, "month": 4})
+        skladki = april["obligations"][1]
+        assert D(str(skladki["credited"])) == social
+        assert D(str(skladki["to_transfer"])) == D(str(skladki["amount"])) - social
+
+        ApiToken.objects.update(can_write=True)
+        paid = {"seller_id": str(self.seller.id), "year": YEAR, "month": 4, "kind": "skladki"}
+        self.found("record_tax_payment", {**paid, "paid_on": today_in_poland().isoformat()})
+        listed = self.found("list_payments", {"seller_id": str(self.seller.id)})["contributions"]
+        april = next(each for each in listed if each["covers"] == f"{YEAR}-04-01")
+        assert D(str(april["credited_social"])) + D(str(april["credited_funds"])) == social
+        assert (D(str(april["social"])), D(str(april["credited_health"]))) == (D(0), D(0))
+        assert D(str(april["total"])) == D(str(skladki["to_transfer"]))
+
     def test_a_pit28_payment_is_listed_under_the_year_it_settles(self) -> None:
         """It covers no month, so the year it settles is what places it, as the return's own year."""
         TaxPayment.objects.create(

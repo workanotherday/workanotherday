@@ -216,6 +216,11 @@ urlpatterns = [
         views.contribution_holiday_remove,
         name="contribution_holiday_remove",
     ),
+    path(
+        "sellers/<uuid:pk>/taxes/<year:year>/months/<int:month>/sick-leave/",
+        views.sick_leave_save,
+        name="sick_leave_save",
+    ),
     # The annual health settlement, recorded against the year it settles: it recomputes every
     # insured month of that year, so it belongs to none of them.
     path(

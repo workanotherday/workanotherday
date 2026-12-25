@@ -14,7 +14,7 @@ import decimal
 import itertools
 from typing import TYPE_CHECKING
 
-from wad import drafting, feedback, joining, obligations
+from wad import contributions, drafting, feedback, joining, obligations
 from wad.calendar_utils import today_in_poland
 from wad.invoicing import InvoiceInputError
 from wad.models import GROSZ, ContributionDeclaration, ContributionPayment, TaxPayment
@@ -375,12 +375,17 @@ def _record_here(
     elif due.social is not None and due.health is not None:
         # Split as the deduction needs it: the insurances in full under art. 11 ust. 1, FP and
         # FS not at all, health at half under ust. 1a. The transfer itself is one payment of
-        # their total.
+        # their total, less what an earlier month's overpayment for zasiłek chorobowy covers. A
+        # transfer made before that month's days were entered was made in full.
+        credited = contributions.credited(seller, due.year, paid_on=paid_on).get(due.date, contributions.NO_CREDIT)
         ContributionPayment.objects.create(
             seller=seller,
             covers=due.date,
             paid_on=paid_on,
-            social=due.social.insurances,
-            funds=due.social.funds,
-            health=due.health,
+            social=due.social.insurances - credited.social,
+            funds=due.social.funds - credited.funds,
+            health=due.health + credited.health,
+            credited_social=credited.social,
+            credited_funds=credited.funds,
+            credited_health=credited.health,
         )

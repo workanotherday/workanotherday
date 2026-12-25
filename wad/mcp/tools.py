@@ -898,6 +898,10 @@ def _month_state(month: obligations.Month) -> dict:
                 "label": obligation.kind.label,
                 "amount": obligation.amount,
                 "unknown_because": obligation.reason,
+                # What of the figure ZUS counts towards it from a month overpaid for zasiłek chorobowy, and
+                # what the transfer comes to without it.
+                "credited": obligation.credited,
+                "to_transfer": obligation.to_transfer,
                 # Not owed here for a month handled elsewhere, whose figure is still stated.
                 "owed": obligation.owed,
                 "paid": obligation.paid,
@@ -967,6 +971,8 @@ def _social(social: contributions.Social | None) -> dict | None:
         "regime": str(social.regime),
         "regime_label": social.regime.label,
         "base": social.base,
+        # The days on zasiłek chorobowy, which the base is reduced by.
+        "sick_days": social.sick_days,
         "pension": social.pension,
         "disability": social.disability,
         "accident": social.accident,
@@ -1557,6 +1563,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
     taxes_paid = TaxPayment.objects.filter(seller=seller)
     vat_paid = seller.vat_payments.all()
     granted = seller.contribution_holidays.all()
+    sick_days = contributions.sick_days(seller)
 
     if arguments.get("year") is not None:
         year = _year(arguments)
@@ -1567,6 +1574,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
         # answer reads as this year's contribution having been waived, which is a month the
         # taxpayer would then not pay.
         granted = granted.filter(month__year=year)
+        sick_days = {month: days for month, days in sick_days.items() if month.year == year}
 
     return {
         "seller_id": seller.id,
@@ -1582,6 +1590,11 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
                 "funds": payment.funds,
                 "health": payment.health,
                 "total": payment.total,
+                # What an overpayment for zasiłek chorobowy covered besides, and how much of health is
+                # the overpaid month's.
+                "credited_social": payment.credited_social,
+                "credited_funds": payment.credited_funds,
+                "credited_health": payment.credited_health,
             }
             for payment in contributions_made
         ],
@@ -1600,6 +1613,7 @@ def payments_of(seller: Seller, arguments: dict) -> dict:
             for payment in vat_paid
         ],
         "contribution_holidays": [{"month": holiday.month} for holiday in granted],
+        "sick_leaves": [{"month": month, "days": days} for month, days in sick_days.items()],
     }
 
 
@@ -2252,6 +2266,8 @@ TOOLS: tuple[Tool, ...] = (
             + VAT_FIELDS
             + " "
             + SETTLED_IN_RETURN
+            + " Pay to_transfer, not amount: it is lower by credited, what an earlier month overpaid for zasilek "
+            "chorobowy, which ZUS counts towards this one."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR, "month": MONTH}, required=["seller_id", "month"]),
         answer=get_month,
@@ -2336,9 +2352,12 @@ TOOLS: tuple[Tool, ...] = (
             "The transfers recorded against a taxpayer: ZUS contributions split into the social "
             "insurances, FP and FS together, and health, ryczalt payments against the months they cover or, "
             "for what a filed PIT-28 left to pay, the year they settle (settles_year), an active "
-            "VAT payer's VAT payments against the months they cover (vat), and any wakacje skladkowe month "
-            "ZUS has granted. A contribution with month_only true was recorded by the month it was paid in "
-            "alone, and its paid_on is the first of that month."
+            "VAT payer's VAT payments against the months they cover (vat), any wakacje skladkowe month "
+            "ZUS has granted, and the months with days on zasilek chorobowy (sick_leaves). Where a month was "
+            "paid before those days lowered it, ZUS counts the overpayment towards the next contributions. They "
+            "are listed as transferred, without credited_social and credited_funds, which it covered of them; "
+            "credited_health is how much of their health was the overpaid month's. A contribution with month_only "
+            "true was recorded by the month it was paid in alone, and its paid_on is the first of that month."
         ),
         schema=input_schema({"seller_id": SELLER_ID, "year": YEAR}, required=["seller_id"]),
         answer=list_payments,

@@ -311,6 +311,10 @@ class Obligation:
     # right (`Deadline.corrects`). Never for a return recorded by hand, which states nothing.
     restated: bool = False
 
+    # What of the figure ZUS counts towards it from a month overpaid for zasiłek chorobowy, which is
+    # not transferred (`contributions.credited`).
+    credited: decimal.Decimal = ZERO
+
     @property
     def is_settled(self) -> bool:
         """Whether a payment has been recorded against this."""
@@ -347,10 +351,15 @@ class Obligation:
         return self.restated and self.owed
 
     @property
+    def to_transfer(self) -> decimal.Decimal | None:
+        """What the transfer comes to, recorded or not. Nothing where there is no figure."""
+        return None if self.amount is None else self.amount - self.credited
+
+    @property
     def shortfall(self) -> decimal.Decimal:
-        """How much more the figure now comes to than was recorded as paid. Zero where it comes to
+        """How much more the transfer now comes to than was recorded as paid. Zero where it comes to
         no more, or where there is no figure."""
-        return max(self.amount - self.paid, ZERO) if self.amount is not None else ZERO
+        return max(self.to_transfer - self.paid, ZERO) if self.to_transfer is not None else ZERO
 
     @property
     def rest(self) -> decimal.Decimal:
@@ -360,9 +369,9 @@ class Obligation:
 
     @property
     def overpayment(self) -> decimal.Decimal:
-        """How much less the figure now comes to than was recorded as paid. Zero where it comes to
+        """How much less the transfer now comes to than was recorded as paid. Zero where it comes to
         no less, or where there is no figure."""
-        return max(self.paid - self.amount, ZERO) if self.amount is not None else ZERO
+        return max(self.paid - self.to_transfer, ZERO) if self.to_transfer is not None else ZERO
 
 
 @dataclasses.dataclass(frozen=True)
@@ -458,6 +467,9 @@ class Month:
     # The last day ZUS takes another health contribution for the month in a corrected DRA
     # (`CORRECTION_DUE`), or None once it has passed.
     correct_by: datetime.date | None = None
+
+    # What ZUS counts towards the month's składki (`Obligation.credited`).
+    credited: decimal.Decimal = ZERO
 
     @property
     def base(self) -> decimal.Decimal:
@@ -561,6 +573,7 @@ class Month:
                 paid_on=self.contributions_paid_on,
                 owed=not self.handled_elsewhere,
                 month_only=self.contributions_month_only,
+                credited=self.credited,
             ),
         )
 
@@ -990,7 +1003,7 @@ def schedule(
     # Read once for the whole loop below: neither the year's wages nor the months ZUS granted
     # move between its months, and asking per month is a query a month for one row and one
     # small table - which the calendar feed then pays for a schedule at a time.
-    published = contributions.Year.read(seller, year)
+    published, credited = contributions.Year.read(seller, year), contributions.credited(seller, year)
 
     first = _first_month(seller, year)
     kept_from = seller.taxes_from
@@ -1095,6 +1108,7 @@ def schedule(
                 returned=tax_return is not None and (day > due_on or _return_paid_up(seller, year, tax_return)),
                 restated=stated is not None and tax != stated.get(month, ZERO),
                 correct_by=correct_by if day <= correct_by else None,
+                credited=credited.get(datetime.date(year, month, 1), contributions.NO_CREDIT).total,
             )
         )
 

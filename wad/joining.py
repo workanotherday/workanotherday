@@ -1239,9 +1239,7 @@ class Difference:
 
 # Why a DRA's figure differs from Work Another Day's, each saying what to check.
 BAND_DIFFERS = "The DRA uses a different przychód band. Check Earlier revenue."
-SOCIAL_DIFFERS = (
-    "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, and wakacje on {where}."
-)
+SOCIAL_DIFFERS = "Check the PESEL, ZUS reliefs, chorobowe and any job or pension on the seller's page, and {where}."
 PAID_DIFFERS = "The amount paid differs from the DRA's total. Check {step}."
 SEVERAL_PAYMENTS = "Paid in several transfers that don't add up to the DRA's total. Check {step}."
 REVENUE_DIFFERS = "Your entries come to {gap} than the DRA's przychód. Check Earlier revenue."
@@ -1281,7 +1279,7 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
         paid = [payment.total for payment in payments if payment.covers == each.month]
         month = months.get(each.month)
         if month is not None:
-            step, where = "Paid to ZUS", "the month's page"
+            step, where = "Paid to ZUS", "wakacje and zasiłek on the month's page"
             ours_social, social_missing = _social(month)
             if each.health is not None:
                 health = month.health_worked_out
@@ -1294,7 +1292,7 @@ def differences(imported: dra_import.Imported) -> tuple[Difference, ...]:
                     _difference(each.month, "Przychód from 1 January", entered.declared, entered.so_far, reason)
                 )
         elif each.month == december:
-            step, where = f"Paid for {december.year}", f"the {december.year} Overview"
+            step, where = f"Paid for {december.year}", f"wakacje on the {december.year} Overview"
             ours_social, social_missing = _december_social(seller, december)
         else:
             continue

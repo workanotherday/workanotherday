@@ -16,6 +16,9 @@ PIT-28 settles is not due (`returned`): a fold records it where it was paid befo
 (`ryczalt_until`). One that return states otherwise, paid or not, goes into a correction
 (`awaits_correction`).
 
+Składki that ZUS counts an overpayment for zasiłek chorobowy towards (`credited`) are transferred less by
+it, and the step says so.
+
 What was paid can differ from the figure: one that moved since, or, for the ryczałt of a year at
 several rates, one paid when it had no figure here and its payer worked the amount out.
 {% endcomment %}
@@ -23,7 +26,7 @@ several rates, one paid when it had no figure here and its payer worked the amou
     <div>
         <div class="flex items-baseline justify-between gap-3">
             <h2 class="font-semibold leading-7">{{ name }}</h2>
-            {% if obligation.amount is not None %}<span class="money text-sm">{{ obligation.amount|money }}</span>{% endif %}
+            {% if obligation.amount is not None %}<span class="money text-sm">{{ obligation.to_transfer|money }}</span>{% endif %}
         </div>
         <p class="text-sm {% if state == 'waiting' %}text-subtle{% else %}text-muted{% endif %}">
             {% if state == "done" %}{% if not obligation.owed or obligation.amount is None %}Paid <span class="money">{{ obligation.paid|money }}</span> {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% else %}Paid {% paid_when obligation.paid_on obligation.month_only "j M" %}.{% endif %}{% if obligation.awaits_correction %} {% include "wad/_correct_pit28.html" %}{% endif %}
@@ -36,10 +39,13 @@ several rates, one paid when it had no figure here and its payer worked the amou
             {% elif obligation.amount is None %}{{ obligation.reason|default:"No figure." }}
             {% else %}Nothing to pay.{% endif %}
         </p>
+        {% if obligation.credited and obligation.amount is not None %}
+        <p class="text-sm text-muted"><span class="money">{{ obligation.amount|money }}</span> less <span class="money">{{ obligation.credited|money }}</span> overpaid for zasiłek.</p>
+        {% endif %}
     </div>
     {% if state == "done" %}
-    {% if obligation.owed and obligation.paid != obligation.amount and obligation.amount is not None %}
-    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. {% if kind == "ryczalt" and schedule.mixed_rates %}Worked out from your register{% else %}New total{% endif %}: <span class="money">{{ obligation.amount|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall and not obligation.awaits_correction %} Settled in PIT-28.{% elif not obligation.shortfall %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
+    {% if obligation.owed and obligation.paid != obligation.to_transfer and obligation.amount is not None %}
+    <p class="notice">Paid <span class="money">{{ obligation.paid|money }}</span>. {% if kind == "ryczalt" and schedule.mixed_rates %}Worked out from your register{% else %}New total{% endif %}: <span class="money">{{ obligation.to_transfer|money }}</span>.{% if obligation.rest %} Transfer the remaining <span class="money">{{ obligation.rest|money }}</span>.{% elif obligation.shortfall and not obligation.awaits_correction %} Settled in PIT-28.{% elif not obligation.shortfall %} Overpaid by <span class="money">{{ obligation.overpayment|money }}</span>.{% endif %}</p>
     {% endif %}
     <form method="post" action="{% url 'payments_remove' pk=seller.pk year=month.year month=month.month kind=kind %}" novalidate>
         {% csrf_token %}

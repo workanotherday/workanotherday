@@ -258,7 +258,7 @@ month kept here does.
                                 {% endcomment %}
                                 {% if month.social.base %}
                                 <tr class="border-b border-edge">
-                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}{% if month.social.insured_days %}, {{ month.social.insured_days }} day{{ month.social.insured_days|pluralize }} insured{% endif %}</div></td>
+                                    <td class="py-2 text-muted" colspan="3">Podstawa <span class="money text-ink">{{ month.social.base|money }}</span><div class="text-xs text-subtle mt-0.5">{{ month.social.regime.label }}{% if month.social.insured_days %}, {{ month.social.insured_days }} day{{ month.social.insured_days|pluralize }} insured{% endif %}{% if month.social.sick_days %}, {{ month.social.sick_days }} day{{ month.social.sick_days|pluralize }} on zasiłek{% endif %}</div></td>
                                 </tr>
                                 {% endif %}
                                 {% if month.social.not_charged %}
@@ -299,6 +299,28 @@ month kept here does.
                     </div>
                 </section>
             </div>
+
+            {% comment %}
+            The days on zasiłek chorobowy, which reduce the base: entered once ZUS grants them, often
+            after the month is filed and paid.
+            {% endcomment %}
+            {% if sick_leave_offered %}
+            <section>
+                <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Zasiłek chorobowy</h2>
+                    {% hint "hint-sick-leave" about="About zasiłek chorobowy" guide=guide_taxes|add:"#zasilek-chorobowy" %}Enter the calendar days ZUS pays you zasiłek chorobowy or świadczenie rehabilitacyjne for, weekends included. They reduce the składki społeczne. If you paid the month in full, record that payment first.{% endhint %}</div></div>
+                    <form method="post" action="{% url 'sick_leave_save' pk=seller.pk year=month.year month=month.month %}" class="px-5 py-4 flex flex-wrap items-end gap-3" novalidate>
+                        {% csrf_token %}
+                        <div>
+                            <label for="sick_days" class="form-label">Days in {{ month.date|date:"F" }}</label>
+                            <input type="text" id="sick_days" name="days" inputmode="numeric" autocomplete="off" placeholder="0"
+                                   value="{% typed "sick_days" sick_days %}" class="field w-20 figures" {% invalid "sick_days" %}>
+                            {% field_error "sick_days" %}
+                        </div>
+                        <button type="submit" class="btn btn-secondary">Save</button>
+                    </form>
+                </div>
+            </section>
+            {% endif %}
 
             {% comment %}
             Wakacje składkowe, recorded against the month claimed once ZUS has granted it: one month
