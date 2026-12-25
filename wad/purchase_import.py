@@ -147,9 +147,7 @@ class _Known:
             correction.corrects = corrected
             correction.save(update_fields=["corrects"])
             if correction.deduct is None and corrected.deduct is not None:
-                purchases.answer(
-                    correction, deduct=corrected.deduct, car=corrected.car, fixed_asset=corrected.fixed_asset
-                )
+                purchases.answer_as(correction, corrected)
 
     def _corrected(self, correction: Purchase) -> Purchase | None:
         """The supplier's invoice a correction names, by its KSeF number, or else by its number and

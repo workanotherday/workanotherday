@@ -584,7 +584,7 @@ def month_deducted_in(purchase: Purchase) -> datetime.date:
 
 
 def as_invoiced(purchase: Purchase) -> Purchase | None:
-    """A purchase not answered yet as it is where its VAT falls due once invoiced, as for phone, energy,
+    """A purchase still to be answered as it is where its VAT falls due once invoiced, as for phone, energy,
     rent and leasing (art. 19a ust. 5 pkt 4 of the VAT act): with the invoice's date as its period's end,
     not saved. Nothing where that deducts it no sooner, or taxes it before the days covered here. Its day
     at NBP's rate stays, as the invoice's date came first already."""
@@ -601,13 +601,23 @@ def _month_to_choose(purchase: Purchase) -> datetime.date | None:
     return _month_with_corrected(purchase) if purchase.lowers_vat else _first_not_filed(purchase)
 
 
+def answer_as(correction: Purchase, corrected: Purchase) -> None:
+    """Answer a correction as the invoice it corrects is. One raising the VAT of an invoice that ends its
+    period on its own date, as one whose VAT falls due once invoiced does, is dated alike."""
+    if corrected.deduct and corrected.service_end == corrected.invoice_date and as_invoiced(correction):
+        # Answered anew, as the month it was deducted in goes by its old date.
+        correction.service_end, correction.deduct = correction.invoice_date, None
+
+    answer(correction, deduct=bool(corrected.deduct), car=corrected.car, fixed_asset=corrected.fixed_asset)
+
+
 def _answer_corrections(purchase: Purchase) -> None:
     """Deduct the corrections naming a purchase as it is deducted, once that is answered."""
     if purchase.deduct is None:
         return
 
     for correction in purchase.corrections.all():
-        answer(correction, deduct=purchase.deduct, car=purchase.car, fixed_asset=purchase.fixed_asset)
+        answer_as(correction, purchase)
 
 
 def _answered(purchase: Purchase) -> tuple[object, ...]:
