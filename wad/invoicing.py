@@ -252,9 +252,10 @@ def missing_for_issue(
     return [detail for detail, missing in needed if missing]
 
 
-def contract_missing(contract: Contract) -> list[Missing]:
-    """What an invoice for this contract would lack, its parties standing as they are now."""
-    exempt = contract.domestic and contract.seller.vat_registered_from is None
+def contract_missing(contract: Contract, ends: datetime.date) -> list[Missing]:
+    """What an invoice for this contract's period ending on `ends` would lack, its parties standing as
+    they are now."""
+    exempt = contract.domestic and not contract.seller.charges_vat_on(ends)
 
     return missing_for_issue(
         party_snapshot(contract.seller, contract.buyer),

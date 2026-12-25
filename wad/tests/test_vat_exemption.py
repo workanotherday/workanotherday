@@ -182,10 +182,27 @@ class DraftTests(ExemptSaleTestCase):
         Invoice.objects.filter(pk=record.pk).update(buyer_tax_id="", buyer_is_business=True)
         record = Invoice.objects.get(pk=record.pk)
 
-        for missing in (contract_missing(Contract.objects.get(pk=self.contract.pk)), draft_missing(record)):
+        for missing in (
+            contract_missing(Contract.objects.get(pk=self.contract.pk), last_day(MARCH)),
+            draft_missing(record),
+        ):
             sentence = missing_sentence(missing)
             assert "business start date" in sentence
             assert "The buyer has no NIP." in sentence
+
+    def test_the_start_date_is_missing_from_a_month_before_the_registration_alone(self) -> None:
+        """The card names it before the draft does, whose sale is exempt."""
+        self._started(None)
+        self._registered(month(MARCH))
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        for number, asked in ((MARCH - 1, True), (MARCH, False)):
+            with self.subTest(number=number):
+                for missing in (
+                    contract_missing(contract, last_day(number)),
+                    draft_missing(self._draft(number=number)),
+                ):
+                    assert ("business start date" in missing_sentence(missing)) is asked
 
     def test_a_start_date_that_changes_the_provision_discards_the_xml_stating_the_old_one(self) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")

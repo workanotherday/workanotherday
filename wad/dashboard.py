@@ -420,7 +420,7 @@ def _not_invoiced(base: Card) -> Card:
     if contract.tracks_time and not worked:
         return replace(base, state="no_work")
 
-    missing = tuple(contract_missing(contract))
+    missing = tuple(contract_missing(contract, min(_month_end(month), contract.end_date)))
     create = Action(
         "Create invoice",
         reverse("invoice_create", kwargs={"pk": contract.pk, "year": month.year, "month": month.month}),
