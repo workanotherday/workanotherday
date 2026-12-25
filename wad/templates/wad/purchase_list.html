@@ -5,7 +5,8 @@
 {% comment %}
 The year's purchases as the year's tab: a group of rows per month whose JPK_V7M states them, newest
 month first, each purchase opening its form. A purchase without a PLN amount says why above the table,
-and one whose payment date may move its month has a chip beside it.
+and one whose payment date may move its month has a chip beside it. What an import from KSeF left to
+do, and the imported purchases to answer, come before the table, whatever their year.
 {% endcomment %}
 {% block body %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
@@ -24,9 +25,14 @@ and one whose payment date may move its month has a chip beside it.
     </div>
     {% endif %}
 
+    {% include "wad/_purchases_left_by_import.html" %}
+
     <div class="mt-6 flex flex-wrap items-start justify-end gap-3">
+        <form method="post" action="{% url 'purchases_import' pk=seller.pk year=year %}" novalidate>{% csrf_token %}<button type="submit" class="btn btn-secondary"{% if not seller.ksef_token_sealed %} disabled{% endif %}>Import from KSeF</button><span class="reason">Requires a KSeF token.</span></form>
         <a href="{% url 'purchase_create' pk=seller.pk %}?year={{ year }}" class="btn btn-secondary">Add purchase</a>
     </div>
+
+    {% if to_answer %}{% include "wad/_purchases_to_answer.html" %}{% endif %}
 
     <section class="mt-6">
         <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2>Purchases</h2>

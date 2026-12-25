@@ -10,11 +10,14 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad import purchase_reading
+from wad import purchase_reading, purchases
 from wad.models import Purchase, Seller, VatReturn
 from wad.tests.browser.conftest import choose, dropdown
 from wad.tests.clock import today_is
+from wad.tests.factories import seal_token
 from wad.tests.invoice_pdfs import cii, pdf, vat
+from wad.tests.ksef import talking_to
+from wad.tests.supplier_invoices import supplier_invoice, taken
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -411,3 +414,92 @@ def test_a_new_vat_or_currency_asks_for_the_vat_in_pln_again(add_purchase: Page)
     page.locator("#vat_charged").fill("22")
     page.locator("#vat_charged").blur()
     expect(in_pln).to_have_value("")
+
+
+def test_purchases_are_imported_from_ksef_and_answered(add_purchase: Page, user: User, data_key: bytes) -> None:
+    """Each imported purchase is answered in the list, by pressing. One whose period ends later can be
+    paid already: its form then asks for the day, which moves its month."""
+    page = add_purchase
+    seller = Seller.objects.get()
+    seal_token(seller, "test-token", data_key)
+    day = datetime.date(2026, 11, 20)
+    phone = supplier_invoice(
+        "FV/1", {"P_13_1": "100.00", "P_14_1": "23.00", "P_15": "123.00"}, issued=day, buyer_nip=seller.nip
+    )
+    yearly = supplier_invoice(
+        "FV/2",
+        {"P_13_1": "100.00", "P_14_1": "23.00", "P_14_1W": "97.75", "P_15": "123.00"},
+        issued=day,
+        buyer_nip=seller.nip,
+        currency="EUR",
+        dated="<OkresFa><P_6_Od>2026-12-01</P_6_Od><P_6_Do>2027-11-30</P_6_Do></OkresFa>",
+        lines=["<P_7>Hosting</P_7><KursWaluty>4.25</KursWaluty>"],
+    )
+
+    page.goto(reverse("purchase_list", kwargs={"pk": seller.pk, "year": 2026}))
+    with talking_to() as ksef:
+        for xml in (phone, yearly):
+            taken(ksef, user.pk, xml, day)
+        page.get_by_role("button", name="Import from KSeF").click()
+        expect(page.get_by_text("Added 2 purchases.")).to_be_visible()
+
+    page.get_by_role("group", name="Deduct VAT on FV/1").get_by_role("button", name="Half for a car").click()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("group", name="Deduct VAT on FV/1")).to_have_count(0)
+    expect(page.get_by_text("Deducted in November 2027.")).to_be_visible()
+
+    page.get_by_role("link", name="enter the payment date").click()
+    paid_on, month = page.get_by_label("Paid on"), page.locator("#deducted_in")
+    expect(paid_on).to_be_hidden()
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
+    expect(paid_on).to_be_visible()
+    expect(month.locator("option:checked")).to_have_text("November 2027")
+    paid_on.fill("2026-12-10")
+    paid_on.blur()
+    expect(month.locator("option:checked")).to_have_text("December 2026")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Deduct VAT?")).to_have_count(0)
+
+    first, second = Purchase.objects.filter(from_ksef=True).order_by("invoice_number")
+    assert (first.deduct, first.car) == (True, True)
+    assert (second.deduct, second.car, second.vat_month) == (True, False, datetime.date(2026, 12, 1))
+    assert (second.currency, second.vat_charged) == ("EUR", 23)
+    assert str(second.vat_charged_pln) == "97.75"
+
+
+def test_a_correction_offers_the_month_of_an_invoice_deducted_much_later(add_purchase: Page) -> None:
+    page = add_purchase
+    seller = Seller.objects.get()
+    bought, correction = (
+        Purchase.objects.create(
+            seller=seller,
+            supplier_name="Sklep Sp. z o.o.",
+            supplier_country="PL",
+            supplier_vat_number="1234563218",
+            invoice_number=number,
+            invoice_date=datetime.date(2026, 11, 20),
+            service_end=datetime.date(2027, 11, 30),
+            ksef_number=f"1234563218-20261120-0{position}00A0C0FFEE-12",
+            from_ksef=True,
+            amount=sign * 123,
+            net=sign * 100,
+            vat_charged=sign * 23,
+            vat_charged_pln=sign * 23,
+            currency="PLN",
+        )
+        for position, (number, sign) in enumerate((("FV/1", 1), ("KOR/1", -1)), 1)
+    )
+    Purchase.objects.filter(pk=correction.pk).update(corrects=bought)
+    purchases.answer(bought, deduct=True)
+
+    page.goto(reverse("purchase_edit", kwargs={"pk": correction.pk}))
+
+    month = page.locator("#deducted_in")
+    expect(month.locator("option")).to_have_text(
+        ["November 2026", "December 2026", "January 2027", "February 2027", "November 2027"]
+    )
+    expect(month).to_have_value("2027-11")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.wait_for_url("**/2027/purchases/")
+    correction.refresh_from_db()
+    assert correction.vat_month == datetime.date(2027, 11, 1)

@@ -1212,8 +1212,9 @@ class Purchase(models.Model):
     own, negative where it lowers the invoice.
     """
 
-    # The reverse relation Django adds at runtime, declared for the type checker.
+    # The reverse relations Django adds at runtime, declared for the type checker.
     file: PurchaseFile
+    corrections: RelatedManager[Purchase]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     seller = models.ForeignKey(Seller, on_delete=models.CASCADE, related_name="purchases")
@@ -1236,6 +1237,17 @@ class Purchase(models.Model):
 
     # The number KSeF gave an invoice from Poland, or nothing for one issued outside it.
     ksef_number = models.CharField(max_length=50, blank=True, default="")
+    # Imported from KSeF (`wad/purchase_import.py`), so it stays as the invoice states it: only the
+    # answers about its VAT, the payment date and the month change (`purchases.submitted`).
+    from_ksef = models.BooleanField(default=False)
+    # The one invoice an imported correction names, where it is here: its VAT is deducted as that
+    # invoice's is, in the same month where that is later (`purchases.answer`).
+    corrects = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="corrections")
+    # What the correction names that invoice by, as it can be imported first: its issue date, its number, and
+    # its KSeF number where it has one.
+    corrects_date = models.DateField(null=True, blank=True)
+    corrects_number = models.CharField(max_length=256, blank=True, default="")
+    corrects_ksef_number = models.CharField(max_length=50, blank=True, default="")
 
     # The invoice's total to pay. From Poland, with its VAT and any line without VAT. From abroad, with
     # any VAT of the supplier's own country on it and no Polish VAT: the base is all the supplier
@@ -1261,8 +1273,9 @@ class Purchase(models.Model):
     deducted_in = models.DateField(null=True, blank=True)
 
     # What the amount, and the net of an invoice from Poland, are worth in PLN, frozen as an invoice's
-    # revenue is: at NBP's rate for the last working day before `converted_on`. All but that an invoice
-    # in PLN has no rate, or none. Wide enough for the largest amount at any rate.
+    # revenue is: at NBP's rate for the last working day before `converted_on`, or at the rate an
+    # imported invoice states, which has no table and no date. All but that an invoice in PLN has no
+    # rate, or none. Wide enough for the largest amount at any rate.
     amount_pln = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     net_pln = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     # The VAT of an invoice from Poland in PLN, which it states in any currency (art. 106e ust. 11 of
@@ -1291,6 +1304,11 @@ class Purchase(models.Model):
     def domestic(self) -> bool:
         """Whether the supplier is in Poland, and so charges the VAT itself."""
         return self.supplier_country == POLAND
+
+    @property
+    def own_rate(self) -> bool:
+        """Whether its PLN amounts are at the rate the invoice states, and not at NBP's."""
+        return self.rate is not None and not self.rate_table
 
     @property
     def lowers_vat(self) -> bool:

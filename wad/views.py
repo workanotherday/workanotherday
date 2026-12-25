@@ -65,6 +65,7 @@ from wad import (
     parties,
     pit28,
     ppe_import,
+    purchase_import,
     purchase_reading,
     purchases,
     tax_payments,
@@ -3183,6 +3184,10 @@ def register_entries_import(request: AuthenticatedHttpRequest, pk: str) -> HttpR
     return redirect("ewidencja", pk=seller.pk, year=year)
 
 
+# Why nothing is imported from KSeF for a seller without a token.
+KSEF_NOT_SET_UP = "Add a KSeF token on the seller's page."
+
+
 def _import_entries(request: AuthenticatedHttpRequest, seller: Seller, data_key: bytes) -> str:
     """Add the invoices the seller issued in KSeF before the first month, at the rate the request
     sent (`entries.import_from_ksef`), the token unsealed with the session's data key, and say how
@@ -3197,8 +3202,7 @@ def _import_entries(request: AuthenticatedHttpRequest, seller: Seller, data_key:
         raise entries.ImportRefusedError(message)
 
     if not seller.ksef_token_sealed:
-        message = "Add a KSeF token on the seller's page."
-        raise entries.ImportRefusedError(message)
+        raise entries.ImportRefusedError(KSEF_NOT_SET_UP)
 
     imported = entries.import_from_ksef(seller, _unsealed_token(seller, data_key), rate)
 
@@ -4496,7 +4500,8 @@ def vat_payers_purchase(request: AuthenticatedHttpRequest, pk: str) -> Purchase:
 @require_GET
 def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
     """The year's purchases, the Purchases tab of the year: those each month's JPK_V7M states, newest
-    month first, with their VAT."""
+    month first, with their VAT. Above them, of any year, what the last import from KSeF left to do
+    and the purchases whose VAT is still to be decided on."""
     seller = _vat_payer(request, pk)
     bought = purchases.in_year(seller, year)
     purchases.fill_gaps(bought)
@@ -4513,9 +4518,166 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
             "months": months[::-1],
             "unconverted": [purchase for purchase in bought if purchase.amount_pln is None],
             "today": today_in_poland(),
+            "to_answer": [_to_answer(purchase, last) for purchase, last in purchases.to_answer(seller)],
+            **_left_by_import(request, seller),
             **_tax_year_header(request, seller, year, "purchase_list"),
         },
     )
+
+
+# What the list of imported purchases sends for each: whether its VAT is deducted, and whether by half,
+# for a car.
+DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, False)}
+
+
+def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
+    """A purchase in the list of those to answer, with the answer of the last from its supplier, and the
+    month it would be deducted in where that is not its invoice's, which is easily missed."""
+    month = purchases.month_deducted_in(purchase)
+
+    return {
+        "purchase": purchase,
+        "answer": _deduct_answer(last) if last else "",
+        "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
+    }
+
+
+def _deduct_answer(purchase: Purchase) -> str:
+    """The answer of `DEDUCT_ANSWERS` an answered purchase has."""
+    if not purchase.deduct:
+        return "no"
+
+    return "half" if purchase.car else "yes"
+
+
+@require_POST
+def purchases_answer(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
+    """Save which purchases imported from KSeF have their VAT deducted, as the list on the Purchases tab
+    sends them, and go back to it. One without an answer stays in the list, and one answered meanwhile
+    keeps that answer."""
+    with transaction.atomic():
+        seller = _vat_payer(request, pk)
+        answered = [
+            (purchase, *DEDUCT_ANSWERS[answer], f"fixed_asset-{purchase.pk}" in request.POST)
+            for purchase, _ in purchases.to_answer(seller)
+            if (answer := request.POST.get(f"deduct-{purchase.pk}")) in DEDUCT_ANSWERS
+        ]
+        for purchase, deduct, car, fixed_asset in answered:
+            purchases.answer(purchase, deduct=deduct, car=car, fixed_asset=fixed_asset)
+
+    if not answered:
+        return feedback.refuse(
+            request, "Not saved: choose Yes, Half for a car or No.", "purchase_list", pk=seller.pk, year=year
+        )
+
+    return redirect("purchase_list", pk=seller.pk, year=year)
+
+
+@require_POST
+def purchases_import(request: AuthenticatedHttpRequest, pk: str, year: int) -> HttpResponse:
+    """Add the invoices suppliers issued to the seller in KSeF that year (wad/purchase_import.py), and go
+    back to the Purchases tab, which lists those to answer, saying how many were added and left out.
+
+    The seller's token is unsealed with the session's data key, as for a send. KSeF answers in the
+    request, which waits for it (`wad.ksef.reading`).
+    """
+    seller = _vat_payer(request, pk)
+    data_key = keys.data_key(request)
+    if data_key is None:
+        return _log_in_again(request, "import from KSeF")
+
+    if not seller.ksef_token_sealed:
+        return feedback.refuse(
+            request, feedback.not_done("imported", KSEF_NOT_SET_UP), "purchase_list", pk=seller.pk, year=year
+        )
+
+    try:
+        imported = purchase_import.import_from_ksef(seller, _unsealed_token(seller, data_key), year)
+    except (reading.ReadError, submission.InvoiceStateError) as error:
+        return feedback.refuse(request, feedback.not_done("imported", error), "purchase_list", pk=seller.pk, year=year)
+
+    _keep_left_by_import(request, seller, imported)
+    feedback.notice(request, _imported_sentence(seller, imported))
+
+    return redirect("purchase_list", pk=seller.pk, year=year)
+
+
+def _imported_sentence(seller: Seller, imported: purchase_import.Imported) -> str:
+    """How many purchases an import added, and how many invoices it left out without naming them."""
+    if imported.added:
+        said = [f"Added {len(imported.added)} purchase{pluralize(len(imported.added))}."]
+    elif imported == purchase_import.NOTHING:
+        said = ["Nothing new in KSeF."]
+    else:
+        said = ["No purchases added."]
+
+    if imported.without_vat:
+        said.append(f"Left out {imported.without_vat} invoice{pluralize(imported.without_vat)} without VAT.")
+    if imported.too_early:
+        earliest = purchases.kept_from(seller)
+        said.append(
+            f"Left out {imported.too_early} invoice{pluralize(imported.too_early)} from before {earliest:%-d %B %Y}."
+        )
+
+    return " ".join(said)
+
+
+# Where the session keeps what the last import of purchases left to do. Too long for a message, which
+# rides in a cookie.
+LEFT_BY_IMPORT = "purchases_left_by_import"
+
+
+def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, imported: purchase_import.Imported) -> None:
+    """Keep for the Purchases tab the invoices an import found typed before, and those it couldn't add."""
+    request.session[LEFT_BY_IMPORT] = {
+        "seller": str(seller.pk),
+        "same": [
+            {
+                "purchase": str(same.purchase.pk),
+                "ksef_number": same.invoice.ksef_number,
+                "currency": same.invoice.currency,
+                "net": str(same.invoice.net),
+                "vat": str(same.invoice.vat),
+                "total": str(same.invoice.total),
+            }
+            for same in imported.same
+        ],
+        "not_imported": [
+            {
+                "number": invoice.number,
+                "supplier": invoice.supplier_name,
+                "ksef_number": invoice.ksef_number,
+                "why": invoice.not_covered,
+            }
+            for invoice in imported.not_covered
+        ]
+        + [{"ksef_number": number} for number in imported.unread],
+    }
+
+
+def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[str, Any]:
+    """What the last import left to do on the seller's purchases: the invoices not imported, said once,
+    and the purchases typed before that KSeF holds too, until each has the KSeF number found."""
+    left = request.session.get(LEFT_BY_IMPORT)
+    if left is None or left["seller"] != str(seller.pk):
+        return {}
+
+    not_imported = left["not_imported"]
+    if not_imported:
+        request.session[LEFT_BY_IMPORT] = {**left, "not_imported": []}
+
+    typed = {str(purchase.pk): purchase for purchase in seller.purchases.filter(from_ksef=False)}
+    same = [
+        {
+            **each,
+            "purchase": typed[each["purchase"]],
+            **{name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")},
+        }
+        for each in left["same"]
+        if each["purchase"] in typed and typed[each["purchase"]].ksef_number != each["ksef_number"]
+    ]
+
+    return {"not_imported": not_imported, "same": same}
 
 
 def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
@@ -4563,7 +4725,11 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     month."""
     if request.method != "POST":
         purchase = vat_payers_purchase(request, pk)
-        return _purchase_form(request, purchase.seller, purchase)
+        found = request.GET.get("ksef_number", "")
+        # The number an import found the invoice under, filled in to be saved.
+        typed = purchase.domestic and not purchase.from_ksef
+        offered = found if typed and found != purchase.ksef_number and purchases.ksef_day(found) else ""
+        return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
     pdf, refusal = _purchase_pdf_sent(request)
     with transaction.atomic():
@@ -4647,9 +4813,10 @@ def _purchase_form(
     purchase: Purchase | None,
     *,
     errors: dict[str, str] | None = None,
+    ksef_number: str = "",
 ) -> HttpResponse:
     """Render a purchase's form: as stored, empty for a new one, or as submitted where it was
-    refused. Cancel goes back to the Purchases tab it was opened from."""
+    refused, with the KSeF number offered for one typed. Cancel goes back to the Purchases tab it was opened from."""
     stored = purchases.stored_form(purchase) if purchase else {}
     # A tick taken off is not sent, so a form refused is read from what was sent alone.
     shown = request.POST if errors else stored
@@ -4665,10 +4832,13 @@ def _purchase_form(
             "form_data": request.POST if errors else None,
             **{field: shown.get(field, "") for field in ("deduct", "car", "fixed_asset", "deducted_in")},
             "from_poland": shown.get("supplier_country") == POLAND,
-            # What the months offered depend on (static/js/purchase-form.js): those filed, and the one that
-            # deducts the purchase already.
+            "ksef_number": ksef_number or stored.get("ksef_number", ""),
+            "offered_ksef_number": ksef_number,
+            # What the months offered depend on (static/js/purchase-form.js): those filed, the one that deducts
+            # the purchase already, and the one that deducts the invoice a correction names.
             "filed": " ".join(f"{month:%Y-%m}" for month in sorted(purchases.months_filed(seller))),
             "stated_in": f"{purchase.vat_month:%Y-%m}" if purchase and purchase.deduct else "",
+            "corrected_in": f"{purchase.corrects.vat_month:%Y-%m}" if purchase and purchase.corrects else "",
             "back": reverse("purchase_list", kwargs={"pk": seller.pk, "year": back_year}),
             "back_year": back_year,
             "countries": COUNTRIES,
@@ -4683,6 +4853,8 @@ def purchase_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """Delete a purchase and its PDF, and go back to the Purchases tab of the year of its month."""
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
+        if purchase.from_ksef:
+            return feedback.refuse(request, purchases.KEPT_FROM_KSEF, "purchase_edit", pk=purchase.pk)
         purchase.delete()
 
     feedback.toast(request, f"Purchase {purchase.invoice_number} deleted.")

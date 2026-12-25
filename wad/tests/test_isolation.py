@@ -180,6 +180,8 @@ REACHED_BY_ID = {
     "purchase_list",
     "purchase_pdf",
     "purchase_read",
+    "purchases_answer",
+    "purchases_import",
     "register_entry_create",
     "register_entry_delete",
     "register_entry_edit",
@@ -706,6 +708,7 @@ class IsolationTestCase(TestCase):
             amount_pln="123.00",
             net_pln="100.00",
             vat_charged_pln="23.00",
+            corrects=purchase,
         )
         calendar_token = generate_calendar_token()
         CalendarToken.objects.create(user=user, token_hash=hash_token(calendar_token))

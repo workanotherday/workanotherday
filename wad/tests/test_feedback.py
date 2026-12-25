@@ -819,6 +819,8 @@ class ConventionTests(PlainTestCase):
                 "month",
                 "obligations",
                 "party_form",
+                "purchase_form",
+                "purchase_list",
                 "sellers",
                 "settings",
                 "setup",

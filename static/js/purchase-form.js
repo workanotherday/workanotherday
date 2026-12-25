@@ -5,7 +5,8 @@
 // ignores what doesn't apply. The months are those wad/purchases.py takes (`vat_months`), the usual one
 // as Purchase.usual_vat_month works it out. It is sent empty, so it follows the dates, unless its
 // JPK_V7M is filed (data-filed): the first month after it that isn't is then chosen, but for a purchase
-// already in it (data-in).
+// already in it (data-in). A correction lowering the VAT can go in the month of the invoice it names
+// (data-corrected-in), however much later.
 (() => {
     const select = document.getElementById('deducted_in');
     if (!select) return;
@@ -26,6 +27,8 @@
 
     const drawMonths = (usual, lowers) => {
         const months = [0, 1, 2, 3].map(count => after(usual, count));
+        const corrected = select.dataset.correctedIn;
+        if (lowers && corrected > months.at(-1)) months.push(corrected);
         const suggests = filed.has(usual) && !lowers && usual !== select.dataset.in;
         const open = suggests ? months.slice(1).find(month => !filed.has(month)) : undefined;
         if (!months.includes(chosen)) chosen = '';

@@ -1,0 +1,26 @@
+{% load money %}
+{% comment %}
+What the last import from KSeF left to do, on the Purchases tab (wad/purchase_list.html): the invoices it
+didn't add, each saying why, and those typed before without their KSeF number, each opening its form with
+the number filled in, beside the amounts to check it against.
+{% endcomment %}
+{% if not_imported %}
+<div class="notice mt-6">
+    <p>Not imported:</p>
+    <ul class="mt-1 flex flex-col gap-1">
+        {% for invoice in not_imported %}
+        <li>{% if invoice.why %}<span class="figures">{{ invoice.number }}</span> from <span data-unmarked>{{ invoice.supplier }}</span>: {{ invoice.why }}{% else %}An invoice that couldn't be read. Look it up in KSeF and add it yourself.{% endif %} <span class="block text-xs figures break-all">KSeF number {{ invoice.ksef_number }}</span></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% if same %}
+<div class="notice mt-6">
+    <p>You added {{ same|length|pluralize:"this purchase,this" }}{% if same|length > 1 %} purchases{% endif %} yourself, and KSeF has {{ same|length|pluralize:"its invoice,their invoices" }}. Open {{ same|length|pluralize:"it,each" }}, check the amounts and save:</p>
+    <ul class="mt-1 flex flex-col gap-1">
+        {% for each in same %}
+        <li><a class="link figures" href="{% url 'purchase_edit' pk=each.purchase.pk %}?ksef_number={{ each.ksef_number|urlencode }}">{{ each.purchase.invoice_number }}</a> from <span data-unmarked>{{ each.purchase.supplier_name }}</span>: net <span class="money">{{ each.currency }} {{ each.net|money }}</span>, VAT <span class="money">{{ each.currency }} {{ each.vat|money }}</span>, total <span class="money">{{ each.currency }} {{ each.total|money }}</span></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
