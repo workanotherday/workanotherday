@@ -38,6 +38,7 @@ to KSeF are sent into the fake KSeF under it.
 from __future__ import annotations
 
 import calendar
+import contextlib
 import datetime
 import decimal
 import hashlib
@@ -60,6 +61,7 @@ from wad import (
     keys,
     nbp,
     obligations,
+    purchase_import,
     purchases,
     seeding,
     vat,
@@ -74,6 +76,7 @@ from wad.edeklaracje import sending as edeklaracje
 from wad.fakes import clock as fake_clock
 from wad.fakes import edeklaracje as fake_edeklaracje
 from wad.fakes import elsewhere as fake_elsewhere
+from wad.fakes import fa3 as fake_fa3
 from wad.fakes import gateway as fake_gateway
 from wad.fakes import ksef as fake_ksef
 from wad.invoicing import InvoiceInputError, fill_gaps, record_payment
@@ -128,7 +131,7 @@ from wad.seeding import (
 from wad.views import _store_correction, _store_vat_ue
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Generator, Iterable
 
 D = decimal.Decimal
 
@@ -256,7 +259,50 @@ VAT_PURCHASES = (
         "deduct": "no",
     },
 )
-# The day of the month both suppliers invoice and are paid on.
+# What it bought in Poland last month, outside KSeF: rent deducted in full, fuel for a car it also uses privately,
+# and a laptop. Each with the day of the month it was invoiced on.
+VAT_POLISH_PURCHASES = (
+    (
+        5,
+        {
+            "supplier_name": "Biuro Jesionowe sp. z o.o.",
+            "supplier_vat_number": "8804178410",
+            "description": "Office rent",
+            "net": "800.00",
+            "vat_charged": "184.00",
+            "amount": "984.00",
+        },
+    ),
+    (
+        12,
+        {
+            "supplier_name": "Stacja Wierzbowa sp. z o.o.",
+            "supplier_vat_number": "9308073504",
+            "description": "Fuel",
+            "net": "250.00",
+            "vat_charged": "57.50",
+            "amount": "307.50",
+            "car": "1",
+        },
+    ),
+    (
+        18,
+        {
+            "supplier_name": "Komputery Dębowe sp. z o.o.",
+            "supplier_vat_number": "6701216581",
+            "description": "Laptop",
+            "net": "6000.00",
+            "vat_charged": "1380.00",
+            "amount": "7380.00",
+            "fixed_asset": "1",
+        },
+    ),
+)
+# With the fakes on, the supplier whose invoice is imported from the fake KSeF and still to be answered.
+VAT_KSEF_SUPPLIER = fake_fa3.Business(
+    "Telefony Bukowe sp. z o.o.", POLAND, "1234563218", "ul. Bukowa 517, 53-120 Wrocław"
+)
+# The day of the month both suppliers abroad invoice and are paid on.
 VAT_PURCHASES_DAY = 3
 
 # The client in Poland each of those two bills a monthly fee: the one with the reliefs exempt from VAT, the
@@ -367,6 +413,18 @@ def _months_after(day: datetime.date, months: int) -> datetime.date:
     total = day.month - 1 + months
 
     return day.replace(year=day.year + total // 12, month=total % 12 + 1)
+
+
+@contextlib.contextmanager
+def _accepting() -> Generator[fake_ksef.Ksef]:
+    """The fake KSeF, accepting what it is sent meanwhile whatever /fake/ chose for it to answer next."""
+    fake = fake_ksef.Ksef(settings.FAKES_DB_PATH)
+    chosen = fake.next()
+    fake.answer_next(fake_ksef.Outcome.ACCEPT)
+    try:
+        yield fake
+    finally:
+        fake.answer_next(chosen.outcome, chosen.reason)
 
 
 class Command(BaseCommand):
@@ -550,7 +608,8 @@ class Command(BaseCommand):
     def _vat_seller(self, user: User, data_key: bytes) -> None:
         """An active VAT payer with two months of purchases and of a client in Poland: the first month's
         invoice paid, its JPK_V7M filed and its VAT paid on the 20th, and last month's invoice waiting
-        to be paid and its JPK_V7M to produce. The latest purchase, billed for a month ahead, misses its payment date.
+        to be paid and its JPK_V7M to produce, with purchases in Poland too. The
+        latest purchase from abroad, billed for a month ahead, misses its payment date.
 
         Its ZUS and ryczałt are paid for each month whose 20th has come. All of it or nothing is kept, so a run cut
         short, or one NBP had no rate for, leaves it to the next.
@@ -580,6 +639,15 @@ class Command(BaseCommand):
             for month in (registered, last_month):
                 for sent in VAT_PURCHASES:
                     self._month_purchase(seller, month, sent)
+            for day, bought in VAT_POLISH_PURCHASES:
+                invoiced = last_month.replace(day=day)
+                self._purchase(
+                    seller,
+                    {**bought, "supplier_country": POLAND, "currency": nbp.PLN, "deduct": "yes"},
+                    number=f"FV/{invoiced:%Y/%m/%d}",
+                    invoice_date=invoiced,
+                    service_end=invoiced,
+                )
 
             refused = vat.produce(
                 seller,
@@ -610,6 +678,27 @@ class Command(BaseCommand):
                 invoice_date=invoiced,
                 service_end=invoiced + datetime.timedelta(days=29),
             )
+
+        if settings.FAKE_SUBMISSIONS:
+            self._import_purchase(seller, invoiced)
+
+    def _import_purchase(self, seller: Seller, issued: datetime.date) -> None:
+        """A supplier's invoice, sent to the fake KSeF and imported, with its VAT still to be decided on. One
+        the fake holds from an earlier database is not sent again."""
+        xml = fake_fa3.invoice(
+            f"FV/{issued:%Y/%m/%d}",
+            issued=issued,
+            period=None,
+            seller=VAT_KSEF_SUPPLIER,
+            buyer=fake_fa3.Business(seller.name, POLAND, seller.nip, seller.address),
+            currency=nbp.PLN,
+            price="65.00",
+            service="Phone",
+        )
+        with _accepting() as fake:
+            if not any(held.nip == VAT_KSEF_SUPPLIER.tax_id for held in fake.invoices(seller.user_id)):
+                fake_fa3.issued_elsewhere(fake, seller.user_id, xml, nip=VAT_KSEF_SUPPLIER.tax_id)
+            purchase_import.import_from_ksef(seller, FAKE_KSEF_TOKEN, self.today.year)
 
     def _month_purchase(self, seller: Seller, month: datetime.date, sent: dict[str, str]) -> None:
         """One supplier's invoice for a month, paid in advance."""
@@ -1510,13 +1599,8 @@ class Command(BaseCommand):
         else:
             return
 
-        fake = fake_ksef.Ksef(settings.FAKES_DB_PATH)
-        chosen = fake.next()
-        fake.answer_next(fake_ksef.Outcome.ACCEPT)
-        try:
+        with _accepting() as fake:
             ksef_numbers = fake_elsewhere.send_to_ksef(fake, user.pk, business)
-        finally:
-            fake.answer_next(chosen.outcome, chosen.reason)
 
         histories.keep(user, business, rates, ksef_numbers, complete=True)
         if kept is None:
