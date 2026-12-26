@@ -148,7 +148,7 @@ in the guide, behind each card's mark.
             </div>
             {# What the year has of the limit on sales exempt from VAT (wad/vat_exemption.py), where it has any. #}
             {% if exemption.sold > 0 %}
-            <p class="border-t border-line px-5 py-3 text-sm text-muted">Exempt sales in Poland: <span class="money">PLN {{ exemption.sold|money }}</span> of <span class="money">{{ exemption.limit|money }}</span></p>
+            <p class="border-t border-line px-5 py-3 text-sm text-muted">Exempt sales in Poland: <span class="money">PLN {{ exemption.sold|money }}</span> of <span class="money">PLN {{ exemption.limit|money }}</span></p>
             {% endif %}
         </div>
     </section>

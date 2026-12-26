@@ -29,7 +29,12 @@
         notice.hidden = !texts.length;
     };
 
-    const { filled, fill } = fillsIn(form, document.getElementById('pdf-filled'));
+    const { filled, fill, setDefault } = fillsIn(form, document.getElementById('pdf-filled'));
+
+    // Until a currency is chosen or read, it is the one most invoices from the supplier's country are in.
+    form.elements.supplier_country.addEventListener('change', event => {
+        setDefault(currency, event.target.value === 'PL' ? 'PLN' : 'EUR');
+    });
 
     const fillFromPdf = ({ amount: total, ...values }) => {
         // A total goes with its currency: one typed makes the currency beside it the user's too, and

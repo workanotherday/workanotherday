@@ -61,10 +61,10 @@ reading invoices, revoke the token in KSeF.
 
 ![An accepted invoice: its KSeF number, and the steps left](screenshot:ksef-accepted)
 
-## Buyers abroad {#abroad}
+## How the buyer gets the invoice {#abroad}
 
-KSeF does not deliver invoices: a buyer in Poland reads them in KSeF. A buyer abroad gets the PDF by email, from Work
-Another Day or from you (art. 106gb ust. 4).
+A buyer in Poland gets the invoice in KSeF. Send a buyer abroad the PDF, from Work Another Day or yourself (art. 106gb
+ust. 4).
 
 An accepted invoice's PDF carries its KSeF number and a link to check it in KSeF (art. 106gb ust. 5). Anyone with the
 link can open the invoice.

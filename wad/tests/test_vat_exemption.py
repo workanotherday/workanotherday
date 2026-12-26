@@ -81,12 +81,21 @@ class LimitTests(ExemptSaleTestCase):
         """The sale that crosses the limit is taxed already, so the registration should be dated by it."""
         self._registered(month(MARCH + 1))
         self._entry(LIMIT, month(1))
-        check = "Check the VAT registration date on the seller's page."
+        check = "Your VAT registration starts after this invoice's period ends. Check its date on the seller's page."
         assert self._refused(self._draft()) == f"{vat_exemption.OVER} {check}"
 
         self._entry(LIMIT + 1, datetime.date(YEAR - 1, 5, 31))
         assert self._refused(self._draft()) == (
             f"Your sales in Poland in {YEAR - 1} went over the VAT exemption limit. {check}"
+        )
+
+    def test_a_correction_after_the_registration_moved_to_before_the_invoice_says_only_to_check_it(self) -> None:
+        issued = self._issue(self._draft())
+        self._entry(LIMIT, month(1))
+        self._registered(month(MARCH))
+
+        assert self._refused(self._corrected(issued, "11", "1000.00")) == (
+            f"{vat_exemption.OVER} Check the VAT registration date on the seller's page."
         )
 
     def test_only_sales_in_poland_of_the_year_count(self) -> None:
@@ -285,7 +294,7 @@ class ShownTests(ExemptSaleTestCase):
         assert "Exempt sales in Poland" not in self._overview()
 
         self._issue(self._draft())
-        used = f"PLN {money(10000)} of {money(LIMIT)}".split()
+        used = f"PLN {money(10000)} of PLN {money(LIMIT)}".split()
         assert f"Exempt sales in Poland: {' '.join(used)}" in self._overview()
 
     def test_the_bell_says_so_from_80_per_cent_and_again_once_over(self) -> None:
@@ -295,7 +304,7 @@ class ShownTests(ExemptSaleTestCase):
         self._entry("0.01", month(1))
         near = self._bell()
         assert [each.title for each in near] == ["VAT exemption limit nearly reached"]
-        assert near[0].about == f"PLN {money(LIMIT * 8 / 10)} of {money(LIMIT)} in {YEAR}"
+        assert near[0].about == f"PLN {money(LIMIT * 8 / 10)} of PLN {money(LIMIT)} in {YEAR}"
         assert near[0].url == reverse("obligations", kwargs={"pk": self.seller.pk, "year": YEAR})
 
         self._entry(LIMIT * 2 / 10, month(1))

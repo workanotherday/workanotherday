@@ -343,9 +343,17 @@ def unstated(seller: Seller) -> str:
     if not numbers:
         return ""
 
-    documents = f"invoice{'s' if len(numbers) > 1 else ''} {listed(numbers)}"
+    several = len(numbers) > 1
+    documents = f"invoice{'s' if several else ''} {listed(numbers)}"
+    ended = "their periods" if several else "its period"
 
-    return f"VAT on {documents} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+    if seller.vat_registered_from is None:
+        return f"No JPK_V7M here has the VAT on {documents}, as the seller is set to VAT-exempt. Check that setting."
+
+    return (
+        f"No JPK_V7M here has the VAT on {documents}: {ended} ended before your VAT registration. "
+        "Check the registration date."
+    )
 
 
 def payment_dates_missing(seller: Seller, read: Month) -> list[PaymentDateMissing]:
@@ -758,12 +766,18 @@ def _refused(seller: Seller, invoice: Invoice) -> str:
         return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
 
     if invoice.vat_treatment == VatTreatment.EXEMPT and seller.charges_vat_on(invoice.period_end):
-        return f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. {FILE_ELSEWHERE}"
+        return (
+            f"Invoice {invoice.number} is VAT-exempt, but you were already an active VAT payer when its period ended. "
+            f"{FILE_ELSEWHERE}"
+        )
 
     # Its own month is not kept here, so a correction of it in a later one would take off VAT no month
     # stated, unless it was filed before the registration moved.
     if invoice.vat_rate and not seller.charges_vat_on(invoice.period_end) and not _is_stated(seller, invoice):
-        return f"Invoice {invoice.number} charges VAT, but you weren't an active VAT payer by then. {FILE_ELSEWHERE}"
+        return (
+            f"Invoice {invoice.number} charges VAT, but you weren't an active VAT payer yet when its period ended. "
+            f"{FILE_ELSEWHERE}"
+        )
 
     if not invoice.buyer_tax_id:
         return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"

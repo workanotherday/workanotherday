@@ -72,8 +72,8 @@ are in [Taxes](/guide/taxes/#dates).
 
 Not covered:
 
-- Invoices to private persons, and ones with a [VAT rate](/guide/invoices/#vat) other than 23%. Issue them elsewhere
-  and [add them to your register](/guide/taxes/#register).
+- Invoices for goods, invoices to private persons, and ones with a [VAT rate](/guide/invoices/#vat) other than 23%.
+  Issue them elsewhere and [add them to your register](/guide/taxes/#register).
 
 For what Taxes leaves out, see [Not covered](/guide/taxes/#not-covered).
 

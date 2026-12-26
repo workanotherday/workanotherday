@@ -67,5 +67,5 @@ among a contract's records.
     because it is the only part that can grow without limit - and its rows are held
     together one by one so a break falls between lines rather than through one.
     {% endcomment %}
-    .invoice-page > div, .invoice-page tr { break-inside: avoid; }
+    .invoice-page > div:not([data-part="lines"]), .invoice-page tr { break-inside: avoid; }
 </style>

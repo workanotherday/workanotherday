@@ -389,6 +389,25 @@ class SidebarActiveSectionTests(TestCase):
         for url_name in ("invoice_detail", "invoice_edit"):
             assert self._marked_labels(reverse(url_name, kwargs={"pk": record.pk})) == ["Invoices"], url_name
 
+    def test_the_tax_tabs_and_the_pages_they_open_mark_taxes(self) -> None:
+        seller = self.contract.seller
+        Seller.objects.filter(pk=seller.pk).update(
+            country="PL",
+            taxes_enabled=True,
+            business_started_on=datetime.date(2024, 1, 1),
+            vat_registered_from=datetime.date(2026, 10, 1),
+        )
+        year = {"pk": seller.pk, "year": 2026}
+
+        for url_name, kwargs in (
+            ("vat_list", year),
+            ("vat_month", {**year, "month": 10}),
+            ("purchase_list", year),
+            ("purchase_create", {"pk": seller.pk}),
+            ("register_entry_create", {"pk": seller.pk}),
+        ):
+            assert self._marked_labels(reverse(url_name, kwargs=kwargs)) == ["Taxes"], url_name
+
     def test_seller_list_marks_sellers(self) -> None:
         assert self._marked_labels("/sellers/") == ["Sellers"]
 

@@ -121,7 +121,7 @@
                             <span class="block text-xs text-subtle mt-0.5">
                                 For example a discount, or work returned or refused.
                                 Counts in the month of its issue date, which is the day you last saved it.
-                                {% if vat_of_issue_month %}If the price goes up, file that month's JPK_V7M elsewhere.{% endif %}
+                                {% if vat_of_issue_month %}If the price goes up, file the JPK_V7M for that month and for the month of the event elsewhere.{% endif %}
                             </span>
                         </span>
                     </label>
@@ -133,7 +133,7 @@
                 <div class="hidden sm:flex gap-2 mb-2 text-sm font-medium text-muted">
                     <div class="flex-[56]">Description</div>
                     <div class="flex-[14]">Qty</div>
-                    <div class="flex-[14]">Price</div>
+                    <div class="flex-[14]">{% if corrected.vat_rate %}Net price{% else %}Price{% endif %}</div>
                     <div class="flex-[16]">Withdraw</div>
                 </div>
                 <div class="grid gap-3">
@@ -158,7 +158,7 @@
                                    class="w-full field">
                         </label>
                         <label class="block sm:flex-[14]">
-                            <span class="block text-sm font-medium text-muted mb-1 sm:hidden">Price</span>
+                            <span class="block text-sm font-medium text-muted mb-1 sm:hidden">{% if corrected.vat_rate %}Net price{% else %}Price{% endif %}</span>
                             <input type="number" inputmode="decimal" name="rate" required min="0" step="any"
                                    value="{{ line.rate }}"
                                    class="w-full field">

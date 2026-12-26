@@ -8,7 +8,7 @@ For a seller in Poland on ryczałt with **Enable taxes** on, Work Another Day:
 - works out the rozliczenie składki zdrowotnej;
 - sends the year's PIT-28 and JPK_EWP;
 - produces each month's VAT-UE, for services to businesses in other EU countries;
-- works out an active VAT payer's VAT on sales in Poland and services bought abroad, and sends each month's JPK_V7M.
+- works out an active VAT payer's VAT, less the VAT on purchases, and sends each month's JPK_V7M.
 
 You pay and file the rest, and record each step on the month's or the year's page.
 
@@ -394,15 +394,18 @@ What you buy for the business counts in one of two ways:
 ### Purchases in Poland {#vat-purchases}
 
 1. Once the month is over, open the year's Purchases tab and select **Import from KSeF**. It adds the invoices your
-   suppliers sent to KSeF. Your [KSeF token](/guide/ksef/#token) needs **Przeglądanie faktur**.
+   suppliers sent to KSeF that year. Your [KSeF token](/guide/ksef/#token) needs **Przeglądanie faktur**.
 2. Under **Deduct VAT?**, choose an [answer](#vat-deduct) for each invoice and select **Save**. The answer you last gave
    for the same supplier is already chosen. You can't produce a month's JPK_V7M until each of its invoices has one.
-3. If an invoice with VAT is not in KSeF, select **Add purchase** and enter it.
+3. If an invoice with VAT is not in KSeF, select **Add purchase** and enter it. A receipt (paragon) with your NIP for up
+   to 450 zł counts as an invoice only if it was issued by 31 December 2026 (art. 145n). For a later purchase, ask for an
+   invoice.
 4. [Produce the month's JPK_V7M](#vat-month).
 
 The import leaves out invoices without VAT, as they have nothing to deduct. **Not imported** names each invoice that is
 not covered, such as one with reverse charge (odwrotne obciążenie), cash accounting (metoda kasowa) or a margin scheme
-(procedura marży), and says what to do about it. The list is shown once. To see it again, import again.
+(procedura marży), and says what to do about it. An invoice stays on the list until you add it with its KSeF number,
+import again or log out.
 
 You deduct the VAT in the month you received the invoice, or in the month the supplier's VAT fell due if that is later
 (art. 86 ust. 10 and 10b of the [VAT act](https://eli.gov.pl/eli/DU/2026/1263)). You receive an invoice in KSeF on the
@@ -482,8 +485,9 @@ The VAT is due for the month the purchase is taxed in, whatever the date on the 
 If the invoice came before its period ends, enter the day you were charged in **Paid on**. If you haven't paid yet, leave
 it empty and enter it later. Until then, the purchase shows **Payment date missing**.
 
-If a supplier abroad charged you Polish VAT, leave that VAT out of the total. You can't deduct it. Ask the supplier for
-a corrected invoice.
+If a supplier abroad charged you Polish VAT on a service, leave that VAT out of the total. You can't deduct it. Ask the
+supplier for a corrected invoice. If you bought goods in Poland and the invoice states the seller's NIP, choose Poland as
+its country.
 
 The price is converted to PLN at NBP's rate for the last working day before that day (art. 31a ust. 1). Purchases don't
 go on the [VAT-UE](#vat-ue).
@@ -491,17 +495,19 @@ go on the [VAT-UE](#vat-ue).
 ### Deduct VAT {#vat-deduct}
 
 - **Yes**: you use the purchase for the business alone.
-- **Half for a car**: you also use the car privately. It covers buying, leasing, fuel and repairs (art. 86a ust. 1 and
-  2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
-- **No**: you also use the purchase privately, or it is a hotel or a restaurant (art. 88 ust. 1 pkt 4). If the supplier
-  is abroad, you pay its whole VAT.
+- **Half for a car**: you also use the car, van or motorcycle privately. It covers buying, leasing, fuel and repairs
+  (art. 86a ust. 1 and 2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
+- **No**: it is a hotel or a restaurant (art. 88 ust. 1 pkt 4), or you also use the purchase privately. The law lets you
+  deduct the business part, but Work Another Day [can't](#not-covered). If the supplier is abroad, you pay its whole VAT.
 
-To choose **Yes** for a passenger car, you must use it for the business alone, keep a mileage log (ewidencja przebiegu
-pojazdu) and report the car on [VAT-26](https://eli.gov.pl/eli/DU/2021/1790). VAT-26 is due by the 25th of the month
-after your first expense on the car, and no later than the day you send that month's JPK_V7M (art. 86a ust. 4 and 12).
+To choose **Yes** for a car, van or motorcycle of up to 3.5 tonnes, you must use it for the business alone, keep a
+mileage log (ewidencja przebiegu pojazdu) and report it on [VAT-26](https://eli.gov.pl/eli/DU/2021/1790). VAT-26 is due
+by the 25th of the month after your first expense on it, and no later than the day you send that month's JPK_V7M
+(art. 86a ust. 4 and 12). If you file it late, **Yes** applies only from the 1st of the month you file it in (ust. 13). A
+goods vehicle certified by a vehicle inspection station needs neither the log nor VAT-26 (ust. 9 and 10).
 
-For a purchase in Poland such as a laptop or a car, tick **Equipment or a vehicle, bought to use for more than a year**.
-The JPK_V7M lists the VAT on these (środki trwałe) separately.
+If a purchase in Poland goes in your wykaz środków trwałych, tick **Fixed asset in your wykaz środków
+trwałych**. The JPK_V7M lists the VAT on these separately.
 
 ### Each month {#vat-month}
 
@@ -509,7 +515,8 @@ File a JPK_V7M for every month from the one your registration took effect in, ev
 invoices and your purchases. It is due by the 25th of the next month. A correction that changes no amount is left out of
 it.
 
-If a client is a private person, you issue its invoices elsewhere. Add them to the register before you file.
+If a client is a private person, issue its invoice elsewhere and add it to the register. File that month's JPK_V7M
+[elsewhere](#not-covered) too.
 
 If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
 
@@ -997,10 +1004,12 @@ page.
   - services from abroad with another VAT rate in Poland, such as e-books, or exempt there, such as insurance;
   - services abroad taxed where they take place, such as hotels, restaurants and tickets to events you attend in person;
   - deducting part of a purchase's VAT, other than half for a car. This includes the part you deduct if some of your
-    sales are exempt (art. 90), and later adjustments for equipment (art. 90a and 91);
-  - a purchase from abroad with only part of its price paid in advance;
+    sales are exempt (art. 90), and later adjustments for fixed assets (art. 90a and 91);
+  - a purchase with only part of its price paid in advance;
   - a credit note from a supplier abroad, or a discount or refund after the purchase;
-  - a VAT refund within 25 days, or one put towards other taxes.
+  - a VAT refund within 25 days (art. 87 ust. 6 and 6a) or 60 days (ust. 5a), or one put towards other taxes;
+  - an invoice with VAT over 15,000 zł gross for construction or another service in annex 15 to the VAT act. It must say
+    **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere;
 - A JPK_V7M for a month with any of these. File it elsewhere instead:
   - a purchase from abroad that is not covered above;
   - an invoice from a supplier in Poland with reverse charge (odwrotne obciążenie);
@@ -1012,11 +1021,13 @@ page.
   - an invoice to a buyer without a tax number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
+  - a sale to a related party (podmiot powiązany), such as a company in which you hold at least 25%. The file must mark
+    it TP (par. 10 ust. 4 pkt 3 of the JPK regulation);
   - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
     after it;
-  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4), such as rent,
-    leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna i biurowa). Work
-    Another Day can't recognise these and puts their VAT in the month billed;
+  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 3 and 4), such as
+    construction, rent, leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna
+    i biurowa). Work Another Day can't recognise these and puts their VAT in the month billed;
   - a VAT registration that took effect after the 1st of the month.
 - From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
   [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting

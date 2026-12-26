@@ -63,6 +63,30 @@ NO_ROOM = "PDFs can't be saved right now. Save without one, or try again later."
 # What is refused with no more to enter.
 CREDIT_NOTE = "Credit notes aren't covered."
 
+NO_ANSWER = "Choose whether to deduct the VAT."
+
+# The form's fields in the order it shows them, which its error summary lists them in.
+FORM_ORDER = (
+    "file",
+    "supplier_name",
+    "supplier_country",
+    "supplier_vat_number",
+    "description",
+    "invoice_number",
+    "ksef_number",
+    "amount",
+    "currency",
+    "net",
+    "vat_charged",
+    "vat_charged_pln",
+    "invoice_date",
+    "received_on",
+    "service_end",
+    "paid_on",
+    "deduct",
+    "deducted_in",
+)
+
 # The longest each line of text can be, as the model keeps it.
 LONGEST = {"supplier_name": 256, "supplier_vat_number": 30, "description": 256, "invoice_number": 256}
 
@@ -108,8 +132,9 @@ def deduction(purchase: Purchase) -> Deduction | None:
     Half of it for a car used privately too (art. 86a ust. 1 pkt 1 and pkt 2 lit. a of the VAT act),
     each half rounded half up, away from nothing, so a correction of a whole invoice takes off exactly
     what the invoice deducted. The act halves the VAT alone. The net beside it is halved as accounting
-    programs do: the brochure on JPK_V7M says only "wartość netto", and no ruling on it was found
-    (2026-12-25). It changes no tax.
+    programs do. The brochure on JPK_V7M says only "wartość netto", but the Ministry's answer on the
+    older JPK_VAT, as Infor quotes it, takes only the part of the invoice whose VAT is deducted. It
+    changes no tax.
     """
     net, vat = (
         (purchase.net_pln, purchase.vat_charged_pln) if purchase.domestic else (purchase.amount_pln, purchase.vat)
@@ -241,7 +266,7 @@ def submitted(
     if fields["currency"] not in CURRENCY_CODES:
         errors["currency"] = "Choose a currency."
     if fields["deduct"] is None:
-        errors["deduct"] = "Choose Yes or No."
+        errors["deduct"] = NO_ANSWER
     fields["car"] = bool(fields["deduct"] and data.get("car"))
     fields |= _charged(data, fields, errors) if from_poland else ONLY_FROM_POLAND
 
@@ -264,7 +289,7 @@ def submitted(
             errors[field] = "Enter a valid KSeF number." if field == "ksef_number" else "Enter today or earlier."
     if received_on is not None and invoice_date is not None and received_on < invoice_date:
         errors[received_field] = (
-            f"This number is from {received_on:%-d %B %Y}, before the invoice date."
+            f"This number is from {received_on:%-d %B %Y}. Check it and the invoice date."
             if taken_on
             else "Enter the invoice date or later."
         )
@@ -289,7 +314,7 @@ def _answers_submitted(
     errors: dict[str, str] = {}
     deduct = DEDUCT.get(str(data.get("deduct", "")))
     if deduct is None:
-        errors["deduct"] = "Choose Yes or No."
+        errors["deduct"] = NO_ANSWER
     service_end = _service_end(data, errors)
     paid_on = _optional_date(data, "paid_on", errors)
     if paid_on is not None and paid_on > today_in_poland():
@@ -464,21 +489,43 @@ def _typed(amount: decimal.Decimal | None) -> str:
 
 
 def tax_point_errors(seller: Seller, purchase: Purchase) -> dict[str, str]:
-    """Why a purchase's tax point is not one covered here, under the date it comes from."""
+    """Why a purchase's tax point is not one covered here, under the date it comes from, or under the month
+    its VAT is deducted in."""
     field = "paid_on" if purchase.tax_point == purchase.paid_on else "service_end"
     registered = seller.vat_registered_from
     earliest = kept_from(seller)
+    first_month = earliest.replace(day=1)
 
     if registered is not None and purchase.tax_point < registered:
         return {field: f"You weren't an active VAT payer before {registered:%-d %B %Y}."}
 
-    if purchase.vat_month < earliest.replace(day=1):
-        if purchase.domestic and purchase.deduct:
-            return {"deducted_in": f"JPK_V7M before {earliest:%B %Y} isn't kept here."}
-
-        return {field: f"Purchases before {earliest:%-d %B %Y} aren't kept here."}
+    if purchase.vat_month < first_month:
+        if not (purchase.domestic and purchase.deduct):
+            return {field: f"Purchases before {earliest:%-d %B %Y} aren't kept here."}
+        # Where the usual month is kept here, only the month chosen is wrong, which `_month_errors` says.
+        if purchase.usual_vat_month < first_month:
+            return {"deducted_in": _too_early(seller, purchase, first_month)}
 
     return {}
+
+
+def _too_early(seller: Seller, purchase: Purchase, first_month: datetime.date) -> str:
+    """What to do with an invoice from Poland whose usual month is before the first one kept here."""
+    if purchase.lowers_vat:
+        return (
+            f"If the invoice it corrects is in Purchases, deducted in {first_month:%B %Y} or later, choose that month. "
+            "If not, take the VAT off in a JPK_V7M filed elsewhere."
+        )
+
+    kept = [month for month in vat_months(purchase) if month >= first_month]
+    if not kept:
+        return f"Its VAT belongs in a JPK_V7M from before {first_month:%B %Y}, filed elsewhere."
+
+    filed = months_filed(seller)
+    month = next((month for month in kept if month not in filed), kept[0])
+    choice = f"{month:%B %Y}" if month == kept[-1] else f"a month from {month:%B %Y} to {kept[-1]:%B %Y}"
+
+    return f"Choose {choice}, or deduct the VAT in a JPK_V7M filed elsewhere."
 
 
 def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -> dict[str, str]:
@@ -492,17 +539,20 @@ def _month_errors(seller: Seller, purchase: Purchase, stored: Purchase | None) -
     if purchase.lowers_vat:
         # Taken off in the month it was received in, or together with the invoice it corrects where that
         # is deducted later (art. 86 ust. 19a of the VAT act).
-        if chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored)):
-            return {}
-
-        return {"deducted_in": f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."}
-
-    if chosen is None:
+        allowed = chosen in (None, usual) or (chosen > usual and _deducts_from(purchase, chosen, stored))
+        message = f"Choose {usual:%B %Y}, or the later month you deduct the invoice it corrects in."
+    elif chosen is None:
         return _filed_errors(seller, usual, after, stored)
-    if chosen in (usual, *after):
+    else:
+        allowed = chosen in (usual, *after)
+        message = f"Choose {usual:%B %Y} or one of the three months after it."
+
+    if allowed:
         return {}
 
-    return {"deducted_in": f"Choose {usual:%B %Y} or one of the three months after it."}
+    first_month = kept_from(seller).replace(day=1)
+
+    return {"deducted_in": _too_early(seller, purchase, first_month) if usual < first_month else message}
 
 
 def _filed_errors(

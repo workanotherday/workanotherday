@@ -22,7 +22,7 @@ among a contract's records, so the document is defined once.
             <div class="text-[11px]">This is not {% if invoice.is_correction %}a correction invoice{% else %}an invoice{% endif %}.</div>
         </div>
         {% endif %}
-        <div class="flex items-start justify-between pb-5 border-b border-[#eee] gap-6">
+        <div class="flex max-md:flex-wrap items-start justify-between pb-5 border-b border-[#eee] gap-6">
             {% comment %}
             The name takes whatever width the dates leave. Sized to its content instead, it
             breaks onto two lines in the PDF: WeasyPrint measures text under the heading's
@@ -31,7 +31,7 @@ among a contract's records, so the document is defined once.
             <div class="grow">
                 <h2 class="text-[24px] font-bold tracking-tight leading-tight" data-part="issuer">{{ invoice.seller_name }}</h2>
             </div>
-            <div class="text-right">
+            <div class="text-right max-md:text-left">
                 {% comment %}
                 What the document is. A correction says so in both languages, because it is the
                 Polish name that identifies the document to a Polish authority and the English
@@ -113,12 +113,13 @@ among a contract's records, so the document is defined once.
         {% endif %}
 
         {% comment %}
-        One charging VAT has a column more, so its lines leave the currency to the totals: with it
-        in each cell the table outgrows a narrow screen.
-        {% endcomment %}<table class="w-full border-collapse mb-5">
+        One charging VAT has a column more, so its lines leave the currency to the totals and, on
+        screen, stand closer together. On a phone the lines, and totals too wide for it, scroll
+        sideways from their left edge.
+        {% endcomment %}<div class="mb-5 overflow-x-auto" data-part="lines"><table class="w-full border-collapse{% if vat_rate %} not-print:[&_td+td]:pl-1 not-print:[&_th+th]:pl-1{% endif %}">
             <thead>
                 <tr>
-                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%]{% else %}w-[55%]{% endif %}">Description</th>
+                    <th class="text-left py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333] {% if vat_rate %}w-[36%] max-md:min-w-[11rem]{% else %}w-[55%]{% endif %}">Description</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">Qty</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net price{% else %}Price{% endif %}</th>
                     <th class="text-right py-2 px-3 text-[11px] uppercase tracking-wider text-[#888] font-medium border-b-2 border-[#333]">{% if vat_rate %}Net{% else %}Amount{% endif %}</th>{% if vat_rate %}
@@ -167,7 +168,7 @@ among a contract's records, so the document is defined once.
                 </tr>
                 {% endfor %}
             </tbody>
-        </table>
+        </table></div>
 
         {% comment %}
         A correction's totals are three figures rather than one, and the difference is the
@@ -176,8 +177,8 @@ among a contract's records, so the document is defined once.
         due" over a negative number would be saying the buyer owes a refund.
         {% endcomment %}
         {% if invoice.is_correction and vat_rate %}
-        <div class="flex justify-end mb-5">
-            <table>
+        <div class="mb-5 overflow-x-auto">
+            <table class="ml-auto">
                 <tr>
                     <td></td>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">Net</td>
@@ -205,8 +206,8 @@ among a contract's records, so the document is defined once.
             </table>
         </div>
         {% elif invoice.is_correction %}
-        <div class="flex justify-end mb-5">
-            <table class="min-w-[320px]">
+        <div class="mb-5 overflow-x-auto">
+            <table class="ml-auto min-w-[320px] max-sm:min-w-0">
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">Before correction</td>
                     <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ invoice.corrects.gross_total|money }}</td>
@@ -224,8 +225,8 @@ among a contract's records, so the document is defined once.
             </table>
         </div>
         {% else %}
-        <div class="flex justify-end mb-5">
-            <table class="min-w-[320px]">
+        <div class="mb-5 overflow-x-auto">
+            <table class="ml-auto min-w-[320px] max-sm:min-w-0">
                 <tr>
                     <td class="py-1.5 px-3 text-right text-[#888] text-sm">{% if vat_rate %}Net{% else %}Subtotal{% endif %}</td>
                     <td class="py-1.5 px-3 text-right text-sm money min-w-[140px]">{{ invoice.currency }} {{ net_total|money }}</td>
@@ -277,7 +278,7 @@ among a contract's records, so the document is defined once.
             <div class="text-[11px] uppercase tracking-wider text-[#888] font-medium mb-2">Payment details</div>
             <div class="space-y-1 text-sm">
                 <div class="flex"><span class="w-[110px] text-[#888]">Account holder</span><span>{{ invoice.account_holder }}</span></div>
-                <div class="flex"><span class="w-[110px] text-[#888]">IBAN</span><span class="money">{{ invoice.iban|iban }}</span></div>
+                <div class="flex flex-wrap"><span class="w-[110px] text-[#888]">IBAN</span><span class="figures">{{ invoice.iban|iban }}</span></div>
                 {% if invoice.bic %}<div class="flex"><span class="w-[110px] text-[#888]">BIC / SWIFT</span><span class="money">{{ invoice.bic }}</span></div>{% endif %}
                 <div class="flex"><span class="w-[110px] text-[#888]">Reference</span><span>{% firstof invoice.payment_reference invoice.number '' %}</span></div>
             </div>

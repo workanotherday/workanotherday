@@ -29,8 +29,8 @@ fixed columns cannot squeeze it away. On a phone the price takes one too, beside
         {% field_error line.unit_id %}
     </div>
     <div class="col-span-2 sm:col-span-1">
-        <span class="mb-1 block text-sm font-medium text-muted lg:hidden" aria-hidden="true">Price</span>
-        <input id="{{ line.price_id }}" name="price" class="field w-full figures text-right" value="{{ line.price }}" inputmode="decimal" aria-label="Price" data-field="price" {% invalid line.price_id %}>
+        <span class="mb-1 block text-sm font-medium text-muted lg:hidden" aria-hidden="true">{% if invoice.vat_rate %}Net price{% else %}Price{% endif %}</span>
+        <input id="{{ line.price_id }}" name="price" class="field w-full figures text-right" value="{{ line.price }}" inputmode="decimal" aria-label="{% if invoice.vat_rate %}Net price{% else %}Price{% endif %}" data-field="price" {% invalid line.price_id %}>
         {% field_error line.price_id %}
     </div>
     <div class="mt-6 grid h-9 place-items-center lg:mt-0"><button type="button" class="icon-button icon-button-danger relative" data-removes-line aria-label="Remove line" data-tip="Remove line" {% if lines|length == 1 %}disabled{% endif %}>{% icon "trash-2" %}</button></div>

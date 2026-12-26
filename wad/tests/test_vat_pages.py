@@ -274,10 +274,10 @@ class MonthPageTests(PageTestCase):
             assert f">{deducted}</td>" in row
         assert self._figures(page) == {
             "P_38": ("Total VAT", "0.00"),
-            "P_40": ("Equipment and vehicles deducted", "2 000.00"),
-            "P_41": ("VAT on equipment and vehicles deducted", "460.00"),
-            "P_42": ("Purchases deducted", "150.00"),
-            "P_43": ("VAT on purchases deducted", "35.00"),
+            "P_40": ("Fixed assets deducted", "2 000.00"),
+            "P_41": ("VAT on fixed assets deducted", "460.00"),
+            "P_42": ("Other purchases deducted", "150.00"),
+            "P_43": ("VAT on other purchases deducted", "35.00"),
             "P_48": ("Total VAT deducted", "495.00"),
             "P_51": ("VAT to pay", "0.00"),
             "P_53": ("Excess VAT", "495.00"),
@@ -559,11 +559,11 @@ class RefundTests(PageTestCase):
 
         assert selected(page, "excess") == "carry"
         assert field(page, "asked_back") == "2300"
-        assert "Due within 180 days of filing" in page
+        assert "Paid within 180 days of filing" in page
 
         self._sale(AMERICAN, "4000.00")
 
-        assert "Due within 40 days of filing" in self._page()
+        assert "Paid within 40 days of filing" in self._page()
 
     def test_a_month_without_excess_vat_offers_nothing(self) -> None:
         self._sale(POLISH, "10000.00")

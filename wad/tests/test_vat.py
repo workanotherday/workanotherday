@@ -1023,7 +1023,7 @@ class FiledElsewhereRefusalTests(VatTestCase):
         self._seller(vat_registered_from=REGISTERED)
 
         assert self._refusal() == (
-            f"Invoice {invoice.number} is VAT-exempt, but you were an active VAT payer by then. "
+            f"Invoice {invoice.number} is VAT-exempt, but you were already an active VAT payer when its period ended. "
             "File this month's JPK_V7M elsewhere."
         )
 
@@ -1034,7 +1034,7 @@ class FiledElsewhereRefusalTests(VatTestCase):
         lowered = PolishSaleTests.corrected(Invoice.objects.get(pk=invoice.pk), "-50.00")
 
         assert self._refusal(DECEMBER) == (
-            f"Invoice {lowered.number} charges VAT, but you weren't an active VAT payer by then. "
+            f"Invoice {lowered.number} charges VAT, but you weren't an active VAT payer yet when its period ended. "
             "File this month's JPK_V7M elsewhere."
         )
 
@@ -1071,7 +1071,8 @@ class FiledElsewhereRefusalTests(VatTestCase):
         first = PolishSaleTests.corrected(Invoice.objects.get(pk=late.pk), "-50.00")
 
         assert vat.unstated(self.seller) == (
-            f"VAT on invoice {late.number} is in no JPK_V7M here, as you weren't an active VAT payer by then."
+            f"No JPK_V7M here has the VAT on invoice {late.number}: its period ended before your VAT registration. "
+            "Check the registration date."
         )
         assert self._refusal(DECEMBER).startswith(f"Invoice {first.number} charges VAT, but you weren't")
 

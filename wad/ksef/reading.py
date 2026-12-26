@@ -113,9 +113,9 @@ RATES = (1, 2, 3, 4)
 
 # Why an invoice from a supplier is left to the user, where its VAT isn't one deducted here as charged,
 # and what to do about it.
-MARGIN_SCHEME = "Margin scheme (procedura marży). VAT on it can't be deducted here."
+MARGIN_SCHEME = "Margin scheme (procedura marży). Add it yourself only if it also states VAT."
 # The buyer states its VAT (art. 106e ust. 1 pkt 18 of the VAT act), so a month without it would be wrong.
-REVERSE_CHARGE = "Reverse charge (odwrotne obciążenie). File that month's JPK_V7M elsewhere."
+REVERSE_CHARGE = "Reverse charge (odwrotne obciążenie). File JPK_V7M elsewhere for the month its VAT is due in."
 # Its VAT falls due, and is deducted, only once it is paid (art. 19a ust. 5 pkt 1, art. 21 ust. 1 and
 # art. 86 ust. 10 of the VAT act), and its row states MK, neither of which is kept here.
 CASH_ACCOUNTING = (

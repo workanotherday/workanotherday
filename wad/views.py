@@ -997,7 +997,7 @@ def _warn_of_buyer(request: AuthenticatedHttpRequest, contract: Contract) -> Non
         feedback.warn(
             request,
             format_html(
-                "The VAT exemption doesn't cover legal or advisory services (doradztwo). " + link,
+                "If your services are legal or advisory (doradztwo), you can't be VAT-exempt. " + link,
                 f"{guide}#vat-exempt",
             ),
         )
@@ -1006,8 +1006,8 @@ def _warn_of_buyer(request: AuthenticatedHttpRequest, contract: Contract) -> Non
         feedback.warn(
             request,
             format_html(
-                "If you worked for this client as an employee this year or last, you may not be able to use "
-                "ryczałt or the ZUS reliefs. " + link,
+                "If you did the same work for this client as an employee this year or last, you may lose "
+                "ryczałt and the ZUS reliefs. " + link,
                 f"{guide}#ryczalt",
             ),
         )
@@ -4662,15 +4662,16 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
 
 
 def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[str, Any]:
-    """What the last import left to do on the seller's purchases: the invoices not imported, said once,
-    and the purchases typed before that KSeF holds too, until each has the KSeF number found."""
+    """What the last import left to do on the seller's purchases, until the next one: the invoices not
+    imported, and the purchases typed before that KSeF holds too, each until a purchase has its KSeF
+    number."""
     left = request.session.get(LEFT_BY_IMPORT)
     if left is None or left["seller"] != str(seller.pk):
         return {}
 
-    not_imported = left["not_imported"]
-    if not_imported:
-        request.session[LEFT_BY_IMPORT] = {**left, "not_imported": []}
+    numbers = [invoice["ksef_number"] for invoice in left["not_imported"]]
+    added = set(seller.purchases.filter(ksef_number__in=numbers).values_list("ksef_number", flat=True))
+    not_imported = [invoice for invoice in left["not_imported"] if invoice["ksef_number"] not in added]
 
     typed = {str(purchase.pk): purchase for purchase in seller.purchases.filter(from_ksef=False)}
     same = [
@@ -4778,7 +4779,7 @@ def _store_purchase(
     elif pdf is not None and (no_room := purchases.no_room_for(purchase, pdf[1])):
         errors["file"] = no_room
     if errors:
-        return errors
+        return {field: errors[field] for field in sorted(errors, key=purchases.FORM_ORDER.index)}
 
     purchases.store(purchase, fields)
     if pdf is not None:
@@ -5508,8 +5509,8 @@ VAT_FIGURES = {
     "P_37": "Total net",
     "P_38": "Total VAT",
     "P_39": "Excess carried over from {before}",
-    "P_40": "Equipment and vehicles deducted",
-    "P_41": "VAT on equipment and vehicles deducted",
+    "P_40": "Fixed assets deducted",
+    "P_41": "VAT on fixed assets deducted",
     "P_42": "Purchases deducted",
     "P_43": "VAT on purchases deducted",
     "P_48": "Total VAT deducted",
@@ -5519,6 +5520,11 @@ VAT_FIGURES = {
     "P_560": "Refund due within 40 days",
     "P_58": "Refund due within 180 days",
     "P_62": "Excess carried over to {after}",
+}
+# Beside fixed assets, which P_40 and P_41 state apart.
+VAT_FIGURES_BESIDE_FIXED_ASSETS = {
+    "P_42": "Other purchases deducted",
+    "P_43": "VAT on other purchases deducted",
 }
 
 
@@ -5687,10 +5693,11 @@ def _vat_figures(read: vat.Month, filed: VatReturn | None) -> list[tuple[str, st
         in_the_way = (*read.waits, *read.elsewhere) if filed is not None else read.refusals
         stated = {} if in_the_way else read.declaration
 
+    words = VAT_FIGURES | VAT_FIGURES_BESIDE_FIXED_ASSETS if "P_40" in stated else VAT_FIGURES
     named = {"before": f"{read.date - datetime.timedelta(days=1):%B}", "after": f"{read.ends:%B}"}
 
     return [
-        (field, VAT_FIGURES[field].format(**named), None if field in VAT_CHOICES else amount)
+        (field, words[field].format(**named), None if field in VAT_CHOICES else amount)
         for field, amount in stated.items()
     ]
 

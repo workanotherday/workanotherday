@@ -282,7 +282,7 @@ PURCHASE_FIELDS = {
     },
     "fixed_asset": {
         "type": "boolean",
-        "description": "From Poland: whether it is equipment or a vehicle, bought to use for more than a year.",
+        "description": "From Poland: whether it is a fixed asset in the wykaz środków trwałych.",
     },
     "deducted_in": {
         "type": "string",

@@ -20,7 +20,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from weasyprint import HTML
-from weasyprint.formatting_structure.boxes import Box, LineBox, TextBox
+from weasyprint.formatting_structure.boxes import Box, LineBox, TableCellBox, TextBox
 
 from wad.calendar_utils import today_in_poland
 from wad.documents import (
@@ -36,7 +36,7 @@ from wad.documents import (
 from wad.invoicing import record_revenue, vat_treatment
 from wad.ksef import fa3
 from wad.ksef.submission import freeze
-from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff
+from wad.models import Buyer, Invoice, InvoiceLine, Seller, TimeOff, VatTreatment
 from wad.templatetags.wad_filters import nbp_rate, quantity, unit
 from wad.tests.clock import today_is
 from wad.tests.factories import make_contract, seal_token, store_correction, store_invoice
@@ -665,6 +665,32 @@ class PrintedLayoutTests(DocumentTestCase):
             right = max(box.position_x + box.width for box in words)
 
             assert right <= self._box(**{"data-part": beside}).content_box_x()
+
+    def test_lines_too_many_for_one_sheet_start_on_the_first(self) -> None:
+        line = self.invoice.lines.get()
+        InvoiceLine.objects.bulk_create(
+            InvoiceLine(
+                invoice=self.invoice,
+                position=position,
+                description=line.description,
+                quantity=line.quantity,
+                unit=line.unit,
+                unit_net_price=line.unit_net_price,
+            )
+            for position in range(2, 60)
+        )
+        self.invoice = Invoice.objects.get(pk=self.invoice.pk)
+
+        assert any(box.element_tag == "th" for box in self._boxes())
+
+    def test_the_lines_of_one_with_vat_keep_their_spacing_on_paper(self) -> None:
+        """Only the screen sets them closer together."""
+        self.invoice.vat_treatment = VatTreatment.STANDARD
+
+        headers = [box for box in self._boxes() if isinstance(box, TableCellBox) and box.element_tag == "th"]
+
+        assert len(headers) == 5
+        assert {round(box.content_box_x() - box.padding_box_x()) for box in headers} == {12}
 
     def test_the_document_starts_at_the_page_margin(self) -> None:
         """The stylesheet's reset zeroes every margin, the body's included. WeasyPrint drops it
