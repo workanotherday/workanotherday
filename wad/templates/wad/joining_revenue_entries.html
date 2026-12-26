@@ -180,7 +180,7 @@ twice are noticed above both (_counted_twice.html).
             {% field_error "ksef_number" %}
         </div>
         <div>
-            <div class="field-head"><label for="entered_on">Entered on</label>{% hint "hint-entered_on" about="About the entry date" %}Leave empty for the <span data-kind="invoice"{% if difference %} hidden{% endif %}>date of przychód</span><span data-kind="difference"{% if not difference %} hidden{% endif %}>payment date</span>.{% endhint %}</div>
+            <div class="field-head"><label for="entered_on">Entered on</label>{% hint "hint-entered_on" about="About the entry date" %}Leave empty for the <span data-kind="invoice"{% if difference %} hidden{% endif %}>date of przychód</span><span data-kind="difference"{% if not difference %} hidden{% endif %}>payment date</span>.<span data-kind="invoice"{% if difference %} hidden{% endif %}> For an invoice with VAT at 5.5%, enter its issue date.</span>{% endhint %}</div>
             <input type="date" id="entered_on" name="entered_on" value="{% kept "entered_on" %}" class="field w-full" {% invalid "entered_on" %}>
             {% field_error "entered_on" %}
         </div>

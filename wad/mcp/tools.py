@@ -1333,7 +1333,7 @@ def create_invoice_draft(user: User, arguments: dict) -> dict:
     address = accounts.instance_address()
 
     drafting.ensure_invoiced_here(contract)
-    record = drafting.create(contract, year, month)
+    record = drafting.create(contract, year, month, confirmed=arguments.get("confirmed") is True)
 
     return _draft(user, record, address)
 
@@ -2139,15 +2139,25 @@ TOOLS: tuple[Tool, ...] = (
             "first invoice has one line without a description, which update_invoice_draft has to give "
             "before it can be issued. A month that already has a draft returns that draft. Refused "
             "for a contract with invoicing off, a Polish seller's contract with a private person, "
-            "a month invoiced elsewhere before the seller's first month here, a month whose invoice to a "
-            "buyer in Poland is already in the register, a month the contract was not running in, and a "
+            "a month invoiced elsewhere before the seller's first month here, a month with 23% VAT of a "
+            "contract at the 5.5% ryczałt rate, a month whose invoice to a buyer in Poland is already in the "
+            "register unless confirmed, a month the contract was not running in, and a "
             "month with working days still to come: one can be invoiced from its last working day, "
             "or for an active VAT payer or a Polish taxpayer's buyer in the EU from the last day it bills. "
             "Answers with get_invoice for the draft and the url of its page, where it is checked and issued; "
             "nothing is issued or sent."
         ),
         schema=input_schema(
-            {"contract_id": CONTRACT_ID, "year": {**YEAR, "description": "The year of the month."}, "month": MONTH},
+            {
+                "contract_id": CONTRACT_ID,
+                "year": {**YEAR, "description": "The year of the month."},
+                "month": MONTH,
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "Whether to draft it though the month has an invoice to this buyer in the "
+                    "register. Ask the user first.",
+                },
+            },
             required=["contract_id", "year", "month"],
         ),
         answer=create_invoice_draft,

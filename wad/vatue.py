@@ -781,11 +781,12 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
     """Why this issued invoice sends its month to be filed elsewhere, or nothing. Every reason ends
     with `instruction`, which says what to file and where.
 
-    The tax point and the rate are the invoice date's where the invoice came first (art. 31a ust.
-    2), and a payment's where it came first (art. 19a ust. 8). A price raised for a later event
-    goes into the month the event arose in, which nothing here records.
+    The rate is the invoice date's where the invoice came first (art. 31a ust. 2), and the tax point and
+    the rate a payment's where it came first (art. 19a ust. 8). In PLN there is no rate, so only a payment
+    in an earlier month changes what is filed. A price raised for a later event goes into the month the
+    event arose in, which nothing here records.
     """
-    original = not invoice.is_correction
+    converted = invoice.currency != "PLN"
     reasons = (
         (invoice.buyer_country == MONACO, f"Invoice {invoice.number} is to a buyer in Monaco. {instruction}"),
         (
@@ -798,11 +799,11 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
             f"The buyer's VAT number on invoice {invoice.number} has the wrong format. {instruction}",
         ),
         (
-            original and invoice.issue_date < invoice.period_end,
+            converted and not invoice.is_correction and invoice.issue_date < invoice.period_end,
             f"Invoice {invoice.number} was issued before the end of the period it bills. {instruction}",
         ),
         (
-            _paid_early(invoice),
+            _paid_early(invoice) and (converted or invoice.paid_on < invoice.period_end.replace(day=1)),  # ty: ignore[unsupported-operator]
             f"Invoice {invoice.number} was paid before the end of the period it bills. {instruction}",
         ),
         (

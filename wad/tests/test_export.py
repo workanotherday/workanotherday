@@ -674,7 +674,10 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     },
     TaxPayment: {"created_at": WRITTEN},
     VatPayment: {"created_at": WRITTEN},
-    RegisterEntry: {"created_at": WRITTEN},
+    RegisterEntry: {
+        "created_at": WRITTEN,
+        "vat_months_changed_at": "When the site last put it in another month's VAT: the site's bookkeeping.",
+    },
     Filing: {"xml_sha256": DIGEST},
     TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN, "sends": SENDS},
     VatUeReturn: {

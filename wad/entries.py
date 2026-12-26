@@ -406,6 +406,19 @@ def submitted(
     if refusal := _text_refusal(note, NOTE_LENGTH):
         errors["note"] = refusal
 
+    if rate and not errors and not str(post_data.get("entered_on", "")).strip():
+        # Its VAT may be due in the month it was issued in (`vat.months`), which nothing else here states.
+        sent = RegisterEntry(
+            seller=seller,
+            kind=kind,
+            rate=rate.rate,
+            buyer_country=buyer_country,
+            buyer_tax_id=buyer_tax_id,
+            revenue_date=revenue_date,
+        )
+        if sent.needs_issue_date:
+            errors["entered_on"] = "Enter the invoice's issue date."
+
     fields = {
         "kind": kind,
         "issued_elsewhere": issued_elsewhere,
@@ -825,7 +838,9 @@ class Uploaded:
     for no row of the file being alike, how many rows of the file it left out for being dated
     outside the months kept elsewhere or being in the register already, the numbers of the
     invoices whose payment date it could not keep (`_keep_payments`), whether it added entries at
-    the 8.5% that rises (`_file_rises`), and whether it put the other 8.5% in place of that one."""
+    the 8.5% that rises (`_file_rises`), whether it put the other 8.5% in place of that one, and
+    whether it added invoices whose issue date is needed (`RegisterEntry.needs_issue_date`), which the
+    file doesn't state: its K_2 is the day each was entered."""
 
     added: int
     removed: int
@@ -833,6 +848,7 @@ class Uploaded:
     payments_dropped: tuple[str, ...]
     rises: bool
     stopped_rising: bool
+    needs_issue_dates: bool
 
 
 # What K_10 says on an FX difference, as this application notes one and as the other tools are
@@ -916,6 +932,7 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
             and any(row.rate == RISING_RATE.rate for row in added)
             and (removed | imports).filter(rate_rises=True).exists()
         )
+        _keep_vat_months([*imports, *removed], added)
         imports.delete()
         removed.delete()
         RegisterEntry.objects.bulk_create(added)
@@ -929,6 +946,7 @@ def upload(seller: Seller, xml: bytes) -> Uploaded:
         payments_dropped=dropped,
         rises=any(row.rate_rises for row in added),
         stopped_rising=stopped_rising,
+        needs_issue_dates=any(row.needs_issue_date for row in added),
     )
 
 
@@ -947,11 +965,11 @@ def _file_rises(seller: Seller, rows: list[RegisterEntry]) -> bool:
 
 
 # The columns an uploaded entry is compared on with the file's row that would replace it: all but
-# who it is of, its identity and when it was saved.
+# who it is of, its identity and when it was saved or changed.
 COMPARED_COLUMNS = tuple(
     field.attname
     for field in RegisterEntry._meta.concrete_fields  # noqa: SLF001
-    if field.name not in {"id", "seller", "created_at"}
+    if field.name not in {"id", "seller", "created_at", "vat_months_changed_at"}
 )
 
 
@@ -1369,6 +1387,7 @@ def import_from_ksef(seller: Seller, ksef_token: str, rate: RyczaltRate) -> Impo
 
         replaced = seller.register_entries.filter(source=RegisterEntry.Source.KSEF, changed=False)
         _carry_payments(replaced, added)
+        _keep_vat_months(replaced, added)
         replaced.delete()
         RegisterEntry.objects.bulk_create(added)
         if refusal := _most_entries_refusal(seller, kept_from.year):
@@ -1398,6 +1417,17 @@ def _carry_payments(replaced: QuerySet[RegisterEntry], added: list[RegisterEntry
             entry.paid_on = paid.paid_on
             entry.payment_rate = paid.payment_rate
             entry.payment_rate_date = paid.payment_rate_date
+
+
+def _keep_vat_months(replaced: Iterable[RegisterEntry], added: list[RegisterEntry]) -> None:
+    """Give each entry added `vat_months_changed_at` of the entry it replaces, the same invoice
+    (`_by_invoice`), unless it is in the VAT of a month that one wasn't in: a month filed since then
+    was filed beside it, and has nothing to correct."""
+    same_invoice = _by_invoice(replaced)
+    for entry in added:
+        changed_at = [each.vat_months_changed_at for each in same_invoice(entry) if entry.vat_months <= each.vat_months]
+        if changed_at:
+            entry.vat_months_changed_at = min(changed_at)
 
 
 def _refuse_moved(seller: Seller, opens: datetime.date, kept_from: datetime.date) -> None:

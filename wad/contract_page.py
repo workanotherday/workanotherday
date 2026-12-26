@@ -604,8 +604,8 @@ def months_to_invoice(contract: Contract, invoices: list[Invoice], today: dateti
     Where its time is not tracked, each month without an invoice.
 
     A month invoiced elsewhere (`drafting.invoiced_elsewhere`) has none: one before the seller's first
-    month in Work Another Day, one whose invoice to a buyer in Poland is in the register, and every month
-    of a contract with a private person.
+    month in Work Another Day, one whose invoice to a buyer in Poland is in the register, one of construction with
+    VAT, and every month of a contract with a private person.
     """
     if not contract.invoicing_enabled:
         return []

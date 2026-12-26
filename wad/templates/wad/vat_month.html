@@ -54,7 +54,7 @@ its correction: the next month takes over the excess it carries.
                             {% if uninvoiced or payment_dates_missing %}
                             {% typed "complete" as was_complete %}
                             <div class="notice w-full">
-                                {% for contract in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if contract.to_private_person %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
+                                {% for contract, elsewhere in uninvoiced %}<p>No {{ month.date|date:"F" }} invoice for <span data-unmarked>{{ contract.name }}</span>{% if elsewhere %} in the <a href="{% url 'ewidencja' pk=seller.pk year=year %}" class="link">register</a>{% endif %} yet.</p>{% endfor %}
                                 {% for purchase, by in payment_dates_missing %}<p>Enter the payment date of <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a> from <span data-unmarked>{{ purchase.supplier_name }}</span> if you paid it by {{ by|date:"j F Y" }}.</p>{% endfor %}
                             </div>
                             <div>

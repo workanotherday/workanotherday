@@ -297,6 +297,37 @@ class ImportTests(ImportTestCase):
             (typed.document, typed.amount),
         ]
 
+    def test_an_entry_replaced_keeps_when_its_vat_was_put_in_its_months(self) -> None:
+        """So a JPK_V7M filed since asks for no correction, unless the entry is in another month's VAT."""
+        self.seller.vat_registered_from = datetime.date(YEAR, 1, 1)
+        self.seller.save()
+        self._elsewhere("FV/6", 6, domestic=True)
+        self._import("5.5")
+        first = RegisterEntry.objects.get()
+        issued = first.entered_on
+        row = _row(
+            datetime.date(YEAR, 6, 30),
+            "FV/6",
+            "5000.00",
+            rate=D("5.5"),
+            counterparty_country="PL",
+            counterparty_tax_id=POLISH_BUYER.tax_id,
+        )
+
+        self._import("5.5")
+        imported = RegisterEntry.objects.get()
+        assert (imported.pk == first.pk, imported.vat_months_changed_at) == (False, first.vat_months_changed_at)
+
+        self._import("12")
+        self._import("5.5")
+        moved = RegisterEntry.objects.get().vat_months_changed_at
+        assert moved > first.vat_months_changed_at
+
+        self._upload(self._file(dataclasses.replace(row, entered_on=issued)))
+        assert RegisterEntry.objects.get().vat_months_changed_at == moved
+        self._upload(self._file(dataclasses.replace(row, entered_on=issued, note="Site A")))
+        assert RegisterEntry.objects.get().vat_months_changed_at == moved
+
     def test_an_imported_entry_changed_in_its_form_stays(self) -> None:
         self._elsewhere("FV/1", 1)
         self._import()

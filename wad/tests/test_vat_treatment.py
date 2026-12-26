@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import importlib
+import re
 
 import pytest
 from django.apps import apps
@@ -17,14 +18,16 @@ from wad import contract_page, dashboard, drafting, ewidencja, vat_exemption
 from wad.invoicing import (
     record_payment,
     record_revenue,
+    refresh_draft_rates,
     refresh_drafts,
     restate_payment,
+    sale_refusal,
     to_domain,
     vat_treatment,
 )
 from wad.ksef import fa3
 from wad.ksef.invoice import UnsupportedSaleError
-from wad.ksef.submission import claim_for_sending, freeze
+from wad.ksef.submission import InvoiceStateError, claim_for_sending, freeze
 from wad.ksef.validation import validate
 from wad.mcp import tools
 from wad.models import Buyer, Contract, Invoice, InvoiceLine, Seller, VatReturn
@@ -537,6 +540,65 @@ class TaxedSaleTests(PolishSaleTestCase):
         assert (tested.vat_treatment, tested.xml, tested.xml_sha256) == ("23", None, "")
         assert (tested.revenue_pln, tested.vat_pln) == (D("10000.00"), D("2300.00"))
         assert (before.vat_treatment, bool(before.xml)) == ("zw", True)
+
+
+class ConstructionTests(PolishSaleTestCase):
+    """An invoice with VAT at the 5.5% ryczałt rate, which can't be issued here."""
+
+    REFUSAL = "Invoices with 23% VAT at the 5.5% ryczałt rate can't be issued here."
+
+    def setUp(self) -> None:
+        super().setUp()
+
+        self._registered(month(MARCH))
+        self._buyer_in("PL", "5261040828")
+        self._at("5.50")
+
+    def _at(self, rate: str) -> None:
+        self.contract.ryczalt_rate = D(rate)
+        self.contract.save()
+        refresh_draft_rates(self.contract)
+
+    def test_its_month_is_invoiced_elsewhere_and_an_exempt_one_or_another_rate_s_here(self) -> None:
+        contract = Contract.objects.get(pk=self.contract.pk)
+
+        assert contract.invoiced_elsewhere(month(MARCH))
+        assert not contract.invoiced_elsewhere(month(MARCH - 1))
+        with pytest.raises(drafting.InvoiceInputError, match=f"{re.escape(self.REFUSAL)} Issue this one elsewhere"):
+            drafting.create(contract, YEAR, MARCH, confirmed=True)
+        assert drafting.create(contract, YEAR, MARCH - 1).vat_treatment == "zw"
+
+        for rate in ("3.00", "8.50"):
+            self._at(rate)
+            assert not Contract.objects.get(pk=contract.pk).invoiced_elsewhere(month(MARCH))
+
+        self._at("5.50")
+        self._buyer_in("DE", "DE129273398")
+        assert not Contract.objects.get(pk=contract.pk).invoiced_elsewhere(month(MARCH))
+
+    def test_a_draft_from_before_opens_and_says_so_and_is_never_sent(self) -> None:
+        """Its contract may move to the rate after its file was made, which doesn't state it."""
+        self._at("12.00")
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+        record = Invoice.objects.get(pk=self._draft().pk)
+        freeze(record)
+        self._at("5.50")
+
+        assert drafting.create(Contract.objects.get(pk=self.contract.pk), YEAR, MARCH) == record
+        page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk}))
+        self.assertContains(
+            page,
+            f"{self.REFUSAL} Issue this one elsewhere, then add it on the Register tab.".replace("'", "&#x27;"),
+        )
+        with pytest.raises(InvoiceStateError, match=re.escape(self.REFUSAL)):
+            claim_for_sending(record)
+
+    def test_an_issued_one_is_still_corrected(self) -> None:
+        issued = self._issue(self._draft())
+        correction = self._corrected(issued, "9", "1000.00")
+
+        assert correction.has_taxed_construction
+        assert sale_refusal(correction) == ""
 
 
 class DraftsFollowTests(PolishSaleTestCase):
