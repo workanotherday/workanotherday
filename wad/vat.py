@@ -29,7 +29,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple, Self
 
 from django.db import transaction
 from django.db.models import Exists, Q, Subquery
@@ -95,6 +95,21 @@ class PurchaseRow(NamedTuple):
     amounts: tuple[tuple[str, decimal.Decimal], ...]
     # Empty for a document outside KSeF, marked BFK. The last field, as `_records_digest` counts on.
     ksef_number: str = ""
+
+
+class Reason(str):
+    """Why a month can't be filed, with the documents it names, which the month's page links
+    (`wad_filters.linked`)."""
+
+    __slots__ = ("documents",)
+
+    documents: tuple[Invoice | Purchase, ...]
+
+    def __new__(cls, text: str, *documents: Invoice | Purchase) -> Self:
+        reason = super().__new__(cls, text)
+        reason.documents = documents
+
+        return reason
 
 
 @dataclasses.dataclass(frozen=True)
@@ -334,9 +349,10 @@ def _construction_issued_later(
     for invoice in invoices:
         firsts = {invoice.period_end.replace(day=1), invoice.issue_date.replace(day=1)}
         if len(firsts) > 1:
-            reason = (
+            reason = Reason(
                 f"Invoice {invoice.number} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was "
-                f"issued. {FILE_ELSEWHERE}"
+                f"issued. {FILE_ELSEWHERE}",
+                invoice,
             )
             yield from ((first, reason) for first in firsts if first not in filed)
 
@@ -437,6 +453,20 @@ def changed(read: Month, filed: VatReturn) -> Parts:
         records=filed.records not in (_records_digest(read), _records_digest(read, by_tax_point=True)),
         declaration=_digest(declaration) != filed.declaration,
     )
+
+
+def filed_records(seller: Seller) -> dict[datetime.date, str]:
+    """What the records of each month whose JPK_V7M is filed, from here or elsewhere, come to now, by the
+    month's first: compared before and after a change, which filed months it changed."""
+    numbers: dict[int, list[int]] = defaultdict(list)
+    for month_filed in purchases.months_filed(seller):
+        numbers[month_filed.year].append(month_filed.month)
+
+    return {
+        read.date: _records_digest(read)
+        for year, filed in numbers.items()
+        for read in months(seller, year, filed).values()
+    }
 
 
 @dataclasses.dataclass(frozen=True)
@@ -750,15 +780,15 @@ def _month(  # noqa: PLR0913
     seller's months stand at (`_latest_filed`)."""
     waits: list[str] = []
     refused: list[str] = []
-    unconverted: list[str] = []
+    unconverted: list[Invoice] = []
     stated: list[Invoice] = []
     for invoice in invoices:
         if waiting := vatue.waited_on(invoice):
-            waits.append(waiting)
+            waits.append(Reason(waiting, invoice))
         elif reason := _refused(seller, invoice):
-            refused.append(reason)
+            refused.append(Reason(reason, invoice))
         elif invoice.revenue_pln is None:
-            unconverted.append(invoice.number)
+            unconverted.append(invoice)
         elif not invoice.is_correction or invoice.revenue_pln or invoice.vat_pln:
             # A correction of nothing but an item's name, or of a quantity and a price that come to
             # the same, moves nothing the file states, which has no field for either, and so gives a
@@ -766,16 +796,18 @@ def _month(  # noqa: PLR0913
             stated.append(invoice)
 
     if unconverted:
-        waits.append(vatue.unconverted_wait("invoice", unconverted))
-    if unanswered := [purchase.invoice_number for purchase in bought if purchase.deduct is None]:
+        waits.append(Reason(vatue.unconverted_wait("invoice", [each.number for each in unconverted]), *unconverted))
+    if unanswered := [purchase for purchase in bought if purchase.deduct is None]:
         noun = "purchases" if len(unanswered) > 1 else "purchase"
-        waits.append(f"Choose whether to deduct the VAT on {noun} {listed(unanswered)}.")
+        numbers = listed([purchase.invoice_number for purchase in unanswered])
+        waits.append(Reason(f"Choose whether to deduct the VAT on {noun} {numbers}.", *unanswered))
     # Nothing states an invoice from Poland whose VAT is not deducted.
     bought = [
         purchase for purchase in bought if purchase.deduct or (purchase.deduct is False and not purchase.domestic)
     ]
-    if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
-        waits.append(vatue.unconverted_wait("purchase", without_pln))
+    if without_pln := [purchase for purchase in bought if purchase.amount_pln is None]:
+        numbers = [purchase.invoice_number for purchase in without_pln]
+        waits.append(Reason(vatue.unconverted_wait("purchase", numbers), *without_pln))
 
     carried_in = _carry(seller, day, filed)
     if carried_in is None:

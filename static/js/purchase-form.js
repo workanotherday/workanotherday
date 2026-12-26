@@ -49,7 +49,7 @@
 
     const follow = () => {
         const poland = value('supplier_country') === 'PL';
-        const deduct = value('deduct') === 'yes';
+        const deduct = ['yes', 'half'].includes(value('deduct'));
         const lowers = /^[-\u2212]/.test(value('vat_charged'));
         // One imported sends no number, as KSeF says the day it was received.
         const inKsef = value('ksef_number').match(/^\w{10}-(\d{4})(\d\d)(\d\d)-/);
@@ -62,7 +62,6 @@
         const asked = {
             abroad: !poland,
             poland,
-            deduct,
             'poland-deduct': poland && deduct,
             'poland-currency': poland && value('currency') !== 'PLN',
             received: !(poland && inKsef),

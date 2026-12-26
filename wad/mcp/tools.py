@@ -244,7 +244,7 @@ PURCHASE_FIELDS = {
         "type": "string",
         "description": (
             "The last day of the period billed, or the day a one-off was delivered, as YYYY-MM-DD. For phone, "
-            "internet, energy, rent or leasing from Poland, the invoice's date."
+            "energy, rent, leasing or similar from Poland, the invoice's date."
         ),
     },
     "paid_on": {"type": "string", "description": "The day it was paid, as YYYY-MM-DD. Left out until it is paid."},
@@ -300,13 +300,7 @@ PURCHASE_FIELDS = {
         ),
     },
 }
-# How the purchase's form sends its yes/no fields, and which others are amounts.
-PURCHASE_ANSWERS = {
-    "deduct": ("yes", "no"),
-    "car": ("1", ""),
-    "amounts_confirmed": ("1", ""),
-    "fixed_asset": ("1", ""),
-}
+# Which of them are amounts.
 PURCHASE_AMOUNTS = frozenset({"amount", "net", "vat_charged", "vat_charged_pln"})
 PURCHASE_REQUIRED = (
     "supplier_name",
@@ -1792,6 +1786,7 @@ def _purchase(purchase: Purchase) -> dict:
         "invoice_date": purchase.invoice_date,
         "received_on": purchase.received_on,
         "service_end": purchase.service_end,
+        "stated_service_end": purchase.stated_service_end,
         "paid_on": purchase.paid_on,
         "tax_point": purchase.tax_point,
         "vat_month": purchase.vat_month,
@@ -1880,18 +1875,22 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
 def _purchase_form(stored: dict[str, str], arguments: dict) -> dict[str, str]:
     """A purchase as its form would send it: as `stored`, with the fields given put over it."""
     form = dict(stored)
+    answers: dict[str, bool] = {}
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
-        if name in PURCHASE_ANSWERS:
+        if PURCHASE_FIELDS[name]["type"] == "boolean":
             if not isinstance(value, bool):
                 not_boolean = f"{name} must be true or false."
                 raise ToolError(not_boolean)
-            yes, no = PURCHASE_ANSWERS[name]
-            form[name] = yes if value else no
+            answers[name] = value
         else:
             form[name] = _figure(value, name) if name in PURCHASE_AMOUNTS else _text(value, name)
 
-    return form
+    # The form sends whether half is deducted, for a car, as one answer with whether anything is.
+    deduct, car = purchases.DEDUCT.get(form.get("deduct", ""), (None, False))
+    form["deduct"] = purchases.deduct_answer(answers.pop("deduct", deduct), car=answers.pop("car", car))
+
+    return form | {name: "1" if answer else "" for name, answer in answers.items()}
 
 
 def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict, rate: decimal.Decimal | None) -> None:
@@ -2562,7 +2561,8 @@ TOOLS: tuple[Tool, ...] = (
             "for one imported from KSeF, of which only deduct, car, fixed_asset, service_end, paid_on and "
             "deducted_in change, and corrects_id is the purchase such a correction corrects, deducted as that one "
             "is, null until it is here. Where that one's service_end is its invoice_date, a correction raising the VAT "
-            "needs its own deduct and service_end. corrects_date (its issue date), corrects_number and "
+            "needs its own deduct and service_end, and keeps them when that one's change. stated_service_end is what "
+            "an imported invoice states as service_end. corrects_date (its issue date), corrects_number and "
             "corrects_ksef_number are what the correction names it by. pdf is the name of the invoice's PDF kept "
             "with it, or null. "
             "Refused for a seller whose vat_registered_from is null."

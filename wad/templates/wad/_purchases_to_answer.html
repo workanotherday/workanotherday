@@ -2,8 +2,8 @@
 {% comment %}
 The purchases imported from KSeF whose VAT is still to be decided on, of every year, on the Purchases tab
 (wad/purchase_list.html): each with the answer last given for its supplier, or for the invoice it corrects,
-the month where that is not the invoice's own, a tick where the kind of service brings that month forward,
-and one Save for all. One left without an answer stays here.
+the month where that is not the invoice's own or its JPK_V7M is filed, a tick where the kind of service
+brings that month forward, and one Save for all. One left without an answer stays here.
 {% endcomment %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
 <section class="mt-6">
@@ -18,15 +18,23 @@ and one Save for all. One left without an answer stays here.
                 <div class="min-w-0 flex-1 basis-64">
                     <p class="font-semibold" data-unmarked>{{ purchase.supplier_name }}</p>
                     {% if purchase.description %}<p class="line-clamp-2" data-unmarked>{{ purchase.description }}</p>{% endif %}
-                    <p class="mt-1 text-muted">{% if purchase.lowers_vat %}Correction {% endif %}<a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a>, {{ purchase.invoice_date|date:"j F Y" }}</p>
+                    <p class="mt-1 text-muted">{% if purchase.lowers_vat or purchase.corrects_number %}Correction {% endif %}<a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link figures">{{ purchase.invoice_number }}</a>{% if purchase.corrects %} to <a href="{% url 'purchase_edit' pk=purchase.corrects.pk %}" class="link figures">{{ purchase.corrects.invoice_number }}</a>{% elif purchase.corrects_number %} to <span class="figures">{{ purchase.corrects_number }}</span>{% endif %}, {{ purchase.invoice_date|date:"j F Y" }}</p>
                     <p class="text-muted"><span class="money">{{ purchase.currency }} {{ purchase.amount|money }}</span>, VAT <span class="money">PLN {{ purchase.vat_charged_pln|money }}</span></p>
                 </div>
                 <div class="flex w-full flex-col items-start gap-2 md:w-[26rem]">
                     <input type="hidden" id="deduct-{{ purchase.pk }}" name="deduct-{{ purchase.pk }}" value="{{ each.answer }}">
-                    <div class="segmented" role="group" aria-label="Deduct VAT on {{ purchase.invoice_number }}" data-sets="deduct-{{ purchase.pk }}"><button type="button" data-value="yes"{% if each.answer %} aria-current="{% if each.answer == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="half"{% if each.answer %} aria-current="{% if each.answer == 'half' %}true{% else %}false{% endif %}"{% endif %}>Half for a car</button><button type="button" data-value="no"{% if each.answer %} aria-current="{% if each.answer == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
+                    <div class="segmented" role="group" aria-label="Deduct VAT on {{ purchase.invoice_number }}" data-sets="deduct-{{ purchase.pk }}">{% include "wad/_deduct_answers.html" with answer=each.answer %}</div>
                     <label class="choice"><input type="checkbox" class="check" name="fixed_asset-{{ purchase.pk }}" value="1"{% if each.fixed_asset %} checked{% endif %}><span>Fixed asset in your wykaz środków trwałych</span></label>
-                    {% if each.later_month %}<p>Deducted in {{ each.later_month|date:"F Y" }}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>{% endif %}
-                    {% if each.month_as_invoiced %}<label class="choice"><input type="checkbox" class="check" name="as_invoiced-{{ purchase.pk }}" value="1">Phone, internet, energy, rent or leasing (deduct in {{ each.month_as_invoiced|date:"F Y" }})</label>{% endif %}
+                    {% if each.month %}
+                    {# The month follows the tick. #}
+                    <div class="group flex flex-col items-start gap-2">
+                        <p{% if each.month_as_invoiced %} class="group-has-[:checked]:hidden"{% endif %}>Deducted in {{ each.month|date:"F Y" }}{% if each.month_filed %} (JPK_V7M filed){% endif %}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>
+                        {% if each.month_as_invoiced %}
+                        <p class="group-not-has-[:checked]:hidden">Deducted in {{ each.month_as_invoiced|date:"F Y" }}.</p>
+                        <label class="choice"><input type="checkbox" class="check" name="as_invoiced-{{ purchase.pk }}" value="1"{% if each.is_as_invoiced %} checked{% endif %}>Phone, energy, rent, leasing or similar (deduct in {{ each.month_as_invoiced|date:"F Y" }})</label>
+                        {% endif %}
+                    </div>
+                    {% endif %}
                 </div>
             </li>
             {% endwith %}

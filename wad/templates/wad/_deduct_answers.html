@@ -1,0 +1,5 @@
+{% comment %}
+The answers under Deduct VAT (`purchases.DEDUCT`), in a purchase's form and in the list of those to answer:
+the buttons of the .segmented group around them, `answer` being the one chosen, or empty.
+{% endcomment %}
+<button type="button" data-value="yes"{% if answer %} aria-current="{% if answer == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="half"{% if answer %} aria-current="{% if answer == 'half' %}true{% else %}false{% endif %}"{% endif %}>Half for a car</button><button type="button" data-value="no"{% if answer %} aria-current="{% if answer == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button>

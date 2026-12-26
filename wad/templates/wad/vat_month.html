@@ -1,5 +1,5 @@
 {% extends "wad/base.html" %}
-{% load feedback icons money static tz %}
+{% load feedback icons money static tz wad_filters %}
 {% block title %}VAT {{ month.name }} - {{ seller.name }} - Work Another Day{% endblock %}
 {% block scripts %}<script src="{% static 'js/filing.js' %}" defer></script>{% endblock %}
 
@@ -86,7 +86,7 @@ its correction: the next month takes over the excess it carries.
                             {% endif %}
                             <div class="flex flex-col items-start">
                                 <button type="submit" class="btn btn-primary"{% if produce_reason %} disabled{% endif %}>Produce {% if standing.filed %}correction{% else %}JPK_V7M{% endif %}</button>
-                                <span class="reason">{{ produce_reason }}</span>
+                                <span class="reason">{{ produce_reason|linked }}</span>
                             </div>
                         </form>
                         {% endif %}
@@ -242,7 +242,7 @@ its correction: the next month takes over the excess it carries.
                     </table>
                     </div>
                     {% else %}
-                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason }}</p>{% endfor %}</div>
+                    <div class="px-5 py-4 text-sm text-muted">{% for reason in month.refusals %}<p>{{ reason|linked }}</p>{% endfor %}</div>
                     {% endif %}
                 </div>
             </section>

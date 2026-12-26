@@ -606,7 +606,7 @@ def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_pur
 
     page.goto(reverse("purchase_edit", kwargs={"pk": purchase.pk}))
 
-    note = page.get_by_text("For phone, internet, energy, rent or leasing, enter the invoice date.")
+    note = page.get_by_text("For phone, energy, rent, leasing or similar, enter the invoice date.")
     end, month = page.get_by_label("Service period ends"), page.locator("#deducted_in")
     expect(note).to_be_visible()
     page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()

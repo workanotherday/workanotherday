@@ -43,8 +43,9 @@ logger = logging.getLogger(__name__)
 # The first month of the JPK_V7M(3), the only version produced here.
 FIRST_PERIOD = datetime.date(2026, 2, 1)
 
-# What the form and the MCP tools send for Deduct VAT.
-DEDUCT = {"yes": True, "no": False}
+# What Deduct VAT sends, on the form and in the list of imported purchases: whether the VAT is deducted, and
+# whether by half, for a car.
+DEDUCT = {"yes": (True, False), "half": (True, True), "no": (False, False)}
 
 # What every PDF starts with (ISO 32000-1, 7.5.2).
 PDF_HEADER = b"%PDF-"
@@ -77,10 +78,10 @@ FORM_ORDER = (
     "description",
     "invoice_number",
     "ksef_number",
-    "amount",
-    "currency",
     "net",
     "vat_charged",
+    "amount",
+    "currency",
     "vat_charged_pln",
     "amounts_confirmed",
     "invoice_date",
@@ -296,7 +297,7 @@ def submitted(
         "description": _text(data, "description", errors),
         "invoice_number": _text(data, "invoice_number", errors, "Enter the invoice number."),
         "currency": str(data.get("currency", "")).strip().upper(),
-        "deduct": DEDUCT.get(str(data.get("deduct", ""))),
+        **_deduct_sent(data, errors),
     }
     from_poland = fields["supplier_country"] == POLAND
     # A correction of the rate alone moves the net into the VAT and leaves the total.
@@ -306,9 +307,6 @@ def submitted(
     fields["amount"] = amount
     if fields["currency"] not in CURRENCY_CODES:
         errors["currency"] = "Choose a currency."
-    if fields["deduct"] is None:
-        errors["deduct"] = NO_ANSWER
-    fields["car"] = bool(fields["deduct"] and data.get("car"))
     fields |= _charged(data, fields, errors, stored, rate) if from_poland else ONLY_FROM_POLAND
 
     invoice_date = entries.submitted_date(data, "invoice_date", errors, "Enter the invoice date.")
@@ -353,17 +351,15 @@ def _answers_submitted(
     """What the form changes of a purchase imported from KSeF: the answers about its VAT, the period's end,
     the payment date and the month. The rest is what KSeF holds."""
     errors: dict[str, str] = {}
-    deduct = DEDUCT.get(str(data.get("deduct", "")))
-    if deduct is None:
-        errors["deduct"] = NO_ANSWER
+    answer = _deduct_sent(data, errors)
+    deduct = answer["deduct"]
     service_end = _service_end(data, errors)
     paid_on = _optional_date(data, "paid_on", errors)
     if paid_on is not None and paid_on > today_in_poland():
         errors["paid_on"] = "Enter today or earlier."
 
     fields: dict[str, object] = {
-        "deduct": deduct,
-        "car": bool(deduct and data.get("car")),
+        **answer,
         "fixed_asset": bool(deduct and data.get("fixed_asset")),
         "service_end": service_end,
         "paid_on": paid_on,
@@ -376,6 +372,25 @@ def _answers_submitted(
         errors = tax_point_errors(seller, purchase) or _month_errors(seller, purchase, stored)
 
     return fields, errors
+
+
+def _deduct_sent(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> dict[str, bool | None]:
+    """The answer sent under Deduct VAT, as the model keeps it."""
+    deduct, car = DEDUCT.get(str(data.get("deduct", "")), (None, False))
+    if deduct is None:
+        errors["deduct"] = NO_ANSWER
+
+    return {"deduct": deduct, "car": car}
+
+
+def deduct_answer(deduct: bool | None, *, car: bool) -> str:  # noqa: FBT001
+    """The answer of `DEDUCT` that sends these, or nothing where there is none yet."""
+    if deduct is None:
+        return ""
+    if not deduct:
+        return "no"
+
+    return "half" if car else "yes"
 
 
 def _charged(
@@ -564,8 +579,7 @@ def stored_form(purchase: Purchase) -> dict[str, str]:
         "paid_on": purchase.paid_on.isoformat() if purchase.paid_on else "",
         "amount": str(purchase.amount),
         "currency": purchase.currency,
-        "deduct": {True: "yes", False: "no"}.get(purchase.deduct, ""),
-        "car": "1" if purchase.car else "",
+        "deduct": deduct_answer(purchase.deduct, car=purchase.car),
         "net": _typed(purchase.net),
         "vat_charged": _typed(purchase.vat_charged),
         "vat_charged_pln": _typed(purchase.vat_charged_pln),
@@ -746,15 +760,31 @@ def answer_as(correction: Purchase, corrected: Purchase) -> None:
     """Answer a correction as the invoice it corrects is. One raising the VAT goes by its own period's end,
     so where that invoice ends its period on its own date, as one whose VAT falls due once invoiced does, it
     is left to answer in the list, which asks whether its VAT does too (`as_invoiced`). One deducted before
-    keeps its date."""
-    dated_as_invoiced = corrected.deduct and corrected.service_end == corrected.invoice_date
-    if dated_as_invoiced and not correction.deduct and as_invoiced(correction):
+    keeps its date, which `corrections_dated_otherwise` tells of."""
+    if corrected.deduct and ends_as_invoiced(corrected) and not correction.deduct and as_invoiced(correction):
         # It may have been answered No with that invoice.
         correction.deduct = None
         correction.save(update_fields=["deduct"])
         return
 
     answer(correction, deduct=bool(corrected.deduct), car=corrected.car, fixed_asset=corrected.fixed_asset)
+
+
+def ends_as_invoiced(purchase: Purchase) -> bool:
+    """Whether a purchase's period ends on its invoice's date, as it does for one whose VAT falls due once
+    invoiced (`as_invoiced`)."""
+    return purchase.service_end == purchase.invoice_date
+
+
+def corrections_dated_otherwise(purchase: Purchase) -> list[Purchase]:
+    """The corrections raising the VAT of a purchase that are deducted by the invoice's date where it is not,
+    or not where it is. When the supplier's VAT on each falls due decides from when it can be deducted (art. 86
+    ust. 10 of the VAT act), so they should go alike, but the month one is in may be filed."""
+    raising = [each for each in purchase.corrections.all() if each.deduct and not each.lowers_vat]
+    if purchase.deduct and ends_as_invoiced(purchase):
+        return [each for each in raising if as_invoiced(each)]
+
+    return [each for each in raising if ends_as_invoiced(each) and each.stated_service_end != each.service_end]
 
 
 def _answer_corrections(purchase: Purchase) -> None:

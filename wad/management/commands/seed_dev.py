@@ -282,7 +282,7 @@ VAT_POLISH_PURCHASES = (
             "net": "250.00",
             "vat_charged": "57.50",
             "amount": "307.50",
-            "car": "1",
+            "deduct": "half",
         },
     ),
     (
@@ -643,7 +643,7 @@ class Command(BaseCommand):
                 invoiced = last_month.replace(day=day)
                 self._purchase(
                     seller,
-                    {**bought, "supplier_country": POLAND, "currency": nbp.PLN, "deduct": "yes"},
+                    {"deduct": "yes", **bought, "supplier_country": POLAND, "currency": nbp.PLN},
                     number=f"FV/{invoiced:%Y/%m/%d}",
                     invoice_date=invoiced,
                     service_end=invoiced,

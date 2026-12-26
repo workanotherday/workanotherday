@@ -92,6 +92,7 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
     without_vat = too_early = 0
     for invoice in read:
         if (kept := known.by_ksef_number.get(invoice.ksef_number)) is not None:
+            _keep_stated_end(kept, invoice)
             if _date_payment(seller, kept, invoice):
                 dated.append(kept)
             continue
@@ -132,6 +133,14 @@ def _date_payment(seller: Seller, purchase: Purchase, invoice: reading.SupplierI
     purchases.store(purchase, {"paid_on": dated.paid_on})
 
     return True
+
+
+def _keep_stated_end(purchase: Purchase, invoice: reading.SupplierInvoice) -> None:
+    """Keep the period's end an invoice states for a purchase imported before that was kept. The one the
+    purchase goes by stays, as the user may have changed it."""
+    if purchase.from_ksef and purchase.stated_service_end is None and invoice.service_end is not None:
+        purchase.stated_service_end = invoice.service_end
+        purchase.save(update_fields=["stated_service_end"])
 
 
 def _paid_on(purchase: Purchase, invoice: reading.SupplierInvoice) -> datetime.date | None:
@@ -274,6 +283,7 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         invoice_date=invoice.issued_on,
         received_on=invoice.received_on or purchases.ksef_day(invoice.ksef_number),
         service_end=invoice.service_end,
+        stated_service_end=invoice.service_end,
         ksef_number=invoice.ksef_number,
         from_ksef=True,
         corrects_date=corrected.issued_on if corrected else None,

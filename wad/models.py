@@ -1278,6 +1278,9 @@ class Purchase(models.Model):
 
     # The last day of the period billed, or the day a one-off service was delivered.
     service_end = models.DateField()
+    # What an imported invoice states as that day, as `service_end` can be changed. Empty for one typed, or
+    # imported before this was kept, until the next import.
+    stated_service_end = models.DateField(null=True, blank=True)
     paid_on = models.DateField(null=True, blank=True)
 
     # The number KSeF gave an invoice from Poland, or nothing for one issued outside it.

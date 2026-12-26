@@ -1,4 +1,5 @@
 import calendar
+import contextlib
 import dataclasses
 import datetime
 import decimal
@@ -237,7 +238,7 @@ from wad.templatetags.sites import request_origin
 from wad.templatetags.wad_filters import short_date
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
     from django.db.models import QuerySet
 
@@ -4546,6 +4547,7 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
     seller = _vat_payer(request, pk)
     bought = purchases.in_year(seller, year)
     purchases.fill_gaps(bought)
+    filed = purchases.months_filed(seller)
     months = [
         {"month": month, "purchases": list(taxed)}
         for month, taxed in itertools.groupby(bought, key=lambda each: each.vat_month)
@@ -4559,40 +4561,51 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
             "months": months[::-1],
             "unconverted": [purchase for purchase in bought if purchase.amount_pln is None],
             "today": today_in_poland(),
-            "to_answer": [_to_answer(purchase, last) for purchase, last in purchases.to_answer(seller)],
+            "to_answer": [_to_answer(purchase, last, filed) for purchase, last in purchases.to_answer(seller)],
             **_left_by_import(request, seller),
             **_tax_year_header(request, seller, year, "purchase_list"),
         },
     )
 
 
-# What the list of imported purchases sends for each: whether its VAT is deducted, and whether by half,
-# for a car.
-DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, False)}
-
-
-def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
+def _to_answer(purchase: Purchase, last: Purchase | None, filed: set[datetime.date]) -> dict[str, Any]:
     """A purchase in the list of those to answer, with the answer of the last from its supplier, or of the
-    invoice it corrects, the month it would be deducted in where that is not its invoice's, which is easily
-    missed, and the sooner one where its VAT falls due once invoiced."""
+    invoice it corrects, the month it would be deducted in where that is easily missed, being filed or not its
+    invoice's, and the sooner one where its VAT falls due once invoiced."""
     month = purchases.month_deducted_in(purchase)
     as_invoiced = purchases.as_invoiced(purchase)
+    corrected = purchase.corrects
 
     return {
         "purchase": purchase,
-        "answer": _deduct_answer(last) if last else "",
-        "fixed_asset": purchase.corrects is not None and purchase.corrects.fixed_asset,
-        "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
+        "answer": purchases.deduct_answer(last.deduct, car=last.car) if last else "",
+        "fixed_asset": corrected is not None and corrected.fixed_asset,
+        "month": month if month in filed or month != purchase.invoice_date.replace(day=1) else None,
+        "month_filed": month in filed,
         "month_as_invoiced": purchases.month_deducted_in(as_invoiced) if as_invoiced else None,
+        # It is asked about again only where the invoice it corrects is so (`purchases.answer_as`).
+        "is_as_invoiced": corrected is not None and purchases.ends_as_invoiced(corrected),
     }
 
 
-def _deduct_answer(purchase: Purchase) -> str:
-    """The answer of `DEDUCT_ANSWERS` an answered purchase has."""
-    if not purchase.deduct:
-        return "no"
+@contextlib.contextmanager
+def _filed_months_watched(request: AuthenticatedHttpRequest, seller: Seller) -> Generator[None]:
+    """Name each month with a filed JPK_V7M that what is done meanwhile to the seller's purchases changes, on
+    the page that comes next."""
+    before = vat.filed_records(seller)
+    yield
+    after = vat.filed_records(seller)
 
-    return "half" if purchase.car else "yes"
+    for month in sorted(before.keys() & after.keys()):
+        if after[month] != before[month]:
+            page = reverse("vat_month", kwargs={"pk": seller.pk, "year": month.year, "month": month.month})
+            name = f"{month:%B %Y}"
+            feedback.warn(
+                request,
+                format_html(
+                    'JPK_V7M for <a href="{}" class="link">{}</a> is filed. It now needs a correction.', page, name
+                ),
+            )
 
 
 @require_POST
@@ -4600,12 +4613,12 @@ def purchases_answer(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     """Save which purchases imported from KSeF have their VAT deducted, as the list on the Purchases tab
     sends them, and go back to it. One without an answer stays in the list, and one answered meanwhile
     keeps that answer."""
-    with transaction.atomic():
+    with _filed_months_watched(request, _vat_payer(request, pk)), transaction.atomic():
         seller = _vat_payer(request, pk)
         answered = [
-            (purchase, *DEDUCT_ANSWERS[answer], f"fixed_asset-{purchase.pk}" in request.POST)
+            (purchase, *purchases.DEDUCT[answer], f"fixed_asset-{purchase.pk}" in request.POST)
             for purchase, _ in purchases.to_answer(seller)
-            if (answer := request.POST.get(f"deduct-{purchase.pk}")) in DEDUCT_ANSWERS
+            if (answer := request.POST.get(f"deduct-{purchase.pk}")) in purchases.DEDUCT
         ]
         for purchase, deduct, car, fixed_asset in answered:
             ticked = deduct and f"as_invoiced-{purchase.pk}" in request.POST
@@ -4639,7 +4652,8 @@ def purchases_import(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
         )
 
     try:
-        imported = purchase_import.import_from_ksef(seller, _unsealed_token(seller, data_key), year)
+        with _filed_months_watched(request, seller):
+            imported = purchase_import.import_from_ksef(seller, _unsealed_token(seller, data_key), year)
     except (reading.ReadError, submission.InvoiceStateError) as error:
         return feedback.refuse(request, feedback.not_done("imported", error), "purchase_list", pk=seller.pk, year=year)
 
@@ -4800,13 +4814,29 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
     pdf, refusal = _purchase_pdf_sent(request)
-    rate = purchases.rate_sent(request.POST, vat_payers_purchase(request, pk))
-    with transaction.atomic():
-        purchase = vat_payers_purchase(request, pk)
-        known = purchases.same_invoice(purchase)
-        errors = _store_purchase(request, purchase, pdf, refusal, rate)
+    stored = vat_payers_purchase(request, pk)
+    rate = purchases.rate_sent(request.POST, stored)
+    # Its corrections move with it, into filed months too.
+    with _filed_months_watched(request, stored.seller):
+        with transaction.atomic():
+            purchase = vat_payers_purchase(request, pk)
+            known = purchases.same_invoice(purchase)
+            ended = purchase.service_end
+            errors = _store_purchase(request, purchase, pdf, refusal, rate)
+        response = _purchase_stored(request, purchase, purchase, errors, known)
 
-    return _purchase_stored(request, purchase, purchase, errors, known)
+    if not errors and purchase.service_end != ended:
+        for correction in purchases.corrections_dated_otherwise(purchase):
+            link = format_html(
+                '<a href="{}" class="link figures">{}</a>',
+                reverse("purchase_edit", kwargs={"pk": correction.pk}),
+                correction.invoice_number,
+            )
+            feedback.warn(
+                request, format_html("Check Service period ends on correction {} too. It hasn't changed.", link)
+            )
+
+    return response
 
 
 def _purchase_pdf_sent(request: AuthenticatedHttpRequest) -> tuple[tuple[str, bytes] | None, str]:
@@ -4903,7 +4933,7 @@ def _purchase_form(
             "purchase": purchase,
             "errors": errors or {},
             "form_data": request.POST if errors else None,
-            **{field: shown.get(field, "") for field in ("deduct", "car", "fixed_asset", "deducted_in")},
+            **{field: shown.get(field, "") for field in ("deduct", "fixed_asset", "deducted_in")},
             "from_poland": shown.get("supplier_country") == POLAND,
             "ksef_number": ksef_number or stored.get("ksef_number", ""),
             "offered_ksef_number": ksef_number,

@@ -47,6 +47,16 @@ FILE_ELSEWHERE = "File this month's JPK_V7M elsewhere."
 MINUTE = datetime.timedelta(minutes=1)
 
 
+def _link(document: Invoice | Purchase) -> str:
+    """An invoice's or a purchase's number as a page links it."""
+    if isinstance(document, Purchase):
+        page, number = "purchase_edit", document.invoice_number
+    else:
+        page, number = "invoice_detail", document.number
+
+    return f'<a href="{reverse(page, kwargs={"pk": document.pk})}" class="link figures">{number}</a>'
+
+
 class PageTestCase(VatTestCase):
     """The same taxpayer, logged in, reading and pressing what the pages draw."""
 
@@ -285,11 +295,13 @@ class MonthPageTests(PageTestCase):
         }
 
     def test_a_purchase_not_answered_is_waited_for(self) -> None:
-        self._polish_purchase("100.00", deduct=None, invoice_number="FV/7")
+        for number in ("FV/7", "FV/8"):
+            self._polish_purchase("100.00", deduct=None, invoice_number=number)
 
         page = self._page()
 
-        assert "Choose whether to deduct the VAT on purchase FV/7." in page
+        first, second = map(_link, Purchase.objects.order_by("invoice_number"))
+        assert f"Choose whether to deduct the VAT on purchases {first} and {second}." in page
 
     def test_the_excess_names_the_months_it_comes_from_and_goes_to(self) -> None:
         self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
@@ -358,7 +370,7 @@ class MonthPageTests(PageTestCase):
 
         page = self._page()
 
-        assert page.count(f"Invoice {invoice.number} is to a buyer in Monaco. {FILE_ELSEWHERE}") == 2
+        assert page.count(f"Invoice {_link(invoice)} is to a buyer in Monaco. {FILE_ELSEWHERE}") == 2
         assert self._figures(page) == {}
         assert current_step(page) == "File"
         with today_is(datetime.date(2026, NOVEMBER, 30)):
@@ -830,7 +842,7 @@ class CorrectionTests(PageTestCase):
 
         page = self._page()
 
-        assert f"Invoice {invoice.number} is to a buyer in Monaco." in page
+        assert f"Invoice {_link(invoice)} is to a buyer in Monaco." in page
         assert "Corrected elsewhere" in page
         assert field(page, "to_pay") == "230"
 
