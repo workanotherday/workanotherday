@@ -26,6 +26,7 @@ import dataclasses
 import datetime
 import decimal
 import hashlib
+import itertools
 import json
 import re
 from collections import defaultdict
@@ -454,19 +455,24 @@ def filed_purchases(seller: Seller) -> dict[datetime.date, str]:
 
 def filed_months_changed(seller: Seller, before: dict[datetime.date, str]) -> list[datetime.date]:
     """The filed months whose purchases changed since `filed_purchases` read them, each as its first. Not one
-    whose records are again as its file states them, as after a purchase added by mistake is deleted."""
+    whose records are again as its file states them, as after a purchase added by mistake is deleted, nor one
+    recorded as not filed meanwhile. What a file recorded by hand states is not known, so its month is named."""
     after = filed_purchases(seller)
     moved = [first for first in sorted(before.keys() & after.keys()) if after[first] != before[first]]
 
-    return [first for first in moved if _records_moved(seller, first)]
+    named: list[datetime.date] = []
+    for year, firsts in itertools.groupby(moved, key=lambda first: first.year):
+        latest = _latest_filed(seller, year)
+        filed = {first: latest[first] for first in firsts if first in latest}
+        made_here = [first.month for first, file in filed.items() if file.records]
+        read = months(seller, year, made_here) if made_here else {}
+        named += [
+            first
+            for first, file in filed.items()
+            if first.month not in read or changed(read[first.month], file).records
+        ]
 
-
-def _records_moved(seller: Seller, first: datetime.date) -> bool:
-    """Whether a filed month's records are not what its file states, or that is not known, as of one
-    recorded by hand."""
-    filed = VatReturn.latest_filed(seller, first.year, first.month).get()
-
-    return changed(month(seller, first.year, first.month), filed).records
+    return named
 
 
 @dataclasses.dataclass(frozen=True)

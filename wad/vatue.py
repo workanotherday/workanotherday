@@ -54,12 +54,31 @@ from wad.feedback import listed
 from wad.models import POLAND, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatUeReturn, ViesResult
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Sequence
+    from collections.abc import Container, Iterable, Iterator, Sequence
     from string.templatelib import Template
 
     from django.db.models import QuerySet
 
     from wad.models import Seller
+
+
+def _part(value: object) -> tuple[str, Invoice | Purchase | None]:
+    """A piece of a `Reason`: the number of an invoice or a purchase with it, or any other value as text."""
+    if isinstance(value, Purchase):
+        return value.invoice_number, value
+    if isinstance(value, Invoice):
+        return value.number, value
+
+    return str(value), None
+
+
+def _list_parts(values: list[object]) -> Iterator[tuple[str, Invoice | Purchase | None]]:
+    """The pieces of a list in a `Reason`, worded as `feedback.listed` words one: "a, b and c"."""
+    last = len(values) - 1
+    for position, value in enumerate(values):
+        if position:
+            yield " and " if position == last else ", ", None
+        yield _part(value)
 
 
 class Reason(str):
@@ -75,17 +94,8 @@ class Reason(str):
     def __new__(cls, template: Template) -> Self:
         parts: list[tuple[str, Invoice | Purchase | None]] = []
         for piece in template:
-            named = piece.value if isinstance(piece, Interpolation) else piece
-            documents = named if isinstance(named, list) else [named]
-            for left, document in zip(reversed(range(len(documents))), documents, strict=True):
-                if isinstance(document, Purchase):
-                    parts.append((document.invoice_number, document))
-                elif isinstance(document, Invoice):
-                    parts.append((document.number, document))
-                else:
-                    parts.append((str(document), None))
-                if left:
-                    parts.append((", " if left > 1 else " and ", None))
+            value = piece.value if isinstance(piece, Interpolation) else piece
+            parts += _list_parts(value) if isinstance(value, list) else [_part(value)]
 
         reason = super().__new__(cls, "".join(text for text, _ in parts))
         reason.parts = tuple(parts)
