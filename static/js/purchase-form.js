@@ -12,6 +12,8 @@
     if (!select) return;
 
     const form = select.form;
+    // Puts back the period's end an imported invoice states.
+    const stated = form.querySelector('[data-stated-end]');
     const value = name => form.elements.namedItem(name)?.value.trim() ?? '';
     const filed = new Set(select.dataset.filed.split(' '));
     const names = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -68,6 +70,7 @@
             // Only where the period ends in a later month than the invoice came in can it decide the month.
             paid: !poland || Boolean(paid) || endsLater,
             'ends-later': poland && endsLater,
+            'end-changed': end !== stated?.dataset.statedEnd,
             month: poland && deduct && dated,
         };
         for (const each of form.querySelectorAll('[data-asked]')) {
@@ -88,6 +91,13 @@
         const confirmed = form.elements.namedItem('amounts_confirmed');
         if (confirmed && amounts.includes(event.target.name)) confirmed.checked = false;
         follow();
+    });
+    stated?.addEventListener('click', () => {
+        const end = form.elements.namedItem('service_end');
+        end.value = stated.dataset.statedEnd;
+        end.dispatchEvent(new Event('change', { bubbles: true }));
+        // The button is hidden now, and would take the focus with it.
+        end.focus();
     });
     follow();
     window.addEventListener('pageshow', follow);

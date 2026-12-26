@@ -1007,7 +1007,7 @@ class PeriodEndTests(PurchaseImportTestCase):
         bought.refresh_from_db()
         assert (bought.service_end, bought.stated_service_end) == (ISSUED, datetime.date(2027, 3, 31))
         page = self.client.get(reverse("purchase_edit", kwargs={"pk": bought.pk}))
-        self.assertContains(page, 'data-value="2027-03-31">Use 31 March 2027, as on the invoice</button>')
+        self.assertContains(page, 'data-stated-end="2027-03-31">Use 31 March 2027, as on the invoice</button>')
 
     def test_its_correction_moves_with_it(self) -> None:
         bought = self._bought()

@@ -584,10 +584,10 @@ def test_a_correction_offers_the_month_of_an_invoice_deducted_much_later(add_pur
     assert correction.vat_month == datetime.date(2027, 11, 1)
 
 
-def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_purchase: Page) -> None:
-    """Its period ends later, so its form says which date to enter, which brings the months forward."""
-    page = add_purchase
-    purchase = Purchase.objects.create(
+@pytest.fixture
+def lease(add_purchase: Page) -> Purchase:  # noqa: ARG001
+    """One imported from KSeF on 20 November 2026, whose period ends in March 2027."""
+    return Purchase.objects.create(
         seller=Seller.objects.get(),
         supplier_name="Leasing Sp. z o.o.",
         supplier_country="PL",
@@ -595,6 +595,7 @@ def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_pur
         invoice_number="FV/1",
         invoice_date=datetime.date(2026, 11, 20),
         service_end=datetime.date(2027, 3, 31),
+        stated_service_end=datetime.date(2027, 3, 31),
         ksef_number="1234563218-20261120-0100A0C0FFEE-12",
         from_ksef=True,
         amount=123,
@@ -604,11 +605,19 @@ def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_pur
         currency="PLN",
     )
 
-    page.goto(reverse("purchase_edit", kwargs={"pk": purchase.pk}))
+
+def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_purchase: Page, lease: Purchase) -> None:
+    """Its period ends later, so its form says which date to enter, which brings the months forward. The
+    date the invoice states can be put back."""
+    page = add_purchase
+
+    page.goto(reverse("purchase_edit", kwargs={"pk": lease.pk}))
 
     note = page.get_by_text("For phone, energy, rent, leasing or similar, enter the invoice date.")
     end, month = page.get_by_label("Service period ends"), page.locator("#deducted_in")
+    put_back = page.get_by_role("button", name="Use 31 March 2027, as on the invoice")
     expect(note).to_be_visible()
+    expect(put_back).to_be_hidden()
     page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
     expect(month.locator("option:checked")).to_have_text("March 2027")
     end.fill("2026-11-20")
@@ -618,5 +627,65 @@ def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_pur
     page.get_by_role("button", name="Save", exact=True).click()
     page.wait_for_url("**/2026/purchases/")
 
-    purchase.refresh_from_db()
-    assert (purchase.service_end, purchase.vat_month) == (datetime.date(2026, 11, 20), datetime.date(2026, 11, 1))
+    lease.refresh_from_db()
+    assert (lease.service_end, lease.vat_month) == (datetime.date(2026, 11, 20), datetime.date(2026, 11, 1))
+
+    page.goto(reverse("purchase_edit", kwargs={"pk": lease.pk}))
+    expect(note).to_be_hidden()
+    put_back.click()
+    expect(end).to_have_value("2027-03-31")
+    expect(end).to_be_focused()
+    expect(put_back).to_be_hidden()
+    expect(note).to_be_visible()
+    expect(month.locator("option:checked")).to_have_text("March 2027")
+
+
+def test_the_month_in_the_list_follows_the_tick(add_purchase: Page, lease: Purchase) -> None:
+    page = add_purchase
+    page.goto(reverse("purchase_list", kwargs={"pk": lease.seller.pk, "year": 2026}))
+    later = page.get_by_text("Deducted in March 2027.")
+    sooner = page.get_by_text("Deducted in November 2026.")
+    tick = page.get_by_label("Phone, energy, rent, leasing or similar (deduct in November 2026)")
+    expect(later).to_be_visible()
+    expect(sooner).to_be_hidden()
+
+    tick.check()
+    expect(sooner).to_be_visible()
+    expect(later).to_be_hidden()
+    tick.uncheck()
+    expect(later).to_be_visible()
+
+
+def test_half_for_a_car_asks_for_what_yes_does(add_purchase: Page) -> None:
+    page = add_purchase
+    choose(page, "supplier_country", "Poland")
+    for name in ("invoice_date", "service_end"):
+        page.locator(f"#{name}").fill("2026-11-20")
+    month, fixed_asset = page.locator("#deducted_in"), page.get_by_label("Fixed asset in your wykaz")
+    deduct = page.get_by_role("group", name="Deduct VAT")
+    expect(fixed_asset).to_be_hidden()
+
+    deduct.get_by_role("button", name="Half for a car").click()
+    expect(month.locator("option:checked")).to_have_text("November 2026")
+    expect(fixed_asset).to_be_visible()
+    deduct.get_by_role("button", name="No", exact=True).click()
+    expect(fixed_asset).to_be_hidden()
+
+
+def test_the_amounts_are_reached_in_the_order_of_an_invoice(add_purchase: Page) -> None:
+    """By keyboard, passing the hints and terms in their labels."""
+    page = add_purchase
+    choose(page, "supplier_country", "Poland")
+    choose(page, "currency", "EUR")
+    page.locator("#net").focus()
+
+    reached = ["net"]
+    for _ in range(20):
+        if reached[-1] == "invoice_date":
+            break
+        page.keyboard.press("Tab")
+        field = page.evaluate("document.activeElement.matches('input') ? document.activeElement.id : ''")
+        if field:
+            reached.append(field)
+
+    assert reached == ["net", "vat_charged", "amount", "vat_charged_pln", "invoice_date"]

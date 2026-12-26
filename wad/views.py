@@ -4771,11 +4771,11 @@ def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # month saved since the form was opened is the one the dates are checked against.
     pdf, refusal = _purchase_pdf_sent(request)
     rate = purchases.rate_sent(request.POST)
-    with transaction.atomic():
-        purchase = Purchase(seller=_vat_payer(request, pk))
-        errors = _store_purchase(request, purchase, pdf, refusal, rate)
-
-    return _purchase_stored(request, purchase, None, errors)
+    with _filed_months_watched(request, _vat_payer(request, pk)):
+        with transaction.atomic():
+            purchase = Purchase(seller=_vat_payer(request, pk))
+            errors = _store_purchase(request, purchase, pdf, refusal, rate)
+        return _purchase_stored(request, purchase, None, errors)
 
 
 # How many PDFs one account may have read in an hour (`throttle.exceeded`): more than a year's invoices
@@ -4954,7 +4954,7 @@ def _purchase_form(
 @require_POST
 def purchase_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     """Delete a purchase and its PDF, and go back to the Purchases tab of the year of its month."""
-    with transaction.atomic():
+    with _filed_months_watched(request, vat_payers_purchase(request, pk).seller), transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
         if purchase.from_ksef:
             return feedback.refuse(request, purchases.KEPT_FROM_KSEF, "purchase_edit", pk=purchase.pk)

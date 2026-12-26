@@ -485,6 +485,18 @@ class PolishSavingTests(PolishTestCase):
         assert (purchase.supplier_name, purchase.invoice_number) == ("Sklep Sp. z o.o.", "FV/1")
         assert self._add(supplier_name="\x02").context["errors"]["supplier_name"] == "Enter the supplier's name."
 
+    def test_a_filed_month_changed_by_one_added_or_deleted_is_named(self) -> None:
+        said = "It now needs a correction."
+        tab = reverse("purchase_list", kwargs={"pk": self.seller.pk, "year": 2026})
+        self._file(11)
+
+        self._added(deducted_in="2026-12")
+        self.assertNotContains(self.client.get(tab), said)
+        purchase = self._added(invoice_number="FV/2", net="-100", vat_charged="-23", amount="-123")
+        self.assertContains(self.client.get(tab), said)
+        self.client.post(reverse("purchase_delete", kwargs={"pk": purchase.pk}))
+        self.assertContains(self.client.get(tab), said)
+
     def test_a_line_without_vat_is_in_the_total_alone(self) -> None:
         assert self._added(amount="150.00").amount == D("150.00")
 

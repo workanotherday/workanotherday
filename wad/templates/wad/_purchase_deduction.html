@@ -8,8 +8,8 @@ KSeF: when its period ends, when it was paid, and whether, in which month and ho
     <div class="field-head"><label for="service_end">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-service_end" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it.{% endhint %}</div>
     <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
     <p class="field-note" data-asked="ends-later" hidden>For phone, energy, rent, leasing or similar, enter the invoice date.</p>
-    {% if purchase.stated_service_end and purchase.stated_service_end != purchase.service_end %}
-    <p class="field-note" data-sets="service_end"><button type="button" class="link" data-value="{{ purchase.stated_service_end|date:'Y-m-d' }}">Use {{ purchase.stated_service_end|date:"j F Y" }}, as on the invoice</button></p>
+    {% if purchase.stated_service_end %}
+    <p class="field-note" data-asked="end-changed" hidden><button type="button" class="link" data-stated-end="{{ purchase.stated_service_end|date:'Y-m-d' }}">Use {{ purchase.stated_service_end|date:"j F Y" }}, as on the invoice</button></p>
     {% endif %}
     {% field_error "service_end" %}
 </div>
