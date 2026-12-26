@@ -478,6 +478,13 @@ class PolishSavingTests(PolishTestCase):
 
         assert purchase.net_pln == D("473.00")
 
+    def test_a_hidden_character_is_left_out(self) -> None:
+        """One comes in with text pasted from a PDF, and no JPK_V7M can state it."""
+        purchase = self._added(supplier_name="Sklep\x02 Sp. \x03 z\x0bo.o.", invoice_number="FV\x00/1")
+
+        assert (purchase.supplier_name, purchase.invoice_number) == ("Sklep Sp. z o.o.", "FV/1")
+        assert self._add(supplier_name="\x02").context["errors"]["supplier_name"] == "Enter the supplier's name."
+
     def test_a_line_without_vat_is_in_the_total_alone(self) -> None:
         assert self._added(amount="150.00").amount == D("150.00")
 
@@ -617,7 +624,50 @@ class PolishRefusalTests(PolishTestCase):
         assert self._refused(amount="100") == {"amount": together.format("123.00")}
         assert self._refused(net="23", vat_charged="100") == {"vat_charged": "Enter at most 23% of the net."}
         assert self._refused(amount="-123", net="-100") == {"amount": together.format("-77.00")}
-        assert self._refused(net="-100", vat_charged="-23") == {"amount": together.format("-123.00")}
+        # A line moved from exempt to 23% looks as an advance's VAT stated again does. No tick saves it.
+        assert self._refused(amount="0", amounts_confirmed="1") == {"amount": together.format("123.00")}
+
+    def test_the_vat_in_pln_far_from_nbps_rate_is_confirmed(self) -> None:
+        """10% and 1 PLN either way is as another day's rate, or another bank's, makes it."""
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
+        euro = {"currency": "EUR", "vat_charged_pln": "99999"}
+        asked = {"amounts_confirmed": "At NBP's rate, the VAT is about PLN 98.90. Check the amounts, or confirm them."}
+
+        assert self._refused(**euro) == asked
+        assert self._refused(currency="EUR", vat_charged_pln="23") == asked
+        for in_pln in ("88.02", "109.78"):
+            assert self._added(currency="EUR", vat_charged_pln=in_pln, invoice_number=in_pln).vat_charged_pln == D(
+                in_pln
+            )
+
+        confirmed = self._added(**euro, amounts_confirmed="1")
+        assert confirmed.vat_charged_pln == D("99999")
+        # Not asked again where only another field changes.
+        assert self._edit(confirmed, paid_on="2026-11-21").status_code == 302
+        assert self._edit(confirmed, vat_charged_pln="9999").context["errors"] == asked
+
+    def test_without_a_rate_the_vat_in_pln_is_not_checked(self) -> None:
+        """NBP is asked before the write lock is taken, and an outage keeps no purchase from being saved."""
+        self.publisher.unreachable(NBP_API)
+
+        assert self._added(currency="EUR", vat_charged_pln="99999").vat_charged_pln == D("99999")
+
+    def test_nbp_is_asked_outside_the_transaction(self) -> None:
+        asked_in = []
+        outside = len(connection.savepoint_ids)
+
+        def converted(*_: object, **__: object) -> None:
+            asked_in.append(len(connection.savepoint_ids))
+
+        with patch("wad.purchases.converted", side_effect=converted):
+            purchase = self._added(currency="EUR", vat_charged_pln="98.90")
+            self._edit(purchase, vat_charged_pln="98.91")
+            # The amounts are not checked again where none changes.
+            purchase.refresh_from_db()
+            self._edit(purchase, description="Phone")
+
+        # Asked for the check of the first two, and converted after each is saved.
+        assert asked_in == [outside] * 5
 
     def test_a_tax_point_before_the_registration(self) -> None:
         """Whenever the invoice was received: it was not bought by an active VAT payer."""
@@ -823,6 +873,32 @@ class PolishCorrectionTests(PolishTestCase):
         down = self._added(amount="0", net="13.89", vat_charged="-13.89")
 
         assert (up.lowers_vat, down.lowers_vat) == (False, True)
+
+    def test_one_whose_exempt_line_rises_is_confirmed(self) -> None:
+        """The taxed line falls by 100 and the exempt one rises by 50, or by more than the taxed one falls."""
+        sent = {"amount": "-73", "net": "-100", "vat_charged": "-23"}
+        asked = {"amounts_confirmed": "The net and the VAT come to -123.00. Check the amounts, or confirm them."}
+
+        assert self._refused(**sent) == asked
+        assert self._refused(**sent | {"amount": "27"}) == asked
+
+        corrected = self._added(**sent, amounts_confirmed="1")
+        assert (corrected.amount, corrected.vat_charged) == (D("-73"), D("-23"))
+        assert self._edit(corrected, description="Phone").status_code == 302
+
+    def test_both_reasons_to_confirm_are_given_at_once(self) -> None:
+        self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000")
+
+        response = self._add(
+            amount="-73", net="-100", vat_charged="-23", currency="EUR", vat_charged_pln="-9.89", deduct="yes"
+        )
+
+        assert response.context["errors"] == {
+            "amounts_confirmed": "The net and the VAT come to -123.00. At NBP's rate, the VAT is about PLN -98.90. "
+            "Check the amounts, or confirm them."
+        }
+        self.assertContains(response, "The amounts are as on the invoice")
+        self.assertNotContains(self.client.get(response.request["PATH_INFO"]), "The amounts are as on the invoice")
 
     def test_one_from_abroad_stays_refused(self) -> None:
         errors = self._refused(**{**FORM, "amount": "-5"})

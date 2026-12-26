@@ -151,7 +151,7 @@ def missing_for(seller: Seller) -> list[str]:
 
 def _element(parent: etree._Element, name: str, text: str, *, namespace: str = NAMESPACE, **attributes: str) -> None:
     child = etree.SubElement(parent, f"{{{namespace}}}{name}", attributes)
-    child.text = text
+    child.text = schema.writable(text)
 
 
 def _group(parent: etree._Element, name: str, **attributes: str) -> etree._Element:

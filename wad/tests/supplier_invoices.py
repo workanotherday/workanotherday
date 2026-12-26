@@ -40,11 +40,13 @@ def supplier_invoice(  # noqa: PLR0913
     corrects: Sequence[tuple[str, str]] = (),
     corrected_on: datetime.date | None = None,
     parts: str = "",
+    payment: str = "",
     lines: Sequence[str] = ("<P_7>Phone</P_7>",),
 ) -> bytes:
     """An invoice of `kind` with the amounts of `summary`, by the names of their fields. `dated` is its P_6
     or OkresFa, `corrects` the numbers and KSeF numbers of the invoices it corrects, issued on
-    `corrected_on` or else the day it is, `parts` its ZaliczkaCzesciowa, and `lines` what each line states."""
+    `corrected_on` or else the day it is, `parts` its ZaliczkaCzesciowa, `payment` what its
+    Platnosc states, and `lines` what each line does."""
     corrected = "".join(
         f"<DaneFaKorygowanej><DataWystFaKorygowanej>{corrected_on or issued}</DataWystFaKorygowanej>"
         f"<NrFaKorygowanej>{named}</NrFaKorygowanej>"
@@ -73,7 +75,9 @@ def supplier_invoice(  # noqa: PLR0913
         + f"<Adnotacje><P_16>{1 if cash else 2}</P_16><P_17>2</P_17><P_18>{1 if reverse_charge else 2}</P_18>"
         "<P_18A>2</P_18A><Zwolnienie><P_19N>1</P_19N></Zwolnienie>"
         "<NoweSrodkiTransportu><P_22N>1</P_22N></NoweSrodkiTransportu>"
-        f"<P_23>2</P_23>{margin}</Adnotacje><RodzajFaktury>{kind}</RodzajFaktury>{corrected}{parts}{rows}</Fa></Faktura>"
+        f"<P_23>2</P_23>{margin}</Adnotacje><RodzajFaktury>{kind}</RodzajFaktury>{corrected}{parts}{rows}"
+        + (f"<Platnosc>{payment}</Platnosc>" if payment else "")
+        + "</Fa></Faktura>"
     ).encode()
     validate(xml)
 

@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Final
 
 from lxml import etree
 
+from wad import schema
+
 if TYPE_CHECKING:
     from wad.models import Seller
 
@@ -35,15 +37,23 @@ def element(seller: Seller, revenue: decimal.Decimal) -> etree._Element:
     """Who is filing, by NIP, and the figure that stands in for their signature."""
     root = etree.Element(f"{{{NAMESPACE}}}DaneAutoryzujace", nsmap={None: NAMESPACE})
 
-    _child(root, "NIP", seller.nip)
-    _child(root, "ImiePierwsze", seller.first_name)
-    _child(root, "Nazwisko", seller.last_name)
     # The date is there because a seller with no date of birth has nothing to authorise in the
     # first place, which each sender checks before anything is built.
-    _child(root, "DataUrodzenia", seller.date_of_birth.isoformat())  # ty: ignore[missing-union-attribute]
+    for name, detail in zip(PERSON, named(seller), strict=True):
+        _child(root, name, detail)
     _child(root, "Kwota", f"{revenue.quantize(GROSZ):f}")
 
     return root
+
+
+def named(seller: Seller) -> tuple[str, str, str, str]:
+    """Who an authorisation of the seller names, as `PERSON`, written as a return writes it."""
+    return (
+        seller.nip,
+        schema.writable(seller.first_name),
+        schema.writable(seller.last_name),
+        seller.date_of_birth.isoformat() if seller.date_of_birth else "",
+    )
 
 
 def _child(parent: etree._Element, name: str, text: str) -> None:
