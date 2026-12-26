@@ -973,6 +973,59 @@ class FiledElsewhereRefusalTests(VatTestCase):
             "File this month's JPK_V7M elsewhere."
         )
 
+    def test_an_invoice_in_pln_issued_and_paid_early_in_its_month_changes_nothing(self) -> None:
+        """There is no rate to change (art. 31a), and the payment's month is the same."""
+        early = datetime.date(2026, NOVEMBER, 27)
+        invoice = self._sale(AMERICAN, "100.00", issue_date=early, currency="PLN", paid_on=early)
+        assert self._month().elsewhere == ()
+
+        Invoice.objects.filter(pk=invoice.pk).update(paid_on=datetime.date(2026, NOVEMBER - 1, 30))
+        assert "was paid before the end of the period" in self._refusal()
+
+    def _construction(self, entered_on: datetime.date, **fields: object) -> RegisterEntry:
+        """November's invoice for construction, issued elsewhere on `entered_on` and in the register."""
+        return RegisterEntry.objects.create(
+            **{
+                "seller": self.seller,
+                "issued_elsewhere": True,
+                "entered_on": entered_on,
+                "revenue_date": datetime.date(2026, NOVEMBER, 30),
+                "document": "FV/1",
+                "buyer_country": "PL",
+                "buyer_tax_id": "5261040828",
+                "amount": 20000,
+                "rate": "5.50",
+            }
+            | fields
+        )
+
+    def test_construction_issued_elsewhere_sends_the_month_it_was_issued_in_too(self) -> None:
+        """Its VAT is due when it is issued (art. 19a ust. 5 pkt 3 lit. a), from a business alone."""
+        entry = self._construction(datetime.date(2026, DECEMBER, 2))
+        reason = "Invoice FV/1 was issued elsewhere. File this month's JPK_V7M elsewhere."
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), (reason,))
+
+        for fields in ({"rate": "12.00"}, {"buyer_tax_id": ""}, {"buyer_country": "DE"}):
+            with self.subTest(fields=fields):
+                entry.delete()
+                entry = self._construction(datetime.date(2026, DECEMBER, 2), **fields)
+                assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), ())
+
+    def test_a_month_filed_beside_such_an_entry_asks_for_no_correction(self) -> None:
+        """One filed before the entry was added does: the invoice was left out of it."""
+        self._construction(datetime.date(2026, NOVEMBER, 30))
+        assert self._elsewhere() == ""
+        filed = self._filed(DECEMBER)
+        minute = datetime.timedelta(minutes=1)
+
+        for created_at, status in (
+            (filed.created_at - minute, vatue.Status.FILED),
+            (filed.created_at + minute, vatue.Status.CORRECTION),
+        ):
+            with self.subTest(status=status):
+                RegisterEntry.objects.update(entered_on=datetime.date(2026, DECEMBER, 2), created_at=created_at)
+                assert self._status(DECEMBER) is status
+
     def test_an_invoice_paid_before_its_period_ended(self) -> None:
         """Paid in the month before, it refuses both, and both can be recorded as filed elsewhere."""
         paid = self._sale(AMERICAN, "100.00", DECEMBER, paid_on=datetime.date(2026, NOVEMBER, 20))

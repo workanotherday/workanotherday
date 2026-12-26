@@ -136,7 +136,7 @@ from wad.jpk_gateway import sending as gateway
 from wad.jpk_gateway.payload import PackagingError
 from wad.ksef import reading, sending, submission
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH, MAX_REASON_LENGTH
-from wad.ksef.invoice import UnsupportedSaleError
+from wad.ksef.invoice import CONSTRUCTION_REFUSAL, UnsupportedSaleError, VatTreatment
 from wad.mail import (
     DEFAULT_SUBJECT,
     PLACEHOLDERS,
@@ -984,33 +984,55 @@ def _warn_of_buyer(request: AuthenticatedHttpRequest, contract: Contract) -> Non
         return
 
     seller = contract.seller
-    if refusal := sale_refusal(contract):
+    construction = CONSTRUCTION_REFUSAL if contract.has_taxed_construction(contract.end_date) else ""
+    if refusal := sale_refusal(contract) or construction:
         add = " Issue them elsewhere, then add each on the Register tab." if seller.keeps_taxes else ""
         feedback.warn(request, f"{refusal}{add}")
 
     if not contract.domestic or contract.to_private_person:
         return
 
-    guide = reverse("guide_chapter", args=["starting-a-jdg"])
-    link = '<a href="{}" class="link">More in the guide</a>'
     if seller.vat_registered_from is None:
-        feedback.warn(
-            request,
-            format_html(
-                "If your services are legal or advisory (doradztwo), you can't be VAT-exempt. " + link,
-                f"{guide}#vat-exempt",
-            ),
-        )
+        feedback.warn(request, _exemption_note())
 
     if seller.on_ryczalt:
         feedback.warn(
             request,
             format_html(
                 "If you did the same work for this client as an employee this year or last, you may lose "
-                "ryczałt and the ZUS reliefs. " + link,
-                f"{guide}#ryczalt",
+                "ryczałt and the ZUS reliefs. " + GUIDE_LINK,
+                f"{reverse('guide_chapter', args=['starting-a-jdg'])}#ryczalt",
             ),
         )
+
+
+GUIDE_LINK = '<a href="{}" class="link">More in the guide</a>'
+# The ryczałt rates of legal and advisory services, beside others: 17% and 15% (`models.RYCZALT_RATES`).
+ADVISORY_RATES = (decimal.Decimal(17), decimal.Decimal(15))
+
+
+def _exemption_note() -> str:
+    """Which services the VAT exemption leaves out (art. 113 ust. 13 pkt 2 of the VAT act)."""
+    return format_html(
+        "If your services are legal or advisory (doradztwo), you can't be VAT-exempt. " + GUIDE_LINK,
+        f"{reverse('guide_chapter', args=['starting-a-jdg'])}#vat-exempt",
+    )
+
+
+def _draft_exemption_note(record: Invoice) -> str:
+    """`_exemption_note` on a draft it may be true of, until the contract has an exempt invoice issued. The
+    contract says it only as it is saved, not where its buyer moved to Poland since."""
+    if (
+        record.state != Invoice.State.DRAFT
+        or record.is_correction
+        or record.vat_treatment != VatTreatment.EXEMPT
+        or record.ryczalt_rate not in ADVISORY_RATES
+    ):
+        return ""
+
+    issued = record.contract.invoices.filter(vat_treatment=VatTreatment.EXEMPT, state__in=Invoice.ISSUED_STATES)
+
+    return "" if issued.exists() else _exemption_note()
 
 
 # The setup wizard's steps in order, by the name its pages give as their step (wad/setup.html).
@@ -1958,8 +1980,8 @@ def invoice_create(request: AuthenticatedHttpRequest, pk: str, year: int, month:
     """Draw up a month's invoice as a draft (`drafting.create`) and open it.
 
     Its page is where it is looked over, edited and sent. A month that already has a draft opens
-    that one, pressed again from a page the browser kept or from a second tab. A refusal goes back
-    to the page Create invoice was pressed on.
+    that one, pressed again from a page the browser kept or from a second tab. A month in the register is
+    confirmed on the page first (`confirmed`). A refusal goes back to the page Create invoice was pressed on.
     """
     contract = _owned(request, Contract, pk)
     pressed_on = _pressed_on(request, reverse("invoice_list", kwargs={"pk": contract.pk}))
@@ -1970,9 +1992,9 @@ def invoice_create(request: AuthenticatedHttpRequest, pk: str, year: int, month:
         return feedback.refuse(request, feedback.not_done("created", error), pressed_on)
 
     try:
-        record = drafting.create(contract, year, month)
+        record = drafting.create(contract, year, month, confirmed="confirmed" in request.POST)
     except InvoiceInputError as error:
-        # Each reason begins with a name, a month or the contract's, so it keeps its capital.
+        # A reason may begin with a name, a month or the contract's, so it keeps its capital.
         return feedback.refuse(request, f"Not created: {error}", pressed_on)
 
     return redirect("invoice_detail", pk=record.pk)
@@ -5610,7 +5632,11 @@ def vat_month(request: AuthenticatedHttpRequest, pk: str, year: int, month: int)
             "produce_reason": produce_reason,
             # Shown beside Produce, which a file leaving out a buyer or a purchase would be false data
             # without.
-            "uninvoiced": vat.uninvoiced(seller, read) if not produce_reason else [],
+            "uninvoiced": [
+                (contract, contract.invoiced_elsewhere(read.date)) for contract in vat.uninvoiced(seller, read)
+            ]
+            if not produce_reason
+            else [],
             "payment_dates_missing": vat.payment_dates_missing(seller, read) if not produce_reason else [],
             # What the month's first file can carry over or ask back.
             "excess": read.excess if not produce_reason and filed is None else 0,
@@ -9885,6 +9911,7 @@ def invoice_detail(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
             "chip": chip,
             "chip_class": chip_class,
             "issue": issue,
+            "exemption_note": _draft_exemption_note(record),
             "email": email,
             # Named in the dialog that confirms the email, and found only where that is drawn.
             "recipient": recipient(record) if email is not None and email.mark and email.fix is None else "",
@@ -10475,18 +10502,24 @@ def _fetch_missing_upo(request: AuthenticatedHttpRequest, record: Invoice) -> No
 def monthly_summary(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     contract = _owned(request, Contract, pk)
 
-    months = [
-        {
-            "month_name": datetime.date(month_info["year"], month_info["month"], 1).strftime("%B"),
-            "year": month_info["year"],
-            "month": month_info["month"],
-            "summary": month_info,
-            "can_invoice": contract.invoicing_enabled
-            and drafting.can_invoice_month(contract, month_info["year"], month_info["month"])
-            and not drafting.invoiced_elsewhere(contract, datetime.date(month_info["year"], month_info["month"], 1)),
-        }
-        for month_info in _month_summaries(contract)
-    ]
+    months = []
+    for month_info in _month_summaries(contract):
+        month = datetime.date(month_info["year"], month_info["month"], 1)
+        can_invoice = (
+            contract.invoicing_enabled
+            and drafting.can_invoice_month(contract, month.year, month.month)
+            and not contract.invoiced_elsewhere(month)
+        )
+        months.append(
+            {
+                "month_name": month.strftime("%B"),
+                "year": month.year,
+                "month": month.month,
+                "summary": month_info,
+                "can_invoice": can_invoice,
+                "is_registered": can_invoice and drafting.is_registered(contract, month),
+            }
+        )
 
     return render(request, "wad/_monthly_summary.html", {"months": months, "contract": contract})
 

@@ -18,6 +18,9 @@ CURRENCY_PRECISION = decimal.Decimal("0.01")
 # act).
 PRIVATE_BUYER_REFUSAL = "Invoices to private persons can't be issued here."
 
+# Why an invoice with VAT at 5.5% ryczałt is refused (`models.CONSTRUCTION_RATE`).
+CONSTRUCTION_REFUSAL = "Invoices with 23% VAT at the 5.5% ryczałt rate can't be issued here."
+
 # Why an invoice to a buyer in Poland from before its VAT was stored (`Invoice.vat_treatment` is empty)
 # is not corrected here: a correction states the same VAT.
 UNKNOWN_VAT_REFUSAL = "Invoices that state no VAT rate or exemption can't be corrected here."

@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Container, Iterable, Sequence
 
-    from wad.models import Purchase
+    from wad.models import Purchase, RegisterEntry
 
 # What every sentence sending a month to be filed elsewhere ends with.
 FILE_ELSEWHERE: Final = "File this month's JPK_V7M elsewhere."
@@ -275,10 +275,12 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     bought: dict[int, list[Purchase]] = defaultdict(list)
     for purchase in purchases.in_year(seller, year):
         bought[purchase.vat_month.month].append(purchase)
-    elsewhere: dict[int, list[str]] = defaultdict(list)
-    for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
-        elsewhere[entry.revenue_date.month].append(entry.document)
     filed = _latest_filed(seller, year)
+    elsewhere: dict[int, list[str]] = defaultdict(list)
+    for entry in vatue.issued_elsewhere(seller).filter(Q(revenue_date__year=year) | Q(entered_on__year=year)):
+        for first in _entry_months(entry, filed):
+            if first.year == year:
+                elsewhere[first.month].append(entry.document)
 
     return {
         number: _month(
@@ -291,6 +293,20 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
         )
         for number in numbers
     }
+
+
+def _entry_months(entry: RegisterEntry, filed: dict[datetime.date, VatReturn]) -> set[datetime.date]:
+    """The months, by their first days, that an invoice issued elsewhere sends elsewhere: its revenue's, and
+    for construction the one it was issued in too, when its VAT is due (`models.CONSTRUCTION_RATE`). Not where
+    that month's file was made beside the entry, before this was asked of it: the rate covers other
+    work too, so what it states may be right."""
+    months = {entry.revenue_date.replace(day=1)}
+    issued_in = entry.entered_on.replace(day=1)
+    file = filed.get(issued_in)
+    if entry.has_taxed_construction and (file is None or file.created_at < entry.created_at):
+        months.add(issued_in)
+
+    return months
 
 
 def month(seller: Seller, year: int, number: int) -> Month:

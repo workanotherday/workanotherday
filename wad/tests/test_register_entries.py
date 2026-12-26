@@ -204,6 +204,24 @@ class FormTests(EntriesTestCase):
 
         assert RegisterEntry.objects.get().entered_on == datetime.date(YEAR, 4, 2)
 
+    def test_construction_with_vat_asks_for_its_issue_date(self) -> None:
+        """Its VAT is due in the month it was issued in, whose JPK_V7M then goes elsewhere."""
+        self.seller.vat_registered_from = datetime.date(YEAR, 1, 1)
+        self.seller.save()
+        fields = {
+            "revenue_date": f"{YEAR}-08-31",
+            "document": "FV/8/2025",
+            "rate": "5.50",
+            "buyer_country": "PL",
+            "buyer_tax_id": "5261040828",
+        }
+
+        self.assertContains(self._post(**fields), "Enter the invoice&#x27;s issue date.")
+        assert not RegisterEntry.objects.exists()
+
+        self._post(**fields, entered_on=f"{YEAR}-09-02")
+        assert RegisterEntry.objects.get().entered_on == datetime.date(YEAR, 9, 2)
+
     def test_a_document_from_the_first_month_on_is_an_invoice_issued_elsewhere(self) -> None:
         """Such as one to a buyer in Poland, which can't be issued here: the month's przychód and
         ryczałt count it as they count an invoice issued here."""

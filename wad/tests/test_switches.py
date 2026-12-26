@@ -795,8 +795,8 @@ class PolishBuyerTests(TestCase):
         assert (exempt in saved, employee in saved) == (True, True)
 
     def test_the_dashboard_says_the_month_is_in_the_register_once_its_invoice_is(self) -> None:
-        """An invoice dated in the month, to the contract's buyer or naming no buyer, written
-        however the NIP is typed or pasted. Another buyer's, one with a tax ID that leaves nothing
+        """An invoice dated in the month, to the contract's buyer, however its NIP is typed or
+        pasted. Another buyer's, one naming no buyer, one with a tax ID that leaves nothing
         of a NIP, a correction lowering one, or another month's is not the month's invoice."""
         self._contract()
         self._keep_taxes()
@@ -806,6 +806,7 @@ class PolishBuyerTests(TestCase):
             # Normalised to nothing, as a full-width digit is: a tax ID typed in, so a buyer named.
             {"buyer_tax_id": "\N{FULLWIDTH DIGIT FIVE}"},
             {"buyer_country": "DE", "buyer_tax_id": ""},
+            {"buyer_country": "", "buyer_tax_id": ""},
             {"amount": decimal.Decimal("-100.00")},
             {"revenue_date": LAST_MONTH - datetime.timedelta(days=1)},
         )
@@ -819,7 +820,7 @@ class PolishBuyerTests(TestCase):
                 assert "In register" not in dashboard
 
         typed = ({"buyer_tax_id": "PL 778-314-20-84"}, {"buyer_tax_id": "778\u2011314\u201120\u201184"})
-        for fields in (*typed, {"buyer_country": "", "buyer_tax_id": ""}):
+        for fields in typed:
             with self.subTest(**fields):
                 entry = self._entry(revenue_date=day, **fields)
                 dashboard = self.client.get(reverse("index")).content.decode()

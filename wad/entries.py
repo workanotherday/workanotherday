@@ -406,6 +406,19 @@ def submitted(
     if refusal := _text_refusal(note, NOTE_LENGTH):
         errors["note"] = refusal
 
+    if rate and not errors and not str(post_data.get("entered_on", "")).strip():
+        # Its VAT may be due in the month it was issued in (`vat.months`), which nothing else here states.
+        sent = RegisterEntry(
+            seller=seller,
+            issued_elsewhere=issued_elsewhere,
+            rate=rate.rate,
+            buyer_country=buyer_country,
+            buyer_tax_id=buyer_tax_id,
+            revenue_date=revenue_date,
+        )
+        if sent.has_taxed_construction:
+            errors["entered_on"] = "Enter the invoice's issue date."
+
     fields = {
         "kind": kind,
         "issued_elsewhere": issued_elsewhere,

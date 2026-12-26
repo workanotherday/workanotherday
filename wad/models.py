@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import datetime
 import decimal
 import hashlib
@@ -100,6 +101,13 @@ RYCZALT_RATES: Final = {
     RyczaltRate(decimal.Decimal("5.50")): "Construction",
     RyczaltRate(decimal.Decimal("3.00")): "Trade",
 }
+
+# The rate construction works are taxed at. With VAT, they need what an invoice here can't have: over
+# 15,000 zł gross, the words "mechanizm podzielonej płatności" (art. 106e ust. 1 pkt 18a of the VAT act,
+# items 98 to 144 of its annex 15), and for any amount to a business, VAT due when the invoice is issued,
+# not when the period billed ends (art. 19a ust. 5 pkt 3 lit. a). The rate covers manufacturing and road
+# haulage too, which nothing here tells apart.
+CONSTRUCTION_RATE: Final = decimal.Decimal("5.50")
 
 # The rates an entry of the register can carry, named as above: those and 12.5%, at which another
 # register has entered the part over 100,000 zł already.
@@ -1159,6 +1167,18 @@ class RegisterEntry(models.Model):
         return RyczaltRate(self.rate, self.rate_rises)
 
     @property
+    def has_taxed_construction(self) -> bool:
+        """Whether it is an invoice to a business in Poland that charges VAT at the `CONSTRUCTION_RATE`. Its
+        VAT may be due in the month it was issued in (`entered_on`), not that of its revenue."""
+        return (
+            self.issued_elsewhere
+            and self.rate == CONSTRUCTION_RATE
+            and self.buyer_country == POLAND
+            and bool(self.buyer_tax_id)
+            and self.seller.charges_vat_on(self.revenue_date)
+        )
+
+    @property
     def takes_payment(self) -> bool:
         """Whether its payment is recorded on it: a document for an amount owed in a currency
         other than PLN, whose FX difference the register works out. A negative one, a correction
@@ -2143,10 +2163,19 @@ class Contract(models.Model):
         nothing here tells apart."""
         return self.seller.country == POLAND and self.buyer.business is False
 
+    def has_taxed_construction(self, day: datetime.date) -> bool:
+        """Whether its sale whose period ends on `day`, or with the contract before that, is at the
+        `CONSTRUCTION_RATE` and charges VAT, so that its invoice can't be issued here."""
+        return (
+            self.taxed_at == CONSTRUCTION_RATE and self.domestic and self.seller.charges_vat_on(min(day, self.end_date))
+        )
+
     def invoiced_elsewhere(self, month: datetime.date) -> bool:
-        """Whether `month`, its first day, is invoiced elsewhere: the contract is `to_private_person`, or
-        its seller handled the month elsewhere."""
-        return self.to_private_person or self.seller.handled_elsewhere(month)
+        """Whether `month`, its first day, is invoiced elsewhere: the contract is `to_private_person` or
+        `has_taxed_construction` that month, or its seller handled the month elsewhere."""
+        ends = month.replace(day=calendar.monthrange(month.year, month.month)[1])
+
+        return self.to_private_person or self.has_taxed_construction(ends) or self.seller.handled_elsewhere(month)
 
 
 class TimeOff(models.Model):
@@ -2651,6 +2680,12 @@ class Invoice(models.Model):
         """Whether its own copy of the parties is a seller in Poland billing a private person, as
         `Contract.to_private_person` says of the contract."""
         return self.seller_country == POLAND and not self.buyer_tax_id and self.buyer_is_business is False
+
+    @property
+    def has_taxed_construction(self) -> bool:
+        """Whether it charges VAT at the `CONSTRUCTION_RATE`, as `Contract.has_taxed_construction` says of
+        the contract."""
+        return self.ryczalt_rate == CONSTRUCTION_RATE and bool(self.vat_rate)
 
     @property
     def converts_to_pln(self) -> bool:
