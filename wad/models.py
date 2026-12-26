@@ -492,6 +492,11 @@ class Seller(models.Model):
     # opened makes JPK_EWP due for 2026 (`obligations.owes_jpk_ewp`).
     vat_registered_from = models.DateField(null=True, blank=True)
 
+    # The days the registrations since taken off or moved later took effect, in order
+    # (`vat_exemption.former_registrations`). The exemption one ended can't be used again until a full
+    # year after that one, if it was used (art. 113 ust. 11 of the VAT act).
+    former_vat_registrations = models.JSONField(default=list, blank=True)
+
     # The VAT the last JPK_V7M filed elsewhere carried over (its P_62), which the first month covered
     # here takes over where it is later than the registration. Empty until answered, and set aside
     # when the start date or the first month changes, as the joining wizard's answers are.
@@ -2063,6 +2068,11 @@ class Contract(models.Model):
     # of the JPK_VAT regulation, Dz.U. 2021 poz. 1179; the guide's VAT section lists them).
     # Programming is not one.
     gtu_12 = models.BooleanField(default=False)
+
+    # Whether the client is a related party (podmiot powiązany), whose sales the JPK_V7M marks TP: by
+    # holding 25% of shares, by influence or by family (par. 10 ust. 4 pkt 3 of the JPK_VAT regulation,
+    # art. 32 ust. 2 pkt 1 of the VAT act, art. 23m ust. 1 pkt 4 and 5 and ust. 2 of the PIT act).
+    related_party = models.BooleanField(default=False)
 
     # What the covering message says when an invoice for this contract is mailed to the buyer.
     # Per contract because the wording is addressed to one client and often agreed with them,

@@ -1620,6 +1620,24 @@ class RyczaltFieldTests(TestCase):
         contract.refresh_from_db()
         assert not contract.gtu_12
 
+    def test_a_related_party_is_asked_of_an_active_vat_payer(self) -> None:
+        self._create(ryczalt_rate="12.00", related_party="1")
+        contract = Contract.objects.get()
+        assert not contract.related_party
+
+        self.seller.vat_registered_from = datetime.date(2026, 10, 1)
+        self.seller.save()
+        edit = f"/contracts/{contract.pk}/settings/"
+        form = {**self.valid_data, "ryczalt_rate": "12.00"}
+        for chosen in ({"related_party": "1"}, {}):
+            with self.subTest(chosen=chosen):
+                self.client.post(edit, {**form, **chosen})
+                contract.refresh_from_db()
+
+                assert contract.related_party is bool(chosen)
+                page = self.client.get(edit).content.decode()
+                assert ('name="related_party" value="1" checked' in page) is bool(chosen)
+
     def test_gtu_12_says_what_changing_it_does_to_the_months_filed(self) -> None:
         """Only once an invoice of the contract is in a JPK_V7M filed from here."""
         self.seller.vat_registered_from = datetime.date(2026, 10, 1)
@@ -1627,7 +1645,7 @@ class RyczaltFieldTests(TestCase):
         self._create(ryczalt_rate="12.00")
         contract = Contract.objects.get()
         edit = f"/contracts/{contract.pk}/settings/"
-        warning = "If you change this, correct the months already filed."
+        warning = "If you change these, correct the months already filed."
         invoice = store_invoice(contract, month=datetime.date(2026, 10, 1), currency="EUR")
         Invoice.objects.filter(pk=invoice.pk).update(state=Invoice.State.ISSUED)
         filed = VatReturn.objects.create(

@@ -76,6 +76,11 @@ class SalesRow(NamedTuple):
     # Empty for a document outside KSeF, marked BFK.
     ksef_number: str = ""
     gtu_12: bool = False
+    # The last two fields, as `_records_digest` counts on.
+    related_party: bool = False
+    # The day the service of an own sale ended, which `taxed_on` isn't for a correction that belongs to
+    # the month it is issued in.
+    service_end: datetime.date | None = None
 
 
 class PurchaseRow(NamedTuple):
@@ -890,6 +895,8 @@ def _sale(invoice: Invoice) -> SalesRow:
         amounts=tuple(amounts),  # ty: ignore[invalid-argument-type]
         ksef_number=invoice.ksef_number,
         gtu_12=invoice.contract.gtu_12,
+        related_party=invoice.contract.related_party,
+        service_end=invoice.period_end,
     )
 
 
@@ -936,16 +943,24 @@ def _stated_number(country: str, number: str) -> tuple[str, str]:
 
 
 def _records_digest(read: Month, *, by_tax_point: bool = False) -> str:
-    """A digest of what the month's records state. A purchase's KSeF number is in it only where there is
-    one: the files made before rows had the field were kept without it, and would all ask for a
-    correction.
+    """A digest of what the month's records state. A purchase's KSeF number and a sale's mark of a related
+    party are in it only where there is one: the files made before rows had these fields were kept
+    without them, and would all ask for a correction.
+
+    A sale's service end is never in it. It doesn't change once the invoice is issued, so all it could do
+    is ask for a correction of each month filed before corrections stated it. Those files have the
+    right sales and VAT, and name the invoice, its dates and its buyer, so nothing in them keeps the
+    office from checking the sale (art. 109 ust. 3f of the VAT act), and the Ministry's brochure calls
+    the field optional.
 
     The purchases deducted are put in the order of what their rows state. The month has them by tax point,
     which no row states, so a new payment date alone would move them and ask for a correction. The files
     made before that were kept `by_tax_point`."""
     bought = [row if row.ksef_number else row[:-1] for row in read.purchase_rows]
 
-    return _digest([read.sales_rows, bought if by_tax_point else sorted(bought)])
+    sold = [row[:-1] if row.related_party else row[:-2] for row in read.sales_rows]
+
+    return _digest([sold, bought if by_tax_point else sorted(bought)])
 
 
 def _digest(part: object) -> str:

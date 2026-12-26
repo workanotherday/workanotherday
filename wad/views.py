@@ -9189,10 +9189,11 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             party.refresh_from_db()
             return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
-        registered = None
+        before = None
         if stored and isinstance(party, Seller):
+            before = Seller.objects.get(pk=party.pk)
             _carry_joining_answers(party)
-            registered = Seller.objects.values_list("vat_registered_from", flat=True).get(pk=party.pk)
+            party.former_vat_registrations = vat_exemption.former_registrations(party, before)
         party.save()
         if isinstance(party, Seller):
             parties.follow_switches(party)
@@ -9212,10 +9213,30 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             break
 
     feedback.toast(request, done)
-    if isinstance(party, Seller) and party.vat_registered_from != registered and (unstated := vat.unstated(party)):
-        feedback.warn(request, unstated)
+    if isinstance(party, Seller) and before is not None:
+        _warn_of_registration(request, party, before)
 
     return redirect(f"{kind.lower()}_edit", pk=party.pk)
+
+
+def _warn_of_registration(request: AuthenticatedHttpRequest, seller: Seller, before: Seller) -> None:
+    """Say what a change of the seller's VAT registration, or its VAT coming to be kept here, asks its owner
+    to check: invoices whose VAT no month states, and the marks its contracts were not asked for until now."""
+    if seller.vat_registered_from != before.vat_registered_from and (unstated := vat.unstated(seller)):
+        feedback.warn(request, unstated)
+
+    if not seller.keeps_vat or before.keeps_vat:
+        return
+
+    if seller.contracts.filter(invoicing_enabled=True, end_date__gte=seller.vat_registered_from).exists():
+        feedback.warn(
+            request,
+            format_html(
+                "If a contract's services are marked GTU_12, or its client is a related party, select that on the "
+                "contract. " + GUIDE_LINK,
+                f"{reverse('guide_chapter', args=['taxes'])}#vat-gtu-12",
+            ),
+        )
 
 
 def _carry_joining_answers(seller: Seller) -> None:
@@ -10879,8 +10900,11 @@ def _contract_form_options(
         "selected_ryczalt_rate": rate,
         "limit_misses_in": this_year if contract and ewidencja.issued_at_plain_rate(contract, this_year) else "",
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
-        # Changing it corrects the months already filed, whose files state each invoice with it.
-        "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
+        "related_party": "related_party" in request.POST
+        if submitted
+        else contract is not None and contract.related_party,
+        # Changing either corrects the months already filed, whose files state each invoice with it.
+        "marks_filed": contract is not None and vat.is_filed_for(contract),
         # Both on for a new contract. A box left unticked is not submitted at all.
         "invoicing_enabled": (
             "invoicing_enabled" in request.POST if submitted else (contract is None or contract.invoicing_enabled)
@@ -11060,7 +11084,7 @@ def _contract_rate_fields(
 
 def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | None) -> dict[str, object]:
     """Read the ryczałt rate a submitted contract form states, and under an active VAT payer
-    whether its services are GTU_12.
+    whether its services are GTU_12 and its client is a related party.
 
     The tax form is the seller's, so the form asks for a rate only under a seller taxed on
     ryczałt here; under any other the stored one is kept, unapplied, as it was. The rate is the
@@ -11077,6 +11101,7 @@ def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | Non
     }
     if seller.keeps_vat:
         fields["gtu_12"] = "gtu_12" in request.POST
+        fields["related_party"] = "related_party" in request.POST
 
     return fields
 

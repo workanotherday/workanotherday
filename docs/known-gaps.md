@@ -55,8 +55,8 @@ What the application does not do, where that is not obvious. The README lists th
 - **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. Those in 25 days, to the
   bank account (art. 87 ust. 6 of the VAT act) or to the VAT account (ust. 6a), the one in 60 days against security
   (ust. 5a) and one put towards other taxes are not offered. Whether a refund was paid is not recorded.
-- **Sales to a related party are not marked TP in the JPK_V7M,** and nothing asks for them (par. 10 ust. 4 pkt 3 of the
-  JPK regulation, art. 32 ust. 2 pkt 1 of the VAT act). The guide says to file such a month elsewhere.
+- **A service bought from a related party abroad is not marked TP in the JPK_V7M.** The Ministry's answers on JPK_VAT ask
+  for the mark on such a purchase's row among the sales too. The guide says to file such a month elsewhere.
 - **An invoice for services in annex 15 to the VAT act, such as construction, can't say "mechanizm podzielonej
   płatności"**, which it needs when it has VAT and is over 15,000 zł gross (art. 106e ust. 1 pkt 18a). At the 5.5%
   ryczałt rate every invoice with VAT is refused. At another rate, or while the seller's taxes are not kept here, it is
@@ -74,9 +74,10 @@ What the application does not do, where that is not obvious. The README lists th
 - **An invoice for construction issued elsewhere sends two JPK_V7M months elsewhere:** the one its przychód is in and the
   one it was issued in. Its VAT is usually in the second alone, but the 5.5% rate covers other work too. Issued more than
   30 days after the work, it is due on the 30th day (art. 19a ust. 7), which is not checked.
-- **Coming back to the VAT exemption is not checked.** It takes a full year from the end of the year it was lost or given
-  up in (art. 113 ust. 11 of the VAT act). Sales with VAT are not counted into the year before either (ust. 1), so a
-  seller set back to VAT-exempt can invoice without VAT too early.
+- **Coming back to the VAT exemption too early is refused only after a VAT registration that was used here,** with a
+  JPK_V7M filed or an invoice with VAT (art. 113 ust. 11 of the VAT act). One never entered here, or taken off before
+  this was checked, stops nothing. Sales with VAT issued elsewhere count towards the limit only if they are in the
+  register.
 - **The limit of the VAT exemption leaves out services to private persons abroad.** They are usually taxed in Poland
   (art. 28c of the VAT act) and count, but a register entry counts only where its buyer's country is Poland.
 - **That limit counts services exempt under art. 43 entered in the register with a buyer in Poland.** Most should not

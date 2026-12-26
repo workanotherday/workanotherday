@@ -523,7 +523,8 @@ it.
 If a client is a private person, issue its invoice elsewhere and add it to the register. File that month's JPK_V7M
 [elsewhere](#not-covered) too.
 
-If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first.
+If your services are marked [GTU_12](#vat-gtu-12), select **Services marked GTU_12** on the contract first. If the
+client is a [related party](#vat-tp), select **Client is a related party**.
 
 1. Issue the month's invoices. [Import](#vat-purchases) or add its purchases, with the payment date of any you paid in
    advance.
@@ -594,6 +595,24 @@ A JPK_V7M marks sales of these services with GTU_12 (par. 10 ust. 3 pkt 2 lit. b
 
 The option covers every invoice of the contract. If you forgot it, select it: each month already filed then asks for a
 correction. If your services change, end the contract and add a new one for the new services.
+
+### Related parties {#vat-tp}
+
+A JPK_V7M marks sales to a related party (podmiot powiązany) with TP, whatever the price (par. 10 ust. 4 pkt 3 of the
+[regulation](https://eli.gov.pl/eli/DU/2019/1988)). A client is one, for example, if you or a close relative
+(art. 23m ust. 1 pkt 4 and ust. 2 of the [PIT act](https://eli.gov.pl/eli/DU/2026/592)):
+
+- hold at least 25% of its shares, votes or profits, directly or through another company;
+- can decide what it does, for example as its only board member;
+- run it as your own business.
+
+A close relative is your spouse, or a relative or in-law up to the second degree, such as a parent, child or sibling.
+
+Select **Client is a related party** on the contract. It covers every invoice of the contract, corrections included. If
+you forgot it, select it: each month already filed then asks for a correction.
+
+What counts is whether you were related when the service was done. If that changes during a contract, end the contract and
+add a new one.
 
 ### Paying the VAT {#vat-paying}
 
@@ -1039,8 +1058,7 @@ page.
   - an invoice to a buyer without a tax number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
   - an invoice issued elsewhere;
-  - a sale to a related party (podmiot powiązany), such as a company in which you hold at least 25%. The file must mark
-    it TP (par. 10 ust. 4 pkt 3 of the JPK regulation);
+  - a service bought from a [related party](#vat-tp) abroad. The file must mark it TP;
   - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
     after it;
   - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4), such as rent,

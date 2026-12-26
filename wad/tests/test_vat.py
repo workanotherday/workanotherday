@@ -248,6 +248,25 @@ class DigestTests(VatTestCase):
         assert filed.records == "fb14c6bcdfeb76dc3a5908b9f3dc047eb95e343393d8f6547f629bbf8e70cb7b"
         assert filed.declaration == "fe7f4f9f7cda41d6d39814432db653365ca2894a9e79ef25576dd6d155f7fb93"
 
+    def test_a_month_filed_without_a_corrections_service_date_still_reads_as_filed(self) -> None:
+        """As kept before the row stated it: the fields up to GTU_12 alone."""
+        invoice = self._sale(AMERICAN, "4000.00")
+        cause = Invoice.CorrectionCause.LATER_EVENT
+        store_correction(invoice, "-100.00", cause=cause, issued_on=datetime.date(2026, DECEMBER, 5))
+        read = self._month(DECEMBER)
+        (row,) = read.sales_rows
+
+        assert row.service_end != row.taxed_on
+        assert vat._records_digest(read) == vat._digest([[row[:9]], []])
+
+    def test_marking_a_related_party_corrects_the_records_of_a_filed_month(self) -> None:
+        invoice = self._sale(AMERICAN, "4000.00")
+        filed = self._filed()
+
+        Contract.objects.filter(pk=invoice.contract_id).update(related_party=True)
+
+        assert vat.changed(self._month(), filed) == vat.Parts(records=True, declaration=False)
+
     def test_a_month_filed_with_its_purchases_by_tax_point_still_reads_as_filed(self) -> None:
         self._purchase("1000.00", invoice_number="IE-2", service_end=datetime.date(2026, 11, 10))
         self._purchase("2000.00", invoice_number="IE-1", service_end=datetime.date(2026, 11, 20))

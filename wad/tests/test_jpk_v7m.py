@@ -15,6 +15,7 @@ from wad.calendar_utils import POLAND_TZ
 from wad.countries import COUNTRY_NAMES
 from wad.models import Invoice, Purchase
 from wad.schema import SchemaValidationError
+from wad.tests.factories import store_correction
 from wad.tests.test_vat import AMERICAN, DECEMBER, NOVEMBER, VatTestCase
 
 SAMPLES = pathlib.Path(__file__).parent / "documents"
@@ -177,6 +178,27 @@ class RenderTests(VatTestCase):
         self._sale(AMERICAN, "100.00", contract={"gtu_12": True})
 
         assert self._row(self._month())["GTU_12"] == "1"
+
+    def test_an_invoice_to_a_related_party_is_marked_tp(self) -> None:
+        self._sale(AMERICAN, "100.00", contract={"gtu_12": True, "related_party": True})
+
+        row = self._row(self._month())
+
+        assert (row["GTU_12"], row["TP"]) == ("1", "1")
+
+    def test_a_correction_in_its_own_month_states_the_day_the_service_was_done(self) -> None:
+        """One dated by its issue, and one that corrects it later."""
+        invoice = self._sale(AMERICAN, "100.00")
+        ended = invoice.period_end.isoformat()
+        event, mistake = Invoice.CorrectionCause.LATER_EVENT, Invoice.CorrectionCause.MISTAKE
+        first = store_correction(invoice, "-10.00", cause=event, issued_on=datetime.date(2026, DECEMBER, 5))
+
+        assert self._row(self._month(DECEMBER))["DataSprzedazy"] == ended
+
+        Invoice.objects.filter(pk=first.pk).update(revenue_pln=0)
+        store_correction(first, "-5.00", cause=mistake, issued_on=datetime.date(2026, DECEMBER, 8))
+
+        assert self._row(self._month(DECEMBER))["DataSprzedazy"] == ended
 
     def test_the_form_takes_every_country_a_supplier_can_be_in(self) -> None:
         """Greece as EL, and each with the number its kind has. Not Poland, whose suppliers charge the VAT."""

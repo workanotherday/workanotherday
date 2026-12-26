@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     # is built on. Imported for the checker alone, so a move fails `ty check` and nothing at run
     # time. Either body builder can be that one: an invoice and the correction of an invoice
     # differ in what FA(3) calls the body, and in nothing this module does to it afterwards.
+    from ksef2._infra.schema.fa3.models.schemat import Faktura
     from ksef2._services.builders.fa3.body.correction import CorrectionBodyBuilder
     from ksef2._services.builders.fa3.body.standard import StandardBodyBuilder
     from ksef2._services.builders.fa3.sub.rows import RowsBuilder
@@ -79,6 +80,18 @@ def _address_lines(address: str) -> tuple[str, str | None]:
     return first, ", ".join(rest) if rest else None
 
 
+class NetInvoiceBuilder(InvoiceBuilder):
+    """The library's builder, without the gross it works out for each line and always states: FA(3) keeps
+    P_11A for an invoice that states gross prices (art. 106e ust. 7 and 8 of the VAT act)."""
+
+    def to_spec(self) -> Faktura:
+        spec = super().to_spec()
+        for row in spec.fa.fa_wiersz:
+            row.p_11_a = None
+
+        return spec
+
+
 def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     """Serialize an invoice to FA(3) XML.
 
@@ -93,7 +106,7 @@ def render(invoice: Invoice, created_at: datetime.datetime) -> bytes:
     treatment = invoice.vat_treatment
     seller_line_1, seller_line_2 = _address_lines(invoice.seller.address)
     builder = (
-        InvoiceBuilder()
+        NetInvoiceBuilder()
         .header(generation_timestamp=created_at, system_info=PRODUCER)
         .seller(
             name=invoice.seller.name,
