@@ -1305,6 +1305,16 @@ class UnconfirmedTests(VatTestCase):
         assert self._month().unconfirmed
         assert vatue.month(self.seller, 2026, NOVEMBER).refusals == ()
 
+    def test_the_purchases_of_filed_months_are_read_at_once(self) -> None:
+        """However many are filed, as every change to a purchase reads them twice."""
+        self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
+        for number in (OCTOBER, NOVEMBER, 12):
+            self._purchase("100.00", number)
+            self._elsewhere(number)
+
+        with self.assertNumQueries(2):
+            assert len(vat.filed_purchases(self.seller)) == 3
+
     def test_a_number_changed_after_the_invoice_refuses_the_month(self) -> None:
         invoice = self._sale(GERMAN, "100.00", name="Kernfeld")
         Buyer.objects.filter(pk=invoice.buyer_id).update(tax_id="111111111")

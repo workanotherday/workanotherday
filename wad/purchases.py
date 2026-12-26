@@ -31,7 +31,7 @@ from wad.nip import bare_nip, valid_nip
 from wad.parties import nip_refusal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping
 
     from django.db.models import QuerySet
     from django.http import QueryDict
@@ -192,10 +192,19 @@ def in_year(seller: Seller, year: int) -> list[Purchase]:
     # The month is the one of one of these days.
     days = ("service_end", "paid_on", "invoice_date", "received_on", "deducted_in")
     any_in_year = seller.purchases.filter(Q(*((f"{day}__year", year) for day in days), _connector=Q.OR))
-    found = [each for each in with_pdf_names(any_in_year) if each.vat_month.year == year]
 
+    return _in_order(each for each in with_pdf_names(any_in_year) if each.vat_month.year == year)
+
+
+def in_months(seller: Seller, months: Container[datetime.date]) -> list[Purchase]:
+    """The seller's purchases stated in the JPK_V7Ms of these months, each given as its first, in the same order."""
+    return _in_order(each for each in seller.purchases.all() if each.vat_month in months)
+
+
+def _in_order(purchases: Iterable[Purchase]) -> list[Purchase]:
+    """Purchases by month and tax point."""
     return sorted(
-        found, key=lambda each: (each.vat_month, each.tax_point, each.supplier_name.casefold(), each.invoice_number)
+        purchases, key=lambda each: (each.vat_month, each.tax_point, each.supplier_name.casefold(), each.invoice_number)
     )
 
 
@@ -743,12 +752,22 @@ def as_invoiced(purchase: Purchase) -> Purchase | None:
     rent and leasing (art. 19a ust. 5 pkt 4 of the VAT act): with the invoice's date as its period's end,
     not saved. Nothing where that deducts it no sooner, or taxes it before the days covered here. Its day
     at NBP's rate stays, as the invoice's date came first already."""
+    dated = _ending_as_invoiced(purchase)
+    if dated is None or month_deducted_in(dated) >= month_deducted_in(purchase):
+        return None
+
+    return dated
+
+
+def _ending_as_invoiced(purchase: Purchase) -> Purchase | None:
+    """A purchase with the invoice's date as its period's end, not saved, or nothing where its usual month is no
+    sooner then, or it would be taxed before the days covered here."""
     dated = copy.copy(purchase)
     dated.service_end = purchase.invoice_date
     if dated.usual_vat_month >= purchase.usual_vat_month or tax_point_errors(purchase.seller, dated):
         return None
 
-    return dated if month_deducted_in(dated) < month_deducted_in(purchase) else None
+    return dated
 
 
 def _month_to_choose(purchase: Purchase) -> datetime.date | None:
@@ -776,15 +795,21 @@ def ends_as_invoiced(purchase: Purchase) -> bool:
     return purchase.service_end == purchase.invoice_date
 
 
+def ended_as_invoiced(purchase: Purchase) -> bool:
+    """Whether the user said a purchase `ends_as_invoiced`: an imported invoice can state that day itself, as
+    one for a delivery that day does."""
+    return ends_as_invoiced(purchase) and purchase.stated_service_end != purchase.service_end
+
+
 def corrections_dated_otherwise(purchase: Purchase) -> list[Purchase]:
     """The corrections raising the VAT of a purchase that are deducted by the invoice's date where it is not,
     or not where it is. When the supplier's VAT on each falls due decides from when it can be deducted (art. 86
     ust. 10 of the VAT act), so they should go alike, but the month one is in may be filed."""
     raising = [each for each in purchase.corrections.all() if each.deduct and not each.lowers_vat]
-    if purchase.deduct and ends_as_invoiced(purchase):
-        return [each for each in raising if as_invoiced(each)]
+    if purchase.deduct and ended_as_invoiced(purchase):
+        return [each for each in raising if _ending_as_invoiced(each)]
 
-    return [each for each in raising if ends_as_invoiced(each) and each.stated_service_end != each.service_end]
+    return [each for each in raising if ended_as_invoiced(each)]
 
 
 def _answer_corrections(purchase: Purchase) -> None:

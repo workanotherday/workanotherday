@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from django.db import transaction
 
-from wad import nbp, purchases
+from wad import nbp, purchases, vat
 from wad.calendar_utils import today_in_poland
 from wad.ksef import reading
 from wad.models import GROSZ, POLAND, Purchase
@@ -45,7 +45,8 @@ class Imported:
     invoices it doesn't cover, each saying why (`SupplierInvoice.not_covered`), the KSeF numbers of
     those it couldn't read, and how many it left out for having no VAT and for being taxed before the
     purchases kept here (`purchases.kept_from`), and the purchases imported before that it gave the payment
-    date their invoice states (`_date_payment`). Any other that has its KSeF number is not mentioned."""
+    date their invoice states (`_date_payment`). Any other that has its KSeF number is not mentioned. And the
+    filed months it changed (`vat.filed_months_changed`)."""
 
     added: tuple[Purchase, ...]
     same: tuple[Same, ...]
@@ -54,6 +55,7 @@ class Imported:
     without_vat: int
     too_early: int
     dated: tuple[Purchase, ...] = ()
+    filed_months_changed: tuple[datetime.date, ...] = ()
 
 
 # What an import with nothing to say did.
@@ -70,17 +72,19 @@ def import_from_ksef(seller: Seller, ksef_token: str, year: int) -> Imported:
     taken_to = min(datetime.date(year, 12, 31), today_in_poland())
     read = reading.purchases(seller, ksef_token, taken_from=taken_from, taken_to=taken_to)
 
-    imported = _add(seller, read)
+    with transaction.atomic():
+        # Read once KSeF has answered, which can take long, so a month filed meanwhile is among them.
+        filed = vat.filed_purchases(seller)
+        imported = _add(seller, read)
     # NBP is asked outside the transaction, which holds the write lock while it lasts.
     purchases.fill_gaps([*imported.added, *imported.dated])
 
-    return imported
+    return dataclasses.replace(imported, filed_months_changed=tuple(vat.filed_months_changed(seller, filed)))
 
 
-@transaction.atomic
 def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
-    """Add the invoices read that are to be, in one transaction, which takes the write lock as it begins,
-    so a purchase saved meanwhile is seen and not repeated."""
+    """Add the invoices read that are to be, in the transaction around it, which takes the write lock as it
+    begins, so a purchase saved meanwhile is seen and not repeated."""
     seller.refresh_from_db()
     known = _Known(seller, read)
 

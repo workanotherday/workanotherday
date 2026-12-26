@@ -139,17 +139,16 @@ def sentence(value: str) -> str:
 
 @register.filter
 def linked(reason: str) -> str:
-    """Why a month can't be filed (`vat.Reason`), each document it names linked to its page."""
-    documents: tuple[Invoice | Purchase, ...] = getattr(reason, "documents", ())
-    parts, rest = [], str(reason)
-    for document in documents:
-        bought = isinstance(document, Purchase)
-        number = document.invoice_number if bought else document.number
-        before, _, rest = rest.partition(number)
-        url = reverse("purchase_edit" if bought else "invoice_detail", kwargs={"pk": document.pk})
-        parts += [before, format_html('<a href="{}" class="link figures">{}</a>', url, number)]
+    """Why a month can't be filed, each document it names linked to its page (`vatue.Reason`)."""
+    parts: tuple[tuple[str, Invoice | Purchase | None], ...] = getattr(reason, "parts", ((reason, None),))
 
-    return format_html_join("", "{}", ((part,) for part in [*parts, rest]))
+    return format_html_join("", "{}", ((_link(document, text) if document else text,) for text, document in parts))
+
+
+def _link(document: Invoice | Purchase, number: str) -> str:
+    page = "purchase_edit" if isinstance(document, Purchase) else "invoice_detail"
+
+    return format_html('<a href="{}" class="link figures">{}</a>', reverse(page, kwargs={"pk": document.pk}), number)
 
 
 @register.filter

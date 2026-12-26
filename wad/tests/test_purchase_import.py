@@ -983,6 +983,19 @@ class PeriodEndTests(PurchaseImportTestCase):
         assert [each.invoice_number for each in vat.month(self.seller, 2026, 11).purchases] == ["FV/2", "FV/1"]
         assert not self._changed(11).records
 
+    def test_a_filed_month_back_as_its_file_states_is_not_named(self) -> None:
+        said = "It now needs a correction."
+        self._taken("FV/1")
+        (bought,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._filed_here(11)
+        url = reverse("purchase_edit", kwargs={"pk": bought.pk})
+
+        moved = self.client.post(url, {**purchases.stored_form(bought), "deduct": "half"}, follow=True)
+        self.assertContains(moved, said)
+        back = self.client.post(url, {**purchases.stored_form(bought), "deduct": "yes"}, follow=True)
+        self.assertNotContains(back, said)
+
     def _filed_here(self, month: int) -> None:
         """The month filed from here, by the digests of what it states."""
         read = vat.month(self.seller, 2026, month)
@@ -1075,6 +1088,21 @@ class PeriodEndTests(PurchaseImportTestCase):
         assert not named(self._dated_as_invoiced(bought))
         assert not named(self._dated_as_invoiced(correction))
         assert named(self._dated_as_invoiced(bought, service_end="2027-03-31"))
+
+    def test_a_correction_is_named_whatever_month_is_filed(self) -> None:
+        """Its own date is of a later month than its invoice's still, though it is deducted in one month."""
+        ahead = "<OkresFa><P_6_Od>2026-12-01</P_6_Od><P_6_Do>2026-12-31</P_6_Do></OkresFa>"
+        bought = self._bought()
+        self._taken("KOR/1", AT_23, kind="KOR", dated=ahead, corrects=[("FV/1", bought.ksef_number)])
+        (correction,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._file(11)
+
+        assert purchases.as_invoiced(correction) is None
+        assert self._dated_as_invoiced(bought, deducted_in="2026-12").status_code == 302
+
+        bought.refresh_from_db()
+        assert purchases.corrections_dated_otherwise(bought) == [correction]
 
     def test_the_rate_is_of_another_day_only_where_the_invoice_states_none(self) -> None:
         """NBP's is of the day before the earlier of the invoice's date and the period's end."""
@@ -1459,6 +1487,45 @@ class PageTests(PurchaseImportTestCase):
         self.assertContains(self._tab(), f'name="as_invoiced-{correction.pk}" value="1" checked>')
         self.assertContains(self._tab(), f'to <a href="{reverse("purchase_edit", kwargs={"pk": car.pk})}"')
         self.assertContains(self._tab(), f'name="fixed_asset-{correction.pk}" value="1" checked>')
+
+    def test_a_correction_of_an_invoice_stating_its_own_date_is_not_ticked(self) -> None:
+        """That invoice can be for anything delivered that day."""
+        self._taken("FV/1")
+        (bought,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._taken("KOR/1", AT_23, kind="KOR", dated=QUARTER, corrects=[("FV/1", bought.ksef_number)])
+        (correction,) = self._import().added
+
+        self.assertContains(self._tab(), f'name="as_invoiced-{correction.pk}" value="1">')
+        # Nor where what it states is not known, as it was imported before that was kept.
+        Purchase.objects.filter(pk=bought.pk).update(stated_service_end=None)
+        self.assertContains(self._tab(), f'name="as_invoiced-{correction.pk}" value="1">')
+
+    def test_a_filed_month_is_named_as_such_for_the_tick_too(self) -> None:
+        """The first month can be filed with the three after it, and the period end later still."""
+        self._taken("FV/1", dated=QUARTER)
+        self._import()
+        self._file(11, 12)
+        self._file(1, 2, year=2027)
+
+        page = self._tab()
+
+        self.assertContains(page, "Deducted in March 2027.")
+        self.assertContains(page, "Deducted in November 2026 (JPK_V7M filed).")
+
+    def test_a_month_filed_while_ksef_answers_is_named(self) -> None:
+        self._taken("FV/1")
+        (bought,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._taken("KOR/1", LESS, kind="KOR", corrects=[("FV/1", bought.ksef_number)])
+        read = reading.purchases
+
+        def filed_meanwhile(*args: object, **sent: object) -> list[reading.SupplierInvoice]:
+            self._file(11)
+            return read(*args, **sent)  # ty: ignore[invalid-argument-type]
+
+        with mock.patch.object(reading, "purchases", filed_meanwhile):
+            self.assertContains(self._press(), "It now needs a correction.")
 
     def test_one_in_another_currency_is_ticked_for_the_month_it_was_received_in(self) -> None:
         self.publisher.add_rate("EUR", datetime.date(2026, 11, 19), "4.3000", "224/A/NBP/2026")

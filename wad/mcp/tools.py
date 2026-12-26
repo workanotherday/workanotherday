@@ -57,6 +57,7 @@ from wad import (
     submission,
     tax_payments,
     timekeeping,
+    vat,
     vat_payments,
     vatue,
 )
@@ -1820,11 +1821,16 @@ def _dated_purchase(purchase: Purchase) -> dict:
     return {**_purchase(purchase), "payment_date_missing": purchase.payment_date_missing}
 
 
-def _saved_purchase(purchase: Purchase) -> dict:
-    """A purchase just saved, converted to PLN, with the ids of any others its invoice is on."""
+def _saved_purchase(purchase: Purchase, filed: dict[datetime.date, str]) -> dict:
+    """A purchase just saved, converted to PLN, with the ids of any others its invoice is on, and the filed
+    months it changed, `filed` being what those stated of purchases before (`vat.filed_purchases`)."""
     purchases.record_pln(purchase)
 
-    return {**_dated_purchase(purchase), "same_invoice_ids": [other.id for other in purchases.same_invoice(purchase)]}
+    return {
+        **_dated_purchase(purchase),
+        "same_invoice_ids": [other.id for other in purchases.same_invoice(purchase)],
+        "filed_months_changed": vat.filed_months_changed(purchase.seller, filed),
+    }
 
 
 def create_purchase(user: User, arguments: dict) -> dict:
@@ -1833,9 +1839,10 @@ def create_purchase(user: User, arguments: dict) -> dict:
     rate = purchases.rate_sent(form)
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(_owned_taxpayer(user, arguments)))
+        filed = vat.filed_purchases(purchase.seller)
         _save_purchase(purchase, form, arguments, rate)
 
-    return _saved_purchase(purchase)
+    return _saved_purchase(purchase, filed)
 
 
 def update_purchase(user: User, arguments: dict) -> dict:
@@ -1844,10 +1851,11 @@ def update_purchase(user: User, arguments: dict) -> dict:
     rate = purchases.rate_sent(_purchase_form(purchases.stored_form(stored), arguments), stored)
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
+        filed = vat.filed_purchases(purchase.seller)
         form = _purchase_form(purchases.stored_form(purchase), arguments)
         _save_purchase(purchase, form, arguments, rate)
 
-    return _saved_purchase(purchase)
+    return _saved_purchase(purchase, filed)
 
 
 def delete_purchase(user: User, arguments: dict) -> dict:
@@ -1856,9 +1864,10 @@ def delete_purchase(user: User, arguments: dict) -> dict:
     if purchase.from_ksef:
         raise ToolError(purchases.KEPT_FROM_KSEF)
     deleted = {"id": purchase.id, "invoice_number": purchase.invoice_number}
+    filed = vat.filed_purchases(purchase.seller)
     purchase.delete()
 
-    return {"deleted": deleted}
+    return {"deleted": deleted, "filed_months_changed": vat.filed_months_changed(purchase.seller, filed)}
 
 
 def _owned_purchase(user: User, arguments: dict) -> Purchase:
@@ -2588,7 +2597,8 @@ TOOLS: tuple[Tool, ...] = (
             "refused is answered with what to enter in it, and nothing saved. "
             "Calling it twice adds two. Answers with the purchase as list_purchases states it, and in "
             "same_invoice_ids the seller's other purchases with the same supplier and invoice number: tell "
-            "the user, as it may be a duplicate. Its PDF is added in the app."
+            "the user, as it may be a duplicate. filed_months_changed has the first day of each month whose JPK_V7M "
+            "is filed and now needs a correction: tell the user. Its PDF is added in the app."
         ),
         schema=input_schema({"seller_id": SELLER_ID, **PURCHASE_FIELDS}, required=["seller_id", *PURCHASE_REQUIRED]),
         answer=create_purchase,
@@ -2622,7 +2632,8 @@ TOOLS: tuple[Tool, ...] = (
         summary="Delete a purchase.",
         description=(
             "Deletes a purchase with its PDF, as Delete purchase on its form in the app does. Answers with "
-            "the id and invoice number deleted. Refused where from_ksef is true."
+            "the id and invoice number deleted, and filed_months_changed as create_purchase does. Refused where "
+            "from_ksef is true."
         ),
         schema=input_schema({"purchase_id": PURCHASE_ID}, required=["purchase_id"]),
         answer=delete_purchase,

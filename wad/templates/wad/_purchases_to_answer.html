@@ -30,7 +30,7 @@ brings that month forward, and one Save for all. One left without an answer stay
                     <div class="group flex flex-col items-start gap-2">
                         <p{% if each.month_as_invoiced %} class="group-has-[:checked]:hidden"{% endif %}>Deducted in {{ each.month|date:"F Y" }}{% if each.month_filed %} (JPK_V7M filed){% endif %}.{% if purchase.payment_date_missing %} If you have paid, <a href="{% url 'purchase_edit' pk=purchase.pk %}" class="link">enter the payment date</a> to deduct it sooner.{% endif %}</p>
                         {% if each.month_as_invoiced %}
-                        <p class="group-not-has-[:checked]:hidden">Deducted in {{ each.month_as_invoiced|date:"F Y" }}.</p>
+                        <p class="group-not-has-[:checked]:hidden">Deducted in {{ each.month_as_invoiced|date:"F Y" }}{% if each.month_as_invoiced_filed %} (JPK_V7M filed){% endif %}.</p>
                         <label class="choice"><input type="checkbox" class="check" name="as_invoiced-{{ purchase.pk }}" value="1"{% if each.is_as_invoiced %} checked{% endif %}>Phone, energy, rent, leasing or similar (deduct in {{ each.month_as_invoiced|date:"F Y" }})</label>
                         {% endif %}
                     </div>

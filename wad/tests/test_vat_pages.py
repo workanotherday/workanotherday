@@ -303,6 +303,21 @@ class MonthPageTests(PageTestCase):
         first, second = map(_link, Purchase.objects.order_by("invoice_number"))
         assert f"Choose whether to deduct the VAT on purchases {first} and {second}." in page
 
+    def test_a_number_found_elsewhere_in_the_reason_is_linked_where_it_is_named(self) -> None:
+        for number in ("VAT", "FV/1", "FV/11"):
+            self._polish_purchase("100.00", deduct=None, invoice_number=number)
+
+        page = self._page()
+
+        first, second, third = map(_link, Purchase.objects.order_by("invoice_number"))
+        assert f"Choose whether to deduct the VAT on purchases {first}, {second} and {third}." in page
+
+    def test_the_invoice_of_a_vat_number_changed_since_is_linked(self) -> None:
+        invoice = self._sale(GERMAN, "100.00", name="Kernfeld")
+        Buyer.objects.filter(pk=invoice.buyer_id).update(tax_id="111111111")
+
+        assert f"changed after invoice {_link(invoice)} was issued." in self._page()
+
     def test_the_excess_names_the_months_it_comes_from_and_goes_to(self) -> None:
         self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
         self._elsewhere(OCTOBER, carried_over=7)
