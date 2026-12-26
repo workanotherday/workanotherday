@@ -30,11 +30,12 @@ from wad.invoicing import (
     party_snapshot,
     record_revenue,
     sale_refusal,
+    states_old_basis,
     valid_iban,
     vat_treatment,
 )
 from wad.ksef.fa3 import MAX_DESCRIPTION_LENGTH
-from wad.ksef.invoice import VatTreatment
+from wad.ksef.invoice import CONSTRUCTION_REFUSAL, VatTreatment
 from wad.models import POLAND, Buyer, Invoice, InvoiceLine, LineUnit, RegisterEntry, Seller
 from wad.vatue import REPORTED
 
@@ -170,7 +171,7 @@ def ensure_invoiced_here(contract: Contract) -> None:
         raise InvoiceInputError(refusal)
 
 
-def create(contract: Contract, year: int, month: int) -> Invoice:
+def create(contract: Contract, year: int, month: int, *, confirmed: bool = False) -> Invoice:
     """Draw up a month's invoice as a draft, of a contract `ensure_invoiced_here` lets through.
 
     Numbered next in the month's series, dated today and filled in from the contract and its last
@@ -179,16 +180,23 @@ def create(contract: Contract, year: int, month: int) -> Invoice:
     month invoiced and issued can still have another drawn up beside it.
 
     Raises InvoiceInputError for a month the contract has nothing to invoice for, each reason
-    beginning with a name, a month or the contract's. A month before the seller's first month here
-    was invoiced elsewhere (`Seller.handled_elsewhere`), as was one whose invoice is in the register
-    (`invoiced_elsewhere`), and invoicing it again would bill it twice; a draft drawn up for it before
-    the first month moved past it, or the entry was added, still opens.
+    a sentence of its own. A month before the seller's first month here was invoiced elsewhere
+    (`Seller.handled_elsewhere`), and one of construction with VAT has to be
+    (`Contract.has_taxed_construction`). One whose invoice is in the register (`is_registered`) is invoiced
+    again only once that is `confirmed`, as the entry may be for something else. A draft drawn up for any of
+    them before still opens.
     """
     month_start = _month_start(year, month)
-    if invoiced_elsewhere(contract, month_start) and _months_draft(contract, month_start) is None:
-        earlier = contract.seller.handled_elsewhere(month_start)
-        message = f"{month_start:%B %Y} {'was invoiced elsewhere' if earlier else 'is already in the register'}."
-        raise InvoiceInputError(message)
+    if months_draft(contract, month_start) is None:
+        message = ""
+        if contract.seller.handled_elsewhere(month_start):
+            message = f"{month_start:%B %Y} was invoiced elsewhere."
+        elif contract.has_taxed_construction(month_end(year, month)):
+            message = f"{CONSTRUCTION_REFUSAL} Issue this one elsewhere, then add it on the Register tab."
+        elif not confirmed and is_registered(contract, month_start):
+            message = f"{month_start:%B %Y} is already in the register."
+        if message:
+            raise InvoiceInputError(message)
 
     fields, lines = drafted(contract, month_start)
 
@@ -217,7 +225,7 @@ def draw_up(
     """
     with transaction.atomic():
         # Before the month is checked, so a draft its contract's dates have since left out still opens.
-        existing = _months_draft(contract, month) if reopen_draft else None
+        existing = months_draft(contract, month) if reopen_draft else None
         if existing is not None:
             return existing
 
@@ -248,7 +256,7 @@ def draw_up(
     return record
 
 
-def _months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
+def months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
     """The month's latest draft of this contract, corrections aside, or nothing."""
     return (
         contract.invoices.filter(
@@ -264,29 +272,33 @@ def _months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
 
 def invoiced_elsewhere(contract: Contract, month: datetime.date) -> bool:
     """Whether `month`, its first day, is invoiced elsewhere: always (`Contract.invoiced_elsewhere`), or as
-    the register has its invoice to a buyer in Poland, added while none could be issued here."""
-    if contract.invoiced_elsewhere(month):
-        return True
+    far as the register shows (`is_registered`)."""
+    return contract.invoiced_elsewhere(month) or is_registered(contract, month)
 
+
+def is_registered(contract: Contract, month: datetime.date) -> bool:
+    """Whether the register has the invoice of `month`, its first day, to a buyer in Poland, added while none
+    could be issued here."""
     return contract.domestic and contract.seller.keeps_taxes and in_register(contract, month)
 
 
 def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
     """The latest invoice of the contract's month, if any.
 
-    A contract billing a private person is invoiced elsewhere, so the drafts that bill one too, which
-    can't be issued here (`sale_refusal`), are passed over for an invoice issued before the buyer
-    changed. They stay on the Invoices list.
+    Where the month is invoiced elsewhere (`Contract.invoiced_elsewhere`), the drafts that can't be issued
+    here (`sale_refusal`) are passed over for an invoice issued before the buyer or the rate changed. They
+    stay on the Invoices list.
     """
     invoices = contract.invoices.filter(
         corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
     )
+    elsewhere = contract.invoiced_elsewhere(month)
 
     return next(
         (
             each
             for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
-            if not (contract.to_private_person and each.state == Invoice.State.DRAFT and each.to_private_person)
+            if not (elsewhere and each.state == Invoice.State.DRAFT and sale_refusal(each))
         ),
         None,
     )
@@ -295,53 +307,45 @@ def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
 def in_register(contract: Contract, month: datetime.date) -> bool:
     """Whether the month's invoice to the contract's buyer is in the register: a document dated in
     the month, for more than nothing, naming the buyer's tax number however it was typed. An entry
-    names no contract, so one for the buyer counts for each of the seller's contracts with that buyer,
-    and one naming no buyer, by number or country, for each with a buyer that has a tax number.
+    names no contract, so one for the buyer counts for each of the seller's contracts with that buyer.
 
-    An entry naming a country and no number may be any buyer's there: a private person's, or a
-    business's entered before its number was. For a buyer that has a number since, it counts unless
-    another buyer there without one had a contract that month, invoiced here or not. A buyer without
-    one can't be told from the others, so its invoice counts as entered once the month has as many such
-    entries as such buyers are to be invoiced elsewhere for it: this one, and each other with work in
-    it, or whose time is not tracked, and no invoice here."""
+    A buyer without a number can't be told from the others in its country, so its invoice counts as
+    entered once the month has as many entries naming the country and no number as such buyers are to be
+    invoiced elsewhere for it: this one, and each other with work in it, or whose time is not tracked, and
+    no invoice here."""
     country = contract.buyer.country
     entered = contract.seller.register_entries.filter(
         kind=RegisterEntry.Kind.DOCUMENT,
         amount__gt=0,
-        buyer_country__in=("", country),
         revenue_date__year=month.year,
         revenue_date__month=month.month,
-    ).values_list("buyer_country", "buyer_tax_id")
-    unnumbered = [named for named, tax_id in entered if named and not tax_id]
+    )
+
+    if contract.buyer.tax_id:
+        number = bare_vat_number(country, contract.buyer.tax_id)
+        numbers = entered.filter(buyer_country__in=("", country)).values_list("buyer_tax_id", flat=True)
+        return bool(number) and any(bare_vat_number(country, tax_id) == number for tax_id in numbers)
+
+    unnumbered = entered.filter(buyer_country=country, buyer_tax_id="").count()
+    if not unnumbered:
+        return False
+
     unnumbered_buyers = contract.seller.contracts.filter(
         start_date__lte=month_end(month.year, month.month),
         end_date__gte=month,
         buyer__country=country,
         buyer__tax_id="",
+        invoicing_enabled=True,
     ).exclude(buyer=contract.buyer)
-
-    if contract.buyer.tax_id:
-        number = bare_vat_number(country, contract.buyer.tax_id)
-        if any(
-            (number and bare_vat_number(country, tax_id) == number) or not (named or tax_id)
-            for named, tax_id in entered
-        ):
-            return True
-
-        return bool(unnumbered) and not unnumbered_buyers.exists()
-
-    if not unnumbered:
-        return False
-
     others = {
         each.buyer_id
-        for each in unnumbered_buyers.filter(invoicing_enabled=True).select_related("seller", "buyer")
+        for each in unnumbered_buyers.select_related("seller", "buyer")
         if (each.to_private_person or each.domestic)
         and month_invoice(each, month) is None
         and (not each.tracks_time or worked_in(each, month.year, month.month))
     }
 
-    return len(unnumbered) > len(others)
+    return unnumbered > len(others)
 
 
 def submitted(payload: QueryDict) -> tuple[dict[str, object], list[DraftLine], dict[str, str]]:
@@ -569,9 +573,12 @@ def save(record: Invoice, fields: dict[str, object], lines: list[DraftLine]) -> 
         fields["vat_treatment"] = vat_treatment(Invoice(**fields, period_end=record.period_end))
         # An IBAN stored with its spaces is the same account.
         stored = {name: getattr(record, name) for name in fields} | {"iban": compact_iban(record.iban)}
-        changed = any(stored[name] != value for name, value in fields.items()) or lines != [
-            (line.description, line.quantity, line.unit_net_price, line.unit) for line in record.lines.all()
-        ]
+        changed = (
+            any(stored[name] != value for name, value in fields.items())
+            or lines
+            != [(line.description, line.quantity, line.unit_net_price, line.unit) for line in record.lines.all()]
+            or states_old_basis(record)
+        )
         # Saving a rejected invoice makes it a draft to send again, changed or not: KSeF may have
         # rejected it over a failure of its own or the token, with nothing on it to change. Unchanged,
         # it keeps its frozen XML. A draft was never anything else, so it stays one.
@@ -786,9 +793,10 @@ def _needs_whole_month(seller: Seller, buyer_country: str, ends: datetime.date) 
     """Whether the seller's invoice of a period ending on `ends` to a buyer in this country goes into a
     VAT-UE or a JPK_V7M produced here, or charges VAT, wherever that is filed.
 
-    One issued before its period ends is converted for VAT at another day's rate (art. 31a ust. 2
-    of the VAT act), so its month would have to be filed elsewhere (`vatue.filed_elsewhere`), and it
-    would state its VAT in PLN at a rate not NBP's for that day.
+    One in another currency issued before its period ends is converted for VAT at another day's rate
+    (art. 31a ust. 2 of the VAT act), so its month would have to be filed elsewhere
+    (`vatue.filed_elsewhere`), and it would state its VAT in PLN at a rate not NBP's for that day. One in PLN
+    waits too, as the draft's currency can still change.
     """
     taxed = seller.country == POLAND == buyer_country and seller.charges_vat_on(ends)
 

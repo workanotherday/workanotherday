@@ -16,6 +16,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from django.urls import reverse
 from lxml import etree
 
 from wad import ewidencja, jpk_v7m, obligations, submission, vat, vatue
@@ -972,6 +973,129 @@ class FiledElsewhereRefusalTests(VatTestCase):
             f"Invoice {early.number} was issued before the end of the period it bills. "
             "File this month's JPK_V7M elsewhere."
         )
+
+    def test_an_invoice_in_pln_issued_and_paid_early_in_its_month_changes_nothing(self) -> None:
+        """There is no rate to change (art. 31a), and the payment's month is the same."""
+        early = datetime.date(2026, NOVEMBER, 27)
+        invoice = self._sale(AMERICAN, "100.00", issue_date=early, currency="PLN", paid_on=early)
+        assert self._month().elsewhere == ()
+
+        Invoice.objects.filter(pk=invoice.pk).update(paid_on=datetime.date(2026, NOVEMBER - 1, 30))
+        assert "was paid before the end of the period" in self._refusal()
+
+    def _construction(self, entered_on: datetime.date, **fields: object) -> RegisterEntry:
+        """November's invoice for construction, issued elsewhere on `entered_on` and in the register."""
+        return RegisterEntry.objects.create(
+            **{
+                "seller": self.seller,
+                "issued_elsewhere": True,
+                "entered_on": entered_on,
+                "revenue_date": datetime.date(2026, NOVEMBER, 30),
+                "document": "FV/1",
+                "buyer_country": "PL",
+                "buyer_tax_id": "5261040828",
+                "amount": 20000,
+                "rate": "5.50",
+            }
+            | fields
+        )
+
+    def test_construction_issued_elsewhere_sends_the_month_it_was_issued_in_too(self) -> None:
+        """Its VAT is due when it is issued (art. 19a ust. 5 pkt 3 lit. a), from a business alone."""
+        entry = self._construction(datetime.date(2026, DECEMBER, 2))
+        reason = "Invoice FV/1 was issued elsewhere. File this month's JPK_V7M elsewhere."
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), (reason,))
+
+        for fields in ({"rate": "12.00"}, {"buyer_tax_id": ""}, {"buyer_country": "DE"}):
+            with self.subTest(fields=fields):
+                entry.delete()
+                entry = self._construction(datetime.date(2026, DECEMBER, 2), **fields)
+                assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), ())
+
+    def test_a_month_filed_beside_such_an_entry_asks_for_no_correction(self) -> None:
+        """One filed before the entry was added does: the invoice was left out of it."""
+        self._construction(datetime.date(2026, NOVEMBER, 30))
+        assert self._elsewhere() == ""
+        filed = self._filed(DECEMBER)
+        minute = datetime.timedelta(minutes=1)
+
+        for changed_at, status in (
+            (filed.created_at - minute, vatue.Status.FILED),
+            (filed.created_at + minute, vatue.Status.CORRECTION),
+        ):
+            with self.subTest(status=status):
+                RegisterEntry.objects.update(
+                    entered_on=datetime.date(2026, DECEMBER, 2), vat_months_changed_at=changed_at
+                )
+                assert self._status(DECEMBER) is status
+
+    def test_construction_in_the_earlier_register_sends_the_month_it_was_issued_in(self) -> None:
+        """Not that of its revenue, which was kept elsewhere."""
+        self._construction(datetime.date(2026, DECEMBER, 2), issued_elsewhere=False)
+        reason = "Invoice FV/1 was issued elsewhere. File this month's JPK_V7M elsewhere."
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), (reason,))
+
+        # Its revenue may have come before the registration.
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        assert self._month(DECEMBER).elsewhere == (reason,)
+
+        RegisterEntry.objects.update(kind=RegisterEntry.Kind.DIFFERENCE)
+        assert self._month(DECEMBER).elsewhere == ()
+
+    def test_an_entry_changed_to_construction_after_its_month_was_filed_asks_for_a_correction(self) -> None:
+        """A change that puts it in no other month doesn't."""
+        self.client.force_login(self.user)
+        november, december = datetime.date(2026, NOVEMBER, 30), datetime.date(2026, DECEMBER, 2)
+        for entered_on, rate, tax_id in (
+            (december, "12.00", "5261040828"),
+            (december, "5.50", ""),
+            (november, "5.50", "5261040828"),
+        ):
+            with self.subTest(entered_on=entered_on, rate=rate, tax_id=tax_id):
+                VatReturn.objects.all().delete()
+                RegisterEntry.objects.all().delete()
+                entry = self._construction(entered_on, rate=rate, buyer_tax_id=tax_id)
+                assert self._elsewhere() == ""
+                self._filed(DECEMBER)
+                form = {
+                    "revenue_date": "2026-11-30",
+                    "document": "FV/1",
+                    "buyer_country": "PL",
+                    "buyer_tax_id": tax_id,
+                    "amount": "20000.00",
+                    "rate": rate,
+                    "entered_on": entered_on.isoformat(),
+                }
+                edit = reverse("register_entry_edit", kwargs={"pk": entry.pk})
+
+                self.client.post(edit, {**form, "note": "Site A"})
+                assert RegisterEntry.objects.get().note == "Site A"
+                assert self._status(DECEMBER) is vatue.Status.FILED
+
+                self.client.post(
+                    edit, {**form, "rate": "5.50", "buyer_tax_id": "5261040828", "entered_on": "2026-12-02"}
+                )
+                assert self._status(DECEMBER) is vatue.Status.CORRECTION
+
+    def test_construction_issued_here_in_a_later_month_sends_both_months_not_filed_yet(self) -> None:
+        """From before such invoices were refused. One issued in the month it bills is due in it either way."""
+        december = datetime.date(2026, DECEMBER, 2)
+        rate: dict[str, object] = {"ryczalt_rate": "5.50"}
+        self._sale(("PL", "5261040828"), "1000.00", contract=rate)
+        assert self._month().elsewhere == ()
+
+        self._sale(("PL", "5261040828"), "1000.00", contract={"ryczalt_rate": "12.00"}, issue_date=december)
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), ())
+
+        invoice = self._sale(("PL", "5261040828"), "1000.00", contract=rate, issue_date=december)
+        reason = (
+            f"Invoice {invoice.number} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was issued. "
+            "File this month's JPK_V7M elsewhere."
+        )
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), (reason,))
+
+        assert self._elsewhere() == ""
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), (reason,))
 
     def test_an_invoice_paid_before_its_period_ended(self) -> None:
         """Paid in the month before, it refuses both, and both can be recorded as filed elsewhere."""

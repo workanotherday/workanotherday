@@ -13,6 +13,7 @@ from wad.calendar_utils import today_in_poland
 from wad.countries import EU_COUNTRY_CODES
 from wad.ksef import fa3
 from wad.ksef.invoice import (
+    CONSTRUCTION_REFUSAL,
     PRIVATE_BUYER_REFUSAL,
     UNKNOWN_VAT_REFUSAL,
     Buyer,
@@ -123,8 +124,17 @@ def number_taken(user: User, number: str, *, invoice: InvoiceRecord | None = Non
 
 def sale_refusal(sale: Contract | InvoiceRecord) -> str:
     """Why no invoice of this contract, or this one, can be issued here whatever is added to it.
-    Empty when it can be."""
-    return PRIVATE_BUYER_REFUSAL if sale.to_private_person else ""
+    Empty when it can be.
+
+    An invoice is refused for its construction too, which a contract has only in the months its seller
+    charges VAT (`Contract.has_taxed_construction`). A correction isn't: it belongs with the invoice issued
+    here."""
+    if sale.to_private_person:
+        return PRIVATE_BUYER_REFUSAL
+
+    construction = isinstance(sale, InvoiceRecord) and not sale.is_correction and sale.has_taxed_construction
+
+    return CONSTRUCTION_REFUSAL if construction else ""
 
 
 def party_snapshot(seller: SellerRecord, buyer: BuyerRecord) -> dict[str, object]:
@@ -174,6 +184,16 @@ def exemption_basis(record: InvoiceRecord) -> str:
     first_year = started.year == record.period_end.year and (started.month, started.day) != (1, 1)
 
     return f"art. 113 ust. {9 if first_year else 1} ustawy o VAT"
+
+
+def states_old_basis(record: InvoiceRecord) -> bool:
+    """Whether an exempt invoice's frozen XML states another provision than it is exempt under now, the
+    seller's start date having changed since."""
+    return (
+        record.vat_treatment == VatTreatment.EXEMPT
+        and bool(record.xml)
+        and fa3.exemption_basis(bytes(record.xml)) != exemption_basis(record)
+    )
 
 
 class Missing(NamedTuple):
@@ -466,12 +486,7 @@ def _refresh_treatments(drafts: QuerySet[InvoiceRecord]) -> list[InvoiceRecord]:
     taxed = []
     for record in drafts.select_related("seller", "buyer"):
         before = record.vat_treatment
-        restated = (
-            before == VatTreatment.EXEMPT
-            and bool(record.xml)
-            and fa3.exemption_basis(bytes(record.xml)) != exemption_basis(record)
-        )
-        if vat_treatment(record) == before and not restated:
+        if vat_treatment(record) == before and not states_old_basis(record):
             continue
 
         parties = party_snapshot(record.seller, record.buyer)  # ty: ignore[invalid-argument-type]

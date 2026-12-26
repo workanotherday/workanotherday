@@ -412,11 +412,18 @@ class ProduceTests(PageTestCase):
         contract = self._contract("PL", "", name="Roe")
         Buyer.objects.filter(contracts=contract).update(is_business=False)
 
-        page = self._page()
+        self._asked_for_in_the_register("Roe")
 
+    def test_a_construction_invoice_is_asked_for_in_the_register(self) -> None:
+        """With VAT at the 5.5% rate, it is issued elsewhere too."""
+        self._contract("PL", "5206611611", name="Polna", ryczalt_rate="5.50")
+
+        self._asked_for_in_the_register("Polna")
+
+    def _asked_for_in_the_register(self, name: str) -> None:
         register = reverse("ewidencja", kwargs={"pk": self.seller.pk, "year": 2026})
-        named = "No November invoice for <span data-unmarked>Roe contract</span>"
-        assert f'{named} in the <a href="{register}" class="link">register</a> yet.' in page
+        named = f"No November invoice for <span data-unmarked>{name} contract</span>"
+        assert f'{named} in the <a href="{register}" class="link">register</a> yet.' in self._page()
         assert refused(self._press(), to=self._url(), field="complete") == vat.UNCONFIRMED_REFUSAL
 
     def test_producing_checks_the_eu_buyers_in_vies_again(self) -> None:

@@ -1417,7 +1417,7 @@ class ArgumentTests(CallerMixin, TaxpayerTestCase):
             "list_holidays": {**contract, "year": YEAR},
             "list_invoices": {**contract, **seller, "year": YEAR, "state": "draft"},
             "get_invoice": issued,
-            "create_invoice_draft": {**contract, "year": YEAR, "month": 5},
+            "create_invoice_draft": {**contract, "year": YEAR, "month": 5, "confirmed": True},
             "update_invoice_draft": {
                 **draft,
                 "number": "9/2026",
@@ -1774,8 +1774,8 @@ class InvoiceWriteTestCase(CallerMixin, TaxpayerTestCase):
 
 
 class CreateInvoiceDraftTests(InvoiceWriteTestCase):
-    def _create(self, number: int, contract: Contract | None = None, year: int = YEAR) -> dict:
-        arguments = {"contract_id": str((contract or self.contract).id), "year": year, "month": number}
+    def _create(self, number: int, contract: Contract | None = None, year: int = YEAR, **more: object) -> dict:
+        arguments = {"contract_id": str((contract or self.contract).id), "year": year, "month": number, **more}
 
         return self.call("create_invoice_draft", arguments)
 
@@ -1866,6 +1866,7 @@ class CreateInvoiceDraftTests(InvoiceWriteTestCase):
             issued_elsewhere=True,
         )
         self._refused(self._create(6), f"{month(6):%B %Y} is already in the register. Nothing was saved.")
+        assert self._create(6, confirmed=True)["structuredContent"]["period_start"] == month(6).isoformat()
 
     def test_a_month_invoiced_elsewhere_is_refused_here_and_on_the_page(self) -> None:
         """One before the seller's first month here, which Create invoice is never offered for."""

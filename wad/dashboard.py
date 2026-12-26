@@ -23,7 +23,7 @@ from django.urls import reverse
 from wad import addons, joining, obligations, vat_payments, vatue
 from wad.calendar_utils import compute_monthly_summary, compute_stats, month_hours, worked_in
 from wad.contributions import Regime
-from wad.drafting import in_register, invoiced_elsewhere, month_invoice
+from wad.drafting import in_register, invoiced_elsewhere, month_invoice, months_draft
 from wad.invoicing import BUYER_TYPE, Missing, contract_missing, draft_missing, missing_sentence, unfinished_lines
 from wad.mail import unconfigured_mail_reason, undeliverable_reason
 from wad.models import (
@@ -296,13 +296,13 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
     closing = ended and month == last
     if invoice:
         card = _invoiced(base, invoice, today)
-    elif closing and not contract.tracks_time and month < month_over:
-        # Nothing says whether an untracked month is to be invoiced, so an ended contract's last one is
-        # offered only until the month after it is over.
+    elif closing and not contract.tracks_time and month < month_over and months_draft(contract, month) is None:
+        # Nothing but a draft, which can't be issued here (`month_invoice`), says whether an untracked month
+        # is to be invoiced, so an ended contract's last one is offered only until the month after it is over.
         card = None
     elif not invoiced_elsewhere(contract, month):
         card = _not_invoiced(base)
-    elif closing:
+    elif closing and not _misses_construction(contract, month):
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
         card = None
     elif contract.to_private_person and not contract.seller.keeps_taxes:
@@ -321,6 +321,17 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         return None
 
     return _with_corrections(card, card.invoice) if card.invoice else card
+
+
+def _misses_construction(contract: Contract, month: datetime.date) -> bool:
+    """Whether the register still lacks the month's invoice for construction with VAT, which can't be issued
+    here (`Contract.has_taxed_construction`)."""
+    return (
+        contract.has_taxed_construction(_month_end(month))
+        and not contract.seller.handled_elsewhere(month)
+        and not in_register(contract, month)
+        and (not contract.tracks_time or worked_in(contract, month.year, month.month) > 0)
+    )
 
 
 def _nothing_to_show(contract: Contract, month: datetime.date, *, ended: bool) -> bool:
