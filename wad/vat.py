@@ -853,7 +853,7 @@ def _sale(invoice: Invoice) -> SalesRow:
         ksef_number=invoice.ksef_number,
         gtu_12=invoice.contract.gtu_12,
         related_party=invoice.contract.related_party,
-        service_end=invoice.original.period_end,
+        service_end=invoice.period_end,
     )
 
 

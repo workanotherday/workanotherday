@@ -302,16 +302,36 @@ class RegisteredBeforeTests(ExemptSaleTestCase):
         assert self._refused(self._draft(number=MARCH - 1)) == ""
         assert self._refused(self._draft()) == self._too_early(YEAR + 2)
 
+    def test_a_mistaken_date_during_the_right_registration_is_not_held_to_what_it_did(self) -> None:
+        """Entered a year late and taken off, then entered right, with a sale after both days."""
+        self._registered(self.REGISTERED)
+        self._saved(None, datetime.date(YEAR - 2, MARCH, 1))
+        self._sold(self.REGISTERED)
+        self._saved(None)
+
+        assert self._refused(self._draft()) == ""
+        assert self._refused(self._sold(datetime.date(YEAR - 1, 12, 1))) == self._too_early(YEAR)
+
+    def test_a_far_day_entered_by_mistake_stops_nothing(self) -> None:
+        self._registered(datetime.date(9998, 1, 1))
+        self._saved(None)
+
+        assert self._refused(self._draft()) == ""
+
     def test_the_days_of_the_registrations_taken_off_or_moved_later_are_stored(self) -> None:
         first, second = self.REGISTERED, month(MARCH)
+        earlier = first - datetime.timedelta(days=1)
         for registrations, expected in (
             ([first], []),
-            ([first - datetime.timedelta(days=1)], []),
+            ([earlier], []),
             ([None], [first]),
             ([None, None], [first]),
             ([second], [first]),
             ([None, first, None], [first]),
             ([second, None], [first, second]),
+            ([None, earlier, None], [earlier]),
+            ([None, earlier, second], [earlier]),
+            ([second, None, earlier, first], [earlier, first, second]),
         ):
             with self.subTest(registrations=registrations):
                 Seller.objects.filter(pk=self.seller.pk).update(former_vat_registrations=[])
