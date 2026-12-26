@@ -49,8 +49,8 @@ What the application does not do, where that is not obvious. The README lists th
 - **A VAT refund is asked for only in a month's first file,** within 40 or 180 days. Those in 25 days, to the
   bank account (art. 87 ust. 6 of the VAT act) or to the VAT account (ust. 6a), the one in 60 days against security
   (ust. 5a) and one put towards other taxes are not offered. Whether a refund was paid is not recorded.
-- **Sales to a related party are not marked TP in the JPK_V7M,** and nothing asks for them (par. 10 ust. 4 pkt 3 of the
-  JPK regulation, art. 32 ust. 2 pkt 1 of the VAT act). The guide says to file such a month elsewhere.
+- **A service bought from a related party abroad is not marked TP in the JPK_V7M.** The Ministry's answers on JPK_VAT ask
+  for the mark on such a purchase's row among the sales too. The guide says to file such a month elsewhere.
 - **An invoice for services in annex 15 to the VAT act, such as construction, doesn't say "mechanizm podzielonej
   płatności"** when it has VAT and is over 15,000 zł gross (art. 106e ust. 1 pkt 18a). It is not refused.
 - **The JST and GV markers of an invoice in KSeF always say no.** For a unit of a gmina or a member of a VAT group they

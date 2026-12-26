@@ -219,11 +219,16 @@ def _sale(part: etree._Element, position: int, row: SalesRow) -> None:
     _element(element, "NazwaKontrahenta", row.name)
     _element(element, "DowodSprzedazy", row.document)
     _element(element, "DataWystawienia", row.issued_on.isoformat())
-    if row.taxed_on != row.issued_on:
-        _element(element, "DataSprzedazy", row.taxed_on.isoformat())
+    # The day the service was done, for a correction too (par. 10 ust. 2 pkt 1 lit. e of the JPK_VAT
+    # regulation, Dz.U. 2019 poz. 1988).
+    sold_on = row.service_end or row.taxed_on
+    if sold_on != row.issued_on:
+        _element(element, "DataSprzedazy", sold_on.isoformat())
     _ksef(element, row)
     if row.gtu_12:
         _element(element, "GTU_12", "1")
+    if row.related_party:
+        _element(element, "TP", "1")
     for name, amount in row.amounts:
         _element(element, name, _amount(amount))
 

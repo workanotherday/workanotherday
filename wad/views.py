@@ -10802,8 +10802,11 @@ def _contract_form_options(
         "selected_ryczalt_rate": rate,
         "limit_misses_in": this_year if contract and ewidencja.issued_at_plain_rate(contract, this_year) else "",
         "gtu_12": "gtu_12" in request.POST if submitted else contract is not None and contract.gtu_12,
-        # Changing it corrects the months already filed, whose files state each invoice with it.
-        "gtu_12_filed": contract is not None and vat.is_filed_for(contract),
+        "related_party": "related_party" in request.POST
+        if submitted
+        else contract is not None and contract.related_party,
+        # Changing either corrects the months already filed, whose files state each invoice with it.
+        "marks_filed": contract is not None and vat.is_filed_for(contract),
         # Both on for a new contract. A box left unticked is not submitted at all.
         "invoicing_enabled": (
             "invoicing_enabled" in request.POST if submitted else (contract is None or contract.invoicing_enabled)
@@ -10983,7 +10986,7 @@ def _contract_rate_fields(
 
 def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | None) -> dict[str, object]:
     """Read the ryczałt rate a submitted contract form states, and under an active VAT payer
-    whether its services are GTU_12.
+    whether its services are GTU_12 and its client is a related party.
 
     The tax form is the seller's, so the form asks for a rate only under a seller taxed on
     ryczałt here; under any other the stored one is kept, unapplied, as it was. The rate is the
@@ -11000,6 +11003,7 @@ def _contract_tax_fields(request: AuthenticatedHttpRequest, seller: Seller | Non
     }
     if seller.keeps_vat:
         fields["gtu_12"] = "gtu_12" in request.POST
+        fields["related_party"] = "related_party" in request.POST
 
     return fields
 

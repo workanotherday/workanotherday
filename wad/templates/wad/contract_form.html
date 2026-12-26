@@ -96,13 +96,17 @@ match, and hidden with the limit and the hours in a working day where the time i
             <section data-needs-ryczalt>
                 <div class="card"><div class="card-head"><h2>Taxes</h2></div><div class="p-5 flex flex-col gap-5">
                     {% include "wad/_ryczalt_rate.html" %}
-                    <div data-needs-vat>
+                    <div data-needs-vat class="flex flex-col gap-3">
                         <div class="flex items-center gap-1.5">
                             <label class="choice"><input type="checkbox" class="check" id="gtu_12" name="gtu_12" value="1"{% if gtu_12 %} checked{% endif %}>Services marked GTU_12</label>
                             {% url 'guide_chapter' 'taxes' as guide_taxes %}
                             {% hint "hint-gtu_12" about="About GTU_12" guide=guide_taxes|add:"#vat-gtu-12" %}Consulting, management, legal, accounting, marketing, market research, R&amp;D and training. Programming isn't included.{% endhint %}
                         </div>
-                        {% if gtu_12_filed %}<span class="field-note">If you change this, correct the months already filed.</span>{% endif %}
+                        <div class="flex items-center gap-1.5">
+                            <label class="choice"><input type="checkbox" class="check" id="related_party" name="related_party" value="1"{% if related_party %} checked{% endif %}>Client is a related party</label>
+                            {% hint "hint-related_party" about="About related parties" guide=guide_taxes|add:"#vat-tp" %}For example, a company in which you or a close relative hold at least 25%. The JPK_V7M marks its invoices TP.{% endhint %}
+                        </div>
+                        {% if marks_filed %}<span class="field-note">If you change these, correct the months already filed.</span>{% endif %}
                     </div>
                 </div></div>
             </section>

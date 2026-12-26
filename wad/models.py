@@ -2024,6 +2024,11 @@ class Contract(models.Model):
     # Programming is not one.
     gtu_12 = models.BooleanField(default=False)
 
+    # Whether the client is a related party (podmiot powiązany), whose sales the JPK_V7M marks TP: by
+    # holding 25% of shares, by influence or by family (par. 10 ust. 4 pkt 3 of the JPK_VAT regulation,
+    # art. 32 ust. 2 pkt 1 of the VAT act, art. 23m ust. 1 pkt 4 and 5 and ust. 2 of the PIT act).
+    related_party = models.BooleanField(default=False)
+
     # What the covering message says when an invoice for this contract is mailed to the buyer.
     # Per contract because the wording is addressed to one client and often agreed with them,
     # down to a reference they need it to quote. Empty leaves the message the application

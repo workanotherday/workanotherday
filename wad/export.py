@@ -223,6 +223,7 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
                 **_contract(contract),
                 "rate_rises": contract.rate_rises,
                 "gtu_12": contract.gtu_12,
+                "related_party": contract.related_party,
                 "invoice_email_subject": contract.invoice_email_subject,
                 "invoice_email_body": contract.invoice_email_body,
                 "reminder_email_subject": contract.reminder_email_subject,
