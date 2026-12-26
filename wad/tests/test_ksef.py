@@ -472,6 +472,21 @@ class RenderPolishSaleTests(TestCase):
             "P_15": "-24.84",
         }
 
+    def test_no_line_states_its_gross(self) -> None:
+        """FA(3) keeps P_11A for an invoice that states gross prices (art. 106e ust. 7 and 8)."""
+        for invoice in (
+            _invoice(),
+            _invoice(buyer=POLISH_BUYER),
+            self._standard("EUR"),
+            self._standard(lines=self.LINES[:1], correction=dataclasses.replace(CORRECTION, before=self.LINES)),
+        ):
+            with self.subTest(invoice.vat_treatment, corrects=invoice.correction is not None):
+                xml = fa3.render(invoice, CREATED_AT)
+                validate(xml)
+
+                assert set(self._rows(xml, "P_11A")) == {None}
+                assert None not in self._rows(xml, "P_11")
+
     def test_what_the_law_wants_on_it_cannot_be_left_out(self) -> None:
         with pytest.raises(UnsupportedSaleError, match="provision"):
             dataclasses.replace(_invoice(buyer=POLISH_BUYER), exemption_basis="")
