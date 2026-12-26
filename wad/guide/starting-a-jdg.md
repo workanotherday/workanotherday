@@ -203,20 +203,22 @@ VAT-R before the day you go over it (art. 96 ust. 5). For a monthly invoice, tha
 not the day you issue it (art. 19a ust. 3).
 
 **In Work Another Day:** the bell tells you when you have used 80% of the limit, and when you go over it. With
-**Enable taxes** on, each year's Overview shows your exempt sales in Poland and the limit. An invoice that would go over
-the limit can't be issued.
+**Enable taxes** on, each year's Overview shows how much of the limit you have used. An invoice that would go over the
+limit can't be issued.
 
 Once you are registered, set **VAT** to **Active VAT payer** on the seller's page and enter the day your registration
 took effect. Your invoices to clients in Poland have 23% VAT if the period they bill ends on that day or later.
 
 If you lose the exemption or give it up, the whole next calendar year must pass before you can use it again (art. 113
-ust. 11). For example, if you lose it in 2026, you can use it again from 1 January 2028 at the earliest. Work Another
-Day doesn't check this.
+ust. 11). For example, if you lose it in 2026, you can use it again from 1 January 2028 at the earliest. Your sales in
+Poland in the year before, with VAT or without, must not be above the limit either.
+
+Work Another Day checks this if you issued an invoice with VAT or filed a JPK_V7M here. If not, check it yourself.
 
 What counts towards the limit:
 
-- your exempt invoices to clients in Poland and their corrections, by the last day of the period billed. A correction
-  for a later event counts on its issue date;
+- your invoices to clients in Poland and their corrections, without the VAT, by the last day of the period billed. A
+  correction for a later event counts on its issue date;
 - with **Enable taxes** on, the invoices in your [register](/guide/taxes/#register) whose buyer's country is Poland. An
   entry without a country is not counted, so enter it.
 

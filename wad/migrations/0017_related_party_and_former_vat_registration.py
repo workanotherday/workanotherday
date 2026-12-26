@@ -14,4 +14,9 @@ class Migration(migrations.Migration):
             name="related_party",
             field=models.BooleanField(default=False),
         ),
+        migrations.AddField(
+            model_name="seller",
+            name="former_vat_registered_from",
+            field=models.DateField(blank=True, null=True),
+        ),
     ]

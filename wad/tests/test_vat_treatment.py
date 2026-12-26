@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import importlib
+from typing import ClassVar
 
 import pytest
 from django.apps import apps
@@ -42,6 +43,18 @@ PAID_ON = datetime.date(YEAR, 4, 15)
 class PolishSaleTestCase(TaxpayerTestCase):
     """The taxpayer, with ways to move its buyer to Poland and to register it for VAT."""
 
+    # What the seller's form sends with the taxes kept here.
+    TAXES: ClassVar = {
+        "taxes_enabled": "1",
+        "first_name": "Tomasz",
+        "last_name": "Sarniecki",
+        "date_of_birth": "1985-03-14",
+        "kod_urzedu": "0225",
+        "business_started_on": f"{YEAR - 1}-01-01",
+        "first_month_month": "1",
+        "first_month_year": str(YEAR - 1),
+    }
+
     def _registered(self, day: datetime.date | None) -> None:
         Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=day)
         self.seller.refresh_from_db()
@@ -77,6 +90,23 @@ class PolishSaleTestCase(TaxpayerTestCase):
         restate_payment(correction)
 
         return Invoice.objects.get(pk=correction.pk)
+
+    def _save_seller(self, registered: datetime.date | None, **fields: str):  # noqa: ANN202
+        """The answer to the seller's form saved with a VAT registration, or without one."""
+        return self.client.post(
+            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
+            {
+                "name": self.seller.name,
+                "address": self.seller.address,
+                "country": "PL",
+                "nip": self.seller.nip,
+                "invoicing_enabled": "1",
+                "vat_registered": "1" if registered else "",
+                "vat_registered_from": registered.isoformat() if registered else "",
+                "email": "me@example.com",
+                **fields,
+            },
+        )
 
 
 class TreatmentTests(PolishSaleTestCase):
@@ -478,36 +508,9 @@ class TaxedSaleTests(PolishSaleTestCase):
             "issue the correction elsewhere, then add it on the Register tab."
         ) in self._page(issued)
 
-    def _save_seller(self, registered: datetime.date | None, **fields: str):  # noqa: ANN202
-        """The answer to the seller's form saved with a VAT registration, or without one."""
-        return self.client.post(
-            reverse("seller_edit", kwargs={"pk": self.seller.pk}),
-            {
-                "name": self.seller.name,
-                "address": self.seller.address,
-                "country": "PL",
-                "nip": self.seller.nip,
-                "invoicing_enabled": "1",
-                "vat_registered": "1" if registered else "",
-                "vat_registered_from": registered.isoformat() if registered else "",
-                "email": "me@example.com",
-                **fields,
-            },
-        )
-
     def test_a_registration_moved_past_an_issued_invoice_says_its_vat_is_stated_nowhere(self) -> None:
         """Said as it moves, for a seller whose JPK_V7M is kept here."""
         issued = self._issue(self._draft())
-        taxes = {
-            "taxes_enabled": "1",
-            "first_name": "Tomasz",
-            "last_name": "Sarniecki",
-            "date_of_birth": "1985-03-14",
-            "kod_urzedu": "0225",
-            "business_started_on": f"{YEAR - 1}-01-01",
-            "first_month_month": "1",
-            "first_month_year": str(YEAR - 1),
-        }
         stated_nowhere = (
             f"No JPK_V7M here has the VAT on invoice {issued.number}: its period ended before your VAT registration. "
             "Check the registration date."
@@ -517,11 +520,26 @@ class TaxedSaleTests(PolishSaleTestCase):
             "Check that setting."
         )
 
-        assert said(self._save_seller(last_day(MARCH), **taxes)) == ["Seller saved."]
-        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved.", stated_nowhere]
-        assert said(self._save_seller(month(MARCH + 1), **taxes)) == ["Seller saved."]
-        assert said(self._save_seller(None, **taxes)) == ["Seller saved.", set_exempt]
+        assert said(self._save_seller(last_day(MARCH), **self.TAXES)) == ["Seller saved."]
+        assert said(self._save_seller(month(MARCH + 1), **self.TAXES)) == ["Seller saved.", stated_nowhere]
+        assert said(self._save_seller(month(MARCH + 1), **self.TAXES)) == ["Seller saved."]
+        assert said(self._save_seller(None, **self.TAXES)) == ["Seller saved.", set_exempt]
         assert said(self._save_seller(month(MARCH + 1))) == ["Seller saved."]
+
+    def test_registering_for_vat_asks_for_the_marks_of_the_contracts_invoiced_from_then_on(self) -> None:
+        """The contract form asks for them only of an active VAT payer."""
+        marks = (
+            "If a contract's services are marked GTU_12, or its client is a related party, select that on the "
+            'contract. <a href="/guide/taxes/#vat-gtu-12" class="link">More in the guide</a>'
+        )
+        ends = self.contract.end_date
+
+        for registered, asked in ((ends, [marks]), (ends + datetime.timedelta(days=1), [])):
+            with self.subTest(registered=registered):
+                self._registered(None)
+
+                assert said(self._save_seller(registered, **self.TAXES)) == ["Seller saved.", *asked]
+                assert said(self._save_seller(month(1), **self.TAXES)) == ["Seller saved."]
 
     def test_registering_for_vat_on_the_sellers_page_discards_the_file_of_a_tested_draft(self) -> None:
         """It states the sale as exempt, and a send would go out with it."""

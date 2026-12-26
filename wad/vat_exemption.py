@@ -1,7 +1,8 @@
-"""The limit on sales in Poland exempt from VAT (art. 113 of the VAT act), and the sales counted into it.
+"""The limit on sales in Poland a seller exempt from VAT may have (art. 113 of the VAT act), the sales counted
+into it, and coming back to the exemption.
 
-Sales are taken net and by the year their revenue arose in. Services to businesses abroad are not
-among them: a sale is one in Poland (art. 2 pkt 22).
+Sales are taken net and by the year their revenue arose in, those with VAT too (ust. 1). Services to
+businesses abroad are not among them: a sale is one in Poland (art. 2 pkt 22).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from django.db.models import Q
 
 from wad.ksef.invoice import VatTreatment
-from wad.models import POLAND, Invoice, RegisterEntry
+from wad.models import POLAND, Invoice, RegisterEntry, VatReturn
 
 if TYPE_CHECKING:
     from wad.models import Seller
@@ -39,7 +40,7 @@ NO_RATE = "NBP's rate for this invoice is not available yet. Try again later."
 
 
 class Year(NamedTuple):
-    """A year's exempt sales in Poland, and the most they can come to."""
+    """A year's sales in Poland that count, and the most they can come to."""
 
     sold: decimal.Decimal
     limit: decimal.Decimal
@@ -54,21 +55,23 @@ class Year(NamedTuple):
 
 
 def year(seller: Seller, of: int, *, judged_in: int | None = None, without: Invoice | None = None) -> Year:
-    """The seller's exempt sales in Poland in the year `of`, against its limit, as they decide the exemption
-    in the year `judged_in`: the same one, or the next. Sales of 2025 are held in 2026 to the limit of 2026
-    (Dz.U. 2025 poz. 896 art. 2). `without` is an invoice left out."""
+    """The seller's sales in Poland in the year `of`, against its limit, as they decide the exemption in
+    the year `judged_in`: the same one, or the next. Sales of 2025 are held in 2026 to the limit of 2026
+    (Dz.U. 2025 poz. 896 art. 2). `without` is an invoice left out, whose own exemption they decide."""
     full = LIMIT if (judged_in or of) >= 2026 else LIMIT_BEFORE_2026
 
     return Year(_sold(seller, of, without), _in_proportion(full, seller.business_started_on, of))
 
 
 def refusal(record: Invoice) -> str:
-    """Why an exempt invoice can't be issued: it takes the year's sales over the limit, or those of the year
-    before were over it. Empty when it can be, for any other invoice, and for a correction that raises
-    nothing.
+    """Why an exempt invoice can't be issued: it is too early to come back to the exemption, it takes the
+    year's sales over the limit, or those of the year before were over it. Empty when it can be, for any
+    other invoice, and for a correction that raises nothing.
 
     The sale that crosses the limit is already taxed (art. 113 ust. 5 and 10), and one crossed takes the
-    next year's exemption too (ust. 1 and 11).
+    next year's exemption too (ust. 1). An exemption lost or given up can be used again once the year after
+    that one is over (ust. 11). A correction is held to the year before its original sale, which decided
+    whether that sale was exempt.
     """
     if record.vat_treatment != VatTreatment.EXEMPT or record.seller is None:
         return ""
@@ -83,13 +86,58 @@ def refusal(record: Invoice) -> str:
         remedy = CHECK_REGISTRATION
     else:
         remedy = STARTS_LATER
-    of = record.revenue_date.year
-    if year(record.seller, of - 1, judged_in=of).is_over:
-        return f"Your sales in Poland in {of - 1} went over the VAT exemption limit. {remedy}"
+    sold_on = record.original.period_end
+    if again := _exempt_again_from(record.seller, sold_on):
+        return f"You can't be VAT-exempt again before {again:%-d %B %Y}. {remedy}"
+    if year(record.seller, sold_on.year - 1, judged_in=sold_on.year).is_over:
+        return f"Your sales in Poland in {sold_on.year - 1} went over the VAT exemption limit. {remedy}"
 
-    sold, limit = year(record.seller, of, without=record)
+    sold, limit = year(record.seller, record.revenue_date.year, without=record)
 
     return f"{OVER} {remedy}" if sold + record.revenue_pln > limit else ""
+
+
+def former_registration(seller: Seller, before: Seller) -> datetime.date | None:
+    """The former VAT registration to store with a seller being saved, `before` being the seller as stored:
+    the one it had, where that was used before it was taken off or a later one took its place, otherwise
+    the former one stored already."""
+    left = before.vat_registered_from
+    if left is not None and _used(seller, left):
+        return left
+
+    return before.former_vat_registered_from
+
+
+def _used(seller: Seller, registered: datetime.date) -> bool:
+    """Whether a registration for VAT from that day until the seller's own was used here: a JPK_V7M was
+    filed for one of its months, or an invoice with VAT stands. One entered by mistake and put right has
+    neither."""
+    until = seller.vat_registered_from or datetime.date.max
+    first, end = registered.replace(day=1), until.replace(day=1)
+    filed = seller.vat_returns.filter(state=VatReturn.State.FILED).values_list("year", "month")
+    if any(first <= datetime.date(year, month, 1) < end for year, month in filed):
+        return True
+
+    charged = Invoice.objects.filter(
+        seller=seller,
+        corrects__isnull=True,
+        vat_treatment=VatTreatment.STANDARD,
+        state__in=Invoice.SENT_STATES,
+        period_end__gte=registered,
+        period_end__lt=until,
+    )
+
+    return any(invoice.total_after_corrections for invoice in charged.defer(*DOCUMENTS))
+
+
+def _exempt_again_from(seller: Seller, day: datetime.date) -> datetime.date | None:
+    """The first day the seller can be exempt again, where a sale on `day` comes too early for it: a full
+    year after the year the exemption was lost or given up in (art. 113 ust. 11)."""
+    former = seller.former_vat_registered_from
+    if former is None or not former <= day < (again := datetime.date(former.year + 2, 1, 1)):
+        return None
+
+    return again if _used(seller, former) else None
 
 
 def _in_proportion(full: decimal.Decimal, started: datetime.date | None, of: int) -> decimal.Decimal:
@@ -105,23 +153,31 @@ def _in_proportion(full: decimal.Decimal, started: datetime.date | None, of: int
 
 
 def _sold(seller: Seller, of: int, without: Invoice | None) -> decimal.Decimal:
-    """The year's exempt invoices and their corrections, those being sent included, and the documents in the
-    register whose buyer is in Poland, those since the seller was registered for VAT left out, as taxed."""
+    """The year's invoices to buyers in Poland and their corrections, those being sent included, and the
+    documents in the register whose buyer is there. The sales since the seller was registered for VAT are left
+    out, as taxed, and so are those with VAT after the sale of the invoice left out, which was exempt before
+    they were made."""
     # A correction may count in another year than its period's (`Invoice.revenue_date`).
     invoices = (
         Invoice.objects.filter(
             Q(period_end__year=of) | Q(corrects__isnull=False),
             seller=seller,
-            vat_treatment=VatTreatment.EXEMPT,
+            vat_treatment__in=(VatTreatment.EXEMPT, VatTreatment.STANDARD),
             state__in=(*Invoice.ISSUED_STATES, Invoice.State.SENDING),
         )
         .select_related("corrects")
         .defer(*DOCUMENTS, *(f"corrects__{field}" for field in DOCUMENTS))
     )
+    # The first day whose sales with VAT don't count.
+    taxed_from = seller.vat_registered_from or datetime.date.max
+    if without is not None:
+        taxed_from = min(taxed_from, without.original.period_end + datetime.timedelta(days=1))
     amounts = [
         invoice.revenue_pln or decimal.Decimal(0)
         for invoice in invoices
-        if invoice.revenue_date.year == of and invoice != without
+        if invoice.revenue_date.year == of
+        and invoice != without
+        and (invoice.vat_treatment == VatTreatment.EXEMPT or invoice.revenue_date < taxed_from)
     ]
 
     if seller.keeps_taxes:

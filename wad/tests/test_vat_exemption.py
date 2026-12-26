@@ -1,4 +1,4 @@
-"""The limit on exempt sales in Poland (art. 113 of the VAT act), and issuing an exempt invoice."""
+"""The limit of the VAT exemption (art. 113 of the VAT act), coming back to it, and issuing an exempt invoice."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from django.urls import reverse
 from wad import drafting, notifications, vat_exemption
 from wad.invoicing import contract_missing, draft_missing, missing_sentence, refresh_drafts, sale_refusal
 from wad.ksef import submission
-from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller
+from wad.models import Buyer, Contract, Invoice, RegisterEntry, Seller, VatReturn
 from wad.templatetags.money import money
 from wad.tests.clock import today_is
-from wad.tests.factories import make_buyer, make_contract, store_correction
+from wad.tests.factories import make_buyer, make_contract, store_correction, store_invoice
 from wad.tests.taxpayer import YEAR, last_day, month
 from wad.tests.test_vat_treatment import PolishSaleTestCase
 
@@ -171,6 +171,119 @@ class LimitTests(ExemptSaleTestCase):
         assert self._refused(record) == vat_exemption.NO_RATE
 
 
+class RegisteredBeforeTests(ExemptSaleTestCase):
+    """A seller that has been registered for VAT, and is set back to VAT-exempt."""
+
+    REGISTERED = datetime.date(YEAR - 1, MARCH, 1)
+
+    def _sold(self, day: datetime.date, amount: decimal.Decimal | int = 1000) -> Invoice:
+        """An invoice issued for the month `day` begins."""
+        return self._issue(store_invoice(self.contract, month=day, currency="PLN", lines=[("Work", D(1), D(amount))]))
+
+    def _saved(self, *registrations: datetime.date | None) -> datetime.date | None:
+        """The former registration stored once the seller's page is saved with each of these in turn."""
+        for registered in registrations:
+            self._save_seller(registered)
+        self.seller.refresh_from_db()
+
+        return self.seller.former_vat_registered_from
+
+    def test_sales_with_vat_count_too(self) -> None:
+        """Art. 113 ust. 1 counts all sales. Those issued elsewhere, in the register, have always counted."""
+        for issued_here in (True, False):
+            with self.subTest(issued_here=issued_here):
+                self._registered(self.REGISTERED)
+                if issued_here:
+                    sale = self._sold(self.REGISTERED, LIMIT + 1)
+                    assert sale.vat_treatment == "23"
+                else:
+                    Invoice.objects.all().delete()
+                    self._entry(LIMIT + 1, self.REGISTERED)
+                assert vat_exemption.year(self.seller, YEAR - 1).sold == 0
+
+                self._registered(None)
+                assert vat_exemption.year(self.seller, YEAR - 1).sold == LIMIT + 1
+                assert self._refused(self._draft()) == (
+                    f"Your sales in Poland in {YEAR - 1} went over the VAT exemption limit. {vat_exemption.REGISTER}"
+                )
+
+    def test_sales_with_vat_after_an_exempt_one_don_t_end_its_exemption(self) -> None:
+        """Its price is raised for a later event, the year after the seller went over the limit."""
+        exempt = self._issue(self._draft())
+        self._registered(month(MARCH + 1))
+        self._sold(month(MARCH + 1), vat_exemption.LIMIT + 1)
+        self._sold(datetime.date(YEAR + 1, 1, 1), vat_exemption.LIMIT)
+        raised = store_correction(
+            exempt, "500.00", cause=Invoice.CorrectionCause.LATER_EVENT, issued_on=datetime.date(YEAR + 1, 2, 1)
+        )
+
+        for registered in (month(MARCH + 1), None):
+            with self.subTest(registered=registered):
+                self._registered(registered)
+
+                assert self._refused(raised) == ""
+
+    def test_the_exemption_can_t_be_used_again_until_a_full_year_after_the_one_it_ended_in(self) -> None:
+        """Art. 113 ust. 11."""
+        self._registered(self.REGISTERED)
+        self._sold(self.REGISTERED)
+        self._sold(month(MARCH - 1))
+        assert self._saved(None) == self.REGISTERED
+
+        assert self._refused(self._draft()) == (
+            f"You can't be VAT-exempt again before 1 January {YEAR + 1}. {vat_exemption.REGISTER}"
+        )
+        for day in (self.REGISTERED - datetime.timedelta(days=28), datetime.date(YEAR + 1, 1, 1)):
+            with self.subTest(day=day):
+                assert self._refused(self._sold(day)) == ""
+
+    def test_a_registration_put_right_stops_nothing(self) -> None:
+        """Its invoices with VAT are corrected to nothing, before it is taken off or after."""
+        self._registered(self.REGISTERED)
+        sale = self._sold(self.REGISTERED)
+        assert self._saved(None) == self.REGISTERED
+        self._corrected(sale, "0", "1000.00")
+
+        assert self._refused(self._draft()) == ""
+        assert self._saved(self.REGISTERED, None) == self.REGISTERED
+        Seller.objects.filter(pk=self.seller.pk).update(former_vat_registered_from=None)
+        assert self._saved(self.REGISTERED, None) is None
+
+    def test_a_month_filed_shows_the_registration_was_used(self) -> None:
+        self._registered(datetime.date(YEAR - 1, MARCH, 15))
+        filed = VatReturn.objects.create(
+            seller=self.seller, year=YEAR - 1, month=MARCH - 1, to_pay=0, carried_in=0, carried_over=0, state="filed"
+        )
+        assert self._saved(None) is None
+
+        self._registered(datetime.date(YEAR - 1, MARCH, 15))
+        VatReturn.objects.filter(pk=filed.pk).update(month=MARCH)
+        assert self._saved(None) == datetime.date(YEAR - 1, MARCH, 15)
+
+    def test_the_former_registration_is_the_last_one_used(self) -> None:
+        """The date is taken off, entered again and changed. Sold with VAT in the first month alone."""
+        first, second = self.REGISTERED, month(MARCH)
+        for registrations, expected in (
+            ([first], None),
+            ([first - datetime.timedelta(days=1)], None),
+            ([first, None], first),
+            ([second], first),
+            ([None, first], first),
+            ([None, second, None], first),
+        ):
+            with self.subTest(registrations=registrations):
+                Invoice.objects.all().delete()
+                Seller.objects.filter(pk=self.seller.pk).update(former_vat_registered_from=None)
+                self._registered(first)
+                self._sold(first)
+
+                assert self._saved(*registrations) == expected
+
+        self._registered(second)
+        self._sold(second)
+        assert self._saved(None) == second
+
+
 class DraftTests(ExemptSaleTestCase):
     def test_an_exempt_invoice_can_be_issued_here(self) -> None:
         contract = Contract.objects.get(pk=self.contract.pk)
@@ -291,11 +404,11 @@ class ShownTests(ExemptSaleTestCase):
 
     def test_the_overview_says_so_only_where_there_are_such_sales(self) -> None:
         self.client.force_login(self.user)
-        assert "Exempt sales in Poland" not in self._overview()
+        assert "VAT exemption limit used" not in self._overview()
 
         self._issue(self._draft())
         used = f"PLN {money(10000)} of PLN {money(LIMIT)}".split()
-        assert f"Exempt sales in Poland: {' '.join(used)}" in self._overview()
+        assert f"VAT exemption limit used: {' '.join(used)}" in self._overview()
 
     def test_the_bell_says_so_from_80_per_cent_and_again_once_over(self) -> None:
         self._entry(LIMIT * 8 / 10 - D("0.01"), month(1))

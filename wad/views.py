@@ -9119,10 +9119,11 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             party.refresh_from_db()
             return render(request, "wad/party_form.html", {**context, "errors": errors, "form_data": form_data})
 
-        registered = None
+        before = None
         if stored and isinstance(party, Seller):
+            before = Seller.objects.get(pk=party.pk)
             _carry_joining_answers(party)
-            registered = Seller.objects.values_list("vat_registered_from", flat=True).get(pk=party.pk)
+            party.former_vat_registered_from = vat_exemption.former_registration(party, before)
         party.save()
         if isinstance(party, Seller):
             parties.follow_switches(party)
@@ -9142,10 +9143,30 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
             break
 
     feedback.toast(request, done)
-    if isinstance(party, Seller) and party.vat_registered_from != registered and (unstated := vat.unstated(party)):
-        feedback.warn(request, unstated)
+    if isinstance(party, Seller) and before is not None:
+        _warn_of_registration(request, party, before)
 
     return redirect(f"{kind.lower()}_edit", pk=party.pk)
+
+
+def _warn_of_registration(request: AuthenticatedHttpRequest, seller: Seller, before: Seller) -> None:
+    """Say what a change of the seller's VAT registration, or its VAT coming to be kept here, asks its owner
+    to check: invoices whose VAT no month states, and the marks its contracts were not asked for until now."""
+    if seller.vat_registered_from != before.vat_registered_from and (unstated := vat.unstated(seller)):
+        feedback.warn(request, unstated)
+
+    if not seller.keeps_vat or before.keeps_vat:
+        return
+
+    if seller.contracts.filter(invoicing_enabled=True, end_date__gte=seller.vat_registered_from).exists():
+        feedback.warn(
+            request,
+            format_html(
+                "If a contract's services are marked GTU_12, or its client is a related party, select that on the "
+                'contract. <a href="{}" class="link">More in the guide</a>',
+                f"{reverse('guide_chapter', args=['taxes'])}#vat-gtu-12",
+            ),
+        )
 
 
 def _carry_joining_answers(seller: Seller) -> None:

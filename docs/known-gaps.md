@@ -63,9 +63,10 @@ What the application does not do, where that is not obvious. The README lists th
 - **Services sold whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 3 and 4 of
   the VAT act), such as construction, rent, leasing, telecommunications, security, and ongoing legal or office services.
   Their VAT is put in the month billed.
-- **Coming back to the VAT exemption is not checked.** It takes a full year from the end of the year it was lost or given
-  up in (art. 113 ust. 11 of the VAT act). Sales with VAT are not counted into the year before either (ust. 1), so a
-  seller set back to VAT-exempt can invoice without VAT too early.
+- **Coming back to the VAT exemption too early is refused only after a VAT registration that was used here,** with a
+  JPK_V7M filed or an invoice with VAT (art. 113 ust. 11 of the VAT act). One never entered here, or taken off before
+  this was checked, stops nothing. Sales with VAT issued elsewhere count towards the limit only if they are in the
+  register.
 - **The limit of the VAT exemption leaves out services to private persons abroad.** They are usually taxed in Poland
   (art. 28c of the VAT act) and count, but a register entry counts only where its buyer's country is Poland.
 - **That limit counts services exempt under art. 43 entered in the register with a buyer in Poland.** Most should not
