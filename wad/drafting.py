@@ -285,19 +285,20 @@ def is_registered(contract: Contract, month: datetime.date) -> bool:
 def month_invoice(contract: Contract, month: datetime.date) -> Invoice | None:
     """The latest invoice of the contract's month, if any.
 
-    A contract billing a private person is invoiced elsewhere, so the drafts that bill one too, which
-    can't be issued here (`sale_refusal`), are passed over for an invoice issued before the buyer
-    changed. They stay on the Invoices list.
+    Where the month is invoiced elsewhere (`Contract.invoiced_elsewhere`), the drafts that can't be issued
+    here (`sale_refusal`) are passed over for an invoice issued before the buyer or the rate changed. They
+    stay on the Invoices list.
     """
     invoices = contract.invoices.filter(
         corrects__isnull=True, period_start__year=month.year, period_start__month=month.month
     )
+    elsewhere = contract.invoiced_elsewhere(month)
 
     return next(
         (
             each
             for each in invoices.prefetch_related("lines", "deliveries").order_by("-created_at")
-            if not (contract.to_private_person and each.state == Invoice.State.DRAFT and each.to_private_person)
+            if not (elsewhere and each.state == Invoice.State.DRAFT and sale_refusal(each))
         ),
         None,
     )

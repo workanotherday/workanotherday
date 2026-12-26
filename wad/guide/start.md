@@ -73,8 +73,8 @@ are in [Taxes](/guide/taxes/#dates).
 Not covered:
 
 - Invoices for goods, invoices to private persons, ones with a [VAT rate](/guide/invoices/#vat) other than 23%, and ones
-  with 23% VAT at the 5.5% ryczałt rate (construction, manufacturing and road haulage). Issue them elsewhere and
-  [add them to your register](/guide/taxes/#register).
+  with 23% VAT at the 5.5% ryczałt rate (construction, manufacturing, and road haulage in vehicles that carry over
+  2 tonnes). Issue them elsewhere and [add them to your register](/guide/taxes/#register).
 
 For what Taxes leaves out, see [Not covered](/guide/taxes/#not-covered).
 

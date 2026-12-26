@@ -16,6 +16,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from django.urls import reverse
 from lxml import etree
 
 from wad import ewidencja, jpk_v7m, obligations, submission, vat, vatue
@@ -1025,6 +1026,70 @@ class FiledElsewhereRefusalTests(VatTestCase):
             with self.subTest(status=status):
                 RegisterEntry.objects.update(entered_on=datetime.date(2026, DECEMBER, 2), created_at=created_at)
                 assert self._status(DECEMBER) is status
+
+    def test_construction_in_the_earlier_register_sends_the_month_it_was_issued_in(self) -> None:
+        """Not that of its revenue, which was kept elsewhere."""
+        self._construction(datetime.date(2026, DECEMBER, 2), issued_elsewhere=False)
+        reason = "Invoice FV/1 was issued elsewhere. File this month's JPK_V7M elsewhere."
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), (reason,))
+
+        RegisterEntry.objects.update(kind=RegisterEntry.Kind.DIFFERENCE)
+        assert self._month(DECEMBER).elsewhere == ()
+
+    def test_an_entry_changed_to_construction_after_its_month_was_filed_asks_for_a_correction(self) -> None:
+        """A change that puts it in no other month doesn't."""
+        self.client.force_login(self.user)
+        november, december = datetime.date(2026, NOVEMBER, 30), datetime.date(2026, DECEMBER, 2)
+        for entered_on, rate, tax_id in (
+            (december, "12.00", "5261040828"),
+            (december, "5.50", ""),
+            (november, "5.50", "5261040828"),
+        ):
+            with self.subTest(entered_on=entered_on, rate=rate, tax_id=tax_id):
+                VatReturn.objects.all().delete()
+                RegisterEntry.objects.all().delete()
+                entry = self._construction(entered_on, rate=rate, buyer_tax_id=tax_id)
+                assert self._elsewhere() == ""
+                self._filed(DECEMBER)
+                form = {
+                    "revenue_date": "2026-11-30",
+                    "document": "FV/1",
+                    "buyer_country": "PL",
+                    "buyer_tax_id": tax_id,
+                    "amount": "20000.00",
+                    "rate": rate,
+                    "entered_on": entered_on.isoformat(),
+                }
+                edit = reverse("register_entry_edit", kwargs={"pk": entry.pk})
+
+                self.client.post(edit, {**form, "note": "Site A"})
+                assert RegisterEntry.objects.get().note == "Site A"
+                assert self._status(DECEMBER) is vatue.Status.FILED
+
+                self.client.post(
+                    edit, {**form, "rate": "5.50", "buyer_tax_id": "5261040828", "entered_on": "2026-12-02"}
+                )
+                assert self._status(DECEMBER) is vatue.Status.CORRECTION
+
+    def test_construction_issued_here_in_a_later_month_sends_both_months_not_filed_yet(self) -> None:
+        """From before such invoices were refused. One issued in the month it bills is due in it either way."""
+        december = datetime.date(2026, DECEMBER, 2)
+        rate: dict[str, object] = {"ryczalt_rate": "5.50"}
+        self._sale(("PL", "5261040828"), "1000.00", contract=rate)
+        assert self._month().elsewhere == ()
+
+        self._sale(("PL", "5261040828"), "1000.00", contract={"ryczalt_rate": "12.00"}, issue_date=december)
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), ())
+
+        invoice = self._sale(("PL", "5261040828"), "1000.00", contract=rate, issue_date=december)
+        reason = (
+            f"Invoice {invoice.number} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was issued. "
+            "File this month's JPK_V7M elsewhere."
+        )
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((reason,), (reason,))
+
+        assert self._elsewhere() == ""
+        assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), (reason,))
 
     def test_an_invoice_paid_before_its_period_ended(self) -> None:
         """Paid in the month before, it refuses both, and both can be recorded as filed elsewhere."""

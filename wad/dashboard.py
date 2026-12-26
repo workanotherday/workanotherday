@@ -302,7 +302,7 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         card = None
     elif not invoiced_elsewhere(contract, month):
         card = _not_invoiced(base)
-    elif closing:
+    elif closing and not _misses_construction(contract, month):
         # An ended contract whose last month was invoiced elsewhere has nothing left to do here.
         card = None
     elif contract.to_private_person and not contract.seller.keeps_taxes:
@@ -321,6 +321,17 @@ def _card(contract: Contract, today: datetime.date, month_over: datetime.date, s
         return None
 
     return _with_corrections(card, card.invoice) if card.invoice else card
+
+
+def _misses_construction(contract: Contract, month: datetime.date) -> bool:
+    """Whether the register still lacks the month's invoice for construction with VAT, which can't be issued
+    here (`Contract.has_taxed_construction`)."""
+    return (
+        contract.has_taxed_construction(_month_end(month))
+        and not contract.seller.handled_elsewhere(month)
+        and not in_register(contract, month)
+        and (not contract.tracks_time or worked_in(contract, month.year, month.month) > 0)
+    )
 
 
 def _nothing_to_show(contract: Contract, month: datetime.date, *, ended: bool) -> bool:

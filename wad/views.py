@@ -3010,9 +3010,14 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
             entry = _taxpayers_entry(request, pk)
             seller = entry.seller
             fields, errors = entries.submitted(seller, request.POST, entry, converted, kept_here=True)
+            # The date it took if its form left that empty, which may not be the day it was issued.
+            defaulted = entry.entered_on if entry.entered_on == entry.revenue_date else None
+            stated_in = entry.vat_months
             if not errors:
                 for name, value in fields.items():
                     setattr(entry, name, value)
+                if entry.vat_months - stated_in:
+                    entry.created_at = now_in_poland()
                 # Kept by the next import from KSeF (`RegisterEntry.changed`).
                 entry.changed = entry.source == RegisterEntry.Source.KSEF
                 entry.save(force_update=True)
@@ -3021,6 +3026,13 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
 
     if errors:
         return _register_entry_form(request, seller, entry, errors=errors)
+
+    if entry.has_taxed_construction and entry.entered_on == defaulted:
+        feedback.warn(
+            request,
+            f"Check that invoice {entry.document} was issued on {entry.entered_on.day} {entry.entered_on:%B %Y}, the "
+            "date in Entered on.",
+        )
 
     return redirect("ewidencja", pk=seller.pk, year=entry.revenue_date.year)
 

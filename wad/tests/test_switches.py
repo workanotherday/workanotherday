@@ -13,6 +13,7 @@ import datetime
 import decimal
 import html
 import re
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -22,7 +23,7 @@ from django.urls import reverse
 from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
-from wad.invoicing import refresh_drafts
+from wad.invoicing import refresh_draft_rates, refresh_drafts
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller, TimeOff
 from wad.notifications import Kind
 from wad.tests.factories import (
@@ -35,6 +36,9 @@ from wad.tests.factories import (
     store_invoice,
 )
 from wad.tests.pages import refused, said
+
+if TYPE_CHECKING:
+    from wad.dashboard import Card
 
 TODAY = today_in_poland()
 # The latest month that is over: this one on its last day, the one before on any other.
@@ -814,6 +818,38 @@ class PolishBuyerTests(TestCase):
                 Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=registered)
                 saved = self.client.post(settings, _contract_form(contract, ryczalt_rate=rate))
                 assert (refusal in said(saved)) is warned
+
+    def test_the_dashboard_asks_for_a_construction_invoice_in_the_register(self) -> None:
+        """Rather than its draft, from before the contract was at the rate, and after the contract ended too,
+        until the invoice is there. A last month without work has none."""
+        contract = self._contract()
+        self._keep_taxes()
+        store_invoice(contract, month=LAST_MONTH, currency="PLN")
+        last_day = LAST_MONTH.replace(day=28)
+
+        for ends, after in ((END, ["registered"]), (last_day, [])):
+            with self.subTest(ends=ends):
+                Contract.objects.filter(pk=contract.pk).update(end_date=ends, ryczalt_rate="12.00")
+                refresh_draft_rates(Contract.objects.get(pk=contract.pk))
+                assert [card.state for card in self._cards()] == ["draft"]
+
+                Contract.objects.filter(pk=contract.pk).update(ryczalt_rate="5.50")
+                refresh_draft_rates(Contract.objects.get(pk=contract.pk))
+                (card,) = self._cards()
+                assert card.action is not None
+                assert (card.state, card.action.label) == ("elsewhere", "Add invoice to register")
+                assert not [each for each in notifications.current(self.user, TODAY) if each.kind == Kind.UNISSUED]
+
+                entry = self._entry(revenue_date=last_day, rate=decimal.Decimal("5.50"))
+                assert [card.state for card in self._cards()] == after
+                entry.delete()
+
+        Contract.objects.filter(pk=contract.pk).update(start_date=LAST_MONTH, end_date=LAST_MONTH)
+        TimeOff.objects.create(contract=contract, date=LAST_MONTH, hours=8)
+        assert self._cards() == []
+
+    def _cards(self) -> list[Card]:
+        return self.client.get(reverse("index")).context["cards"]
 
     def test_the_dashboard_says_the_month_is_in_the_register_once_its_invoice_is(self) -> None:
         """An invoice dated in the month, to the contract's buyer, however its NIP is typed or

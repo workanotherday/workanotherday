@@ -410,7 +410,7 @@ def submitted(
         # Its VAT may be due in the month it was issued in (`vat.months`), which nothing else here states.
         sent = RegisterEntry(
             seller=seller,
-            issued_elsewhere=issued_elsewhere,
+            kind=kind,
             rate=rate.rate,
             buyer_country=buyer_country,
             buyer_tax_id=buyer_tax_id,

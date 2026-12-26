@@ -88,7 +88,8 @@ RISING_RATE: Final = RyczaltRate(decimal.Decimal("8.50"), rises=True)
 #   accommodation (55), residential care (87) and the letting of intellectual property other than
 #   copyright works (77.40).
 # - 8.5%, pkt 5 lit. a: any service no other rate covers.
-# - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and road haulage.
+# - 5.5%, pkt 6 lit. a: construction works, beside manufacturing and haulage in vehicles that carry over
+#   2 tonnes.
 # - 3%, pkt 7 lit. b: trade, beside catering.
 RYCZALT_RATES: Final = {
     RyczaltRate(decimal.Decimal("17.00")): "Lawyers",
@@ -105,8 +106,8 @@ RYCZALT_RATES: Final = {
 # The rate construction works are taxed at. With VAT, they need what an invoice here can't have: over
 # 15,000 zł gross, the words "mechanizm podzielonej płatności" (art. 106e ust. 1 pkt 18a of the VAT act,
 # items 98 to 144 of its annex 15), and for any amount to a business, VAT due when the invoice is issued,
-# not when the period billed ends (art. 19a ust. 5 pkt 3 lit. a). The rate covers manufacturing and road
-# haulage too, which nothing here tells apart.
+# not when the period billed ends (art. 19a ust. 5 pkt 3 lit. a). The rate covers other work too
+# (`RYCZALT_RATES`), which nothing here tells apart.
 CONSTRUCTION_RATE: Final = decimal.Decimal("5.50")
 
 # The rates an entry of the register can carry, named as above: those and 12.5%, at which another
@@ -1152,6 +1153,8 @@ class RegisterEntry(models.Model):
     payment_rate = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     payment_rate_date = models.DateField(null=True, blank=True)
 
+    # When it was added, or its form last put it in another month's VAT (`vat_months`), which a file made
+    # before then doesn't know of.
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
 
     class Meta:
@@ -1171,12 +1174,23 @@ class RegisterEntry(models.Model):
         """Whether it is an invoice to a business in Poland that charges VAT at the `CONSTRUCTION_RATE`. Its
         VAT may be due in the month it was issued in (`entered_on`), not that of its revenue."""
         return (
-            self.issued_elsewhere
+            self.kind == self.Kind.DOCUMENT
             and self.rate == CONSTRUCTION_RATE
             and self.buyer_country == POLAND
             and bool(self.buyer_tax_id)
             and self.seller.charges_vat_on(self.revenue_date)
         )
+
+    @property
+    def vat_months(self) -> set[datetime.date]:
+        """The months, by their first days, whose JPK_V7M may have to state it: its revenue's where it was
+        `issued_elsewhere`, and for construction with VAT, one from the earlier register too, the one it was
+        issued in."""
+        days = [self.revenue_date] if self.issued_elsewhere else []
+        if self.has_taxed_construction:
+            days.append(self.entered_on)
+
+        return {day.replace(day=1) for day in days}
 
     @property
     def takes_payment(self) -> bool:

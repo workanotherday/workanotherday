@@ -24,6 +24,7 @@ from wad.jpk import NAMESPACE
 from wad.models import ContributionDeclaration, ContributionPayment, Filing, RegisterEntry, Seller, TaxPayment
 from wad.tests.factories import draft_form, store_invoice
 from wad.tests.http import NBP_API
+from wad.tests.pages import said
 from wad.tests.taxpayer import YEAR, month
 from wad.tests.test_mcp import CallerMixin
 from wad.tests.test_obligations import LOWER_AMOUNT, MIDDLE_AMOUNT, PageTestCase
@@ -221,6 +222,33 @@ class FormTests(EntriesTestCase):
 
         self._post(**fields, entered_on=f"{YEAR}-09-02")
         assert RegisterEntry.objects.get().entered_on == datetime.date(YEAR, 9, 2)
+
+    def test_construction_changed_with_its_date_left_as_it_was_asks_to_check_it(self) -> None:
+        """The date of the przychód, which it took when none was entered."""
+        self.seller.vat_registered_from = datetime.date(YEAR, 1, 1)
+        self.seller.save()
+        entry = self._entry(buyer_country="PL", buyer_tax_id="5261040828")
+        form = {
+            "revenue_date": f"{YEAR}-03-31",
+            "document": "FV/3/2026",
+            "amount": "70000.00",
+            "buyer_country": "PL",
+            "buyer_tax_id": "5261040828",
+        }
+        asked = f"Check that invoice FV/3/2026 was issued on 31 March {YEAR}, the date in Entered on."
+
+        for rate, entered_on, expected in (
+            ("12", f"{YEAR}-03-31", []),
+            ("5.50", f"{YEAR}-03-31", [asked]),
+            ("5.50", f"{YEAR}-04-02", []),
+            ("5.50", f"{YEAR}-04-02", []),
+        ):
+            with self.subTest(rate=rate, entered_on=entered_on):
+                saved = self.client.post(
+                    reverse("register_entry_edit", kwargs={"pk": entry.pk}),
+                    {**form, "rate": rate, "entered_on": entered_on},
+                )
+                assert said(saved) == expected
 
     def test_a_document_from_the_first_month_on_is_an_invoice_issued_elsewhere(self) -> None:
         """Such as one to a buyer in Poland, which can't be issued here: the month's przychód and
