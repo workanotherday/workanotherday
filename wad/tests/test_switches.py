@@ -794,6 +794,27 @@ class PolishBuyerTests(TestCase):
         assert (exempt in created, employee in created) == (True, False)
         assert (exempt in saved, employee in saved) == (True, True)
 
+    def test_a_contract_at_the_construction_rate_is_told_to_invoice_elsewhere(self) -> None:
+        """Where its seller charges VAT by the contract's end, not where it is exempt."""
+        contract = self._contract()
+        self._keep_taxes()
+        settings = reverse("contract_settings", kwargs={"pk": contract.pk})
+        refusal = (
+            "Invoices with 23% VAT at the 5.5% ryczałt rate can't be issued here. "
+            "Issue them elsewhere, then add each on the Register tab."
+        )
+
+        for registered, rate, warned in (
+            (START, "5.50", True),
+            (END, "5.50", True),
+            (START, "12.00", False),
+            (None, "5.50", False),
+        ):
+            with self.subTest(registered=registered, rate=rate):
+                Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=registered)
+                saved = self.client.post(settings, _contract_form(contract, ryczalt_rate=rate))
+                assert (refusal in said(saved)) is warned
+
     def test_the_dashboard_says_the_month_is_in_the_register_once_its_invoice_is(self) -> None:
         """An invoice dated in the month, to the contract's buyer, however its NIP is typed or
         pasted. Another buyer's, one naming no buyer, one with a tax ID that leaves nothing

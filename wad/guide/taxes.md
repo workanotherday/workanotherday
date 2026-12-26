@@ -784,10 +784,14 @@ For a buyer in Poland, enter the country, and the NIP if it is a business:
   correction, select **New invoice** on the contract's Invoices tab, then **Create invoice** beside the month, and
   confirm.
 
-Invoices for construction (robót budowlanych) to a business have their VAT due when you issue them (art. 19a ust. 5
-pkt 3 lit. a). As they must also be marked for split payment over 15,000 zł gross, invoices with VAT at the 5.5% rate
-can't be issued here. Issue each elsewhere, then add it with the issue date in **Entered on**. File the JPK_V7M
-[elsewhere](#not-covered) for both the month of its przychód and the month you issued it in.
+Invoices with VAT at the 5.5% rate can't be issued here. Issue each elsewhere, then add it with the issue date in
+**Entered on**. File the JPK_V7M [elsewhere](#not-covered) for both the month of its przychód and the month you issued it
+in. The reason is construction (roboty budowlane):
+
+- Its VAT for a business is due when you issue the invoice (art. 19a ust. 5 pkt 3 lit. a).
+- Its invoice over 15,000 zł gross must be marked for split payment (art. 106e ust. 1 pkt 18a).
+
+Manufacturing and road haulage are at the same rate, and Work Another Day can't tell them apart from construction.
 
 Keep the records five years from the end of the year the tax was due (art. 86 &sect; 1 and art. 70 &sect; 1 of the
 Ordynacja podatkowa). KSeF keeps the invoices sent to it, but not the register. For services supplied abroad, also keep
@@ -1014,7 +1018,7 @@ page.
   - a purchase with only part of its price paid in advance;
   - a credit note from a supplier abroad, or a discount or refund after the purchase;
   - a VAT refund within 25 days (art. 87 ust. 6 and 6a) or 60 days (ust. 5a), or one put towards other taxes;
-  - an invoice with VAT at the 5.5% ryczałt rate, such as for [construction](#register);
+  - an invoice with VAT at the 5.5% ryczałt rate, for [construction, manufacturing or road haulage](#register);
   - an invoice with VAT over 15,000 zł gross for another service in annex 15 to the VAT act, or for construction at
     another rate. It must say **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere;
 - A JPK_V7M for a month with any of these. File it elsewhere instead:
@@ -1032,8 +1036,9 @@ page.
     it TP (par. 10 ust. 4 pkt 3 of the JPK regulation);
   - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
     after it;
-  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4), such as rent, leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna
-    i biurowa). Work Another Day can't recognise these and puts their VAT in the month billed;
+  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4), such as rent,
+    leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna i biurowa). Work
+    Another Day can't recognise these and puts their VAT in the month billed;
   - a VAT registration that took effect after the 1st of the month.
 - From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
   [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting
