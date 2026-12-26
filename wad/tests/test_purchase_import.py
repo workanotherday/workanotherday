@@ -384,6 +384,23 @@ class ImportTests(PurchaseImportTestCase):
 
         assert {same.invoice.number: same.purchase for same in imported.same} == {"FV/1": first, "FV/2": second}
 
+    def test_one_typed_alike_is_left_for_an_invoice_read_later(self) -> None:
+        second = self._added(**{**POLISH, "invoice_number": "FV 2"}, deduct="yes")
+        other = self._added(**{**POLISH, "invoice_number": "Phone"}, deduct="yes")
+        self._taken("FV/1")
+        self._taken("FV/2")
+        days = (datetime.date(2026, 11, 1), datetime.date(2026, 11, 30))
+        read = reading.purchases(self.seller, TOKEN, taken_from=days[0], taken_to=days[1])
+
+        for descending in (False, True):
+            in_order = sorted(read, key=lambda invoice: invoice.number, reverse=descending)
+            with (
+                self.subTest([invoice.number for invoice in in_order]),
+                mock.patch.object(reading, "purchases", return_value=in_order),
+            ):
+                offered = {same.invoice.number: same.purchase for same in self._import().same}
+                assert offered == {"FV/1": other, "FV/2": second}
+
     def test_of_two_typed_alike_neither_is_left_out(self) -> None:
         typed = {self._added(**{**POLISH, "invoice_number": number}, deduct="yes") for number in ("Phone", "Phone 2")}
         self._taken("FV/1")

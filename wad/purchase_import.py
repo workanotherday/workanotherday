@@ -82,12 +82,7 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
     """Add the invoices read that are to be, in one transaction, which takes the write lock as it begins,
     so a purchase saved meanwhile is seen and not repeated."""
     seller.refresh_from_db()
-    known = _Known(seller)
-    stated = {
-        _number_key(invoice.supplier_nip, invoice.number, invoice.issued_on)
-        for invoice in read
-        if invoice.issued_on is not None
-    }
+    known = _Known(seller, read)
 
     added: list[Purchase] = []
     same: list[Same] = []
@@ -107,7 +102,7 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
         purchase = _purchase(seller, invoice)
         if not (invoice.vat or invoice.not_covered):
             without_vat += 1
-        elif not invoice.not_covered and (typed := known.typed(purchase) or known.typed_otherwise(purchase, stated)):
+        elif not invoice.not_covered and (typed := known.typed(purchase) or known.typed_otherwise(purchase)):
             same.append(Same(typed, invoice))
         elif purchases.tax_point_errors(seller, purchase):
             too_early += 1
@@ -152,13 +147,17 @@ class _Known:
     """The seller's purchases from Poland, found by an invoice's KSeF number, or its supplier, number and
     year, as a supplier can start its numbers again each year."""
 
-    def __init__(self, seller: Seller) -> None:
+    def __init__(self, seller: Seller, read: list[reading.SupplierInvoice]) -> None:
         self._all: list[Purchase] = []
         self.by_ksef_number: dict[str, Purchase] = {}
         self._by_number: dict[tuple[str, str, int], list[Purchase]] = {}
-        # Those typed without a KSeF number, and which of them were offered (`typed_otherwise`).
+        # What `typed_otherwise` goes by: those typed without a KSeF number, which of them were offered, and
+        # the numbers of the invoices read, whole and by their letters and digits.
         self._by_date_and_total: dict[tuple[object, ...], list[Purchase]] = {}
         self._offered: set[Purchase] = set()
+        stated = [(each.supplier_nip, each.number, each.issued_on) for each in read if each.issued_on is not None]
+        self._stated = {_number_key(nip, number, day) for nip, number, day in stated}
+        self._stated_alike = {_number_key(nip, _letters_and_digits(number), day) for nip, number, day in stated}
         for purchase in seller.purchases.filter(supplier_country=POLAND):
             self.add(purchase)
 
@@ -181,24 +180,30 @@ class _Known:
 
         return next(iter(without_number or mistyped), None)
 
-    def typed_otherwise(self, imported: Purchase, stated: set[tuple[str, str, int]]) -> Purchase | None:
+    def typed_otherwise(self, imported: Purchase) -> Purchase | None:
         """The purchase typed with an imported one's supplier, date and total, but another number and no KSeF
-        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has (`stated`) is that one.
+        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has is that one.
 
-        Of several, the one whose number has the same letters and digits comes first, then one not offered for
-        another invoice yet: one never offered would be taken for an invoice KSeF doesn't have."""
+        Of several, the one whose number has the same letters and digits comes first, and one that has those of
+        another invoice read comes last. Between them comes one not offered yet: one never offered would be taken
+        for an invoice KSeF doesn't have."""
         found = [
             purchase
             for purchase in self._by_date_and_total.get(_date_and_total(imported), [])
-            if _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date) not in stated
+            if _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date)
+            not in self._stated
         ]
         if not found:
             return None
 
-        number = _letters_and_digits(imported.invoice_number)
-        offered = min(
-            found, key=lambda each: (_letters_and_digits(each.invoice_number) != number, each in self._offered)
-        )
+        def rank(purchase: Purchase) -> tuple[bool, bool, bool]:
+            number = _letters_and_digits(purchase.invoice_number)
+            key = _number_key(purchase.supplier_vat_number, number, purchase.invoice_date)
+            this = number == _letters_and_digits(imported.invoice_number)
+
+            return not this, key in self._stated_alike, purchase in self._offered
+
+        offered = min(found, key=rank)
         self._offered.add(offered)
 
         return offered
