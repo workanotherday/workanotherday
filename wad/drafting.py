@@ -187,7 +187,7 @@ def create(contract: Contract, year: int, month: int, *, confirmed: bool = False
     them before still opens.
     """
     month_start = _month_start(year, month)
-    if _months_draft(contract, month_start) is None:
+    if months_draft(contract, month_start) is None:
         message = ""
         if contract.seller.handled_elsewhere(month_start):
             message = f"{month_start:%B %Y} was invoiced elsewhere."
@@ -225,7 +225,7 @@ def draw_up(
     """
     with transaction.atomic():
         # Before the month is checked, so a draft its contract's dates have since left out still opens.
-        existing = _months_draft(contract, month) if reopen_draft else None
+        existing = months_draft(contract, month) if reopen_draft else None
         if existing is not None:
             return existing
 
@@ -256,7 +256,7 @@ def draw_up(
     return record
 
 
-def _months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
+def months_draft(contract: Contract, month: datetime.date) -> Invoice | None:
     """The month's latest draft of this contract, corrections aside, or nothing."""
     return (
         contract.invoices.filter(

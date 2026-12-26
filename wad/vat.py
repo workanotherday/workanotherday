@@ -308,7 +308,7 @@ def _entered(seller: Seller, year: int, filed: dict[datetime.date, VatReturn]) -
         for first in entry.vat_months:
             file = filed.get(first)
             of_revenue = entry.issued_elsewhere and first == entry.revenue_date.replace(day=1)
-            if of_revenue or file is None or file.created_at < entry.created_at:
+            if of_revenue or file is None or file.created_at < entry.vat_months_changed_at:
                 yield first, vatue.issued_elsewhere_reason(entry.document, FILE_ELSEWHERE)
 
 

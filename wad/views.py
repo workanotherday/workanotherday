@@ -3010,14 +3010,16 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
             entry = _taxpayers_entry(request, pk)
             seller = entry.seller
             fields, errors = entries.submitted(seller, request.POST, entry, converted, kept_here=True)
-            # The date it took if its form left that empty, which may not be the day it was issued.
-            defaulted = entry.entered_on if entry.entered_on == entry.revenue_date else None
+            # The date it has, where nothing asked yet that it be the day the invoice was issued. An
+            # import from KSeF takes it from the invoice.
+            imported = entry.source == RegisterEntry.Source.KSEF and not entry.changed
+            unchecked = None if imported or entry.needs_issue_date else entry.entered_on
             stated_in = entry.vat_months
             if not errors:
                 for name, value in fields.items():
                     setattr(entry, name, value)
                 if entry.vat_months - stated_in:
-                    entry.created_at = now_in_poland()
+                    entry.vat_months_changed_at = now_in_poland()
                 # Kept by the next import from KSeF (`RegisterEntry.changed`).
                 entry.changed = entry.source == RegisterEntry.Source.KSEF
                 entry.save(force_update=True)
@@ -3027,7 +3029,7 @@ def register_entry_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpRespo
     if errors:
         return _register_entry_form(request, seller, entry, errors=errors)
 
-    if entry.has_taxed_construction and entry.entered_on == defaulted:
+    if entry.needs_issue_date and entry.entered_on == unchecked:
         feedback.warn(
             request,
             f"Check that invoice {entry.document} was issued on {entry.entered_on.day} {entry.entered_on:%B %Y}, the "
@@ -3165,6 +3167,8 @@ def _upload_entries(request: AuthenticatedHttpRequest, seller: Seller) -> str:
         said.append(RISES_SAID)
     if uploaded.stopped_rising:
         said.append(STOPPED_RISING_SAID)
+    if uploaded.needs_issue_dates:
+        said.append(ISSUE_DATES_SAID)
 
     return " ".join(said) + _dropped_sentence(uploaded.payments_dropped)
 
@@ -3174,6 +3178,9 @@ RISES_SAID = "Entries at 8.5% are taxed at 12.5% over 100 000 zł a year. If tha
 
 # What it says where it took them as the other 8.5%, in place of entries at the rate that rises.
 STOPPED_RISING_SAID = "Entries at 8.5% stay at 8.5% over 100 000 zł a year. If that's wrong, change their rate."
+
+# What it says where it added invoices whose VAT may be due in the month they were issued in.
+ISSUE_DATES_SAID = "For invoices with VAT at 5.5%, check that Entered on is the issue date."
 
 
 def _dropped_sentence(documents: tuple[str, ...]) -> str:

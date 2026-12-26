@@ -1019,12 +1019,14 @@ class FiledElsewhereRefusalTests(VatTestCase):
         filed = self._filed(DECEMBER)
         minute = datetime.timedelta(minutes=1)
 
-        for created_at, status in (
+        for changed_at, status in (
             (filed.created_at - minute, vatue.Status.FILED),
             (filed.created_at + minute, vatue.Status.CORRECTION),
         ):
             with self.subTest(status=status):
-                RegisterEntry.objects.update(entered_on=datetime.date(2026, DECEMBER, 2), created_at=created_at)
+                RegisterEntry.objects.update(
+                    entered_on=datetime.date(2026, DECEMBER, 2), vat_months_changed_at=changed_at
+                )
                 assert self._status(DECEMBER) is status
 
     def test_construction_in_the_earlier_register_sends_the_month_it_was_issued_in(self) -> None:
@@ -1032,6 +1034,10 @@ class FiledElsewhereRefusalTests(VatTestCase):
         self._construction(datetime.date(2026, DECEMBER, 2), issued_elsewhere=False)
         reason = "Invoice FV/1 was issued elsewhere. File this month's JPK_V7M elsewhere."
         assert (self._month().elsewhere, self._month(DECEMBER).elsewhere) == ((), (reason,))
+
+        # Its revenue may have come before the registration.
+        self._seller(vat_registered_from=datetime.date(2026, DECEMBER, 1))
+        assert self._month(DECEMBER).elsewhere == (reason,)
 
         RegisterEntry.objects.update(kind=RegisterEntry.Kind.DIFFERENCE)
         assert self._month(DECEMBER).elsewhere == ()

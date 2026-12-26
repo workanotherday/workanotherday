@@ -786,7 +786,8 @@ For a buyer in Poland, enter the country, and the NIP if it is a business:
 
 Invoices with VAT at the 5.5% rate can't be issued here. Issue each elsewhere, then add it with the issue date in
 **Entered on**. File the JPK_V7M [elsewhere](#not-covered) for both the month of its przychód and the month you issued it
-in. The reason is construction (roboty budowlane):
+in. A JPK_EWP you upload states the day each invoice was entered, so check that date on its entries. The reason is
+construction (roboty budowlane):
 
 - Its VAT for a business is due when you issue the invoice (art. 19a ust. 5 pkt 3 lit. a).
 - Its invoice over 15,000 zł gross must be marked for split payment (art. 106e ust. 1 pkt 18a).

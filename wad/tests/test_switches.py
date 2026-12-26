@@ -848,6 +848,27 @@ class PolishBuyerTests(TestCase):
         TimeOff.objects.create(contract=contract, date=LAST_MONTH, hours=8)
         assert self._cards() == []
 
+    def test_an_ended_untracked_contract_s_construction_draft_keeps_asking_for_the_register(self) -> None:
+        """Its last month over a month ago. Without a draft, nothing says that month is to be invoiced."""
+        contract = self._contract()
+        self._keep_taxes()
+        last_day = LAST_MONTH - datetime.timedelta(days=1)
+        month = last_day.replace(day=1)
+        Contract.objects.filter(pk=contract.pk).update(end_date=last_day, unit="none", ryczalt_rate="5.50")
+        assert self._cards() == []
+
+        contract.refresh_from_db()
+        draft = store_invoice(contract, month=month, currency="PLN")
+        (card,) = self._cards()
+        assert card.action is not None
+        assert (card.month, card.action.label) == (month, "Add invoice to register")
+
+        self._entry(revenue_date=last_day, rate=decimal.Decimal("5.50"))
+        assert self._cards() == []
+        RegisterEntry.objects.all().delete()
+        draft.delete()
+        assert self._cards() == []
+
     def _cards(self) -> list[Card]:
         return self.client.get(reverse("index")).context["cards"]
 

@@ -1153,9 +1153,10 @@ class RegisterEntry(models.Model):
     payment_rate = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     payment_rate_date = models.DateField(null=True, blank=True)
 
-    # When it was added, or its form last put it in another month's VAT (`vat_months`), which a file made
-    # before then doesn't know of.
     created_at = models.DateTimeField(default=now_in_poland, editable=False)
+    # When it was added, or a change last put it in another month's VAT (`vat_months`): a JPK_V7M made
+    # before then was made without it.
+    vat_months_changed_at = models.DateTimeField(default=now_in_poland, editable=False)
 
     class Meta:
         ordering: ClassVar = ["revenue_date", "document"]
@@ -1170,24 +1171,29 @@ class RegisterEntry(models.Model):
         return RyczaltRate(self.rate, self.rate_rises)
 
     @property
-    def has_taxed_construction(self) -> bool:
-        """Whether it is an invoice to a business in Poland that charges VAT at the `CONSTRUCTION_RATE`. Its
-        VAT may be due in the month it was issued in (`entered_on`), not that of its revenue."""
+    def may_be_construction(self) -> bool:
+        """Whether it is an invoice to a business in Poland at the `CONSTRUCTION_RATE`. Its VAT may then be due
+        in the month it was issued in (`entered_on`), not that of its revenue."""
         return (
             self.kind == self.Kind.DOCUMENT
             and self.rate == CONSTRUCTION_RATE
             and self.buyer_country == POLAND
             and bool(self.buyer_tax_id)
-            and self.seller.charges_vat_on(self.revenue_date)
         )
+
+    @property
+    def needs_issue_date(self) -> bool:
+        """Whether `entered_on` has to be the day it was issued: it `may_be_construction`, and its seller
+        charges VAT by now, so it may have been issued with VAT even where its revenue came before that."""
+        return self.may_be_construction and self.seller.charges_vat_on(today_in_poland())
 
     @property
     def vat_months(self) -> set[datetime.date]:
         """The months, by their first days, whose JPK_V7M may have to state it: its revenue's where it was
-        `issued_elsewhere`, and for construction with VAT, one from the earlier register too, the one it was
-        issued in."""
+        `issued_elsewhere`, and where it `may_be_construction` issued with VAT, one from the earlier register
+        too, the one it was issued in."""
         days = [self.revenue_date] if self.issued_elsewhere else []
-        if self.has_taxed_construction:
+        if self.may_be_construction and self.seller.charges_vat_on(self.entered_on):
             days.append(self.entered_on)
 
         return {day.replace(day=1) for day in days}

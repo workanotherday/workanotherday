@@ -220,11 +220,15 @@ class FormTests(EntriesTestCase):
         self.assertContains(self._post(**fields), "Enter the invoice&#x27;s issue date.")
         assert not RegisterEntry.objects.exists()
 
+        # One whose seller registered after its revenue may have been issued with VAT.
+        Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=datetime.date(YEAR, 9, 1))
+        self.assertContains(self._post(**fields), "Enter the invoice&#x27;s issue date.")
+
         self._post(**fields, entered_on=f"{YEAR}-09-02")
         assert RegisterEntry.objects.get().entered_on == datetime.date(YEAR, 9, 2)
 
     def test_construction_changed_with_its_date_left_as_it_was_asks_to_check_it(self) -> None:
-        """The date of the przychód, which it took when none was entered."""
+        """The date it was entered, or of the przychód where none was. Once asked, it isn't again."""
         self.seller.vat_registered_from = datetime.date(YEAR, 1, 1)
         self.seller.save()
         entry = self._entry(buyer_country="PL", buyer_tax_id="5261040828")
@@ -235,13 +239,17 @@ class FormTests(EntriesTestCase):
             "buyer_country": "PL",
             "buyer_tax_id": "5261040828",
         }
-        asked = f"Check that invoice FV/3/2026 was issued on 31 March {YEAR}, the date in Entered on."
+        asked = "Check that invoice FV/3/2026 was issued on {}, the date in Entered on."
 
         for rate, entered_on, expected in (
             ("12", f"{YEAR}-03-31", []),
-            ("5.50", f"{YEAR}-03-31", [asked]),
+            ("5.50", f"{YEAR}-03-31", [asked.format(f"31 March {YEAR}")]),
+            ("5.50", f"{YEAR}-03-31", []),
             ("5.50", f"{YEAR}-04-02", []),
-            ("5.50", f"{YEAR}-04-02", []),
+            ("12", f"{YEAR}-04-02", []),
+            ("5.50", f"{YEAR}-04-02", [asked.format(f"2 April {YEAR}")]),
+            ("12", f"{YEAR}-04-02", []),
+            ("5.50", f"{YEAR}-04-03", []),
         ):
             with self.subTest(rate=rate, entered_on=entered_on):
                 saved = self.client.post(
@@ -1129,6 +1137,23 @@ class UploadTests(EntriesTestCase):
         assert difference.amount == D("-12.34")
         assert june.rate == D("8.5")
         assert ewidencja.register(self.seller, YEAR).revenue == D("2987.66")
+
+    def test_construction_uploaded_asks_to_check_its_issue_date(self) -> None:
+        """The file states the day it was entered. From a seller that charges VAT alone."""
+        row = _row(
+            datetime.date(YEAR, 6, 30),
+            "FV/6",
+            "2000.00",
+            rate=D("5.5"),
+            counterparty_country="PL",
+            counterparty_tax_id="5261040828",
+        )
+        asked = "For invoices with VAT at 5.5%, check that Entered on is the issue date."
+        self.assertNotContains(self._upload(self._file(row)), asked)
+
+        RegisterEntry.objects.all().delete()
+        Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=datetime.date(YEAR, 7, 1))
+        self.assertContains(self._upload(self._file(row)), f"Added 1 entry. {asked}")
 
     def test_a_row_of_an_invoice_issued_here_is_left_out(self) -> None:
         record = self._issued(3)
