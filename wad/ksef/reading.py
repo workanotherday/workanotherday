@@ -609,7 +609,7 @@ def _service_end(fa: etree._Element, namespace: str, issued_on: datetime.date) -
     it was paid towards, the end of the period it bills, the day stated for the whole invoice (P_6, on an
     advance invoice the day it was paid), or the last day stated on a line, no line stating one that is the
     issue date. VAT due at the invoice's issue instead (rent, leases, phones: ust. 5 pkt 4) is dated later
-    here, never earlier, and can be deducted then too (art. 86 ust. 11)."""
+    here, never earlier, until the user says it is (`purchases.as_invoiced`)."""
     paid = [part.text or "" for part in fa.iterfind(f"{{{namespace}}}ZaliczkaCzesciowa/{{{namespace}}}P_6Z")]
     if paid and _text(fa, namespace, "RodzajFaktury") in ADVANCES:
         return max(datetime.date.fromisoformat(day.strip()) for day in paid)

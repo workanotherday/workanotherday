@@ -1,8 +1,9 @@
 """Bringing the invoices suppliers in Poland issued to the seller into its purchases, from KSeF.
 
 Every purchase added is what the invoice states, and waits for the user to say whether its VAT is
-deducted (`purchases.to_answer`), but for a correction of an invoice answered already. Nothing is
-fetched by itself: the seller's token is opened only for a request the user makes (`wad.keys`).
+deducted (`purchases.to_answer`), but for most corrections of an invoice answered already
+(`purchases.answer_as`). Nothing is fetched by itself: the seller's token is opened only for a request
+the user makes (`wad.keys`).
 """
 
 from __future__ import annotations
@@ -147,9 +148,7 @@ class _Known:
             correction.corrects = corrected
             correction.save(update_fields=["corrects"])
             if correction.deduct is None and corrected.deduct is not None:
-                purchases.answer(
-                    correction, deduct=corrected.deduct, car=corrected.car, fixed_asset=corrected.fixed_asset
-                )
+                purchases.answer_as(correction, corrected)
 
     def _corrected(self, correction: Purchase) -> Purchase | None:
         """The supplier's invoice a correction names, by its KSeF number, or else by its number and

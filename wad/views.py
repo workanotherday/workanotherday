@@ -4531,14 +4531,18 @@ DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, Fals
 
 
 def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
-    """A purchase in the list of those to answer, with the answer of the last from its supplier, and the
-    month it would be deducted in where that is not its invoice's, which is easily missed."""
+    """A purchase in the list of those to answer, with the answer of the last from its supplier, or of the
+    invoice it corrects, the month it would be deducted in where that is not its invoice's, which is easily
+    missed, and the sooner one where its VAT falls due once invoiced."""
     month = purchases.month_deducted_in(purchase)
+    as_invoiced = purchases.as_invoiced(purchase)
 
     return {
         "purchase": purchase,
         "answer": _deduct_answer(last) if last else "",
+        "fixed_asset": purchase.corrects is not None and purchase.corrects.fixed_asset,
         "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
+        "month_as_invoiced": purchases.month_deducted_in(as_invoiced) if as_invoiced else None,
     }
 
 
@@ -4563,7 +4567,9 @@ def purchases_answer(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
             if (answer := request.POST.get(f"deduct-{purchase.pk}")) in DEDUCT_ANSWERS
         ]
         for purchase, deduct, car, fixed_asset in answered:
-            purchases.answer(purchase, deduct=deduct, car=car, fixed_asset=fixed_asset)
+            ticked = deduct and f"as_invoiced-{purchase.pk}" in request.POST
+            as_invoiced = purchases.as_invoiced(purchase) if ticked else None
+            purchases.answer(as_invoiced or purchase, deduct=deduct, car=car, fixed_asset=fixed_asset)
 
     if not answered:
         return feedback.refuse(
