@@ -118,10 +118,12 @@ def _former(seller: Seller) -> list[tuple[datetime.date, datetime.date]]:
     """The seller's former registrations, latest first: the day each took effect, and the day the next one
     did, the seller's own included."""
     periods = []
-    end = seller.vat_registered_from or datetime.date.max
+    own = seller.vat_registered_from or datetime.date.max
+    after = datetime.date.max
     for started in map(datetime.date.fromisoformat, reversed(seller.former_vat_registrations)):
-        periods.append((started, end))
-        end = min(end, started)
+        # The seller's own is not the next one where it starts earlier.
+        periods.append((started, min(after, own) if own > started else after))
+        after = started
 
     return periods
 

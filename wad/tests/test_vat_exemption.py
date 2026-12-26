@@ -313,12 +313,13 @@ class RegisteredBeforeTests(ExemptSaleTestCase):
         assert self._refused(self._sold(datetime.date(YEAR - 1, 12, 1))) == self._too_early(YEAR)
 
     def test_an_earlier_day_entered_by_mistake_doesn_t_end_a_real_registration(self) -> None:
-        """Taken off again, or moved to the day meant."""
+        """Taken off again, moved to the day meant, or saved again before that."""
         self._registered(self.REGISTERED)
         self._sold(self.REGISTERED)
         self._saved(None)
         mistaken = datetime.date(YEAR - 3, MARCH, 1)
-        for then in ([None], [month(MARCH + 1), None]):
+        later = mistaken + datetime.timedelta(days=1)
+        for then in ([None], [month(MARCH + 1), None], [mistaken, None], [later, None]):
             with self.subTest(then=then):
                 self._saved(mistaken, *then)
 
