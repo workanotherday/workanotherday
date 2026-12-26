@@ -40,11 +40,11 @@ from wad.countries import EU_COUNTRY_CODES
 from wad.ewidencja import whole_zlote
 from wad.feedback import listed, not_done
 from wad.ksef.invoice import VatTreatment
-from wad.models import POLAND, Contract, Invoice, Seller, VatReturn
+from wad.models import CONSTRUCTION_RATE, POLAND, Contract, Invoice, RegisterEntry, Seller, VatReturn
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Container, Iterable, Sequence
+    from collections.abc import Container, Iterable, Iterator, Sequence
 
     from wad.models import Purchase
 
@@ -280,10 +280,11 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
     bought: dict[int, list[Purchase]] = defaultdict(list)
     for purchase in purchases.in_year(seller, year):
         bought[purchase.vat_month.month].append(purchase)
-    elsewhere: dict[int, list[str]] = defaultdict(list)
-    for entry in vatue.issued_elsewhere(seller).filter(revenue_date__year=year):
-        elsewhere[entry.revenue_date.month].append(entry.document)
     filed = _latest_filed(seller, year)
+    elsewhere: dict[int, list[str]] = defaultdict(list)
+    for first, reason in (*_entered(seller, year, filed), *_construction_issued_later(seller, year, filed)):
+        if first.year == year:
+            elsewhere[first.month].append(reason)
 
     return {
         number: _month(
@@ -296,6 +297,48 @@ def months(seller: Seller, year: int, numbers: Iterable[int]) -> dict[int, Month
         )
         for number in numbers
     }
+
+
+def _entered(seller: Seller, year: int, filed: dict[datetime.date, VatReturn]) -> Iterator[tuple[datetime.date, str]]:
+    """The months, by their first days, that the invoices in the register send elsewhere
+    (`RegisterEntry.vat_months`), each with the reason. Not the one an invoice was issued in where that month's
+    file was made beside the entry, before this was asked of it: the rate covers other work than construction
+    too, so what the file states may be right."""
+    entries = seller.register_entries.filter(
+        Q(issued_elsewhere=True) | Q(rate=CONSTRUCTION_RATE),
+        Q(revenue_date__year=year) | Q(entered_on__year=year),
+        kind=RegisterEntry.Kind.DOCUMENT,
+    )
+    for entry in entries:
+        for first in entry.vat_months:
+            file = filed.get(first)
+            of_revenue = entry.issued_elsewhere and first == entry.revenue_date.replace(day=1)
+            if of_revenue or file is None or file.created_at < entry.vat_months_changed_at:
+                yield first, vatue.issued_elsewhere_reason(entry.document, FILE_ELSEWHERE)
+
+
+def _construction_issued_later(
+    seller: Seller, year: int, filed: dict[datetime.date, VatReturn]
+) -> Iterator[tuple[datetime.date, str]]:
+    """The months not filed yet, by their first days, that an invoice with VAT at the `CONSTRUCTION_RATE` sends
+    elsewhere, each with the reason: the one its period ended in and the one it was issued in, where they
+    differ. It was issued here before such invoices were refused (`sale_refusal`)."""
+    invoices = Invoice.objects.filter(
+        Q(period_end__year=year) | Q(issue_date__year=year),
+        seller=seller,
+        corrects__isnull=True,
+        state__in=Invoice.ISSUED_STATES,
+        ryczalt_rate=CONSTRUCTION_RATE,
+        vat_treatment=VatTreatment.STANDARD,
+    )
+    for invoice in invoices:
+        firsts = {invoice.period_end.replace(day=1), invoice.issue_date.replace(day=1)}
+        if len(firsts) > 1:
+            reason = (
+                f"Invoice {invoice.number} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was "
+                f"issued. {FILE_ELSEWHERE}"
+            )
+            yield from ((first, reason) for first in firsts if first not in filed)
 
 
 def month(seller: Seller, year: int, number: int) -> Month:
@@ -703,7 +746,7 @@ def _month(  # noqa: PLR0913
     elsewhere: list[str],
     filed: dict[datetime.date, VatReturn],
 ) -> Month:
-    """A month read off its invoices, its purchases, the invoices issued elsewhere in it and the files its
+    """A month read off its invoices, its purchases, what else sends it `elsewhere` and the files its
     seller's months stand at (`_latest_filed`)."""
     waits: list[str] = []
     refused: list[str] = []
@@ -738,7 +781,7 @@ def _month(  # noqa: PLR0913
     if carried_in is None:
         waits.append(_carry_wait(seller, day))
 
-    refused += [vatue.issued_elsewhere_reason(document, FILE_ELSEWHERE) for document in elsewhere]
+    refused += elsewhere
     if split := _split(seller, day):
         refused.append(split)
 

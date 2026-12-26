@@ -5,7 +5,7 @@
         <div class="flex items-center justify-between gap-2">
             <div class="font-medium">{{ month.month_name }} {{ month.year }}</div>
             {% if month.can_invoice %}
-            <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline" novalidate>{% csrf_token %}<button type="submit" class="text-[11px] text-muted link">Create invoice</button></form>
+            <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline"{% if month.is_registered %} data-confirm="{{ month.month_name }} {{ month.year }} is already in the register. Create an invoice too?"{% endif %} novalidate>{% csrf_token %}{% if month.is_registered %}<input type="hidden" name="confirmed" value="1">{% endif %}<button type="submit" class="text-[11px] text-muted link">Create invoice</button></form>
             {% endif %}
         </div>
         <div class="mt-1 flex gap-4 text-[12px] text-muted">
@@ -52,7 +52,7 @@
             {% endif %}
             <td class="px-3 py-2 text-right">
                 {% if month.can_invoice %}
-                <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline" novalidate>{% csrf_token %}<button type="submit" class="text-[12px] text-muted link">Create invoice</button></form>
+                <form method="post" action="{% url 'invoice_create' pk=contract.pk year=month.year month=month.month %}" class="inline"{% if month.is_registered %} data-confirm="{{ month.month_name }} {{ month.year }} is already in the register. Create an invoice too?"{% endif %} novalidate>{% csrf_token %}{% if month.is_registered %}<input type="hidden" name="confirmed" value="1">{% endif %}<button type="submit" class="text-[12px] text-muted link">Create invoice</button></form>
                 {% endif %}
             </td>
         </tr>

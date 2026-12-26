@@ -866,7 +866,7 @@ class BuyerWithoutANumberTests(CorrectionTestCase):
         self._answered(business=False)
 
         assert "Invoices to private persons can&#x27;t be issued here." in self._page(correction)
-        with pytest.raises(InvoiceStateError, match="changed while it was being sent"):
+        with pytest.raises(InvoiceStateError, match="Invoices to private persons can't be issued here"):
             claim_for_sending(checked)
         correction.refresh_from_db()
         assert bytes(correction.xml) == b"<frozen/>"  # ty: ignore[invalid-argument-type]

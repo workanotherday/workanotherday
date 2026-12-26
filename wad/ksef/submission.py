@@ -9,7 +9,7 @@ from ksef2 import KSeFValidationError
 
 from wad import vat_exemption
 from wad.calendar_utils import now_in_poland
-from wad.invoicing import restate_payment, to_domain, unfinished_lines
+from wad.invoicing import restate_payment, sale_refusal, to_domain, unfinished_lines
 from wad.ksef import fa3
 from wad.ksef.validation import validate
 from wad.models import Invoice
@@ -109,8 +109,8 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
 
     Only the bytes this record holds can be claimed. An edit landing between the freeze and
     the claim discards them, and what would go to KSeF then is not what was validated, or
-    nothing at all. Nor can an invoice whose buyer has been said to be a private person since it was
-    checked, which its bytes don't show.
+    nothing at all. Nor can an invoice that can't be issued here since it was checked (`sale_refusal`), its
+    buyer said to be a private person or its contract's ryczałt rate changed, which its bytes don't show.
 
     The references of an earlier send are cleared with the claim, such as those of a refused
     invoice edited back to a draft. This send is resolved by its own references alone, and
@@ -126,7 +126,7 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
     (_this_send) whatever happens to the invoice once the UPDATE has committed.
 
     Raises InvoiceStateError when the invoice is not waiting to be sent, no longer holds
-    the bytes this record was frozen with, or is over that limit.
+    the bytes this record was frozen with, can't be issued here, or is over that limit.
     """
     claim = {
         "state": Invoice.State.SENDING,
@@ -138,13 +138,12 @@ def claim_for_sending(record: Invoice, *, demo_real_ksef: bool = False) -> None:
         "demo_real_ksef": demo_real_ksef,
     }
     with transaction.atomic():
-        if refusal := vat_exemption.refusal(Invoice.objects.get(pk=record.pk)):
+        stored = Invoice.objects.get(pk=record.pk)
+        if refusal := sale_refusal(stored) or vat_exemption.refusal(stored):
             raise InvoiceStateError(refusal)
 
-        claimed = (
-            Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256)
-            .exclude(buyer_tax_id="", buyer_is_business=False)
-            .update(**claim)
+        claimed = Invoice.objects.filter(pk=record.pk, state=Invoice.State.DRAFT, xml_sha256=record.xml_sha256).update(
+            **claim
         )
 
     if not claimed:

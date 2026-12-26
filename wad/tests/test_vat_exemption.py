@@ -417,31 +417,77 @@ class DraftTests(ExemptSaleTestCase):
         with pytest.raises(drafting.InvoiceInputError, match="is already in the register"):
             drafting.create(contract, YEAR, MARCH)
 
-    def test_an_entry_naming_poland_and_no_nip_is_the_client_s_unless_a_private_person_s(self) -> None:
-        """It may have been entered before the client's NIP was. With a private person's contract that
-        month, invoiced here or not, each such entry may be theirs, however many there are."""
+    def test_a_month_in_the_register_is_invoiced_again_once_confirmed(self) -> None:
+        """The entry may be for something else, such as a correction that raises an invoice."""
+        self._entry(500, last_day(MARCH))
+        contract = Contract.objects.get(pk=self.contract.pk)
+        self.client.force_login(self.user)
+        create = reverse("invoice_create", kwargs={"pk": contract.pk, "year": YEAR, "month": MARCH})
+        summary = self.client.get(reverse("monthly_summary", kwargs={"pk": contract.pk})).content.decode()
+
+        assert f"March {YEAR} is already in the register. Create an invoice too?" in summary
+        assert summary.count('name="confirmed"') == 2  # The phone's list and the table.
+
+        self.client.post(create)
+        assert not contract.invoices.exists()
+        self.client.post(create, {"confirmed": "1"})
+        assert contract.invoices.get().period_start == month(MARCH)
+
+    def test_an_entry_without_the_client_s_nip_is_not_the_client_s(self) -> None:
+        """It may be a private person's, whose own month it counts for."""
         contract = Contract.objects.get(pk=self.contract.pk)
         self._entry(500, last_day(MARCH), tax_id="")
-        assert drafting.invoiced_elsewhere(contract, month(MARCH))
+        assert not drafting.invoiced_elsewhere(contract, month(MARCH))
 
         person = make_buyer(self.user, "PL")
         Buyer.objects.filter(pk=person.pk).update(is_business=False)
         private = make_contract(
             self.user, seller=self.seller, buyer=person, start_date=month(MARCH), end_date=last_day(MARCH)
         )
-        self._entry(500, last_day(MARCH), tax_id="")
-        for invoicing in (True, False):
-            with self.subTest(invoicing=invoicing):
-                Contract.objects.filter(pk=private.pk).update(invoicing_enabled=invoicing)
-                assert not drafting.invoiced_elsewhere(contract, month(MARCH))
-
         assert drafting.in_register(Contract.objects.get(pk=private.pk), month(MARCH))
         assert drafting.create(contract, YEAR, MARCH).vat_treatment == "zw"
 
-    def test_an_entry_naming_no_buyer_may_be_the_client_s(self) -> None:
+    def test_an_entry_naming_no_buyer_is_not_the_client_s(self) -> None:
         self._entry(500, last_day(MARCH), country="", tax_id="")
 
-        assert drafting.invoiced_elsewhere(Contract.objects.get(pk=self.contract.pk), month(MARCH))
+        assert not drafting.invoiced_elsewhere(Contract.objects.get(pk=self.contract.pk), month(MARCH))
+
+    def test_a_rejected_invoice_saved_after_the_start_date_changed_states_the_new_provision(self) -> None:
+        Seller.objects.filter(pk=self.seller.pk).update(ksef_token_sealed=b"sealed")
+        record = Invoice.objects.get(pk=self._draft().pk)
+        submission.freeze(record)
+        Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.REJECTED)
+
+        for started, kept in ((datetime.date(YEAR - 2, 5, 1), True), (datetime.date(YEAR, 2, 3), False)):
+            with self.subTest(started=started):
+                self._started(started)
+                Invoice.objects.filter(pk=record.pk).update(state=Invoice.State.REJECTED)
+                record = Invoice.objects.get(pk=record.pk)
+                stored = {
+                    name: getattr(record, name)
+                    for name in ("number", "currency", "issue_date", "due_date", "vat_note", "account_holder", "iban")
+                }
+                lines = [
+                    drafting.DraftLine(line.description, line.quantity, line.unit_net_price, line.unit)
+                    for line in record.lines.all()
+                ]
+                drafting.save(record, stored, lines)
+
+                assert bool(Invoice.objects.get(pk=record.pk).xml) is kept
+
+    def test_the_first_draft_at_an_advisory_rate_says_what_can_t_be_exempt(self) -> None:
+        self.client.force_login(self.user)
+        for rate, said in (("12.00", False), ("15.00", True), ("17.00", True)):
+            with self.subTest(rate=rate):
+                Contract.objects.filter(pk=self.contract.pk).update(ryczalt_rate=D(rate))
+                self.contract.refresh_from_db()
+                record = self._draft()
+                page = self.client.get(reverse("invoice_detail", kwargs={"pk": record.pk})).content.decode()
+                assert ("legal or advisory (doradztwo)" in page) is said
+
+        self._issue(record)
+        page = self.client.get(reverse("invoice_detail", kwargs={"pk": self._draft().pk})).content.decode()
+        assert "legal or advisory (doradztwo)" not in page
 
     def test_the_send_refuses_one_over_the_limit(self) -> None:
         self._entry(LIMIT, month(1))
@@ -552,8 +598,9 @@ class PageTests(ExemptSaleTestCase):
         assert (correction.vat_treatment, correction.difference, correction.vat_total) == ("zw", D(-2000), D(0))
         assert vat_exemption.refusal(correction) == ""
 
-    def test_a_month_in_the_register_is_offered_neither_on_the_dashboard_nor_on_the_contract(self) -> None:
-        """The one before it, which is not there, is offered on the contract's Invoices tab."""
+    def test_a_month_in_the_register_is_offered_only_in_the_contract_s_months(self) -> None:
+        """There it is confirmed first. The one before it, which is not there, is offered on the contract's
+        Invoices tab."""
         february, march = (
             reverse("invoice_create", kwargs={"pk": self.contract.pk, "year": YEAR, "month": number})
             for number in (MARCH - 1, MARCH)
@@ -569,8 +616,8 @@ class PageTests(ExemptSaleTestCase):
 
         assert march not in dashboard
         assert "In register" in dashboard
-        for page in (listed, summary):
-            assert (february in page, march in page) == (True, False)
+        assert (february in listed, march in listed) == (True, False)
+        assert (february in summary, march in summary) == (True, True)
 
     def test_one_in_another_currency_waits_for_the_end_of_its_period(self) -> None:
         """Its amount in PLN, which counts into the limit, is known only from then. One in PLN doesn't wait,

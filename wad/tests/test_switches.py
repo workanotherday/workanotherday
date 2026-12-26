@@ -13,6 +13,7 @@ import datetime
 import decimal
 import html
 import re
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -22,7 +23,7 @@ from django.urls import reverse
 from wad import notifications
 from wad.calendar_utils import today_in_poland
 from wad.drafting import month_end
-from wad.invoicing import refresh_drafts
+from wad.invoicing import refresh_draft_rates, refresh_drafts
 from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, RegisterEntry, Seller, TimeOff
 from wad.notifications import Kind
 from wad.tests.factories import (
@@ -35,6 +36,9 @@ from wad.tests.factories import (
     store_invoice,
 )
 from wad.tests.pages import refused, said
+
+if TYPE_CHECKING:
+    from wad.dashboard import Card
 
 TODAY = today_in_poland()
 # The latest month that is over: this one on its last day, the one before on any other.
@@ -794,9 +798,83 @@ class PolishBuyerTests(TestCase):
         assert (exempt in created, employee in created) == (True, False)
         assert (exempt in saved, employee in saved) == (True, True)
 
+    def test_a_contract_at_the_construction_rate_is_told_to_invoice_elsewhere(self) -> None:
+        """Where its seller charges VAT by the contract's end, not where it is exempt."""
+        contract = self._contract()
+        self._keep_taxes()
+        settings = reverse("contract_settings", kwargs={"pk": contract.pk})
+        refusal = (
+            "Invoices with 23% VAT at the 5.5% ryczałt rate can't be issued here. "
+            "Issue them elsewhere, then add each on the Register tab."
+        )
+
+        for registered, rate, warned in (
+            (START, "5.50", True),
+            (END, "5.50", True),
+            (START, "12.00", False),
+            (None, "5.50", False),
+        ):
+            with self.subTest(registered=registered, rate=rate):
+                Seller.objects.filter(pk=self.seller.pk).update(vat_registered_from=registered)
+                saved = self.client.post(settings, _contract_form(contract, ryczalt_rate=rate))
+                assert (refusal in said(saved)) is warned
+
+    def test_the_dashboard_asks_for_a_construction_invoice_in_the_register(self) -> None:
+        """Rather than its draft, from before the contract was at the rate, and after the contract ended too,
+        until the invoice is there. A last month without work has none."""
+        contract = self._contract()
+        self._keep_taxes()
+        store_invoice(contract, month=LAST_MONTH, currency="PLN")
+        last_day = LAST_MONTH.replace(day=28)
+
+        for ends, after in ((END, ["registered"]), (last_day, [])):
+            with self.subTest(ends=ends):
+                Contract.objects.filter(pk=contract.pk).update(end_date=ends, ryczalt_rate="12.00")
+                refresh_draft_rates(Contract.objects.get(pk=contract.pk))
+                assert [card.state for card in self._cards()] == ["draft"]
+
+                Contract.objects.filter(pk=contract.pk).update(ryczalt_rate="5.50")
+                refresh_draft_rates(Contract.objects.get(pk=contract.pk))
+                (card,) = self._cards()
+                assert card.action is not None
+                assert (card.state, card.action.label) == ("elsewhere", "Add invoice to register")
+                assert not [each for each in notifications.current(self.user, TODAY) if each.kind == Kind.UNISSUED]
+
+                entry = self._entry(revenue_date=last_day, rate=decimal.Decimal("5.50"))
+                assert [card.state for card in self._cards()] == after
+                entry.delete()
+
+        Contract.objects.filter(pk=contract.pk).update(start_date=LAST_MONTH, end_date=LAST_MONTH)
+        TimeOff.objects.create(contract=contract, date=LAST_MONTH, hours=8)
+        assert self._cards() == []
+
+    def test_an_ended_untracked_contract_s_construction_draft_keeps_asking_for_the_register(self) -> None:
+        """Its last month over a month ago. Without a draft, nothing says that month is to be invoiced."""
+        contract = self._contract()
+        self._keep_taxes()
+        last_day = LAST_MONTH - datetime.timedelta(days=1)
+        month = last_day.replace(day=1)
+        Contract.objects.filter(pk=contract.pk).update(end_date=last_day, unit="none", ryczalt_rate="5.50")
+        assert self._cards() == []
+
+        contract.refresh_from_db()
+        draft = store_invoice(contract, month=month, currency="PLN")
+        (card,) = self._cards()
+        assert card.action is not None
+        assert (card.month, card.action.label) == (month, "Add invoice to register")
+
+        self._entry(revenue_date=last_day, rate=decimal.Decimal("5.50"))
+        assert self._cards() == []
+        RegisterEntry.objects.all().delete()
+        draft.delete()
+        assert self._cards() == []
+
+    def _cards(self) -> list[Card]:
+        return self.client.get(reverse("index")).context["cards"]
+
     def test_the_dashboard_says_the_month_is_in_the_register_once_its_invoice_is(self) -> None:
-        """An invoice dated in the month, to the contract's buyer or naming no buyer, written
-        however the NIP is typed or pasted. Another buyer's, one with a tax ID that leaves nothing
+        """An invoice dated in the month, to the contract's buyer, however its NIP is typed or
+        pasted. Another buyer's, one naming no buyer, one with a tax ID that leaves nothing
         of a NIP, a correction lowering one, or another month's is not the month's invoice."""
         self._contract()
         self._keep_taxes()
@@ -806,6 +884,7 @@ class PolishBuyerTests(TestCase):
             # Normalised to nothing, as a full-width digit is: a tax ID typed in, so a buyer named.
             {"buyer_tax_id": "\N{FULLWIDTH DIGIT FIVE}"},
             {"buyer_country": "DE", "buyer_tax_id": ""},
+            {"buyer_country": "", "buyer_tax_id": ""},
             {"amount": decimal.Decimal("-100.00")},
             {"revenue_date": LAST_MONTH - datetime.timedelta(days=1)},
         )
@@ -819,7 +898,7 @@ class PolishBuyerTests(TestCase):
                 assert "In register" not in dashboard
 
         typed = ({"buyer_tax_id": "PL 778-314-20-84"}, {"buyer_tax_id": "778\u2011314\u201120\u201184"})
-        for fields in (*typed, {"buyer_country": "", "buyer_tax_id": ""}):
+        for fields in typed:
             with self.subTest(**fields):
                 entry = self._entry(revenue_date=day, **fields)
                 dashboard = self.client.get(reverse("index")).content.decode()

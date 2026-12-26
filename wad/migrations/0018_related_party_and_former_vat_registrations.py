@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("wad", "0016_vat_refund"),
+        ("wad", "0017_registerentry_vat_months_changed_at"),
     ]
 
     operations = [

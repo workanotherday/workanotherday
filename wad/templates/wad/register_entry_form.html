@@ -35,7 +35,7 @@ out its FX difference.
                         {% field_error "revenue_date" %}
                     </div>
                     <div>
-                        <div class="field-head"><label for="entered_on">Entered on</label>{% hint "hint-entered_on" about="About the entry date" %}Leave empty for the date of the przychód.{% endhint %}</div>
+                        <div class="field-head"><label for="entered_on">Entered on</label>{% hint "hint-entered_on" about="About the entry date" %}Leave empty for the date of the przychód. For an invoice with VAT at 5.5%, enter its issue date.{% endhint %}</div>
                         <input type="date" id="entered_on" name="entered_on" value="{% kept "entered_on" entry.entered_on|date:'Y-m-d' %}" class="field w-full" {% invalid "entered_on" %}>
                         {% field_error "entered_on" %}
                     </div>

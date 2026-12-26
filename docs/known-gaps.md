@@ -51,8 +51,10 @@ What the application does not do, where that is not obvious. The README lists th
   (ust. 5a) and one put towards other taxes are not offered. Whether a refund was paid is not recorded.
 - **A service bought from a related party abroad is not marked TP in the JPK_V7M.** The Ministry's answers on JPK_VAT ask
   for the mark on such a purchase's row among the sales too. The guide says to file such a month elsewhere.
-- **An invoice for services in annex 15 to the VAT act, such as construction, doesn't say "mechanizm podzielonej
-  płatności"** when it has VAT and is over 15,000 zł gross (art. 106e ust. 1 pkt 18a). It is not refused.
+- **An invoice for services in annex 15 to the VAT act, such as construction, can't say "mechanizm podzielonej
+  płatności"**, which it needs when it has VAT and is over 15,000 zł gross (art. 106e ust. 1 pkt 18a). At the 5.5%
+  ryczałt rate every invoice with VAT is refused. At another rate, or while the seller's taxes are not kept here, it is
+  not recognised.
 - **The JST and GV markers of an invoice in KSeF always say no.** For a unit of a gmina or a member of a VAT group they
   should say yes and name the unit, or it doesn't get the invoice in KSeF.
 - **A payment that came in the month of the service, before the invoice, is not stated on it** (art. 106e ust. 1a of the
@@ -62,7 +64,10 @@ What the application does not do, where that is not obvious. The README lists th
   number is marked BFK in the JPK_V7M, not OFF.
 - **Services sold whose VAT falls due when they are invoiced are not recognised** (art. 19a ust. 5 pkt 3 and 4 of
   the VAT act), such as construction, rent, leasing, telecommunications, security, and ongoing legal or office services.
-  Their VAT is put in the month billed.
+  Their VAT is put in the month billed. Only an invoice with VAT at the 5.5% rate is refused.
+- **An invoice for construction issued elsewhere sends two JPK_V7M months elsewhere:** the one its przychód is in and the
+  one it was issued in. Its VAT is usually in the second alone, but the 5.5% rate covers other work too. Issued more than
+  30 days after the work, it is due on the 30th day (art. 19a ust. 7), which is not checked.
 - **Coming back to the VAT exemption too early is refused only after a VAT registration that was used here,** with a
   JPK_V7M filed or an invoice with VAT (art. 113 ust. 11 of the VAT act). One never entered here, or taken off before
   this was checked, stops nothing. Sales with VAT issued elsewhere count towards the limit only if they are in the

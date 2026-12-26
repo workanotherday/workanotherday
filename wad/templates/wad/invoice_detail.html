@@ -66,6 +66,7 @@ the document alone: the rest is the owner's own business, not the buyer's.
                             {% refusal "issue" as refused %}
                             {% if refused %}<p class="notice notice-error" role="alert">{{ refused }}</p>{% endif %}
                             {% if issue.blocked %}<p class="notice">{{ issue.blocked }}</p>{% endif %}
+                            {% if exemption_note %}<p class="notice">{{ exemption_note }}</p>{% endif %}
                             {% if invoice.state == "rejected" %}
                             <p class="notice notice-error">KSeF rejected it: {{ invoice.error|sentence }}</p>
                             {% elif invoice.error and not invoice.is_issued %}

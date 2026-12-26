@@ -799,9 +799,20 @@ each column from the invoice.
 For a buyer in Poland, enter the country, and the NIP if it is a business:
 
 - Without the country, the invoice is not counted towards the [limit of the VAT exemption](/guide/starting-a-jdg/#vat-limit).
-- With your client's NIP, the client's month counts as invoiced, and Work Another Day doesn't offer it again.
-- An invoice without a NIP may be taken for the one to your business client in Poland. If it is to a private person,
-  add a contract with that person for the month.
+- With your client's NIP, the client's month counts as invoiced. If the entry is for something else, such as a
+  correction, select **New invoice** on the contract's Invoices tab, then **Create invoice** beside the month, and
+  confirm.
+
+Invoices with VAT at the 5.5% rate can't be issued here. Issue each elsewhere, then add it with the issue date in
+**Entered on**. File the JPK_V7M [elsewhere](#not-covered) for both the month of its przychód and the month you issued it
+in. A JPK_EWP you upload states the day each invoice was entered, so check that date on its entries. The reason is
+construction (roboty budowlane):
+
+- Its VAT for a business is due when you issue the invoice (art. 19a ust. 5 pkt 3 lit. a).
+- Its invoice over 15,000 zł gross must be marked for split payment (art. 106e ust. 1 pkt 18a).
+
+Manufacturing, and road haulage in vehicles that carry over 2 tonnes, are at the same rate, and Work Another Day can't
+tell them apart from construction.
 
 Keep the records five years from the end of the year the tax was due (art. 86 &sect; 1 and art. 70 &sect; 1 of the
 Ordynacja podatkowa). KSeF keeps the invoices sent to it, but not the register. For services supplied abroad, also keep
@@ -1007,7 +1018,8 @@ page.
   [the years 2026-2028 are exempt](https://eli.gov.pl/eli/DU/2026/1697). You must still keep the wykaz itself.
 - Liniowy and skala.
 - A VAT-UE for a month with any of these. File it in e-Urząd Skarbowy instead:
-  - an invoice issued or paid before the end of the period it bills;
+  - an invoice in another currency than PLN issued or paid before the end of the period it bills;
+  - an invoice paid in an earlier month than that period ends in;
   - an invoice issued elsewhere to a business in another EU country;
   - a correction raising the price because of a later event;
   - a service exempt in the buyer's country;
@@ -1027,15 +1039,16 @@ page.
   - a purchase with only part of its price paid in advance;
   - a credit note from a supplier abroad, or a discount or refund after the purchase;
   - a VAT refund within 25 days (art. 87 ust. 6 and 6a) or 60 days (ust. 5a), or one put towards other taxes;
-  - an invoice with VAT over 15,000 zł gross for construction or another service in annex 15 to the VAT act. It must say
-    **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere;
+  - an invoice with VAT at the 5.5% ryczałt rate, for [construction, manufacturing or some road haulage](#register);
+  - an invoice with VAT over 15,000 zł gross for another service in annex 15 to the VAT act, or for construction at
+    another rate. It must say **mechanizm podzielonej płatności** (art. 106e ust. 1 pkt 18a). Issue it elsewhere;
 - A JPK_V7M for a month with any of these. File it elsewhere instead:
   - a purchase from abroad that is not covered above;
   - an invoice from a supplier in Poland with reverse charge (odwrotne obciążenie);
   - VAT to deduct on an invoice with cash accounting (metoda kasowa) you paid that month;
   - VAT to take back on an [invoice unpaid for 90 days](#vat-unpaid), or to deduct again once you pay it;
-  - an invoice issued or paid before the end of the period it bills. If you were paid in an earlier month, file that
-    month elsewhere too;
+  - an invoice in another currency than PLN issued or paid before the end of the period it bills;
+  - an invoice paid in an earlier month than that period ends in. File that earlier month elsewhere too;
   - a correction raising the price because of a later event;
   - an invoice to a buyer without a tax number;
   - an invoice to a buyer in the EU whose VAT number is not valid in VIES, or to a buyer in Monaco;
@@ -1043,9 +1056,9 @@ page.
   - a service bought from a [related party](#vat-tp) abroad. The file must mark it TP;
   - an invoice with VAT for a period that ended before your VAT registration, or an exempt one for a period that ended
     after it;
-  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 3 and 4), such as
-    construction, rent, leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna
-    i biurowa). Work Another Day can't recognise these and puts their VAT in the month billed;
+  - a service to a client in Poland whose VAT is due when you issue the invoice (art. 19a ust. 5 pkt 4), such as rent,
+    leasing, telecommunications, security, and ongoing legal or office services (stała obsługa prawna i biurowa). Work
+    Another Day can't recognise these and puts their VAT in the month billed;
   - a VAT registration that took effect after the 1st of the month.
 - From 1 January 2027, przychód from a related party (podmiot powiązany) for the services at
   [8.5% and 12.5%](#month-by-month). It is taxed at 15% instead of 12.5%, and at 17% from the first złoty for letting
