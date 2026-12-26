@@ -15,7 +15,8 @@ from django.utils.html import escape
 from ksef2 import ExceptionCode, KSeFApiError, KSeFAuthError, KSeFPermissionDeniedError, KSeFRateLimitError
 
 from wad import keys, nbp, purchase_import, purchases, vat
-from wad.calendar_utils import LAST_YEAR
+from wad.calendar_utils import LAST_YEAR, POLAND_TZ
+from wad.fakes import fa3
 from wad.fakes.ksef import Ksef, Outcome
 from wad.ksef import reading
 from wad.mcp import tools
@@ -166,6 +167,22 @@ class ReadingTests(SimpleTestCase):
             with self.subTest(case):
                 assert self._read(**invoice).service_end == datetime.date(2026, 11, day)
 
+    def test_the_day_it_was_paid_in_full(self) -> None:
+        parts = "".join(
+            f"<ZaplataCzesciowa><KwotaZaplatyCzesciowej>61.50</KwotaZaplatyCzesciowej>"
+            f"<DataZaplatyCzesciowej>{day}</DataZaplatyCzesciowej></ZaplataCzesciowa>"
+            for day in ("2026-11-19", "2026-11-12")
+        )
+        for case, payment, paid_on in (
+            ("paid at once", "<Zaplacono>1</Zaplacono><DataZaplaty>2026-11-18</DataZaplaty>", 18),
+            ("paid in parts", f"<ZnacznikZaplatyCzesciowej>2</ZnacznikZaplatyCzesciowej>{parts}", 19),
+            ("part of it paid", f"<ZnacznikZaplatyCzesciowej>1</ZnacznikZaplatyCzesciowej>{parts}", None),
+            ("to be paid", "<TerminPlatnosci><Termin>2026-12-04</Termin></TerminPlatnosci>", None),
+            ("nothing said", "", None),
+        ):
+            with self.subTest(case):
+                assert self._read(payment=payment).paid_on == (paid_on and datetime.date(2026, 11, paid_on))
+
     def test_what_a_correction_corrects(self) -> None:
         october = datetime.date(2026, 10, 5)
         read = self._read(LESS, kind="KOR", corrects=[("FV/0", KSEF_NUMBER), ("FV/9", "")], corrected_on=october)
@@ -309,8 +326,7 @@ class ImportTests(PurchaseImportTestCase):
         def unread(ksef_number: str, xml: bytes) -> reading.SupplierInvoice:
             return read_purchase(ksef_number, b"" if ksef_number == broken else xml)
 
-        wanted = reading._Wanted("buyer", "permanent_storage", unread, "")
-        with mock.patch.object(reading, "PURCHASES", wanted):
+        with mock.patch.object(reading, "read_purchase", unread):
             imported = self._import()
 
         assert not imported.added
@@ -376,6 +392,96 @@ class ImportTests(PurchaseImportTestCase):
         (purchase,) = self._import().added
 
         assert len(purchase.description) == 256
+
+
+class DatesTests(PurchaseImportTestCase):
+    """The day an imported invoice was received on and the day it was paid."""
+
+    YEAR = "<OkresFa><P_6_Od>2026-11-20</P_6_Od><P_6_Do>2027-11-19</P_6_Do></OkresFa>"
+    PAID = "<Zaplacono>1</Zaplacono><DataZaplaty>2026-11-20</DataZaplaty>"
+    NOVEMBER = datetime.date(2026, 11, 1)
+
+    def _imported_before(self) -> Purchase:
+        """A yearly subscription imported before its invoice's payment date was read."""
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID)
+        with mock.patch.object(reading, "_paid_on", return_value=None):
+            (bought,) = self._import().added
+        assert (bought.paid_on, bought.vat_month) == (None, datetime.date(2027, 11, 1))
+
+        return bought
+
+    def test_a_yearly_subscription_paid_ahead_is_deducted_at_once(self) -> None:
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID)
+
+        (bought,) = self._import().added
+
+        assert (bought.paid_on, bought.payment_date_missing) == (ISSUED, False)
+        assert purchases.vat_months(bought)[0] == self.NOVEMBER
+
+    def test_a_payment_after_the_invoice_came_is_not_taken(self) -> None:
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID.replace("2026-11-20", "2026-11-21"))
+
+        (bought,) = self._import().added
+
+        assert (bought.paid_on, bought.payment_date_missing) == (None, True)
+
+    def test_importing_again_dates_the_payment_of_one_not_answered(self) -> None:
+        bought = self._imported_before()
+
+        imported = self._import()
+
+        bought.refresh_from_db()
+        assert (imported.added, imported.dated) == ((), (bought,))
+        assert (bought.paid_on, bought.vat_month, bought.amount_pln) == (ISSUED, self.NOVEMBER, D(123))
+        assert self._import() == purchase_import.NOTHING
+
+    def test_importing_again_leaves_one_answered_as_it_is(self) -> None:
+        bought = self._imported_before()
+        purchases.answer(bought, deduct=True)
+
+        assert self._import() == purchase_import.NOTHING
+        bought.refresh_from_db()
+        assert bought.paid_on is None
+
+    def _taken_at_midnight(self) -> None:
+        """An invoice sent in the last second of November and numbered in December."""
+        xml = supplier_invoice("FV/1", AT_23, issued=datetime.date(2026, 11, 30), buyer_nip=ME)
+        sent = datetime.datetime(2026, 11, 30, 23, 59, 59, 500000, tzinfo=POLAND_TZ)
+        with mock.patch("wad.fakes.ksef.now_in_poland", return_value=sent):
+            assert "-20261130-" in fa3.issued_elsewhere(self.ksef, self.user.pk, xml, nip=SUPPLIER)
+
+    def test_one_is_received_on_the_day_it_is_numbered(self) -> None:
+        """Also once answered, and with the number's day still where the metadata can't be read."""
+        self._taken_at_midnight()
+
+        (bought,) = self._import().added
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 12, 1), datetime.date(2026, 12, 1))
+        self._edit(bought, deduct="yes")
+        bought.refresh_from_db()
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 12, 1), datetime.date(2026, 12, 1))
+
+    def test_without_the_metadata_it_is_the_day_in_the_number(self) -> None:
+        self._taken_at_midnight()
+
+        with (
+            mock.patch("wad.fakes.ksef._metadata", return_value={}),
+            self.assertLogs("wad.ksef.reading", "WARNING") as logged,
+        ):
+            (bought,) = self._import().added
+
+        assert bought.received_on == datetime.date(2026, 11, 30)
+        assert "FV/1" not in "".join(logged.output)
+
+    def test_one_imported_before_keeps_its_day_and_its_filed_month(self) -> None:
+        self._taken_at_midnight()
+        with mock.patch.object(reading, "_received", return_value={}):
+            (bought,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._file(11)
+
+        assert self._import() == purchase_import.NOTHING
+        bought.refresh_from_db()
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 11, 30), self.NOVEMBER)
 
 
 class ConversionTests(PurchaseImportTestCase):

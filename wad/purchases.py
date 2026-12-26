@@ -273,7 +273,7 @@ def submitted(
     invoice_date = entries.submitted_date(data, "invoice_date", errors, "Enter the invoice date.")
     service_end = _service_end(data, errors)
     # An invoice in KSeF is received on the day it gets its KSeF number (art. 106na ust. 3 of the VAT
-    # act), which is in the number.
+    # act). A number typed says only the day KSeF took the invoice in, seconds before.
     taken_on = ksef_day(str(fields["ksef_number"]))
     received_on = taken_on or _optional_date(data, "received_on", errors)
     paid_on = _optional_date(data, "paid_on", errors)
@@ -399,7 +399,8 @@ def _month_sent(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> 
 
 
 def ksef_day(number: str) -> datetime.date | None:
-    """The day KSeF gave a number on, which is its second part, or nothing where it is not a KSeF number."""
+    """The day KSeF took in the invoice with this number, its second part, or nothing where it is not a KSeF
+    number."""
     if not entries.KSEF_NUMBER.fullmatch(number):
         return None
 

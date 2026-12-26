@@ -39,6 +39,7 @@ import enum
 import hashlib
 import io
 import json
+import re
 import secrets
 import zipfile
 from typing import TYPE_CHECKING, Self
@@ -127,6 +128,9 @@ DEFAULT_REASON = "Refused by the fake KSeF."
 # 32-byte AES key and a 16-byte initialization vector. Distinctive, so a test can tell it was stored.
 AES_KEY = base64.b64encode(b"fake-ksef-aes-key".ljust(32, b"-")).decode()
 IV = base64.b64encode(b"fake-ksef-iv".ljust(16, b"-")).decode()
+
+# How long after an invoice is taken in it gets its KSeF number.
+NUMBERED_AFTER = datetime.timedelta(seconds=1)
 
 # How long a session stays open, as KSeF gives one.
 SESSION_LIFETIME = datetime.timedelta(hours=12)
@@ -399,7 +403,11 @@ class Ksef:
             elif accepted:
                 connection.execute(
                     "UPDATE ksef_invoices SET code = ?, ksef_number = ? WHERE reference = ?",
-                    (ACCEPTED, _ksef_number(row["nip"], now_in_poland()), reference),
+                    (
+                        ACCEPTED,
+                        _ksef_number(row["nip"], datetime.datetime.fromisoformat(row["received_at"])),
+                        reference,
+                    ),
                 )
             else:
                 connection.execute(
@@ -670,7 +678,7 @@ class Ksef:
                 raise _not_held(what)
 
             rows = connection.execute(
-                "SELECT i.nip, i.ksef_number, i.number, i.xml, i.received_at FROM ksef_invoices i "
+                "SELECT i.nip, i.ksef_number, i.kind, i.number, i.xml, i.hash, i.received_at FROM ksef_invoices i "
                 "JOIN ksef_sessions s ON s.reference = i.session_reference "
                 "WHERE i.environment = ? AND s.owner IS ? AND i.code = ? ORDER BY i.rowid",
                 (environment, export["owner"], ACCEPTED),
@@ -679,7 +687,7 @@ class Ksef:
         def held(row: sqlite3.Row) -> bool:
             xml = bytes(row["xml"])
             party = row["nip"] if export["role"] == "seller" else _buyer_nip(xml)
-            day = _issue_date(xml) if export["date_type"] == "issue_date" else _day(row["received_at"])
+            day = _issue_date(xml) if export["date_type"] == "issue_date" else _day(_numbered_at(row))
 
             return party == nip and export["first_day"] <= day <= export["last_day"]
 
@@ -691,15 +699,7 @@ class Ksef:
         with zipfile.ZipFile(buffer, "w") as archive:
             for row in exported:
                 archive.writestr(f"{row['ksef_number']}.xml", bytes(row["xml"]))
-            metadata = [
-                {
-                    "ksefNumber": row["ksef_number"],
-                    "invoiceNumber": row["number"],
-                    "issueDate": _issue_date(bytes(row["xml"])),
-                }
-                for row in exported
-            ]
-            archive.writestr("_metadata.json", json.dumps({"invoices": metadata}))
+            archive.writestr("_metadata.json", json.dumps({"invoices": [_metadata(row) for row in exported]}))
 
         return buffer.getvalue()
 
@@ -1075,6 +1075,48 @@ def _day(moment: datetime.datetime | str) -> str:
         moment = datetime.datetime.fromisoformat(moment)
 
     return moment.astimezone(POLAND_TZ).date().isoformat()
+
+
+def _numbered_at(row: sqlite3.Row) -> datetime.datetime:
+    """When an invoice got its KSeF number, whose date is that of when it was taken in, a moment before."""
+    return datetime.datetime.fromisoformat(row["received_at"]) + NUMBERED_AFTER
+
+
+def _metadata(row: sqlite3.Row) -> dict[str, object]:
+    """What an export's `_metadata.json` says of an invoice, its times in UTC as KSeF gives them."""
+    xml = bytes(row["xml"])
+    document = etree.fromstring(xml, schema.parser())
+    totals = {
+        name: sum(
+            float(each.text or 0) for each in document.iter("{*}*") if re.fullmatch(name, etree.QName(each).localname)
+        )
+        for name in (r"P_13_\d+(_\d+)?", r"P_14_\d+", "P_15")
+    }
+    net, vat, gross = totals.values()
+    taken_in = datetime.datetime.fromisoformat(row["received_at"]).astimezone(datetime.UTC).isoformat()
+    numbered = _numbered_at(row).astimezone(datetime.UTC).isoformat()
+    buyer_nip = _buyer_nip(xml)
+
+    return {
+        "ksefNumber": row["ksef_number"],
+        "invoiceNumber": row["number"],
+        "issueDate": _issue_date(xml),
+        "invoicingDate": taken_in,
+        "acquisitionDate": numbered,
+        "permanentStorageDate": numbered,
+        "seller": {"nip": row["nip"]},
+        "buyer": {"identifier": {"type": "Nip", "value": buyer_nip} if buyer_nip else {"type": "None"}},
+        "netAmount": net,
+        "grossAmount": gross,
+        "vatAmount": vat,
+        "currency": document.findtext(f".//{{{fa3.NAMESPACE}}}KodWaluty"),
+        "invoicingMode": "Online",
+        "invoiceType": "".join(part.capitalize() for part in row["kind"].split("_")),
+        "formCode": {"systemCode": "FA (3)", "schemaVersion": "1-0E", "value": "FA"},
+        "isSelfInvoicing": False,
+        "hasAttachment": False,
+        "invoiceHash": row["hash"],
+    }
 
 
 def _issue_date(xml: bytes) -> str:

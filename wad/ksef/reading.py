@@ -48,6 +48,7 @@ from ksef2 import (
     KSeFExportTimeoutError,
     KSeFPermissionDeniedError,
     KSeFRateLimitError,
+    KSeFResponseValidationError,
     KSeFTransportError,
 )
 from ksef2.models import InvoiceMetadataParams, InvoicesFilter
@@ -61,7 +62,7 @@ from wad.ksef import sending
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
 
-    from ksef2.clients import ExportJob
+    from ksef2.clients import ExportedInvoices, ExportJob
     from ksef2.models import InvoicePackage
 
     from wad.models import Seller
@@ -218,9 +219,13 @@ class SupplierInvoice:
     supplier_name: str = ""
     supplier_nip: str = ""
     issued_on: datetime.date | None = None
+    # The day KSeF gave it its number, in Poland, where the export says.
+    received_on: datetime.date | None = None
     # The last day of the period it bills, or the last day of a delivery or a service on it, or the last
     # payment an advance invoice is for.
     service_end: datetime.date | None = None
+    # The day it states it was paid in full by.
+    paid_on: datetime.date | None = None
     currency: str = ""
     # Of its lines with VAT alone, in the invoice's currency, and that VAT in PLN.
     net: decimal.Decimal = decimal.Decimal(0)
@@ -239,12 +244,12 @@ class SupplierInvoice:
 
 @dataclasses.dataclass(frozen=True)
 class _Wanted[T]:
-    """Which of the seller's invoices an export holds, and what is read of each: its role on them, the
-    date their range goes by, and what the user is told where there are too many."""
+    """Which of the seller's invoices an export holds, and what is read of its package, by KSeF number:
+    its role on them, the date their range goes by, and what the user is told where there are too many."""
 
     role: Literal["seller", "buyer"]
     date_type: Literal["issue_date", "permanent_storage"]
-    read: Callable[[str, bytes], T]
+    read: Callable[[ExportedInvoices], dict[str, T]]
     too_many: str
 
 
@@ -292,7 +297,7 @@ def _exported[T](
             # package is checked again here, after the download.
             exported = export.wait(timeout=max(deadline - time.monotonic(), 0), poll_interval=POLL_INTERVAL)
             _whole(seller, exported.package, wanted.too_many)
-            found.update(_read_all(wanted.read, exported.invoices()))
+            found.update(wanted.read(exported))
 
     return list(found.values())
 
@@ -449,6 +454,33 @@ def _read_all[T](read_one: Callable[[str, bytes], T], invoices: Iterable[tuple[s
     return turns.read(every, wait=WAIT)
 
 
+def _read_purchases(exported: ExportedInvoices) -> dict[str, SupplierInvoice]:
+    """Suppliers' invoices in a package, each with the day it was received on (`_received`)."""
+    received = _received(exported)
+
+    return {
+        ksef_number: dataclasses.replace(invoice, received_on=received.get(ksef_number))
+        for ksef_number, invoice in _read_all(read_purchase, exported.invoices()).items()
+    }
+
+
+def _received(exported: ExportedInvoices) -> dict[str, datetime.date]:
+    """The day in Poland KSeF gave each invoice of a package its number on, by that number, which is when the
+    buyer received it (art. 106na ust. 3 of the VAT act). The day in the number is the one KSeF took the
+    invoice in on, which is the day before for one sent just before midnight
+    (https://github.com/CIRFMF/ksef-docs/blob/main/faktury/numer-ksef.md).
+
+    Nothing where the package's metadata can't be read, as the invoices can be without it."""
+    try:
+        metadata = exported.metadata or []
+    except KSeFResponseValidationError:
+        # The error quotes what it could not read, which is other people's data.
+        logger.warning("The metadata of an export from KSeF could not be read")
+        return {}
+
+    return {each.ksef_number: each.acquisition_date.astimezone(POLAND_TZ).date() for each in metadata}
+
+
 def read(ksef_number: str, xml: bytes) -> Sale:
     """An invoice of FA(3), or of FA(2) issued in KSeF 1.0, as a `Sale`.
 
@@ -508,6 +540,7 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
     try:
         issued_on = datetime.date.fromisoformat(_text(fa, namespace, "P_1"))
         service_end = _service_end(fa, namespace, issued_on)
+        paid_on = _paid_on(fa, namespace)
         net, vat, vat_pln = (
             sum((_amount(fa, namespace, f"P_{column}") for column in columns), decimal.Decimal(0))
             for columns in (
@@ -545,6 +578,7 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
         supplier_nip=_text(supplier, namespace, "NIP"),
         issued_on=issued_on,
         service_end=service_end,
+        paid_on=paid_on,
         currency=currency,
         net=net,
         vat=vat,
@@ -561,7 +595,7 @@ def read_purchase(ksef_number: str, xml: bytes) -> SupplierInvoice:
 SALES = _Wanted(
     role="seller",
     date_type="issue_date",
-    read=read,
+    read=lambda exported: _read_all(read, exported.invoices()),
     too_many="KSeF holds too many invoices to import. Upload a JPK_EWP instead.",
 )
 
@@ -575,7 +609,7 @@ SALES = _Wanted(
 PURCHASES = _Wanted(
     role="buyer",
     date_type="permanent_storage",
-    read=read_purchase,
+    read=_read_purchases,
     too_many="KSeF holds too many invoices to import. Add your purchases yourself.",
 )
 
@@ -620,6 +654,24 @@ def _service_end(fa: etree._Element, namespace: str, issued_on: datetime.date) -
     done = {_text(fa, namespace, "P_6")} - {""} or _lines_done(fa, namespace, issued_on)
 
     return max((datetime.date.fromisoformat(day.strip()) for day in done), default=issued_on)
+
+
+def _paid_on(fa: etree._Element, namespace: str) -> datetime.date | None:
+    """The day a supplier's invoice states it was paid in full: the day of the one payment, or of the last
+    where several came to all of it (ZnacznikZaplatyCzesciowej 2). Nothing for one paid in part (1), or whose
+    terms alone are stated. An advance invoice states here that the advance was paid."""
+    payment = fa.find(f"{{{namespace}}}Platnosc")
+    if payment is None:
+        return None
+
+    paid = []
+    if _text(payment, namespace, "Zaplacono") == "1":
+        paid = [_text(payment, namespace, "DataZaplaty")]
+    elif _text(payment, namespace, "ZnacznikZaplatyCzesciowej") == "2":
+        parts = payment.iterfind(f"{{{namespace}}}ZaplataCzesciowa")
+        paid = [_text(part, namespace, "DataZaplatyCzesciowej") for part in parts]
+
+    return max(map(datetime.date.fromisoformat, paid), default=None)
 
 
 def _stated_rate(fa: etree._Element, namespace: str) -> decimal.Decimal | None:

@@ -12,7 +12,7 @@
     if (!select) return;
 
     const form = select.form;
-    const value = name => form.elements.namedItem(name).value.trim();
+    const value = name => form.elements.namedItem(name)?.value.trim() ?? '';
     const filed = new Set(select.dataset.filed.split(' '));
     const names = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
     const monthOf = day => day.slice(0, 7);
@@ -49,6 +49,7 @@
         const poland = value('supplier_country') === 'PL';
         const deduct = value('deduct') === 'yes';
         const lowers = /^[-\u2212]/.test(value('vat_charged'));
+        // One imported sends no number, as KSeF says the day it was received.
         const inKsef = value('ksef_number').match(/^\w{10}-(\d{4})(\d\d)(\d\d)-/);
         const received = inKsef ? inKsef.slice(1).join('-') : value('received_on') || value('invoice_date');
         const end = value('service_end');

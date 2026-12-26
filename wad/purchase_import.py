@@ -8,6 +8,7 @@ the user makes (`wad.keys`).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime
 import decimal
@@ -42,7 +43,8 @@ class Imported:
     """What an import did: the purchases it added, those typed before that it found in KSeF, the
     invoices it doesn't cover, each saying why (`SupplierInvoice.not_covered`), the KSeF numbers of
     those it couldn't read, and how many it left out for having no VAT and for being taxed before the
-    purchases kept here (`purchases.kept_from`). A purchase that has its KSeF number is not mentioned."""
+    purchases kept here (`purchases.kept_from`), and the purchases imported before that it gave the payment
+    date their invoice states (`_date_payment`). Any other that has its KSeF number is not mentioned."""
 
     added: tuple[Purchase, ...]
     same: tuple[Same, ...]
@@ -50,6 +52,7 @@ class Imported:
     unread: tuple[str, ...]
     without_vat: int
     too_early: int
+    dated: tuple[Purchase, ...] = ()
 
 
 # What an import with nothing to say did.
@@ -68,7 +71,7 @@ def import_from_ksef(seller: Seller, ksef_token: str, year: int) -> Imported:
 
     imported = _add(seller, read)
     # NBP is asked outside the transaction, which holds the write lock while it lasts.
-    purchases.fill_gaps(imported.added)
+    purchases.fill_gaps([*imported.added, *imported.dated])
 
     return imported
 
@@ -84,9 +87,12 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
     same: list[Same] = []
     not_covered: list[reading.SupplierInvoice] = []
     unread: list[str] = []
+    dated: list[Purchase] = []
     without_vat = too_early = 0
     for invoice in read:
-        if invoice.ksef_number in known.by_ksef_number:
+        if (kept := known.by_ksef_number.get(invoice.ksef_number)) is not None:
+            if _date_payment(seller, kept, invoice):
+                dated.append(kept)
             continue
         if invoice.issued_on is None:
             unread.append(invoice.ksef_number)
@@ -107,7 +113,30 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
             added.append(purchase)
     known.link_corrections()
 
-    return Imported(tuple(added), tuple(same), tuple(not_covered), tuple(unread), without_vat, too_early)
+    return Imported(tuple(added), tuple(same), tuple(not_covered), tuple(unread), without_vat, too_early, tuple(dated))
+
+
+def _date_payment(seller: Seller, purchase: Purchase, invoice: reading.SupplierInvoice) -> bool:
+    """Give a purchase imported before the payment date its invoice states, where it has none and is not
+    answered yet, so no month states it. One answered keeps what the user saw when answering. Gives
+    whether it did."""
+    if not purchase.from_ksef or purchase.deduct is not None or purchase.paid_on is not None:
+        return False
+
+    dated = copy.copy(purchase)
+    dated.paid_on = _paid_on(purchase, invoice)
+    if dated.paid_on is None or purchases.tax_point_errors(seller, dated):
+        return False
+
+    purchases.store(purchase, {"paid_on": dated.paid_on})
+
+    return True
+
+
+def _paid_on(purchase: Purchase, invoice: reading.SupplierInvoice) -> datetime.date | None:
+    """The payment date an invoice states, unless it is after the day it was received: it states only payments
+    made before it was issued, so that is a date to pay by, entered wrongly."""
+    return invoice.paid_on if invoice.paid_on and invoice.paid_on <= purchase.received else None
 
 
 class _Known:
@@ -194,7 +223,7 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         description=invoice.items[: purchases.LONGEST["description"]],
         invoice_number=invoice.number,
         invoice_date=invoice.issued_on,
-        received_on=purchases.ksef_day(invoice.ksef_number),
+        received_on=invoice.received_on or purchases.ksef_day(invoice.ksef_number),
         service_end=invoice.service_end,
         ksef_number=invoice.ksef_number,
         from_ksef=True,
@@ -207,6 +236,7 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         vat_charged=invoice.vat,
         vat_charged_pln=invoice.vat_pln,
     )
+    purchase.paid_on = _paid_on(purchase, invoice)
     if invoice.currency == nbp.PLN:
         purchase.amount_pln, purchase.net_pln = invoice.total, invoice.net
     elif invoice.rate is not None:

@@ -4617,6 +4617,8 @@ def _imported_sentence(seller: Seller, imported: purchase_import.Imported) -> st
     else:
         said = ["No purchases added."]
 
+    if imported.dated:
+        said.append(f"Filled in {len(imported.dated)} payment date{pluralize(len(imported.dated))}.")
     if imported.without_vat:
         said.append(f"Left out {imported.without_vat} invoice{pluralize(imported.without_vat)} without VAT.")
     if imported.too_early:

@@ -433,7 +433,7 @@ i biurowa).
 - If you have already answered it, open the purchase and enter the invoice date in **Service period ends**.
 
 For anything else you pay in advance, such as a yearly subscription, enter the day you paid in **Paid on**. Until you
-do, the VAT is deducted in the month the period ends.
+do, the VAT is deducted in the month the period ends. An invoice from KSeF that says when it was paid fills it in.
 
 #### Corrections from suppliers {#vat-supplier-corrections}
 
