@@ -378,7 +378,7 @@ def changed(read: Month, filed: VatReturn) -> Parts:
     declaration = dataclasses.replace(read, carried_in=carried_in, refund=filed.refund).declaration
 
     return Parts(
-        records=_records_digest(read) != filed.records,
+        records=filed.records not in (_records_digest(read), _records_digest(read, by_tax_point=True)),
         declaration=_digest(declaration) != filed.declaration,
     )
 
@@ -878,13 +878,17 @@ def _stated_number(country: str, number: str) -> tuple[str, str]:
     return country, re.sub(r"[^0-9A-Z]", "", number.upper()) or jpk_v7m.NO_NUMBER
 
 
-def _records_digest(read: Month) -> str:
+def _records_digest(read: Month, *, by_tax_point: bool = False) -> str:
     """A digest of what the month's records state. A purchase's KSeF number is in it only where there is
     one: the files made before rows had the field were kept without it, and would all ask for a
-    correction."""
+    correction.
+
+    The purchases deducted are put in the order of what their rows state. The month has them by tax point,
+    which no row states, so a new payment date alone would move them and ask for a correction. The files
+    made before that were kept `by_tax_point`."""
     bought = [row if row.ksef_number else row[:-1] for row in read.purchase_rows]
 
-    return _digest([read.sales_rows, bought])
+    return _digest([read.sales_rows, bought if by_tax_point else sorted(bought)])
 
 
 def _digest(part: object) -> str:

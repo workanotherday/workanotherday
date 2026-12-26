@@ -247,6 +247,15 @@ class DigestTests(VatTestCase):
         assert filed.records == "fb14c6bcdfeb76dc3a5908b9f3dc047eb95e343393d8f6547f629bbf8e70cb7b"
         assert filed.declaration == "fe7f4f9f7cda41d6d39814432db653365ca2894a9e79ef25576dd6d155f7fb93"
 
+    def test_a_month_filed_with_its_purchases_by_tax_point_still_reads_as_filed(self) -> None:
+        self._purchase("1000.00", invoice_number="IE-2", service_end=datetime.date(2026, 11, 10))
+        self._purchase("2000.00", invoice_number="IE-1", service_end=datetime.date(2026, 11, 20))
+        filed = self._filed()
+        filed.records = vat._records_digest(self._month(), by_tax_point=True)
+
+        assert filed.records != vat._records_digest(self._month())
+        assert not any(vat.changed(self._month(), filed))
+
 
 class DeclarationTests(VatTestCase):
     def test_a_purchase_not_deducted_is_paid_and_one_deducted_is_not(self) -> None:

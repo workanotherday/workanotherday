@@ -421,12 +421,13 @@ by its KSeF number.
 
 You can deduct the VAT on phone, internet, energy, rent and leasing in the month you received the invoice or in one of
 the next three, even if you haven't paid or the period it covers ends later (art. 19a ust. 5 pkt 4 and art. 86 ust. 11).
+The same goes for water, sewage, waste collection, security, and ongoing legal or office services (stała obsługa prawna
+i biurowa).
 
 - If you add the invoice yourself, enter the invoice date in **Service period ends**.
-- If it comes from KSeF, its VAT is deducted in the month its period ends. If you paid before that, enter the day in
-  **Paid on** to deduct it sooner.
-- If Work Another Day would deduct it after these four months, choose **No** and file the JPK_V7M of one of them
-  elsewhere, with this VAT.
+- If it comes from KSeF and its period ends in a later month than you received it, tick **Phone, internet, energy, rent
+  or leasing** under **Deduct VAT?**. Otherwise its VAT is deducted in the month its period ends, which can be too late.
+- If you have already answered it, open the purchase and enter the invoice date in **Service period ends**.
 
 For anything else you pay in advance, such as a yearly subscription, enter the day you paid in **Paid on**. Until you
 do, the VAT is deducted in the month the period ends.
@@ -437,6 +438,8 @@ A supplier's correction is a purchase of its own.
 
 - A correction imported from KSeF gets the same answer as the invoice it corrects. If it corrects several invoices, or
   one that is not in your purchases, choose the answer yourself.
+- If a correction raises the VAT on [phone, energy, rent or leasing](#vat-by-invoice), tick it for the correction too, or
+  enter the correction's date in its **Service period ends**.
 - If you add one yourself, enter the differences, with a minus where it lowers the invoice.
 
 A correction that lowers the VAT counts in the month you received it, or in the month you deduct the invoice if that is
@@ -1002,8 +1005,6 @@ page.
   - a purchase from abroad that is not covered above;
   - an invoice from a supplier in Poland with reverse charge (odwrotne obciążenie);
   - VAT to deduct on an invoice with cash accounting (metoda kasowa) you paid that month;
-  - VAT to deduct on a [phone, energy, rent or leasing](#vat-by-invoice) invoice whose period ends too late to
-    deduct it here;
   - VAT to take back on an [invoice unpaid for 90 days](#vat-unpaid), or to deduct again once you pay it;
   - an invoice issued or paid before the end of the period it bills. If you were paid in an earlier month, file that
     month elsewhere too;

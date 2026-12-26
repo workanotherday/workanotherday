@@ -503,3 +503,41 @@ def test_a_correction_offers_the_month_of_an_invoice_deducted_much_later(add_pur
     page.wait_for_url("**/2027/purchases/")
     correction.refresh_from_db()
     assert correction.vat_month == datetime.date(2027, 11, 1)
+
+
+def test_an_imported_lease_is_deducted_from_the_month_it_was_received_in(add_purchase: Page) -> None:
+    """Its period ends later, so its form says which date to enter, which brings the months forward."""
+    page = add_purchase
+    purchase = Purchase.objects.create(
+        seller=Seller.objects.get(),
+        supplier_name="Leasing Sp. z o.o.",
+        supplier_country="PL",
+        supplier_vat_number="1234563218",
+        invoice_number="FV/1",
+        invoice_date=datetime.date(2026, 11, 20),
+        service_end=datetime.date(2027, 3, 31),
+        ksef_number="1234563218-20261120-0100A0C0FFEE-12",
+        from_ksef=True,
+        amount=123,
+        net=100,
+        vat_charged=23,
+        vat_charged_pln=23,
+        currency="PLN",
+    )
+
+    page.goto(reverse("purchase_edit", kwargs={"pk": purchase.pk}))
+
+    note = page.get_by_text("For phone, internet, energy, rent or leasing, enter the invoice date.")
+    end, month = page.get_by_label("Service period ends"), page.locator("#deducted_in")
+    expect(note).to_be_visible()
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
+    expect(month.locator("option:checked")).to_have_text("March 2027")
+    end.fill("2026-11-20")
+    end.blur()
+    expect(note).to_be_hidden()
+    expect(month.locator("option")).to_have_text(["November 2026", "December 2026", "January 2027", "February 2027"])
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.wait_for_url("**/2026/purchases/")
+
+    purchase.refresh_from_db()
+    assert (purchase.service_end, purchase.vat_month) == (datetime.date(2026, 11, 20), datetime.date(2026, 11, 1))
