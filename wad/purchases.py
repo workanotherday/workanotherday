@@ -246,14 +246,18 @@ def _same_vat_number(one: Purchase, other: Purchase) -> bool:
     )
 
 
-def rate_sent(data: QueryDict | Mapping[str, str]) -> decimal.Decimal | None:
+def rate_sent(data: QueryDict | Mapping[str, str], stored: Purchase | None = None) -> decimal.Decimal | None:
     """NBP's rate for the date of the invoice a form sent, for `submitted` to check its VAT in PLN by.
-    Nothing where there is no such VAT or it is confirmed already, or NBP gives no rate.
+    Nothing where there is no such VAT, it is confirmed already or the amounts are as `stored`, or NBP
+    gives no rate.
 
     Asked before the transaction the purchase is saved in, which holds the write lock while it lasts."""
     currency = str(data.get("currency", "")).strip().upper()
     from_poland = str(data.get("supplier_country", "")).strip().upper() == POLAND
     if not (from_poland and data.get("vat_charged_pln")) or data.get("amounts_confirmed"):
+        return None
+
+    if stored is not None and _amounts(data) == _amounts(stored_form(stored)):
         return None
 
     invoice_date = entries.submitted_date(data, "invoice_date", {}, "")
@@ -263,6 +267,11 @@ def rate_sent(data: QueryDict | Mapping[str, str]) -> decimal.Decimal | None:
     conversion = converted(decimal.Decimal(1), currency, before=invoice_date)
 
     return conversion.rate if conversion else None
+
+
+def _amounts(data: QueryDict | Mapping[str, str]) -> list[str]:
+    """What a form sent that `_to_confirm` asks about."""
+    return [str(data.get(name, "")) for name in ("amount", "currency", "net", "vat_charged", "vat_charged_pln")]
 
 
 def submitted(
@@ -493,7 +502,7 @@ def ksef_day(number: str) -> datetime.date | None:
 def _text(data: QueryDict | Mapping[str, str], field: str, errors: dict[str, str], missing: str = "") -> str:
     """A line of text the form sent, no longer than the model keeps, without the hidden characters a JPK_V7M
     can't state, which come in with text pasted from a PDF. Required where `missing` says what to enter."""
-    words = (schema.UNWRITABLE.sub("", word) for word in str(data.get(field, "")).split())
+    words = (schema.writable(word) for word in str(data.get(field, "")).split())
     value = " ".join(word for word in words if word)
     longest = LONGEST[field]
     if not value and missing:

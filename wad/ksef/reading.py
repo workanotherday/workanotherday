@@ -457,10 +457,13 @@ def _read_all[T](read_one: Callable[[str, bytes], T], invoices: Iterable[tuple[s
 def _read_purchases(exported: ExportedInvoices) -> dict[str, SupplierInvoice]:
     """Suppliers' invoices in a package, each with the day it was received on (`_received`)."""
     received = _received(exported)
+    invoices = _read_all(read_purchase, exported.invoices())
+    if undated := len(invoices.keys() - received.keys()):
+        logger.warning("An export from KSeF doesn't say when %s of its %s invoices came", undated, len(invoices))
 
     return {
         ksef_number: dataclasses.replace(invoice, received_on=received.get(ksef_number))
-        for ksef_number, invoice in _read_all(read_purchase, exported.invoices()).items()
+        for ksef_number, invoice in invoices.items()
     }
 
 
@@ -474,8 +477,7 @@ def _received(exported: ExportedInvoices) -> dict[str, datetime.date]:
     try:
         metadata = exported.metadata or []
     except KSeFResponseValidationError:
-        # The error quotes what it could not read, which is other people's data.
-        logger.warning("The metadata of an export from KSeF could not be read")
+        # Not logged, as it quotes what it could not read, which is other people's data.
         return {}
 
     return {each.ksef_number: each.acquisition_date.astimezone(POLAND_TZ).date() for each in metadata}

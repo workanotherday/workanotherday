@@ -4642,7 +4642,9 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
         "same": [
             {
                 "purchase": str(same.purchase.pk),
+                "supplier": same.invoice.supplier_nip,
                 "number": same.invoice.number,
+                "issued_on": str(same.invoice.issued_on),
                 "ksef_number": same.invoice.ksef_number,
                 "currency": same.invoice.currency,
                 "net": str(same.invoice.net),
@@ -4667,7 +4669,8 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
 def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[str, Any]:
     """What the last import left to do on the seller's purchases, until the next one: the invoices not
     imported, and the purchases typed before that KSeF holds too, by their number (`same`) or only by their
-    date and total (`alike`), each until a purchase has its KSeF number."""
+    date and total (`alike`), each until a purchase has its KSeF number. One changed since to be alike in
+    neither is left out, as the next import adds the invoice."""
     left = request.session.get(LEFT_BY_IMPORT)
     if left is None or left["seller"] != str(seller.pk):
         return {}
@@ -4685,9 +4688,20 @@ def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[s
         if purchase is None or each["ksef_number"] in added or purchase.ksef_number in offered:
             continue
 
-        numbered_alike = purchase.invoice_number.casefold() == each["number"].casefold()
-        amounts = {name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")}
-        (same if numbered_alike else alike).append({**each, **amounts, "purchase": purchase})
+        shown = {
+            **each,
+            **{name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")},
+            "purchase": purchase,
+        }
+        if purchase.invoice_number.casefold() == each["number"].casefold():
+            same.append(shown)
+        elif (
+            purchase.supplier_vat_number,
+            str(purchase.invoice_date),
+            purchase.currency,
+            purchase.amount,
+        ) == (each["supplier"], each["issued_on"], each["currency"], shown["total"]):
+            alike.append(shown)
 
     return {"not_imported": not_imported, "same": same, "alike": alike}
 
@@ -4745,7 +4759,7 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
     pdf, refusal = _purchase_pdf_sent(request)
-    rate = purchases.rate_sent(request.POST)
+    rate = purchases.rate_sent(request.POST, vat_payers_purchase(request, pk))
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
         known = purchases.same_invoice(purchase)

@@ -141,8 +141,11 @@ def _date_payment(seller: Seller, purchase: Purchase, invoice: reading.SupplierI
 
 def _paid_on(purchase: Purchase, invoice: reading.SupplierInvoice) -> datetime.date | None:
     """The payment date an invoice states, unless it is after the day it was received: it states only payments
-    made before it was issued, so that is a date to pay by, entered wrongly."""
-    return invoice.paid_on if invoice.paid_on and invoice.paid_on <= purchase.received else None
+    made before it was issued, so that is a date to pay by, entered wrongly. A purchase imported before can
+    have an earlier day of receipt than KSeF states (`purchases.ksef_day`)."""
+    received = invoice.received_on or purchase.received
+
+    return invoice.paid_on if invoice.paid_on and invoice.paid_on <= received else None
 
 
 class _Known:
@@ -153,6 +156,9 @@ class _Known:
         self._all: list[Purchase] = []
         self.by_ksef_number: dict[str, Purchase] = {}
         self._by_number: dict[tuple[str, str, int], list[Purchase]] = {}
+        # Those typed without a KSeF number, and which of them were offered (`typed_otherwise`).
+        self._by_date_and_total: dict[tuple[object, ...], list[Purchase]] = {}
+        self._offered: set[Purchase] = set()
         for purchase in seller.purchases.filter(supplier_country=POLAND):
             self.add(purchase)
 
@@ -162,6 +168,8 @@ class _Known:
             self.by_ksef_number[purchase.ksef_number] = purchase
         key = _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date)
         self._by_number.setdefault(key, []).append(purchase)
+        if not (purchase.from_ksef or purchase.ksef_number):
+            self._by_date_and_total.setdefault(_date_and_total(purchase), []).append(purchase)
 
     def typed(self, imported: Purchase) -> Purchase | None:
         """The purchase typed with an imported one's supplier, number and year and without a KSeF number, or,
@@ -175,16 +183,25 @@ class _Known:
 
     def typed_otherwise(self, imported: Purchase, stated: set[tuple[str, str, int]]) -> Purchase | None:
         """The purchase typed with an imported one's supplier, date and total, but another number and no KSeF
-        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has (`stated`) is that one."""
+        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has (`stated`) is that one.
+
+        Of several, the one whose number has the same letters and digits comes first, then one not offered for
+        another invoice yet: one never offered would be taken for an invoice KSeF doesn't have."""
         found = [
             purchase
-            for purchase in self._all
-            if not (purchase.from_ksef or purchase.ksef_number)
-            and _date_and_total(purchase) == _date_and_total(imported)
-            and _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date) not in stated
+            for purchase in self._by_date_and_total.get(_date_and_total(imported), [])
+            if _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date) not in stated
         ]
+        if not found:
+            return None
 
-        return next(iter(found), None)
+        number = _letters_and_digits(imported.invoice_number)
+        offered = min(
+            found, key=lambda each: (_letters_and_digits(each.invoice_number) != number, each in self._offered)
+        )
+        self._offered.add(offered)
+
+        return offered
 
     def link_corrections(self) -> None:
         """Link each correction to the invoice it names once both are here, whichever came first, and answer
@@ -228,6 +245,10 @@ class _Known:
 
 def _number_key(nip: str, number: str, issued_on: datetime.date) -> tuple[str, str, int]:
     return nip, number.casefold(), issued_on.year
+
+
+def _letters_and_digits(number: str) -> str:
+    return "".join(filter(str.isalnum, number)).casefold()
 
 
 def _date_and_total(purchase: Purchase) -> tuple[object, ...]:

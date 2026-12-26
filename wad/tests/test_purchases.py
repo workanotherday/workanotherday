@@ -662,9 +662,12 @@ class PolishRefusalTests(PolishTestCase):
         with patch("wad.purchases.converted", side_effect=converted):
             purchase = self._added(currency="EUR", vat_charged_pln="98.90")
             self._edit(purchase, vat_charged_pln="98.91")
+            # The amounts are not checked again where none changes.
+            purchase.refresh_from_db()
+            self._edit(purchase, description="Phone")
 
-        # Each is saved, and converted after it.
-        assert asked_in == [outside] * 4
+        # Asked for the check of the first two, and converted after each is saved.
+        assert asked_in == [outside] * 5
 
     def test_a_tax_point_before_the_registration(self) -> None:
         """Whenever the invoice was received: it was not bought by an active VAT payer."""

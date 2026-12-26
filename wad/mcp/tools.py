@@ -1845,8 +1845,8 @@ def create_purchase(user: User, arguments: dict) -> dict:
 
 def update_purchase(user: User, arguments: dict) -> dict:
     """Save a purchase's form with the fields given changed, as Save on the page does."""
-    stored = purchases.stored_form(_owned_purchase(user, arguments))
-    rate = purchases.rate_sent(_purchase_form(stored, arguments))
+    stored = _owned_purchase(user, arguments)
+    rate = purchases.rate_sent(_purchase_form(purchases.stored_form(stored), arguments), stored)
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
         form = _purchase_form(purchases.stored_form(purchase), arguments)
