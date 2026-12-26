@@ -63,6 +63,9 @@ class SendTestCase(ReturnTestCase):
         self.gateway = self.enterContext(edeklaracje.talking_to())
 
         self._issued_in(3)
+        self._produce()
+
+    def _produce(self) -> None:
         with today_is(AFTER_IT):
             self.client.post(
                 reverse("tax_return_create", kwargs={"pk": self.seller.pk, "year": FORM_YEAR}),
@@ -721,6 +724,19 @@ class RefusedBeforeSendingTests(SendTestCase):
         assert response.json()["error"] == sending.CHANGED
         assert not self.gateway.requests
 
+    def test_a_hidden_character_in_the_name_holds_up_no_return(self) -> None:
+        """XML has no form for one. The return and its authorisation name the seller alike without it."""
+        self.tax_return.delete()
+        Seller.objects.filter(pk=self.seller.pk).update(last_name="Sar\x02niecki", residence_street="Pol\x0bna")
+        self._produce()
+
+        assert self._send().json()["in_flight"]
+
+        sent = etree.fromstring(self.gateway.sent())
+        assert authorisation.person(sent[-1]) == authorisation.taxpayer(sent)
+        assert sent[-1].findtext(f"{SIGNATURE}Nazwisko") == "Sarniecki"
+        assert sent.findtext(".//{*}Ulica") == "Polna"
+
     def test_a_return_the_year_has_moved_on_from_is_refused(self) -> None:
         """Produced before a payment was recorded, it would state that ryczałt as still to pay."""
         TaxPayment.objects.create(
@@ -1308,6 +1324,15 @@ class VatUeSendTests(VatUeSendTestCase):
         assert "<KodFormularza>VAT-UE</KodFormularza>" in stored.upo
         assert "Filed " in self._page()
         assert 'id="send-form"' not in self._page()
+
+    def test_a_hidden_character_in_the_name_holds_up_no_vat_ue(self) -> None:
+        self.document.delete()
+        Seller.objects.filter(pk=self.seller.pk).update(first_name="To\x02masz")
+
+        self.document = self._produced()
+
+        assert self._send().json()["in_flight"]
+        assert etree.fromstring(self.gateway.sent())[-1].findtext(f"{SIGNATURE}ImiePierwsze") == "Tomasz"
 
     def test_a_vat_uek_goes_and_is_filed(self) -> None:
         correction = self._filed_then_corrected()

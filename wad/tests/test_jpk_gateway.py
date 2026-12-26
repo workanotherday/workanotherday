@@ -607,9 +607,10 @@ class RefusalTests(GatewayTestCase):
 
     def test_a_hidden_character_holds_up_no_file(self) -> None:
         """XML has no form for a control character, and the texts of an issued invoice can no longer
-        be changed, so the file is produced without it."""
+        be changed, so the file is produced without it. So is one from the seller's name."""
         invoice = Invoice.objects.get()
         invoice.lines.update(description="Pasted\x02 service")
+        Seller.objects.update(last_name="Sar\x02niecki")
 
         self._refused_as_outdated()
 
@@ -617,6 +618,7 @@ class RefusalTests(GatewayTestCase):
         self.client.post(reverse("filing_create", kwargs={"pk": self.seller.pk, "year": YEAR}))
         self.filing = Filing.objects.get()
         assert b"<jpk:K_10>Pasted service</jpk:K_10>" in bytes(self.filing.xml)
+        assert b"Nazwisko>Sarniecki</" in bytes(self.filing.xml)
         assert self._send().status_code == 200
 
     def test_a_file_in_flight_is_not_sent_a_second_time(self) -> None:

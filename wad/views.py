@@ -4658,6 +4658,8 @@ def _imported_sentence(seller: Seller, imported: purchase_import.Imported) -> st
     else:
         said = ["No purchases added."]
 
+    if imported.dated:
+        said.append(f"Filled in {len(imported.dated)} payment date{pluralize(len(imported.dated))}.")
     if imported.without_vat:
         said.append(f"Left out {imported.without_vat} invoice{pluralize(imported.without_vat)} without VAT.")
     if imported.too_early:
@@ -4681,6 +4683,9 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
         "same": [
             {
                 "purchase": str(same.purchase.pk),
+                "supplier": same.invoice.supplier_nip,
+                "number": same.invoice.number,
+                "issued_on": str(same.invoice.issued_on),
                 "ksef_number": same.invoice.ksef_number,
                 "currency": same.invoice.currency,
                 "net": str(same.invoice.net),
@@ -4704,28 +4709,42 @@ def _keep_left_by_import(request: AuthenticatedHttpRequest, seller: Seller, impo
 
 def _left_by_import(request: AuthenticatedHttpRequest, seller: Seller) -> dict[str, Any]:
     """What the last import left to do on the seller's purchases, until the next one: the invoices not
-    imported, and the purchases typed before that KSeF holds too, each until a purchase has its KSeF
-    number."""
+    imported, and the purchases typed before that KSeF holds too, by their number (`same`) or only by their
+    date and total (`alike`), each until a purchase has its KSeF number. One changed since to be alike in
+    neither is left out, as the next import adds the invoice."""
     left = request.session.get(LEFT_BY_IMPORT)
     if left is None or left["seller"] != str(seller.pk):
         return {}
 
-    numbers = [invoice["ksef_number"] for invoice in left["not_imported"]]
-    added = set(seller.purchases.filter(ksef_number__in=numbers).values_list("ksef_number", flat=True))
+    added = set(seller.purchases.exclude(ksef_number="").values_list("ksef_number", flat=True))
     not_imported = [invoice for invoice in left["not_imported"] if invoice["ksef_number"] not in added]
 
     typed = {str(purchase.pk): purchase for purchase in seller.purchases.filter(from_ksef=False)}
-    same = [
-        {
-            **each,
-            "purchase": typed[each["purchase"]],
-            **{name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")},
-        }
-        for each in left["same"]
-        if each["purchase"] in typed and typed[each["purchase"]].ksef_number != each["ksef_number"]
-    ]
+    offered = {each["ksef_number"] for each in left["same"]}
+    same: list[dict[str, Any]] = []
+    alike: list[dict[str, Any]] = []
+    for each in left["same"]:
+        purchase = typed.get(each["purchase"])
+        # One typed can be offered for two invoices. Saved as one of them, it is not the other.
+        if purchase is None or each["ksef_number"] in added or purchase.ksef_number in offered:
+            continue
 
-    return {"not_imported": not_imported, "same": same}
+        shown = {
+            **each,
+            **{name: decimal.Decimal(each[name]) for name in ("net", "vat", "total")},
+            "purchase": purchase,
+        }
+        if purchase.invoice_number.casefold() == each["number"].casefold():
+            same.append(shown)
+        elif (
+            purchase.supplier_vat_number,
+            str(purchase.invoice_date),
+            purchase.currency,
+            purchase.amount,
+        ) == (each["supplier"], each["issued_on"], each["currency"], shown["total"]):
+            alike.append(shown)
+
+    return {"not_imported": not_imported, "same": same, "alike": alike}
 
 
 def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
@@ -4737,9 +4756,10 @@ def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     # Checked and saved under the write lock, the seller read there: a registration date or first
     # month saved since the form was opened is the one the dates are checked against.
     pdf, refusal = _purchase_pdf_sent(request)
+    rate = purchases.rate_sent(request.POST)
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(request, pk))
-        errors = _store_purchase(request, purchase, pdf, refusal)
+        errors = _store_purchase(request, purchase, pdf, refusal, rate)
 
     return _purchase_stored(request, purchase, None, errors)
 
@@ -4780,10 +4800,11 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
     pdf, refusal = _purchase_pdf_sent(request)
+    rate = purchases.rate_sent(request.POST, vat_payers_purchase(request, pk))
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
         known = purchases.same_invoice(purchase)
-        errors = _store_purchase(request, purchase, pdf, refusal)
+        errors = _store_purchase(request, purchase, pdf, refusal, rate)
 
     return _purchase_stored(request, purchase, purchase, errors, known)
 
@@ -4807,11 +4828,15 @@ def _purchase_pdf_sent(request: AuthenticatedHttpRequest) -> tuple[tuple[str, by
 
 
 def _store_purchase(
-    request: AuthenticatedHttpRequest, purchase: Purchase, pdf: tuple[str, bytes] | None, refusal: str
+    request: AuthenticatedHttpRequest,
+    purchase: Purchase,
+    pdf: tuple[str, bytes] | None,
+    refusal: str,
+    rate: decimal.Decimal | None,
 ) -> dict[str, str]:
-    """Save a purchase as its form sent it, with its PDF, or say what to enter in each field refused.
-    A PDF kept before is replaced by one sent, and removed where the form says so."""
-    fields, errors = purchases.submitted(purchase.seller, request.POST, purchase)
+    """Save a purchase as its form sent it, with its PDF, or say what to enter in each field refused, its
+    VAT in PLN checked by `rate`. A PDF kept before is replaced by one sent, and removed where the form says so."""
+    fields, errors = purchases.submitted(purchase.seller, request.POST, purchase, rate)
     if refusal:
         errors["file"] = refusal
     elif errors and pdf is not None:

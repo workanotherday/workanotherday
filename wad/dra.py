@@ -598,7 +598,7 @@ def _amount(value: decimal.Decimal) -> str:
 
 def _fields(parent: etree._Element, *fields: tuple[str, str]) -> None:
     for name, text in fields:
-        _element(parent, name).text = text
+        _element(parent, name).text = schema.writable(text)
 
 
 def _element(parent: etree._Element, name: str) -> etree._Element:

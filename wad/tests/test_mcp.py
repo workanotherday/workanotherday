@@ -1396,6 +1396,7 @@ class ArgumentTests(CallerMixin, TaxpayerTestCase):
             **PurchaseToolTests.POLISH,
             "currency": "EUR",
             "vat_charged_pln": 966,
+            "amounts_confirmed": True,
             "ksef_number": "",
             "car": True,
             "fixed_asset": True,
@@ -2412,6 +2413,26 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
         created = self._create(**{**self.POLISH, "amount": "-123", "net": -100, "vat_charged": -23.0})
 
         assert created["structuredContent"]["vat_charged_pln"] == "-23.00"
+
+    def test_unusual_amounts_are_saved_once_confirmed(self) -> None:
+        self.publisher.add_rate("EUR", datetime.date(2026, 2, 27), "4.2000")
+        euro = {**self.POLISH, "currency": "EUR"}
+        asked = "amounts_confirmed: At NBP's rate, the VAT is about PLN 966.00. Check the amounts, or confirm them."
+
+        self._refused(self._create(**euro, vat_charged_pln=9660), asked)
+        self._refused(self._create(**euro, vat_charged_pln=9660, amounts_confirmed=False), asked)
+        created = self._create(**euro, vat_charged_pln=9660, amounts_confirmed=True)["structuredContent"]
+        assert created["vat_charged_pln"] == "9660.00"
+
+        def update(**fields: object) -> dict:
+            return self.call("update_purchase", {"purchase_id": created["id"], **fields})
+
+        assert update(description="Desk")["structuredContent"]["description"] == "Desk"
+        self._refused(update(vat_charged_pln=96600), asked)
+        # A new VAT is not checked by the old one in PLN.
+        result = update(vat_charged=23)
+        self._refused(result, "vat_charged_pln: Enter the VAT in PLN.")
+        assert "amounts_confirmed" not in result["content"][0]["text"]
 
     def test_a_purchase_from_poland_without_its_vat_is_refused_by_field(self) -> None:
         result = self._create(**{**self.POLISH, "net": "", "vat_charged": 0, "supplier_vat_number": "123"})

@@ -222,6 +222,11 @@ class ContentTests(DraTestCase):
         assert self.field(self.xml, "II/p7") == "SARNIECKI"
         assert self.field(self.xml, "II/p8") == "TOMASZ"
 
+    def test_a_hidden_character_in_the_name_is_left_out(self) -> None:
+        self.seller.last_name = "Sar\x02niecki"
+
+        assert self.field(self.render(), "II/p7") == "SARNIECKI"
+
     def test_blok_ii_carries_no_id_card(self) -> None:
         """For a payer with no NIP, REGON or PESEL; ePłatnik leaves both fields out."""
         payer = etree.fromstring(self.xml).findall("k:ZUSDRA/k:II/*", NS)

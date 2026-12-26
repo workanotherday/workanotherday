@@ -13,9 +13,11 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils.html import escape
 from ksef2 import ExceptionCode, KSeFApiError, KSeFAuthError, KSeFPermissionDeniedError, KSeFRateLimitError
+from ksef2.clients import ExportedInvoices
 
 from wad import keys, nbp, purchase_import, purchases, vat
-from wad.calendar_utils import LAST_YEAR
+from wad.calendar_utils import LAST_YEAR, POLAND_TZ
+from wad.fakes import fa3
 from wad.fakes.ksef import Ksef, Outcome
 from wad.ksef import reading
 from wad.mcp import tools
@@ -166,6 +168,22 @@ class ReadingTests(SimpleTestCase):
             with self.subTest(case):
                 assert self._read(**invoice).service_end == datetime.date(2026, 11, day)
 
+    def test_the_day_it_was_paid_in_full(self) -> None:
+        parts = "".join(
+            f"<ZaplataCzesciowa><KwotaZaplatyCzesciowej>61.50</KwotaZaplatyCzesciowej>"
+            f"<DataZaplatyCzesciowej>{day}</DataZaplatyCzesciowej></ZaplataCzesciowa>"
+            for day in ("2026-11-19", "2026-11-12")
+        )
+        for case, payment, paid_on in (
+            ("paid at once", "<Zaplacono>1</Zaplacono><DataZaplaty>2026-11-18</DataZaplaty>", 18),
+            ("paid in parts", f"<ZnacznikZaplatyCzesciowej>2</ZnacznikZaplatyCzesciowej>{parts}", 19),
+            ("part of it paid", f"<ZnacznikZaplatyCzesciowej>1</ZnacznikZaplatyCzesciowej>{parts}", None),
+            ("to be paid", "<TerminPlatnosci><Termin>2026-12-04</Termin></TerminPlatnosci>", None),
+            ("nothing said", "", None),
+        ):
+            with self.subTest(case):
+                assert self._read(payment=payment).paid_on == (paid_on and datetime.date(2026, 11, paid_on))
+
     def test_what_a_correction_corrects(self) -> None:
         october = datetime.date(2026, 10, 5)
         read = self._read(LESS, kind="KOR", corrects=[("FV/0", KSEF_NUMBER), ("FV/9", "")], corrected_on=october)
@@ -309,8 +327,7 @@ class ImportTests(PurchaseImportTestCase):
         def unread(ksef_number: str, xml: bytes) -> reading.SupplierInvoice:
             return read_purchase(ksef_number, b"" if ksef_number == broken else xml)
 
-        wanted = reading._Wanted("buyer", "permanent_storage", unread, "")
-        with mock.patch.object(reading, "PURCHASES", wanted):
+        with mock.patch.object(reading, "read_purchase", unread):
             imported = self._import()
 
         assert not imported.added
@@ -346,6 +363,73 @@ class ImportTests(PurchaseImportTestCase):
             assert not imported.added
             assert [(same.purchase, same.invoice.number) for same in imported.same] == [(typed, "fv/11/7")]
 
+    def test_one_typed_with_its_number_written_otherwise_is_offered(self) -> None:
+        """By its supplier, date, currency and total."""
+        typed = self._added(**{**POLISH, "invoice_number": "FV 11 7"}, deduct="yes")
+        self._taken("FV/11/7")
+
+        imported = self._import()
+
+        assert (imported.added, [same.purchase for same in imported.same]) == ((), [typed])
+
+    def test_two_typed_alike_are_offered_each_for_its_own_invoice(self) -> None:
+        """By the letters and digits of the number, whichever KSeF gives first."""
+        first, second = (
+            self._added(**{**POLISH, "invoice_number": number}, deduct="yes") for number in ("FV 1", "FV 2")
+        )
+        self._taken("FV/2")
+        self._taken("FV/1")
+
+        imported = self._import()
+
+        assert {same.invoice.number: same.purchase for same in imported.same} == {"FV/1": first, "FV/2": second}
+
+    def test_one_typed_alike_is_left_for_an_invoice_read_later(self) -> None:
+        second = self._added(**{**POLISH, "invoice_number": "FV 2"}, deduct="yes")
+        other = self._added(**{**POLISH, "invoice_number": "Phone"}, deduct="yes")
+        self._taken("FV/1")
+        self._taken("FV/2")
+        days = (datetime.date(2026, 11, 1), datetime.date(2026, 11, 30))
+        read = reading.purchases(self.seller, TOKEN, taken_from=days[0], taken_to=days[1])
+
+        for descending in (False, True):
+            in_order = sorted(read, key=lambda invoice: invoice.number, reverse=descending)
+            with (
+                self.subTest([invoice.number for invoice in in_order]),
+                mock.patch.object(reading, "purchases", return_value=in_order),
+            ):
+                offered = {same.invoice.number: same.purchase for same in self._import().same}
+                assert offered == {"FV/1": other, "FV/2": second}
+
+    def test_of_two_typed_alike_neither_is_left_out(self) -> None:
+        typed = {self._added(**{**POLISH, "invoice_number": number}, deduct="yes") for number in ("Phone", "Phone 2")}
+        self._taken("FV/1")
+        self._taken("FV/2")
+
+        assert {same.purchase for same in self._import().same} == typed
+
+    def test_one_typed_with_another_number_and_date_or_total_is_another_invoice(self) -> None:
+        self._added(**{**POLISH, "invoice_number": "FV 1", "invoice_date": "2026-11-19"}, deduct="yes")
+        self._added(**{**POLISH, "invoice_number": "FV 2", "amount": "123.01"}, deduct="yes")
+        self._added(**{**POLISH, "invoice_number": "FV 3", "ksef_number": KSEF_NUMBER}, deduct="yes")
+        self._taken("FV/11/7")
+
+        imported = self._import()
+
+        assert (len(imported.added), imported.same) == (1, ())
+
+    def test_one_found_by_its_number_is_not_offered_for_another_invoice(self) -> None:
+        """Whichever KSeF gives first: two alike of one day, one of them typed."""
+        typed = self._added(**POLISH, deduct="yes")
+        self._taken("FV/11/6")
+        self._taken("FV/11/7")
+        self._taken("FV/11/8")
+
+        imported = self._import()
+
+        assert {purchase.invoice_number for purchase in imported.added} == {"FV/11/6", "FV/11/8"}
+        assert [(same.purchase, same.invoice.number) for same in imported.same] == [(typed, "FV/11/7")]
+
     def test_one_typed_with_the_number_in_another_year_is_another_invoice(self) -> None:
         self._added(**POLISH, deduct="yes")
         self._taken("FV/11/7", on=datetime.date(2027, 1, 5))
@@ -376,6 +460,111 @@ class ImportTests(PurchaseImportTestCase):
         (purchase,) = self._import().added
 
         assert len(purchase.description) == 256
+
+
+class DatesTests(PurchaseImportTestCase):
+    """The day an imported invoice was received on and the day it was paid."""
+
+    YEAR = "<OkresFa><P_6_Od>2026-11-20</P_6_Od><P_6_Do>2027-11-19</P_6_Do></OkresFa>"
+    PAID = "<Zaplacono>1</Zaplacono><DataZaplaty>2026-11-20</DataZaplaty>"
+    NOVEMBER = datetime.date(2026, 11, 1)
+
+    def _imported_before(self) -> Purchase:
+        """A yearly subscription imported before its invoice's payment date was read."""
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID)
+        with mock.patch.object(reading, "_paid_on", return_value=None):
+            (bought,) = self._import().added
+        assert (bought.paid_on, bought.vat_month) == (None, datetime.date(2027, 11, 1))
+
+        return bought
+
+    def test_a_yearly_subscription_paid_ahead_is_deducted_at_once(self) -> None:
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID)
+
+        (bought,) = self._import().added
+
+        assert (bought.paid_on, bought.payment_date_missing) == (ISSUED, False)
+        assert purchases.vat_months(bought)[0] == self.NOVEMBER
+
+    def test_a_payment_after_the_invoice_came_is_not_taken(self) -> None:
+        self._taken("FV/1", dated=self.YEAR, payment=self.PAID.replace("2026-11-20", "2026-11-21"))
+
+        (bought,) = self._import().added
+
+        assert (bought.paid_on, bought.payment_date_missing) == (None, True)
+
+    def test_importing_again_dates_the_payment_of_one_not_answered(self) -> None:
+        bought = self._imported_before()
+
+        imported = self._import()
+
+        bought.refresh_from_db()
+        assert (imported.added, imported.dated) == ((), (bought,))
+        assert (bought.paid_on, bought.vat_month, bought.amount_pln) == (ISSUED, self.NOVEMBER, D(123))
+        assert self._import() == purchase_import.NOTHING
+
+    def test_importing_again_leaves_one_answered_as_it_is(self) -> None:
+        bought = self._imported_before()
+        purchases.answer(bought, deduct=True)
+
+        assert self._import() == purchase_import.NOTHING
+        bought.refresh_from_db()
+        assert bought.paid_on is None
+
+    def _taken_at_midnight(self, payment: str = "") -> None:
+        """An invoice sent in the last second of November and numbered in December."""
+        xml = supplier_invoice("FV/1", AT_23, issued=datetime.date(2026, 11, 30), buyer_nip=ME, payment=payment)
+        sent = datetime.datetime(2026, 11, 30, 23, 59, 59, 500000, tzinfo=POLAND_TZ)
+        with mock.patch("wad.fakes.ksef.now_in_poland", return_value=sent):
+            assert "-20261130-" in fa3.issued_elsewhere(self.ksef, self.user.pk, xml, nip=SUPPLIER)
+
+    def test_one_is_received_on_the_day_it_is_numbered(self) -> None:
+        """Also once answered, and with the number's day still where the metadata can't be read."""
+        self._taken_at_midnight()
+
+        (bought,) = self._import().added
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 12, 1), datetime.date(2026, 12, 1))
+        self._edit(bought, deduct="yes")
+        bought.refresh_from_db()
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 12, 1), datetime.date(2026, 12, 1))
+
+    def test_without_the_metadata_it_is_the_day_in_the_number(self) -> None:
+        self._taken_at_midnight()
+
+        for case, metadata in (
+            ("not readable", mock.patch("wad.fakes.ksef._metadata", return_value={})),
+            ("no such file", mock.patch.object(ExportedInvoices, "metadata", None)),
+            ("not in it", mock.patch.object(ExportedInvoices, "metadata", [])),
+        ):
+            with self.subTest(case), metadata, self.assertLogs("wad.ksef.reading", "WARNING") as logged:
+                (bought,) = self._import().added
+
+                assert bought.received_on == datetime.date(2026, 11, 30)
+                (said,) = logged.output
+                assert said.endswith("An export from KSeF doesn't say when 1 of its 1 invoices came")
+                bought.delete()
+
+    def test_a_payment_on_the_day_one_came_is_dated_though_an_earlier_day_was_kept(self) -> None:
+        self._taken_at_midnight(self.PAID.replace("2026-11-20", "2026-12-01"))
+        with mock.patch.object(reading, "_received", return_value={}):
+            (bought,) = self._import().added
+        assert bought.paid_on is None
+
+        self._import()
+
+        bought.refresh_from_db()
+        assert (bought.received_on, bought.paid_on) == (datetime.date(2026, 11, 30), datetime.date(2026, 12, 1))
+
+    def test_one_imported_before_keeps_its_day_and_its_filed_month(self) -> None:
+        self._taken_at_midnight()
+        with mock.patch.object(reading, "_received", return_value={}):
+            (bought,) = self._import().added
+        purchases.answer(bought, deduct=True)
+        self._file(11)
+
+        assert self._import() == purchase_import.NOTHING
+        bought.refresh_from_db()
+        assert (bought.received_on, bought.vat_month) == (datetime.date(2026, 11, 30), self.NOVEMBER)
 
 
 class ConversionTests(PurchaseImportTestCase):
@@ -623,7 +812,7 @@ class AnswerTests(PurchaseImportTestCase):
         last = self._added(
             **{**POLISH, "invoice_number": "FV/11/8", "invoice_date": "2026-11-21"}, deduct="yes", car="1"
         )
-        self._taken("FV/1")
+        self._taken("FV/1", {"P_13_1": "10.00", "P_14_1": "2.30", "P_15": "12.30"})
         (bought,) = self._import().added
 
         assert purchases.to_answer(self.seller) == [(bought, last)]
@@ -1057,6 +1246,46 @@ class PageTests(PurchaseImportTestCase):
         self._edit(typed, ksef_number=ksef_number)
 
         self.assertNotContains(self._tab(), "You added this purchase yourself")
+        self.assertContains(self._press(), "Nothing new in KSeF.")
+
+    def test_one_that_may_be_typed_with_another_number_is_shown_beside_it(self) -> None:
+        """For two invoices alike, until it is saved as one of them. The next import adds the other."""
+        typed = self._added(**{**POLISH, "invoice_number": "FV 11 7"}, deduct="yes")
+        ksef_number = self._taken("FV/11/7")
+        other = self._taken("FV/11/8")
+
+        response = self._press()
+
+        self.assertContains(response, "with the same date and total as purchases you added, but another number")
+        self.assertNotContains(response, "You added this purchase yourself")
+        for each in (ksef_number, other):
+            self.assertContains(response, f"?ksef_number={each}")
+            self.assertContains(response, f"KSeF number {each}")
+
+        self._edit(typed, invoice_number="FV/11/7", ksef_number=ksef_number)
+
+        self.assertNotContains(self._tab(), "but another number")
+        self.assertContains(self._press(), "Added 1 purchase.")
+        assert Purchase.objects.get(from_ksef=True).ksef_number == other
+
+    def test_one_changed_since_is_no_longer_shown_as_alike(self) -> None:
+        typed = self._added(**{**POLISH, "invoice_number": "FV 11 7"}, deduct="yes")
+        self._taken("FV/11/7")
+        self.assertContains(self._press(), "but another number")
+
+        self._edit(typed, invoice_date="2026-11-19")
+
+        self.assertNotContains(self._tab(), "but another number")
+        self.assertContains(self._press(), "Added 1 purchase.")
+
+    def test_one_that_is_another_invoice_is_added_with_its_ksef_number(self) -> None:
+        self._added(**{**POLISH, "invoice_number": "FV 11 6"}, deduct="yes")
+        ksef_number = self._taken("FV/11/7")
+        self.assertContains(self._press(), "with the same date and total as a purchase you added")
+
+        self._added(**POLISH, deduct="yes", ksef_number=ksef_number)
+
+        self.assertNotContains(self._tab(), "but another number")
         self.assertContains(self._press(), "Nothing new in KSeF.")
 
     def test_only_a_ksef_number_is_offered_and_only_to_a_typed_purchase_without_it(self) -> None:

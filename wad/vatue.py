@@ -876,7 +876,7 @@ def _document(form: Form, seller: Seller, year: int, month: int) -> tuple[etree.
         ("Nazwisko", seller.last_name),
         ("DataUrodzenia", seller.date_of_birth.isoformat()),  # ty: ignore[missing-union-attribute]
     ):
-        etree.SubElement(person, f"{{{TYPES}}}{name}").text = value
+        etree.SubElement(person, f"{{{TYPES}}}{name}").text = schema.writable(value)
 
     positions = etree.SubElement(root, _name(form, "PozycjeSzczegolowe"))
 
@@ -932,5 +932,5 @@ def _name(form: Form, local: str) -> str:
 
 def _element(parent: etree._Element, form: Form, name: str, text: str, **attributes: str) -> etree._Element:
     child = etree.SubElement(parent, _name(form, name), attributes)
-    child.text = text
+    child.text = schema.writable(text)
     return child

@@ -164,7 +164,7 @@ def _refuse_unfilable(year: Year) -> None:
 
 def _element(parent: etree._Element, name: str, text: str, *, namespace: str = NAMESPACE) -> etree._Element:
     child = etree.SubElement(parent, f"{{{namespace}}}{name}")
-    child.text = text
+    child.text = schema.writable(text)
     return child
 
 
@@ -229,7 +229,7 @@ def _fields(entry: Entry) -> list[tuple[str, str]]:
         ("K_9", RATES[entry.rate]),
         ("K_10", entry.note),
     ]
-    writable = [(name, schema.UNWRITABLE.sub("", text)) for name, text in columns]
+    writable = [(name, schema.writable(text)) for name, text in columns]
 
     # An optional column with nothing in it is left out entirely rather than written empty: the
     # schema gives them no empty form, and an absent element is what "not stated" looks like.

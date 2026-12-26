@@ -1,8 +1,9 @@
 {% load money %}
 {% comment %}
 What the last import from KSeF left to do, on the Purchases tab (wad/purchase_list.html): the invoices it
-didn't add, each saying why, and those typed before without their KSeF number, each opening its form with
-the number filled in, beside the amounts to check it against.
+didn't add, each saying why, those typed before without their KSeF number, each opening its form with
+the number filled in, beside the amounts to check it against, and those that may be one typed before with
+another number.
 {% endcomment %}
 {% if not_imported %}
 <div class="notice">
@@ -20,6 +21,16 @@ the number filled in, beside the amounts to check it against.
     <ul class="mt-1 flex flex-col gap-1">
         {% for each in same %}
         <li><a class="link figures" href="{% url 'purchase_edit' pk=each.purchase.pk %}?ksef_number={{ each.ksef_number|urlencode }}">{{ each.purchase.invoice_number }}</a> from <span data-unmarked>{{ each.purchase.supplier_name }}</span>: net <span class="money">{{ each.currency }} {{ each.net|money }}</span>, VAT <span class="money">{{ each.currency }} {{ each.vat|money }}</span>, total <span class="money">{{ each.currency }} {{ each.total|money }}</span></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% if alike %}
+<div class="notice">
+    <p>KSeF has {{ alike|length|pluralize:"an invoice,invoices" }} with the same date and total as {{ alike|length|pluralize:"a purchase,purchases" }} you added, but another number. If it is the same invoice, open the purchase, correct its number and save. If not, add it with its KSeF number:</p>
+    <ul class="mt-1 flex flex-col gap-1">
+        {% for each in alike %}
+        <li><a class="link figures" href="{% url 'purchase_edit' pk=each.purchase.pk %}?ksef_number={{ each.ksef_number|urlencode }}">{{ each.purchase.invoice_number }}</a> from <span data-unmarked>{{ each.purchase.supplier_name }}</span>: in KSeF <span class="figures">{{ each.number }}</span>, net <span class="money">{{ each.currency }} {{ each.net|money }}</span>, VAT <span class="money">{{ each.currency }} {{ each.vat|money }}</span>, total <span class="money">{{ each.currency }} {{ each.total|money }}</span> <span class="block text-xs figures break-all">KSeF number {{ each.ksef_number }}</span></li>
         {% endfor %}
     </ul>
 </div>

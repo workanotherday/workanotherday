@@ -8,6 +8,7 @@ the user makes (`wad.keys`).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime
 import decimal
@@ -31,7 +32,8 @@ IN_ADVANCE = datetime.timedelta(days=30)
 
 @dataclasses.dataclass(frozen=True)
 class Same:
-    """An invoice in KSeF that a purchase typed before, without its KSeF number, looks to be."""
+    """An invoice in KSeF that a purchase typed before, without its KSeF number, looks to be: by its number, or
+    else by its date and total, the number being typed otherwise, or it being another invoice."""
 
     purchase: Purchase
     invoice: reading.SupplierInvoice
@@ -42,7 +44,8 @@ class Imported:
     """What an import did: the purchases it added, those typed before that it found in KSeF, the
     invoices it doesn't cover, each saying why (`SupplierInvoice.not_covered`), the KSeF numbers of
     those it couldn't read, and how many it left out for having no VAT and for being taxed before the
-    purchases kept here (`purchases.kept_from`). A purchase that has its KSeF number is not mentioned."""
+    purchases kept here (`purchases.kept_from`), and the purchases imported before that it gave the payment
+    date their invoice states (`_date_payment`). Any other that has its KSeF number is not mentioned."""
 
     added: tuple[Purchase, ...]
     same: tuple[Same, ...]
@@ -50,6 +53,7 @@ class Imported:
     unread: tuple[str, ...]
     without_vat: int
     too_early: int
+    dated: tuple[Purchase, ...] = ()
 
 
 # What an import with nothing to say did.
@@ -68,7 +72,7 @@ def import_from_ksef(seller: Seller, ksef_token: str, year: int) -> Imported:
 
     imported = _add(seller, read)
     # NBP is asked outside the transaction, which holds the write lock while it lasts.
-    purchases.fill_gaps(imported.added)
+    purchases.fill_gaps([*imported.added, *imported.dated])
 
     return imported
 
@@ -78,15 +82,18 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
     """Add the invoices read that are to be, in one transaction, which takes the write lock as it begins,
     so a purchase saved meanwhile is seen and not repeated."""
     seller.refresh_from_db()
-    known = _Known(seller)
+    known = _Known(seller, read)
 
     added: list[Purchase] = []
     same: list[Same] = []
     not_covered: list[reading.SupplierInvoice] = []
     unread: list[str] = []
+    dated: list[Purchase] = []
     without_vat = too_early = 0
     for invoice in read:
-        if invoice.ksef_number in known.by_ksef_number:
+        if (kept := known.by_ksef_number.get(invoice.ksef_number)) is not None:
+            if _date_payment(seller, kept, invoice):
+                dated.append(kept)
             continue
         if invoice.issued_on is None:
             unread.append(invoice.ksef_number)
@@ -95,7 +102,7 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
         purchase = _purchase(seller, invoice)
         if not (invoice.vat or invoice.not_covered):
             without_vat += 1
-        elif not invoice.not_covered and (typed := known.typed(purchase)):
+        elif not invoice.not_covered and (typed := known.typed(purchase) or known.typed_otherwise(purchase)):
             same.append(Same(typed, invoice))
         elif purchases.tax_point_errors(seller, purchase):
             too_early += 1
@@ -107,17 +114,50 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
             added.append(purchase)
     known.link_corrections()
 
-    return Imported(tuple(added), tuple(same), tuple(not_covered), tuple(unread), without_vat, too_early)
+    return Imported(tuple(added), tuple(same), tuple(not_covered), tuple(unread), without_vat, too_early, tuple(dated))
+
+
+def _date_payment(seller: Seller, purchase: Purchase, invoice: reading.SupplierInvoice) -> bool:
+    """Give a purchase imported before the payment date its invoice states, where it has none and is not
+    answered yet, so no month states it. One answered keeps what the user saw when answering. Gives
+    whether it did."""
+    if not purchase.from_ksef or purchase.deduct is not None or purchase.paid_on is not None:
+        return False
+
+    dated = copy.copy(purchase)
+    dated.paid_on = _paid_on(purchase, invoice)
+    if dated.paid_on is None or purchases.tax_point_errors(seller, dated):
+        return False
+
+    purchases.store(purchase, {"paid_on": dated.paid_on})
+
+    return True
+
+
+def _paid_on(purchase: Purchase, invoice: reading.SupplierInvoice) -> datetime.date | None:
+    """The payment date an invoice states, unless it is after the day it was received: it states only payments
+    made before it was issued, so that is a date to pay by, entered wrongly. A purchase imported before can
+    have an earlier day of receipt than KSeF states (`purchases.ksef_day`)."""
+    received = invoice.received_on or purchase.received
+
+    return invoice.paid_on if invoice.paid_on and invoice.paid_on <= received else None
 
 
 class _Known:
     """The seller's purchases from Poland, found by an invoice's KSeF number, or its supplier, number and
     year, as a supplier can start its numbers again each year."""
 
-    def __init__(self, seller: Seller) -> None:
+    def __init__(self, seller: Seller, read: list[reading.SupplierInvoice]) -> None:
         self._all: list[Purchase] = []
         self.by_ksef_number: dict[str, Purchase] = {}
         self._by_number: dict[tuple[str, str, int], list[Purchase]] = {}
+        # What `typed_otherwise` goes by: those typed without a KSeF number, which of them were offered, and
+        # the numbers of the invoices read, whole and by their letters and digits.
+        self._by_date_and_total: dict[tuple[object, ...], list[Purchase]] = {}
+        self._offered: set[Purchase] = set()
+        stated = [(each.supplier_nip, each.number, each.issued_on) for each in read if each.issued_on is not None]
+        self._stated = {_number_key(nip, number, day) for nip, number, day in stated}
+        self._stated_alike = {_number_key(nip, _letters_and_digits(number), day) for nip, number, day in stated}
         for purchase in seller.purchases.filter(supplier_country=POLAND):
             self.add(purchase)
 
@@ -127,6 +167,8 @@ class _Known:
             self.by_ksef_number[purchase.ksef_number] = purchase
         key = _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date)
         self._by_number.setdefault(key, []).append(purchase)
+        if not (purchase.from_ksef or purchase.ksef_number):
+            self._by_date_and_total.setdefault(_date_and_total(purchase), []).append(purchase)
 
     def typed(self, imported: Purchase) -> Purchase | None:
         """The purchase typed with an imported one's supplier, number and year and without a KSeF number, or,
@@ -137,6 +179,34 @@ class _Known:
         mistyped = [purchase for purchase in typed if purchase.ksef_number and purchase.amount == imported.amount]
 
         return next(iter(without_number or mistyped), None)
+
+    def typed_otherwise(self, imported: Purchase) -> Purchase | None:
+        """The purchase typed with an imported one's supplier, date and total, but another number and no KSeF
+        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has is that one.
+
+        Of several, the one whose number has the same letters and digits comes first, and one that has those of
+        another invoice read comes last. Between them comes one not offered yet: one never offered would be taken
+        for an invoice KSeF doesn't have."""
+        found = [
+            purchase
+            for purchase in self._by_date_and_total.get(_date_and_total(imported), [])
+            if _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date)
+            not in self._stated
+        ]
+        if not found:
+            return None
+
+        def rank(purchase: Purchase) -> tuple[bool, bool, bool]:
+            number = _letters_and_digits(purchase.invoice_number)
+            key = _number_key(purchase.supplier_vat_number, number, purchase.invoice_date)
+            this = number == _letters_and_digits(imported.invoice_number)
+
+            return not this, key in self._stated_alike, purchase in self._offered
+
+        offered = min(found, key=rank)
+        self._offered.add(offered)
+
+        return offered
 
     def link_corrections(self) -> None:
         """Link each correction to the invoice it names once both are here, whichever came first, and answer
@@ -182,6 +252,14 @@ def _number_key(nip: str, number: str, issued_on: datetime.date) -> tuple[str, s
     return nip, number.casefold(), issued_on.year
 
 
+def _letters_and_digits(number: str) -> str:
+    return "".join(filter(str.isalnum, number)).casefold()
+
+
+def _date_and_total(purchase: Purchase) -> tuple[object, ...]:
+    return purchase.supplier_vat_number, purchase.invoice_date, purchase.currency, purchase.amount
+
+
 def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
     """An invoice as a purchase, not saved, whose VAT is still to be decided on. Its PLN amounts are there
     where the invoice is in PLN or states its own rate. A correction of several invoices names none."""
@@ -194,7 +272,7 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         description=invoice.items[: purchases.LONGEST["description"]],
         invoice_number=invoice.number,
         invoice_date=invoice.issued_on,
-        received_on=purchases.ksef_day(invoice.ksef_number),
+        received_on=invoice.received_on or purchases.ksef_day(invoice.ksef_number),
         service_end=invoice.service_end,
         ksef_number=invoice.ksef_number,
         from_ksef=True,
@@ -207,6 +285,7 @@ def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:
         vat_charged=invoice.vat,
         vat_charged_pln=invoice.vat_pln,
     )
+    purchase.paid_on = _paid_on(purchase, invoice)
     if invoice.currency == nbp.PLN:
         purchase.amount_pln, purchase.net_pln = invoice.total, invoice.net
     elif invoice.rate is not None:

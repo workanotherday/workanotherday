@@ -22,7 +22,7 @@ in hidden fields, which the server ignores.
         <input type="hidden" name="supplier_country" value="{{ purchase.supplier_country }}">
         <input type="hidden" name="currency" value="{{ purchase.currency }}">
         <input type="hidden" name="vat_charged" value="{{ purchase.vat_charged }}">
-        <input type="hidden" name="ksef_number" value="{{ purchase.ksef_number }}">
+        <input type="hidden" name="received_on" value="{{ purchase.received|date:'Y-m-d' }}">
     </div></div>
 </section>
 

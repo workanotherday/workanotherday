@@ -293,6 +293,20 @@ class RenderTests(VatTestCase):
         assert ("GB", "GB123456789") in {(row.country, row.number) for row in month.sales_rows}
         assert ("US", "BRAK") in {(row.country, row.number) for row in month.sales_rows}
 
+    def test_a_hidden_character_holds_up_no_file(self) -> None:
+        """XML has no form for one. A supplier's name can have been saved with it, and so can a buyer's."""
+        self._purchase("1.00", supplier_name="Cloud\x02 Inc.", invoice_number="INV\x0b-1")
+        self._sale(AMERICAN, "100.00", name="Example\x02 Inc.")
+
+        xml = jpk_v7m.render(self.seller, self._month(), produced_at=PRODUCED_AT)
+
+        jpk_v7m.validate(xml)
+        document = etree.fromstring(xml)
+        name = f"{{{jpk_v7m.NAMESPACE}}}"
+        assert {each.text for each in document.iter(f"{name}NazwaDostawcy")} == {"Cloud Inc."}
+        assert document.findtext(f".//{name}DowodZakupu") == "INV-1"
+        assert "Example Inc." in {each.text for each in document.iter(f"{name}NazwaKontrahenta")}
+
     def test_a_month_before_the_form_is_refused(self) -> None:
         self._seller(vat_registered_from=datetime.date(2025, 1, 1))
 

@@ -276,6 +276,13 @@ PURCHASE_FIELDS = {
         "type": ["number", "string"],
         "description": "The VAT in PLN, as on the invoice. Required for a supplier in Poland if currency isn't PLN.",
     },
+    "amounts_confirmed": {
+        "type": "boolean",
+        "description": (
+            "Whether the user confirms that the amounts are as on the invoice. Give it only once they were "
+            "refused under this name, and the user has checked them."
+        ),
+    },
     "ksef_number": {
         "type": "string",
         "description": "The KSeF number of an invoice from Poland, if it has one. Its date replaces received_on.",
@@ -294,7 +301,12 @@ PURCHASE_FIELDS = {
     },
 }
 # How the purchase's form sends its yes/no fields, and which others are amounts.
-PURCHASE_ANSWERS = {"deduct": ("yes", "no"), "car": ("1", ""), "fixed_asset": ("1", "")}
+PURCHASE_ANSWERS = {
+    "deduct": ("yes", "no"),
+    "car": ("1", ""),
+    "amounts_confirmed": ("1", ""),
+    "fixed_asset": ("1", ""),
+}
 PURCHASE_AMOUNTS = frozenset({"amount", "net", "vat_charged", "vat_charged_pln"})
 PURCHASE_REQUIRED = (
     "supplier_name",
@@ -1822,18 +1834,23 @@ def _saved_purchase(purchase: Purchase) -> dict:
 
 def create_purchase(user: User, arguments: dict) -> dict:
     """Add a purchase, as Add purchase on the page does."""
+    form = _purchase_form({}, arguments)
+    rate = purchases.rate_sent(form)
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(_owned_taxpayer(user, arguments)))
-        _save_purchase(purchase, {}, arguments)
+        _save_purchase(purchase, form, arguments, rate)
 
     return _saved_purchase(purchase)
 
 
 def update_purchase(user: User, arguments: dict) -> dict:
     """Save a purchase's form with the fields given changed, as Save on the page does."""
+    stored = _owned_purchase(user, arguments)
+    rate = purchases.rate_sent(_purchase_form(purchases.stored_form(stored), arguments), stored)
     with transaction.atomic():
         purchase = _owned_purchase(user, arguments)
-        _save_purchase(purchase, purchases.stored_form(purchase), arguments)
+        form = _purchase_form(purchases.stored_form(purchase), arguments)
+        _save_purchase(purchase, form, arguments, rate)
 
     return _saved_purchase(purchase)
 
@@ -1860,12 +1877,9 @@ def _owned_purchase(user: User, arguments: dict) -> Purchase:
     return purchase
 
 
-def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) -> None:
-    """Save a purchase as its form would send it, `form` with the fields given put over it, or
-    refuse with what to enter in each field."""
-    if purchase.from_ksef and (stated := PURCHASE_FIELDS.keys() & arguments.keys() - purchases.ANSWERS):
-        _refuse_fields(dict.fromkeys(sorted(stated), "An invoice imported from KSeF states this."))
-
+def _purchase_form(stored: dict[str, str], arguments: dict) -> dict[str, str]:
+    """A purchase as its form would send it: as `stored`, with the fields given put over it."""
+    form = dict(stored)
     for name in PURCHASE_FIELDS.keys() & arguments.keys():
         value = arguments[name]
         if name in PURCHASE_ANSWERS:
@@ -1877,13 +1891,24 @@ def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict) ->
         else:
             form[name] = _figure(value, name) if name in PURCHASE_AMOUNTS else _text(value, name)
 
-    fields, errors = purchases.submitted(purchase.seller, form, purchase)
+    return form
+
+
+def _save_purchase(purchase: Purchase, form: dict[str, str], arguments: dict, rate: decimal.Decimal | None) -> None:
+    """Save a purchase as its form would send it, its VAT in PLN checked by `rate`, or refuse with what to
+    enter in each field."""
+    if purchase.from_ksef and (stated := PURCHASE_FIELDS.keys() & arguments.keys() - purchases.ANSWERS):
+        _refuse_fields(dict.fromkeys(sorted(stated), "An invoice imported from KSeF states this."))
+
+    fields, errors = purchases.submitted(purchase.seller, form, purchase, rate)
     # The VAT in PLN stored is of the VAT and the currency it was stored with. Of an imported purchase, neither changes.
     if not purchase.from_ksef:
         moved = (fields["vat_charged"], fields["currency"]) != (purchase.vat_charged, purchase.currency)
         in_pln = fields["supplier_country"] != POLAND or fields["currency"] == nbp.PLN
         if moved and not in_pln and "vat_charged_pln" not in arguments:
             errors.setdefault("vat_charged_pln", purchases.NO_VAT_IN_PLN)
+            # The amounts are checked with the new one.
+            errors.pop("amounts_confirmed", None)
     if errors:
         _refuse_fields(errors)
 
@@ -2558,7 +2583,8 @@ TOOLS: tuple[Tool, ...] = (
             "deducted. A supplier in the EU must have a VAT number. From Poland, net and vat_charged are required, "
             "and a supplier's correction is a purchase with the differences, negative where it lowers the "
             "invoice. An invoice from Poland without VAT, a negative amount from abroad, and a purchase taxed "
-            "before the seller's vat_registered_from or first_month are refused. Each field "
+            "before the seller's vat_registered_from or first_month are refused. Amounts refused under "
+            "amounts_confirmed can be right: ask the user to compare them with the invoice. Each field "
             "refused is answered with what to enter in it, and nothing saved. "
             "Calling it twice adds two. Answers with the purchase as list_purchases states it, and in "
             "same_invoice_ids the seller's other purchases with the same supplier and invoice number: tell "
