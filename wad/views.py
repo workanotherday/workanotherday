@@ -9123,7 +9123,7 @@ def _party_form(request: AuthenticatedHttpRequest, *, is_seller: bool, party: Se
         if stored and isinstance(party, Seller):
             before = Seller.objects.get(pk=party.pk)
             _carry_joining_answers(party)
-            party.former_vat_registered_from = vat_exemption.former_registration(party, before)
+            party.former_vat_registrations = vat_exemption.former_registrations(party, before)
         party.save()
         if isinstance(party, Seller):
             parties.follow_switches(party)

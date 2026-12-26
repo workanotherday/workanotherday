@@ -97,25 +97,40 @@ def refusal(record: Invoice) -> str:
     return f"{OVER} {remedy}" if sold + record.revenue_pln > limit else ""
 
 
-def former_registration(seller: Seller, before: Seller) -> datetime.date | None:
-    """The former VAT registration to store with a seller being saved, `before` being the seller as stored:
-    the one it had, where that was used before it was taken off or a later one took its place, otherwise
-    the former one stored already."""
-    left = before.vat_registered_from
-    if left is not None and _used(seller, left):
-        return left
+def former_registrations(seller: Seller, before: Seller) -> list[str]:
+    """The former VAT registrations to store with a seller being saved, `before` being the seller as stored:
+    each day one took effect that has since been taken off or moved later, in order. Whether one was used is
+    asked only when it matters (`_exempt_again_from`), as a JPK_V7M being sent may still be accepted and an
+    invoice corrected. One moved earlier runs on from the new day."""
+    left, now = before.vat_registered_from, seller.vat_registered_from
+    if left is None or (now is not None and now <= left):
+        return before.former_vat_registrations
 
-    return before.former_vat_registered_from
+    return sorted({*before.former_vat_registrations, left.isoformat()})
 
 
-def _used(seller: Seller, registered: datetime.date) -> bool:
-    """Whether a registration for VAT from that day until the seller's own was used here: a JPK_V7M was
-    filed for one of its months, or an invoice with VAT stands. One entered by mistake and put right has
-    neither."""
-    until = seller.vat_registered_from or datetime.date.max
-    first, end = registered.replace(day=1), until.replace(day=1)
-    filed = seller.vat_returns.filter(state=VatReturn.State.FILED).values_list("year", "month")
-    if any(first <= datetime.date(year, month, 1) < end for year, month in filed):
+def _exempt_again_from(seller: Seller, day: datetime.date) -> datetime.date | None:
+    """The first day the seller can be exempt again, where a sale on `day` comes too early for it: a full
+    year after the year the exemption was lost or given up in (art. 113 ust. 11). Each former registration is
+    held to what was done from its day until the next one's."""
+    end = seller.vat_registered_from or datetime.date.max
+    for started in map(datetime.date.fromisoformat, reversed(seller.former_vat_registrations)):
+        again = datetime.date(started.year + 2, 1, 1)
+        if started <= day < again and _used(seller, started, end):
+            return again
+        end = min(end, started)
+
+    return None
+
+
+def _used(seller: Seller, registered: datetime.date, end: datetime.date) -> bool:
+    """Whether a registration for VAT from the day `registered` until the day `end` was used here: a JPK_V7M
+    was sent or filed for one of its months, or an invoice with VAT stands. One entered by mistake and put
+    right has neither. The month the day `end` is in is not one of them, as the registration that starts
+    that day owes its JPK_V7M too."""
+    first, last = registered.replace(day=1), end.replace(day=1)
+    sent = seller.vat_returns.filter(state__in=(VatReturn.State.SENDING, VatReturn.State.FILED))
+    if any(first <= datetime.date(year, month, 1) < last for year, month in sent.values_list("year", "month")):
         return True
 
     charged = Invoice.objects.filter(
@@ -124,20 +139,10 @@ def _used(seller: Seller, registered: datetime.date) -> bool:
         vat_treatment=VatTreatment.STANDARD,
         state__in=Invoice.SENT_STATES,
         period_end__gte=registered,
-        period_end__lt=until,
+        period_end__lt=end,
     )
 
     return any(invoice.total_after_corrections for invoice in charged.defer(*DOCUMENTS))
-
-
-def _exempt_again_from(seller: Seller, day: datetime.date) -> datetime.date | None:
-    """The first day the seller can be exempt again, where a sale on `day` comes too early for it: a full
-    year after the year the exemption was lost or given up in (art. 113 ust. 11)."""
-    former = seller.former_vat_registered_from
-    if former is None or not former <= day < (again := datetime.date(former.year + 2, 1, 1)):
-        return None
-
-    return again if _used(seller, former) else None
 
 
 def _in_proportion(full: decimal.Decimal, started: datetime.date | None, of: int) -> decimal.Decimal:
@@ -168,7 +173,7 @@ def _sold(seller: Seller, of: int, without: Invoice | None) -> decimal.Decimal:
         .select_related("corrects")
         .defer(*DOCUMENTS, *(f"corrects__{field}" for field in DOCUMENTS))
     )
-    # The first day whose sales with VAT don't count.
+    # The first day whose sales with VAT don't count. A correction goes with its sale, whenever it was issued.
     taxed_from = seller.vat_registered_from or datetime.date.max
     if without is not None:
         taxed_from = min(taxed_from, without.original.period_end + datetime.timedelta(days=1))
@@ -177,7 +182,7 @@ def _sold(seller: Seller, of: int, without: Invoice | None) -> decimal.Decimal:
         for invoice in invoices
         if invoice.revenue_date.year == of
         and invoice != without
-        and (invoice.vat_treatment == VatTreatment.EXEMPT or invoice.revenue_date < taxed_from)
+        and (invoice.vat_treatment == VatTreatment.EXEMPT or invoice.original.period_end < taxed_from)
     ]
 
     if seller.keeps_taxes:

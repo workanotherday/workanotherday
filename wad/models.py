@@ -483,10 +483,10 @@ class Seller(models.Model):
     # opened makes JPK_EWP due for 2026 (`obligations.owes_jpk_ewp`).
     vat_registered_from = models.DateField(null=True, blank=True)
 
-    # The day the last registration that was used here and has since been taken off took effect
-    # (`vat_exemption.former_registration`). The exemption it ended can't be used again until a full
-    # year after that one (art. 113 ust. 11 of the VAT act).
-    former_vat_registered_from = models.DateField(null=True, blank=True)
+    # The days the registrations since taken off or moved later took effect, in order
+    # (`vat_exemption.former_registrations`). The exemption one ended can't be used again until a full
+    # year after that one, if it was used (art. 113 ust. 11 of the VAT act).
+    former_vat_registrations = models.JSONField(default=list, blank=True)
 
     # The VAT the last JPK_V7M filed elsewhere carried over (its P_62), which the first month covered
     # here takes over where it is later than the registration. Empty until answered, and set aside

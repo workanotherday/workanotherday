@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="seller",
-            name="former_vat_registered_from",
-            field=models.DateField(blank=True, null=True),
+            name="former_vat_registrations",
+            field=models.JSONField(blank=True, default=list),
         ),
     ]

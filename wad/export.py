@@ -407,7 +407,7 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
         "date_of_birth": seller.date_of_birth,
         "kod_urzedu": seller.kod_urzedu,
         "vat_ue_registered_from": seller.vat_ue_registered_from,
-        "former_vat_registered_from": seller.former_vat_registered_from,
+        "former_vat_registrations": seller.former_vat_registrations,
         "vat_carried_in": seller.vat_carried_in,
         "residence_voivodeship": seller.residence_voivodeship,
         "residence_county": seller.residence_county,
