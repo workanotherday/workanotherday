@@ -32,6 +32,12 @@ STORED: Final = pathlib.Path(__file__).parent / "schemas"
 # text and which a page does not show.
 UNWRITABLE: Final = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
+
+def writable(text: str) -> str:
+    """A text as a document can state it, without the characters XML has no form for."""
+    return UNWRITABLE.sub("", text)
+
+
 # Every schema document a check here reads, by the name of its copy, and the address it is
 # published at. An import is listed under the address the importing schema names it by, plain
 # HTTP included, because that is the address it is looked up by while the schema compiles.

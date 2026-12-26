@@ -359,14 +359,8 @@ def _refuse_unsendable(record: EdeklaracjeDocument) -> None:
     if refused_as_filed(record):
         raise submission.FilingStateError(filed_already(record))
 
-    seller = record.seller
-    now = (
-        seller.nip,
-        seller.first_name,
-        seller.last_name,
-        seller.date_of_birth.isoformat() if seller.date_of_birth else "",
-    )
-    if authorisation.taxpayer(etree.fromstring(bytes(record.xml), schema.parser())) != now:
+    returned = authorisation.taxpayer(etree.fromstring(bytes(record.xml), schema.parser()))
+    if returned != authorisation.named(record.seller):
         raise submission.FilingStateError(CHANGED)
 
 

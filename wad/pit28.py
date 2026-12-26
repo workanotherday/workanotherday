@@ -404,7 +404,7 @@ def _name(form: Form, local: str) -> str:
 
 def _element(parent: etree._Element, form: Form, name: str, text: str, **attributes: str) -> etree._Element:
     child = etree.SubElement(parent, _name(form, name), attributes)
-    child.text = text
+    child.text = schema.writable(text)
     return child
 
 
