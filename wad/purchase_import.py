@@ -32,7 +32,8 @@ IN_ADVANCE = datetime.timedelta(days=30)
 
 @dataclasses.dataclass(frozen=True)
 class Same:
-    """An invoice in KSeF that a purchase typed before, without its KSeF number, looks to be."""
+    """An invoice in KSeF that a purchase typed before, without its KSeF number, looks to be: by its number, or
+    else by its date and total, the number being typed otherwise, or it being another invoice."""
 
     purchase: Purchase
     invoice: reading.SupplierInvoice
@@ -82,6 +83,11 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
     so a purchase saved meanwhile is seen and not repeated."""
     seller.refresh_from_db()
     known = _Known(seller)
+    stated = {
+        _number_key(invoice.supplier_nip, invoice.number, invoice.issued_on)
+        for invoice in read
+        if invoice.issued_on is not None
+    }
 
     added: list[Purchase] = []
     same: list[Same] = []
@@ -101,7 +107,7 @@ def _add(seller: Seller, read: list[reading.SupplierInvoice]) -> Imported:
         purchase = _purchase(seller, invoice)
         if not (invoice.vat or invoice.not_covered):
             without_vat += 1
-        elif not invoice.not_covered and (typed := known.typed(purchase)):
+        elif not invoice.not_covered and (typed := known.typed(purchase) or known.typed_otherwise(purchase, stated)):
             same.append(Same(typed, invoice))
         elif purchases.tax_point_errors(seller, purchase):
             too_early += 1
@@ -167,6 +173,19 @@ class _Known:
 
         return next(iter(without_number or mistyped), None)
 
+    def typed_otherwise(self, imported: Purchase, stated: set[tuple[str, str, int]]) -> Purchase | None:
+        """The purchase typed with an imported one's supplier, date and total, but another number and no KSeF
+        number, such as FV 1/11 for FV/1/11. One whose number an invoice read has (`stated`) is that one."""
+        found = [
+            purchase
+            for purchase in self._all
+            if not (purchase.from_ksef or purchase.ksef_number)
+            and _date_and_total(purchase) == _date_and_total(imported)
+            and _number_key(purchase.supplier_vat_number, purchase.invoice_number, purchase.invoice_date) not in stated
+        ]
+
+        return next(iter(found), None)
+
     def link_corrections(self) -> None:
         """Link each correction to the invoice it names once both are here, whichever came first, and answer
         one not answered yet as that invoice is."""
@@ -209,6 +228,10 @@ class _Known:
 
 def _number_key(nip: str, number: str, issued_on: datetime.date) -> tuple[str, str, int]:
     return nip, number.casefold(), issued_on.year
+
+
+def _date_and_total(purchase: Purchase) -> tuple[object, ...]:
+    return purchase.supplier_vat_number, purchase.invoice_date, purchase.currency, purchase.amount
 
 
 def _purchase(seller: Seller, invoice: reading.SupplierInvoice) -> Purchase:

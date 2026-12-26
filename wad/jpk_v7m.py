@@ -151,7 +151,8 @@ def missing_for(seller: Seller) -> list[str]:
 
 def _element(parent: etree._Element, name: str, text: str, *, namespace: str = NAMESPACE, **attributes: str) -> None:
     child = etree.SubElement(parent, f"{{{namespace}}}{name}", attributes)
-    child.text = text
+    # A name saved with a character XML has no form for, or a buyer's, still makes a file.
+    child.text = schema.UNWRITABLE.sub("", text)
 
 
 def _group(parent: etree._Element, name: str, **attributes: str) -> etree._Element:

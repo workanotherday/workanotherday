@@ -362,6 +362,37 @@ class ImportTests(PurchaseImportTestCase):
             assert not imported.added
             assert [(same.purchase, same.invoice.number) for same in imported.same] == [(typed, "fv/11/7")]
 
+    def test_one_typed_with_its_number_written_otherwise_is_offered(self) -> None:
+        """By its supplier, date, currency and total."""
+        typed = self._added(**{**POLISH, "invoice_number": "FV 11 7"}, deduct="yes")
+        self._taken("FV/11/7")
+
+        imported = self._import()
+
+        assert (imported.added, [same.purchase for same in imported.same]) == ((), [typed])
+
+    def test_one_typed_with_another_number_and_date_or_total_is_another_invoice(self) -> None:
+        self._added(**{**POLISH, "invoice_number": "FV 1", "invoice_date": "2026-11-19"}, deduct="yes")
+        self._added(**{**POLISH, "invoice_number": "FV 2", "amount": "123.01"}, deduct="yes")
+        self._added(**{**POLISH, "invoice_number": "FV 3", "ksef_number": KSEF_NUMBER}, deduct="yes")
+        self._taken("FV/11/7")
+
+        imported = self._import()
+
+        assert (len(imported.added), imported.same) == (1, ())
+
+    def test_one_found_by_its_number_is_not_offered_for_another_invoice(self) -> None:
+        """Whichever KSeF gives first: two alike of one day, one of them typed."""
+        typed = self._added(**POLISH, deduct="yes")
+        self._taken("FV/11/6")
+        self._taken("FV/11/7")
+        self._taken("FV/11/8")
+
+        imported = self._import()
+
+        assert {purchase.invoice_number for purchase in imported.added} == {"FV/11/6", "FV/11/8"}
+        assert [(same.purchase, same.invoice.number) for same in imported.same] == [(typed, "FV/11/7")]
+
     def test_one_typed_with_the_number_in_another_year_is_another_invoice(self) -> None:
         self._added(**POLISH, deduct="yes")
         self._taken("FV/11/7", on=datetime.date(2027, 1, 5))
@@ -729,7 +760,7 @@ class AnswerTests(PurchaseImportTestCase):
         last = self._added(
             **{**POLISH, "invoice_number": "FV/11/8", "invoice_date": "2026-11-21"}, deduct="yes", car="1"
         )
-        self._taken("FV/1")
+        self._taken("FV/1", {"P_13_1": "10.00", "P_14_1": "2.30", "P_15": "12.30"})
         (bought,) = self._import().added
 
         assert purchases.to_answer(self.seller) == [(bought, last)]
@@ -1163,6 +1194,36 @@ class PageTests(PurchaseImportTestCase):
         self._edit(typed, ksef_number=ksef_number)
 
         self.assertNotContains(self._tab(), "You added this purchase yourself")
+        self.assertContains(self._press(), "Nothing new in KSeF.")
+
+    def test_one_that_may_be_typed_with_another_number_is_shown_beside_it(self) -> None:
+        """For two invoices alike, until it is saved as one of them. The next import adds the other."""
+        typed = self._added(**{**POLISH, "invoice_number": "FV 11 7"}, deduct="yes")
+        ksef_number = self._taken("FV/11/7")
+        other = self._taken("FV/11/8")
+
+        response = self._press()
+
+        self.assertContains(response, "with the same date and total as purchases you added, but another number")
+        self.assertNotContains(response, "You added this purchase yourself")
+        for each in (ksef_number, other):
+            self.assertContains(response, f"?ksef_number={each}")
+            self.assertContains(response, f"KSeF number {each}")
+
+        self._edit(typed, invoice_number="FV/11/7", ksef_number=ksef_number)
+
+        self.assertNotContains(self._tab(), "but another number")
+        self.assertContains(self._press(), "Added 1 purchase.")
+        assert Purchase.objects.get(from_ksef=True).ksef_number == other
+
+    def test_one_that_is_another_invoice_is_added_with_its_ksef_number(self) -> None:
+        self._added(**{**POLISH, "invoice_number": "FV 11 6"}, deduct="yes")
+        ksef_number = self._taken("FV/11/7")
+        self.assertContains(self._press(), "with the same date and total as a purchase you added")
+
+        self._added(**POLISH, deduct="yes", ksef_number=ksef_number)
+
+        self.assertNotContains(self._tab(), "but another number")
         self.assertContains(self._press(), "Nothing new in KSeF.")
 
     def test_only_a_ksef_number_is_offered_and_only_to_a_typed_purchase_without_it(self) -> None:

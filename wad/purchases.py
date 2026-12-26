@@ -21,7 +21,7 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from django.db.models.functions import Length
 
-from wad import addons, disk, entries, nbp
+from wad import addons, disk, entries, nbp, schema
 from wad.calendar_utils import LAST_YEAR, today_in_poland
 from wad.countries import COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number, vat_number_refusal
 from wad.currencies import CURRENCY_CODES
@@ -65,6 +65,9 @@ CREDIT_NOTE = "Credit notes aren't covered."
 
 NO_ANSWER = "Choose whether to deduct the VAT."
 
+# What ends the reasons to confirm the amounts (`_to_confirm`).
+CONFIRM = "Check the amounts, or confirm them."
+
 # The form's fields in the order it shows them, which its error summary lists them in.
 FORM_ORDER = (
     "file",
@@ -79,6 +82,7 @@ FORM_ORDER = (
     "net",
     "vat_charged",
     "vat_charged_pln",
+    "amounts_confirmed",
     "invoice_date",
     "received_on",
     "service_end",
@@ -116,6 +120,11 @@ NOT_DEDUCTED_FIRST = "For one imported from KSeF, choose No under Deduct VAT fir
 
 # How far the VAT may be over the net at the highest rate, each line's VAT being rounded on its own.
 ROUNDING = decimal.Decimal(1)
+
+# How far the VAT in PLN may be from the VAT at NBP's rate for the invoice's date before it is asked about,
+# besides ROUNDING. The supplier converts it at the rate of a day of its own, or at the European Central
+# Bank's (art. 31a of the VAT act), and a correction at its invoice's.
+RATES_APART = decimal.Decimal("0.1")
 
 
 class Deduction(NamedTuple):
@@ -237,12 +246,35 @@ def _same_vat_number(one: Purchase, other: Purchase) -> bool:
     )
 
 
+def rate_sent(data: QueryDict | Mapping[str, str]) -> decimal.Decimal | None:
+    """NBP's rate for the date of the invoice a form sent, for `submitted` to check its VAT in PLN by.
+    Nothing where there is no such VAT or it is confirmed already, or NBP gives no rate.
+
+    Asked before the transaction the purchase is saved in, which holds the write lock while it lasts."""
+    currency = str(data.get("currency", "")).strip().upper()
+    from_poland = str(data.get("supplier_country", "")).strip().upper() == POLAND
+    if not (from_poland and data.get("vat_charged_pln")) or data.get("amounts_confirmed"):
+        return None
+
+    invoice_date = entries.submitted_date(data, "invoice_date", {}, "")
+    if invoice_date is None or currency not in CURRENCY_CODES:
+        return None
+
+    conversion = converted(decimal.Decimal(1), currency, before=invoice_date)
+
+    return conversion.rate if conversion else None
+
+
 def submitted(
-    seller: Seller, data: QueryDict | Mapping[str, str], stored: Purchase | None = None
+    seller: Seller,
+    data: QueryDict | Mapping[str, str],
+    stored: Purchase | None = None,
+    rate: decimal.Decimal | None = None,
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Read a purchase as its form sends it: the model's fields, and what to enter in each field
     refused, by its name. `stored` is the purchase the form is for, as it was, or a new one. Of one
-    imported from KSeF, only the fields it can change are read."""
+    imported from KSeF, only the fields it can change are read. The VAT in PLN is checked by `rate`
+    (`rate_sent`), where it is given."""
     if stored is not None and stored.from_ksef:
         return _answers_submitted(seller, data, stored)
 
@@ -268,7 +300,7 @@ def submitted(
     if fields["deduct"] is None:
         errors["deduct"] = NO_ANSWER
     fields["car"] = bool(fields["deduct"] and data.get("car"))
-    fields |= _charged(data, fields, errors) if from_poland else ONLY_FROM_POLAND
+    fields |= _charged(data, fields, errors, stored, rate) if from_poland else ONLY_FROM_POLAND
 
     invoice_date = entries.submitted_date(data, "invoice_date", errors, "Enter the invoice date.")
     service_end = _service_end(data, errors)
@@ -338,7 +370,11 @@ def _answers_submitted(
 
 
 def _charged(
-    data: QueryDict | Mapping[str, str], fields: Mapping[str, object], errors: dict[str, str]
+    data: QueryDict | Mapping[str, str],
+    fields: Mapping[str, object],
+    errors: dict[str, str],
+    stored: Purchase | None,
+    rate: decimal.Decimal | None,
 ) -> dict[str, object]:
     """What an invoice from Poland states, and the choices only one has: those about deducting its VAT
     are kept where it is deducted."""
@@ -353,6 +389,16 @@ def _charged(
     total = fields["amount"]
     if isinstance(total, decimal.Decimal) and net is not None and vat is not None:
         errors |= _mismatch(net, vat, total)
+        # Those stored are not asked about again, as when only the payment date is entered.
+        kept = stored is not None and (total, net, vat, in_pln, fields["currency"]) == (
+            stored.amount,
+            stored.net,
+            stored.vat_charged,
+            stored.vat_charged_pln,
+            stored.currency,
+        )
+        if not (kept or data.get("amounts_confirmed")):
+            errors |= _to_confirm(net, vat, total, None if "vat_charged_pln" in errors else in_pln, rate)
 
     ksef_number = entries.ksef_number_as_issued(str(data.get("ksef_number", "")).strip().upper())
     if ksef_number and ksef_day(ksef_number) is None:
@@ -369,20 +415,54 @@ def _charged(
 
 
 def _mismatch(net: decimal.Decimal, vat: decimal.Decimal, total: decimal.Decimal) -> dict[str, str]:
-    """Why an invoice's net, VAT and total can't be of one invoice, or nothing. The total has its lines
-    without VAT too, so it may be further from nothing than the net and the VAT together, but only where
-    all three go the same way. A correction's may not: one of the rate alone moves the net into the VAT."""
-    together = net + vat
-    if net > 0 and vat > 0 and total > 0:
-        if vat > net * VAT_RATE + ROUNDING:
-            return {"vat_charged": f"Enter at most {VAT_RATE:.0%} of the net."}
-        matches = together <= total
-    elif net < 0 and vat < 0 and total < 0:
-        matches = together >= total
-    else:
-        matches = together == total
+    """Why an invoice's net, VAT and total can't be of one invoice, or nothing.
 
-    return {} if matches else {"amount": f"The net and the VAT come to {together}. Check the three amounts."}
+    Where the VAT is negative they are only asked about (`_to_confirm`). Where it isn't, they are refused, a
+    correction moving a line without VAT to a rate among them: they look the same as an invoice settling
+    advances that states their VAT again, which would be deducted twice (`reading.ADVANCES_NOT_TAKEN_OFF`)."""
+    if net > 0 and vat > net * VAT_RATE + ROUNDING and total > 0:
+        return {"vat_charged": f"Enter at most {VAT_RATE:.0%} of the net."}
+    if vat < 0 or _add_up(net, vat, total):
+        return {}
+
+    return {"amount": f"{_together(net, vat)} Check the three amounts."}
+
+
+def _add_up(net: decimal.Decimal, vat: decimal.Decimal, total: decimal.Decimal) -> bool:
+    """Whether the net and the VAT come to the total. It has the lines without VAT too, so it may be
+    further from nothing than the two together, but only where all three go the same way. A correction's may
+    not: one of the rate alone moves the net into the VAT."""
+    if net > 0 and vat > 0 and total > 0:
+        return net + vat <= total
+    if net < 0 and vat < 0 and total < 0:
+        return net + vat >= total
+
+    return net + vat == total
+
+
+def _together(net: decimal.Decimal, vat: decimal.Decimal) -> str:
+    return f"The net and the VAT come to {net + vat}."
+
+
+def _to_confirm(
+    net: decimal.Decimal,
+    vat: decimal.Decimal,
+    total: decimal.Decimal,
+    in_pln: decimal.Decimal | None,
+    rate: decimal.Decimal | None,
+) -> dict[str, str]:
+    """Why to ask whether the amounts are as on the invoice, which they can be, or nothing: those of a
+    correction lowering the VAT don't add up, as where a line without VAT goes up too, or the VAT in PLN is
+    far from the VAT at NBP's rate."""
+    reasons = []
+    if vat < 0 and not _add_up(net, vat, total):
+        reasons.append(_together(net, vat))
+    if in_pln is not None and rate is not None:
+        expected = vat * rate
+        if abs(in_pln - expected) > abs(expected) * RATES_APART + ROUNDING:
+            reasons.append(f"At NBP's rate, the VAT is about PLN {expected:.2f}.")
+
+    return {"amounts_confirmed": " ".join([*reasons, CONFIRM])} if reasons else {}
 
 
 def _month_sent(data: QueryDict | Mapping[str, str], errors: dict[str, str]) -> datetime.date | None:
@@ -411,9 +491,10 @@ def ksef_day(number: str) -> datetime.date | None:
 
 
 def _text(data: QueryDict | Mapping[str, str], field: str, errors: dict[str, str], missing: str = "") -> str:
-    """A line of text the form sent, no longer than the model keeps. Required where `missing` says
-    what to enter."""
-    value = " ".join(str(data.get(field, "")).split())
+    """A line of text the form sent, no longer than the model keeps, without the hidden characters a JPK_V7M
+    can't state, which come in with text pasted from a PDF. Required where `missing` says what to enter."""
+    words = (schema.UNWRITABLE.sub("", word) for word in str(data.get(field, "")).split())
+    value = " ".join(word for word in words if word)
     longest = LONGEST[field]
     if not value and missing:
         errors[field] = missing

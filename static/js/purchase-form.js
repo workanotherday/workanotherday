@@ -21,6 +21,8 @@
         return new Date(Date.UTC(year, number - 1 + count, 1)).toISOString().slice(0, 7);
     };
 
+    const amounts = ['amount', 'currency', 'net', 'vat_charged', 'vat_charged_pln'];
+
     // Chosen by hand, or sent in a form the server refused.
     let chosen = select.value;
     let drawing = false;
@@ -83,6 +85,9 @@
         if (event.target === select) chosen = select.value;
         // The VAT in PLN is of the VAT and the currency it was entered with.
         if (['currency', 'vat_charged'].includes(event.target.name)) form.elements.namedItem('vat_charged_pln').value = '';
+        // Asked only of amounts the server found unusual, and confirmed as they were.
+        const confirmed = form.elements.namedItem('amounts_confirmed');
+        if (confirmed && amounts.includes(event.target.name)) confirmed.checked = false;
         follow();
     });
     follow();

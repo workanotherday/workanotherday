@@ -122,6 +122,12 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
                     <input type="text" id="vat_charged_pln" name="vat_charged_pln" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "vat_charged_pln" purchase.vat_charged_pln|default_if_none:"" %}" class="field w-full figures" {% invalid "vat_charged_pln" %}>
                     {% field_error "vat_charged_pln" %}
                 </div>
+                {% if errors.amounts_confirmed or form_data.amounts_confirmed %}
+                <div class="md:col-span-2" data-asked="poland"{% if not from_poland %} hidden{% endif %}>
+                    <label class="choice"><input type="checkbox" id="amounts_confirmed" name="amounts_confirmed" value="1" class="check"{% if form_data.amounts_confirmed %} checked{% endif %} {% invalid "amounts_confirmed" %}>The amounts are as on the invoice</label>
+                    {% field_error "amounts_confirmed" %}
+                </div>
+                {% endif %}
                 <div>
                     <label for="invoice_date" class="form-label">Invoice date <span class="text-red-600" aria-hidden="true">*</span></label>
                     <input type="date" id="invoice_date" name="invoice_date" max="{{ today|date:'Y-m-d' }}" value="{% kept "invoice_date" purchase.invoice_date|date:'Y-m-d' %}" required class="field w-full" {% invalid "invoice_date" %}>

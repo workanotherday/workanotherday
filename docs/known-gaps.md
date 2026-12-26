@@ -44,6 +44,10 @@ What the application does not do, where that is not obvious. The README lists th
   month the invoice was received in or the three after it (art. 86 ust. 11). Unless the user says that a purchase is one
   of these, its VAT waits for the period to end, or for an earlier payment, which can be after those months.
 - **A supplier's KSeF number is not compared with its NIP** on a purchase typed by hand.
+- **A purchase typed by hand with another number, and another date or total, than its invoice has in KSeF** is imported
+  beside it, as nothing shows they are the same.
+- **A supplier's correction moving a line without VAT to 23% is refused when typed by hand** with its real total. It looks
+  the same as an invoice settling advances that states their VAT again, which would then be deducted twice.
 - **A purchase typed by hand is taken as received on the date in its KSeF number,** the day KSeF took the invoice in. One
   sent just before midnight got its number, and so was received, the day after (art. 106na ust. 3 of the VAT act).
 - **A purchase answered while a JPK_V7M waits for its UPO** goes in that month, which then asks for a correction, as

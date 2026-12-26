@@ -370,6 +370,37 @@ def test_an_answer_for_a_pdf_no_longer_chosen_is_dropped(
     expect(number).to_have_value("SECOND")
 
 
+def test_unusual_amounts_are_confirmed_until_one_changes(add_purchase: Page) -> None:
+    """The tick comes with the form refused, and is of the amounts it was put to."""
+    page = add_purchase
+    choose(page, "supplier_country", "Poland")
+    for name, value in {
+        "supplier_name": "Sklep Sp. z o.o.",
+        "supplier_vat_number": "1234563218",
+        "invoice_number": "KOR/1",
+        "amount": "-73",
+        "net": "-100",
+        "vat_charged": "-23",
+        "invoice_date": "2026-11-20",
+        "service_end": "2026-11-20",
+    }.items():
+        page.locator(f"#{name}").fill(value)
+    page.get_by_role("group", name="Deduct VAT").get_by_role("button", name="Yes").click()
+    tick = page.get_by_label("The amounts are as on the invoice")
+    expect(tick).to_have_count(0)
+
+    page.get_by_role("button", name="Add purchase").click()
+    expect(tick).to_be_visible()
+    tick.check()
+    page.locator("#amount").fill("-70")
+    page.locator("#amount").blur()
+    expect(tick).not_to_be_checked()
+
+    tick.check()
+    page.get_by_role("button", name="Add purchase").click()
+    expect(page.get_by_role("link", name="KOR/1")).to_be_visible()
+
+
 def test_a_supplier_in_poland_is_asked_for_more(add_purchase: Page) -> None:
     """What only its invoice has is shown for Poland alone. The month follows the dates, and where its
     JPK_V7M is filed the first one after it is chosen."""

@@ -402,6 +402,10 @@ What you buy for the business counts in one of two ways:
    invoice.
 4. [Produce the month's JPK_V7M](#vat-month).
 
+If KSeF has an invoice you added yourself, the import doesn't add it again but shows the two on the Purchases tab. Open
+yours, check the amounts and save to keep its KSeF number. If the numbers differ, correct yours, or if they are two
+invoices, add the other one with its KSeF number.
+
 The import leaves out invoices without VAT, as they have nothing to deduct. **Not imported** names each invoice that is
 not covered, such as one with reverse charge (odwrotne obciążenie), cash accounting (metoda kasowa) or a margin scheme
 (procedura marży), and says what to do about it. An invoice stays on the list until you add it with its KSeF number,
@@ -443,7 +447,8 @@ A supplier's correction is a purchase of its own.
   one that is not in your purchases, choose the answer yourself.
 - If a correction raises the VAT on [phone, energy, rent or leasing](#vat-by-invoice), tick it for the correction too, or
   enter the correction's date in its **Service period ends**.
-- If you add one yourself, enter the differences, with a minus where it lowers the invoice.
+- If you add one yourself, enter the differences, with a minus where it lowers the invoice. If the form asks about the
+  amounts, compare them with the correction, then tick **The amounts are as on the invoice**.
 
 A correction that lowers the VAT counts in the month you received it, or in the month you deduct the invoice if that is
 later (art. 86 ust. 19a).
