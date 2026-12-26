@@ -101,33 +101,41 @@ def refusal(record: Invoice) -> str:
 def former_registrations(seller: Seller, before: Seller) -> list[str]:
     """The former VAT registrations to store with a seller being saved, `before` being the seller as stored:
     each day one took effect that has since been taken off or moved later, in order. Whether one was used is
-    asked only when it matters (`_exempt_again_from`), as a JPK_V7M being sent may still be accepted and an
-    invoice corrected.
+    asked again when it matters (`_exempt_again_from`), as an invoice may be corrected since.
 
-    The registration ran from its day until the new one, or on, so a day stored between them didn't start
-    one: it was a mistake. One moved earlier runs on from the new day, with nothing to store."""
+    A stored day after the one now entered goes where nothing was done from it: it was a mistake, and would
+    be held to what the registration from the day now entered does. One that was used stays, as the day now
+    entered may be the mistake."""
     left, now = before.vat_registered_from, seller.vat_registered_from
-    if left is None or (now is not None and now <= left):
-        return before.former_vat_registrations
+    days = {started for started, end in _former(before) if now is None or started <= now or _used(before, started, end)}
+    if left is not None and (now is None or now > left):
+        days.add(left)
 
-    end = now or datetime.date.max
-    others = [day for day in before.former_vat_registrations if not left <= datetime.date.fromisoformat(day) < end]
+    return [day.isoformat() for day in sorted(days)]
 
-    return sorted([*others, left.isoformat()])
+
+def _former(seller: Seller) -> list[tuple[datetime.date, datetime.date]]:
+    """The seller's former registrations, latest first: the day each took effect, and the day the next one
+    did, the seller's own included."""
+    periods = []
+    end = seller.vat_registered_from or datetime.date.max
+    for started in map(datetime.date.fromisoformat, reversed(seller.former_vat_registrations)):
+        periods.append((started, end))
+        end = min(end, started)
+
+    return periods
 
 
 def _exempt_again_from(seller: Seller, day: datetime.date) -> datetime.date | None:
     """The first day the seller can be exempt again, where a sale on `day` comes too early for it: a full
-    year after the year the exemption was lost or given up in (art. 113 ust. 11). Each former registration is
-    held to what was done from its day until the next one's."""
-    end = seller.vat_registered_from or datetime.date.max
-    for started in map(datetime.date.fromisoformat, reversed(seller.former_vat_registrations)):
+    year after the year the exemption was lost or given up in (art. 113 ust. 11)."""
+    for started, end in _former(seller):
         # Asked first, as the year after next of a far day entered by mistake can be past the last one.
-        if started <= day:
-            again = datetime.date(started.year + 2, 1, 1)
-            if day < again and _used(seller, started, end):
-                return again
-        end = min(end, started)
+        if started > day:
+            continue
+        again = datetime.date(started.year + 2, 1, 1)
+        if day < again and _used(seller, started, end):
+            return again
 
     return None
 

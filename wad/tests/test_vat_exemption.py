@@ -312,6 +312,18 @@ class RegisteredBeforeTests(ExemptSaleTestCase):
         assert self._refused(self._draft()) == ""
         assert self._refused(self._sold(datetime.date(YEAR - 1, 12, 1))) == self._too_early(YEAR)
 
+    def test_an_earlier_day_entered_by_mistake_doesn_t_end_a_real_registration(self) -> None:
+        """Taken off again, or moved to the day meant."""
+        self._registered(self.REGISTERED)
+        self._sold(self.REGISTERED)
+        self._saved(None)
+        mistaken = datetime.date(YEAR - 3, MARCH, 1)
+        for then in ([None], [month(MARCH + 1), None]):
+            with self.subTest(then=then):
+                self._saved(mistaken, *then)
+
+                assert self._refused(self._draft()) == self._too_early(YEAR + 1)
+
     def test_a_far_day_entered_by_mistake_stops_nothing(self) -> None:
         self._registered(datetime.date(9998, 1, 1))
         self._saved(None)
@@ -331,7 +343,8 @@ class RegisteredBeforeTests(ExemptSaleTestCase):
             ([second, None], [first, second]),
             ([None, earlier, None], [earlier]),
             ([None, earlier, second], [earlier]),
-            ([second, None, earlier, first], [earlier, first, second]),
+            ([second, None, earlier, first], [earlier]),
+            ([None, datetime.date.max, None, datetime.date.max, None], [first, datetime.date.max]),
         ):
             with self.subTest(registrations=registrations):
                 Seller.objects.filter(pk=self.seller.pk).update(former_vat_registrations=[])
