@@ -237,7 +237,7 @@ from wad.templatetags.sites import request_origin
 from wad.templatetags.wad_filters import short_date
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from django.db.models import QuerySet
 
@@ -4546,6 +4546,7 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
     seller = _vat_payer(request, pk)
     bought = purchases.in_year(seller, year)
     purchases.fill_gaps(bought)
+    filed = purchases.months_filed(seller)
     months = [
         {"month": month, "purchases": list(taxed)}
         for month, taxed in itertools.groupby(bought, key=lambda each: each.vat_month)
@@ -4559,40 +4560,49 @@ def purchase_list(request: AuthenticatedHttpRequest, pk: str, year: int) -> Http
             "months": months[::-1],
             "unconverted": [purchase for purchase in bought if purchase.amount_pln is None],
             "today": today_in_poland(),
-            "to_answer": [_to_answer(purchase, last) for purchase, last in purchases.to_answer(seller)],
+            "to_answer": [_to_answer(purchase, last, filed) for purchase, last in purchases.to_answer(seller)],
             **_left_by_import(request, seller),
             **_tax_year_header(request, seller, year, "purchase_list"),
         },
     )
 
 
-# What the list of imported purchases sends for each: whether its VAT is deducted, and whether by half,
-# for a car.
-DEDUCT_ANSWERS = {"yes": (True, False), "half": (True, True), "no": (False, False)}
-
-
-def _to_answer(purchase: Purchase, last: Purchase | None) -> dict[str, Any]:
+def _to_answer(purchase: Purchase, last: Purchase | None, filed: set[datetime.date]) -> dict[str, Any]:
     """A purchase in the list of those to answer, with the answer of the last from its supplier, or of the
-    invoice it corrects, the month it would be deducted in where that is not its invoice's, which is easily
-    missed, and the sooner one where its VAT falls due once invoiced."""
+    invoice it corrects, the month it would be deducted in where that is easily missed, being filed or not its
+    invoice's, and the sooner one where its VAT falls due once invoiced."""
     month = purchases.month_deducted_in(purchase)
     as_invoiced = purchases.as_invoiced(purchase)
+    sooner = purchases.month_deducted_in(as_invoiced) if as_invoiced else None
+    corrected = purchase.corrects
 
     return {
         "purchase": purchase,
-        "answer": _deduct_answer(last) if last else "",
-        "fixed_asset": purchase.corrects is not None and purchase.corrects.fixed_asset,
-        "later_month": month if month != purchase.invoice_date.replace(day=1) else None,
-        "month_as_invoiced": purchases.month_deducted_in(as_invoiced) if as_invoiced else None,
+        "answer": purchases.deduct_answer(last.deduct, car=last.car) if last else "",
+        "fixed_asset": corrected is not None and corrected.fixed_asset,
+        "month": month if month in filed or month != purchase.invoice_date.replace(day=1) else None,
+        "month_filed": month in filed,
+        "month_as_invoiced": sooner,
+        "month_as_invoiced_filed": sooner in filed,
+        # Not where the invoice it corrects was imported before the day it states was kept: that can be the same day.
+        "is_as_invoiced": corrected is not None
+        and (corrected.stated_service_end is not None or not corrected.from_ksef)
+        and purchases.ended_as_invoiced(corrected),
     }
 
 
-def _deduct_answer(purchase: Purchase) -> str:
-    """The answer of `DEDUCT_ANSWERS` an answered purchase has."""
-    if not purchase.deduct:
-        return "no"
-
-    return "half" if purchase.car else "yes"
+def _name_filed_months(request: AuthenticatedHttpRequest, seller: Seller, months: Iterable[datetime.date]) -> None:
+    """Name the months a change to the seller's purchases reached whose JPK_V7M is filed
+    (`vat.filed_months_changed`), on the page that comes next."""
+    for month in months:
+        page = reverse("vat_month", kwargs={"pk": seller.pk, "year": month.year, "month": month.month})
+        name = f"{month:%B %Y}"
+        feedback.warn(
+            request,
+            format_html(
+                'JPK_V7M for <a href="{}" class="link">{}</a> is filed. It now needs a correction.', page, name
+            ),
+        )
 
 
 @require_POST
@@ -4602,10 +4612,11 @@ def purchases_answer(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
     keeps that answer."""
     with transaction.atomic():
         seller = _vat_payer(request, pk)
+        filed = vat.filed_purchases(seller)
         answered = [
-            (purchase, *DEDUCT_ANSWERS[answer], f"fixed_asset-{purchase.pk}" in request.POST)
+            (purchase, *purchases.DEDUCT[answer], f"fixed_asset-{purchase.pk}" in request.POST)
             for purchase, _ in purchases.to_answer(seller)
-            if (answer := request.POST.get(f"deduct-{purchase.pk}")) in DEDUCT_ANSWERS
+            if (answer := request.POST.get(f"deduct-{purchase.pk}")) in purchases.DEDUCT
         ]
         for purchase, deduct, car, fixed_asset in answered:
             ticked = deduct and f"as_invoiced-{purchase.pk}" in request.POST
@@ -4616,6 +4627,8 @@ def purchases_answer(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
         return feedback.refuse(
             request, "Not saved: choose Yes, Half for a car or No.", "purchase_list", pk=seller.pk, year=year
         )
+
+    _name_filed_months(request, seller, vat.filed_months_changed(seller, filed))
 
     return redirect("purchase_list", pk=seller.pk, year=year)
 
@@ -4645,6 +4658,7 @@ def purchases_import(request: AuthenticatedHttpRequest, pk: str, year: int) -> H
 
     _keep_left_by_import(request, seller, imported)
     feedback.notice(request, _imported_sentence(seller, imported))
+    _name_filed_months(request, seller, imported.filed_months_changed)
 
     return redirect("purchase_list", pk=seller.pk, year=year)
 
@@ -4759,9 +4773,10 @@ def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     rate = purchases.rate_sent(request.POST)
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(request, pk))
+        filed = vat.filed_purchases(purchase.seller)
         errors = _store_purchase(request, purchase, pdf, refusal, rate)
 
-    return _purchase_stored(request, purchase, None, errors)
+    return _purchase_stored(request, purchase, None, errors, filed)
 
 
 # How many PDFs one account may have read in an hour (`throttle.exceeded`): more than a year's invoices
@@ -4803,10 +4818,24 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     rate = purchases.rate_sent(request.POST, vat_payers_purchase(request, pk))
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
+        filed = vat.filed_purchases(purchase.seller)
         known = purchases.same_invoice(purchase)
+        ended = purchase.service_end
         errors = _store_purchase(request, purchase, pdf, refusal, rate)
+    response = _purchase_stored(request, purchase, purchase, errors, filed, known=known)
 
-    return _purchase_stored(request, purchase, purchase, errors, known)
+    if not errors and purchase.service_end != ended:
+        for correction in purchases.corrections_dated_otherwise(purchase):
+            link = format_html(
+                '<a href="{}" class="link figures">{}</a>',
+                reverse("purchase_edit", kwargs={"pk": correction.pk}),
+                correction.invoice_number,
+            )
+            feedback.warn(
+                request, format_html("Check Service period ends on correction {} too. It hasn't changed.", link)
+            )
+
+    return response
 
 
 def _purchase_pdf_sent(request: AuthenticatedHttpRequest) -> tuple[tuple[str, bytes] | None, str]:
@@ -4856,17 +4885,20 @@ def _store_purchase(
     return {}
 
 
-def _purchase_stored(
+def _purchase_stored(  # noqa: PLR0913
     request: AuthenticatedHttpRequest,
     purchase: Purchase,
     shown: Purchase | None,
     errors: dict[str, str],
+    filed: dict[datetime.date, str],
+    *,
     known: Sequence[Purchase] = (),
 ) -> HttpResponse:
     """Answer a purchase's form: the form again where it was refused (`shown` the purchase it
     changes), and otherwise its year's Purchases tab, the purchase converted to PLN once the
     write lock is let go, with a warning where its invoice is on another purchase too, but for those
-    it was on before the change (`known`)."""
+    it was on before the change (`known`), and for each filed month it changed, `filed` being what those
+    stated of purchases before (`vat.filed_purchases`)."""
     if errors:
         return _purchase_form(request, purchase.seller, shown, errors=errors)
 
@@ -4876,6 +4908,7 @@ def _purchase_stored(
         days = feedback.listed([f"{day:%-d %B %Y}" for day in taxed_on])
         invoice = f"Invoice {purchase.invoice_number} from {purchase.supplier_name}"
         feedback.warn(request, f"{invoice} is already taxed on {days}. If this is a duplicate, delete it.")
+    _name_filed_months(request, purchase.seller, vat.filed_months_changed(purchase.seller, filed))
 
     return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.vat_month.year)
 
@@ -4903,7 +4936,7 @@ def _purchase_form(
             "purchase": purchase,
             "errors": errors or {},
             "form_data": request.POST if errors else None,
-            **{field: shown.get(field, "") for field in ("deduct", "car", "fixed_asset", "deducted_in")},
+            **{field: shown.get(field, "") for field in ("deduct", "fixed_asset", "deducted_in")},
             "from_poland": shown.get("supplier_country") == POLAND,
             "ksef_number": ksef_number or stored.get("ksef_number", ""),
             "offered_ksef_number": ksef_number,
@@ -4928,9 +4961,11 @@ def purchase_delete(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         purchase = vat_payers_purchase(request, pk)
         if purchase.from_ksef:
             return feedback.refuse(request, purchases.KEPT_FROM_KSEF, "purchase_edit", pk=purchase.pk)
+        filed = vat.filed_purchases(purchase.seller)
         purchase.delete()
 
     feedback.toast(request, f"Purchase {purchase.invoice_number} deleted.")
+    _name_filed_months(request, purchase.seller, vat.filed_months_changed(purchase.seller, filed))
 
     return redirect("purchase_list", pk=purchase.seller.pk, year=purchase.vat_month.year)
 

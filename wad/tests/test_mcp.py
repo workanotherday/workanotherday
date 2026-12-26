@@ -49,6 +49,7 @@ from wad.models import (
     TaxReturn,
     TimeOff,
     TimeUnit,
+    VatReturn,
     hash_token,
 )
 from wad.tests.clock import today_is
@@ -2345,12 +2346,32 @@ class PurchaseToolTests(CallerMixin, TaxpayerTestCase):
         assert (changed["amount_pln"], changed["deduct"], changed["supplier_name"]) == ("200.00", False, "Cloud Inc.")
 
         listed = self.found("list_purchases", {"seller_id": str(self.seller.id), "year": 2026})
-        assert changed.pop("same_invoice_ids") == []
+        assert (changed.pop("same_invoice_ids"), changed.pop("filed_months_changed")) == ([], [])
         assert listed["purchases"] == [changed]
 
         deleted = self.found("delete_purchase", {"purchase_id": created["id"]})
-        assert deleted == {"deleted": {"id": created["id"], "invoice_number": "INV-1"}}
+        assert deleted == {"deleted": {"id": created["id"], "invoice_number": "INV-1"}, "filed_months_changed": []}
         assert not Purchase.objects.exists()
+
+    def test_a_filed_month_a_change_reaches_is_named(self) -> None:
+        VatReturn.objects.create(
+            seller=self.seller,
+            year=2026,
+            month=3,
+            state=VatReturn.State.FILED,
+            filed_on=datetime.date(2026, 4, 20),
+            to_pay=0,
+            carried_in=0,
+            carried_over=0,
+        )
+        march = ["2026-03-01"]
+
+        created = self.found("create_purchase", {"seller_id": str(self.seller.id), **self.PURCHASE})
+        assert created["filed_months_changed"] == march
+        purchase = {"purchase_id": created["id"]}
+        assert self.found("update_purchase", {**purchase, "amount": "200"})["filed_months_changed"] == march
+        assert self.found("update_purchase", {**purchase, "description": "Hosting"})["filed_months_changed"] == []
+        assert self.found("delete_purchase", purchase)["filed_months_changed"] == march
 
     # What an invoice from Poland is entered with: 23% on 1000.00.
     POLISH: ClassVar = {

@@ -26,6 +26,7 @@ import dataclasses
 import datetime
 import decimal
 import hashlib
+import itertools
 import json
 import re
 from collections import defaultdict
@@ -334,9 +335,9 @@ def _construction_issued_later(
     for invoice in invoices:
         firsts = {invoice.period_end.replace(day=1), invoice.issue_date.replace(day=1)}
         if len(firsts) > 1:
-            reason = (
-                f"Invoice {invoice.number} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was "
-                f"issued. {FILE_ELSEWHERE}"
+            reason = vatue.Reason(
+                t"Invoice {invoice} is at the 5.5% ryczałt rate, so its VAT may be due in the month it was "
+                t"issued. {FILE_ELSEWHERE}"
             )
             yield from ((first, reason) for first in firsts if first not in filed)
 
@@ -437,6 +438,41 @@ def changed(read: Month, filed: VatReturn) -> Parts:
         records=filed.records not in (_records_digest(read), _records_digest(read, by_tax_point=True)),
         declaration=_digest(declaration) != filed.declaration,
     )
+
+
+def filed_purchases(seller: Seller) -> dict[datetime.date, str]:
+    """What the purchases of each month whose JPK_V7M is filed, from here or elsewhere, come to in its records
+    now, by the month's first: read before a change, for `filed_months_changed` to compare after it."""
+    bought: dict[datetime.date, list[Purchase]] = {first: [] for first in purchases.months_filed(seller)}
+    for purchase in purchases.in_months(seller, bought) if bought else ():
+        bought[purchase.vat_month].append(purchase)
+
+    return {
+        first: _records_digest(Month(first.year, first.month, purchases=_converted(_to_state(each))))
+        for first, each in bought.items()
+    }
+
+
+def filed_months_changed(seller: Seller, before: dict[datetime.date, str]) -> list[datetime.date]:
+    """The filed months whose purchases changed since `filed_purchases` read them, each as its first. Not one
+    whose records are again as its file states them, as after a purchase added by mistake is deleted, nor one
+    recorded as not filed meanwhile. What a file recorded by hand states is not known, so its month is named."""
+    after = filed_purchases(seller)
+    moved = [first for first in sorted(before.keys() & after.keys()) if after[first] != before[first]]
+
+    named: list[datetime.date] = []
+    for year, firsts in itertools.groupby(moved, key=lambda first: first.year):
+        latest = _latest_filed(seller, year)
+        filed = {first: latest[first] for first in firsts if first in latest}
+        made_here = [first.month for first, file in filed.items() if file.records]
+        read = months(seller, year, made_here) if made_here else {}
+        named += [
+            first
+            for first, file in filed.items()
+            if first.month not in read or changed(read[first.month], file).records
+        ]
+
+    return named
 
 
 @dataclasses.dataclass(frozen=True)
@@ -750,7 +786,7 @@ def _month(  # noqa: PLR0913
     seller's months stand at (`_latest_filed`)."""
     waits: list[str] = []
     refused: list[str] = []
-    unconverted: list[str] = []
+    unconverted: list[Invoice] = []
     stated: list[Invoice] = []
     for invoice in invoices:
         if waiting := vatue.waited_on(invoice):
@@ -758,7 +794,7 @@ def _month(  # noqa: PLR0913
         elif reason := _refused(seller, invoice):
             refused.append(reason)
         elif invoice.revenue_pln is None:
-            unconverted.append(invoice.number)
+            unconverted.append(invoice)
         elif not invoice.is_correction or invoice.revenue_pln or invoice.vat_pln:
             # A correction of nothing but an item's name, or of a quantity and a price that come to
             # the same, moves nothing the file states, which has no field for either, and so gives a
@@ -767,14 +803,11 @@ def _month(  # noqa: PLR0913
 
     if unconverted:
         waits.append(vatue.unconverted_wait("invoice", unconverted))
-    if unanswered := [purchase.invoice_number for purchase in bought if purchase.deduct is None]:
+    if unanswered := [purchase for purchase in bought if purchase.deduct is None]:
         noun = "purchases" if len(unanswered) > 1 else "purchase"
-        waits.append(f"Choose whether to deduct the VAT on {noun} {listed(unanswered)}.")
-    # Nothing states an invoice from Poland whose VAT is not deducted.
-    bought = [
-        purchase for purchase in bought if purchase.deduct or (purchase.deduct is False and not purchase.domestic)
-    ]
-    if without_pln := [purchase.invoice_number for purchase in bought if purchase.amount_pln is None]:
+        waits.append(vatue.Reason(t"Choose whether to deduct the VAT on {noun} {unanswered}."))
+    bought = _to_state(bought)
+    if without_pln := [purchase for purchase in bought if purchase.amount_pln is None]:
         waits.append(vatue.unconverted_wait("purchase", without_pln))
 
     carried_in = _carry(seller, day, filed)
@@ -791,7 +824,7 @@ def _month(  # noqa: PLR0913
         year=day.year,
         month=day.month,
         invoices=tuple(stated),
-        purchases=tuple(purchase for purchase in bought if purchase.amount_pln is not None),
+        purchases=_converted(bought),
         carried_in=carried_in,
         refund=own.refund if own and own.records else 0,
         waits=tuple(waits),
@@ -806,29 +839,40 @@ def _month(  # noqa: PLR0913
     return read
 
 
+def _to_state(bought: Iterable[Purchase]) -> list[Purchase]:
+    """The purchases a month's records are to state: those answered, but for an invoice from Poland whose VAT
+    is not deducted, which nothing states."""
+    return [purchase for purchase in bought if purchase.deduct or (purchase.deduct is False and not purchase.domestic)]
+
+
+def _converted(bought: Iterable[Purchase]) -> tuple[Purchase, ...]:
+    """The purchases with a PLN amount, which the records can state."""
+    return tuple(purchase for purchase in bought if purchase.amount_pln is not None)
+
+
 def _refused(seller: Seller, invoice: Invoice) -> str:
     """Why this issued invoice sends its month to be filed elsewhere, or nothing: a sale in Poland that
     states no VAT treatment, an exemption or VAT that the seller's registration, moved since, doesn't bear
     out, or one the VAT-UE's rules send elsewhere too."""
     if invoice.domestic and not invoice.vat_treatment:
-        return f"Invoice {invoice.number} is to a buyer in Poland. {FILE_ELSEWHERE}"
+        return vatue.Reason(t"Invoice {invoice} is to a buyer in Poland. {FILE_ELSEWHERE}")
 
     if invoice.vat_treatment == VatTreatment.EXEMPT and seller.charges_vat_on(invoice.period_end):
-        return (
-            f"Invoice {invoice.number} is VAT-exempt, but you were already an active VAT payer when its period ended. "
-            f"{FILE_ELSEWHERE}"
+        return vatue.Reason(
+            t"Invoice {invoice} is VAT-exempt, but you were already an active VAT payer when its period ended. "
+            t"{FILE_ELSEWHERE}"
         )
 
     # Its own month is not kept here, so a correction of it in a later one would take off VAT no month
     # stated, unless it was filed before the registration moved.
     if invoice.vat_rate and not seller.charges_vat_on(invoice.period_end) and not _is_stated(seller, invoice):
-        return (
-            f"Invoice {invoice.number} charges VAT, but you weren't an active VAT payer yet when its period ended. "
-            f"{FILE_ELSEWHERE}"
+        return vatue.Reason(
+            t"Invoice {invoice} charges VAT, but you weren't an active VAT payer yet when its period ended. "
+            t"{FILE_ELSEWHERE}"
         )
 
     if not invoice.buyer_tax_id:
-        return f"The buyer on invoice {invoice.number} has no tax number. {FILE_ELSEWHERE}"
+        return vatue.Reason(t"The buyer on invoice {invoice} has no tax number. {FILE_ELSEWHERE}")
 
     return vatue.filed_elsewhere(invoice, FILE_ELSEWHERE)
 

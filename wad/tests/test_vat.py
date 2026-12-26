@@ -21,7 +21,7 @@ from lxml import etree
 
 from wad import ewidencja, jpk_v7m, obligations, submission, vat, vatue
 from wad.mcp import tools
-from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatReturn, ViesResult
+from wad.models import RYCZALT_RATE, Buyer, Contract, Invoice, Purchase, RegisterEntry, Seller, VatReturn, ViesResult
 from wad.tests.clock import today_is
 from wad.tests.factories import store_correction, store_invoice
 from wad.tests.taxpayer import TaxpayerTestCase
@@ -1275,6 +1275,56 @@ class FiledElsewhereRefusalTests(VatTestCase):
         assert not obligations.owes_jpk_ewp(self.seller, 2026)
         assert self._elsewhere(to_pay=12) == ""
         assert self._month(DECEMBER).refusals == ()
+
+
+class FiledMonthsChangedTests(VatTestCase):
+    """The filed months a change to the purchases reaches (`vat.filed_months_changed`)."""
+
+    def test_the_purchases_of_filed_months_are_read_at_once(self) -> None:
+        """However many are filed, as every change to a purchase reads them twice."""
+        self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
+        for number in (OCTOBER, NOVEMBER, DECEMBER):
+            self._purchase("100.00", number)
+            self._elsewhere(number)
+
+        with self.assertNumQueries(2):
+            assert len(vat.filed_purchases(self.seller)) == 3
+
+    def test_a_year_is_read_once_however_many_of_its_months_changed(self) -> None:
+        """And not at all for months recorded by hand, which have nothing to compare it to."""
+        self._seller(vat_registered_from=datetime.date(2026, OCTOBER, 1))
+        self._purchase("100.00", OCTOBER)
+        self._elsewhere(OCTOBER)
+        for number in (NOVEMBER, DECEMBER):
+            self._purchase("100.00", number)
+            self._filed(number)
+        before = vat.filed_purchases(self.seller)
+
+        with mock.patch.object(vat, "months", wraps=vat.months) as months:
+            self._purchase("50.00", OCTOBER)
+            assert vat.filed_months_changed(self.seller, before) == [datetime.date(2026, OCTOBER, 1)]
+            months.assert_not_called()
+
+            self._purchase("50.00", NOVEMBER)
+            self._purchase("50.00", DECEMBER)
+            assert vat.filed_months_changed(self.seller, before) == [
+                datetime.date(2026, number, 1) for number in (OCTOBER, NOVEMBER, DECEMBER)
+            ]
+            months.assert_called_once_with(self.seller, 2026, [NOVEMBER, DECEMBER])
+
+    def test_a_month_recorded_as_not_filed_meanwhile_is_not_named(self) -> None:
+        self._elsewhere()
+        before = vat.filed_purchases(self.seller)
+        self._purchase("100.00")
+        read = vat.filed_purchases
+
+        def taken_back_after(seller: Seller) -> dict[datetime.date, str]:
+            stated = read(seller)
+            seller.vat_returns.all().delete()
+            return stated
+
+        with mock.patch.object(vat, "filed_purchases", taken_back_after):
+            assert vat.filed_months_changed(self.seller, before) == []
 
 
 class UnconfirmedTests(VatTestCase):

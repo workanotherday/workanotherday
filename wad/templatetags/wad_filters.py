@@ -3,14 +3,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from django import template
+from django.urls import reverse
 from django.utils import formats
+from django.utils.html import format_html, format_html_join
 
 from wad import nrb
 from wad.calendar_utils import today_in_poland
 from wad.countries import country_name
 from wad.ewidencja import EntryKind
 from wad.invoicing import formatted_iban
-from wad.models import LineUnit
+from wad.models import LineUnit, Purchase
 
 if TYPE_CHECKING:
     import datetime
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
 
     from django.forms import BoundField
 
-    from wad.models import InvoiceLine
+    from wad.models import Invoice, InvoiceLine
 
 register = template.Library()
 
@@ -133,6 +135,20 @@ def sentence(value: str) -> str:
     text = value.rstrip()
 
     return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+@register.filter
+def linked(reason: str) -> str:
+    """Why a month can't be filed, each document it names linked to its page (`vatue.Reason`)."""
+    parts: tuple[tuple[str, Invoice | Purchase | None], ...] = getattr(reason, "parts", ((reason, None),))
+
+    return format_html_join("", "{}", ((_link(document, text) if document else text,) for text, document in parts))
+
+
+def _link(document: Invoice | Purchase, number: str) -> str:
+    page = "purchase_edit" if isinstance(document, Purchase) else "invoice_detail"
+
+    return format_html('<a href="{}" class="link figures">{}</a>', reverse(page, kwargs={"pk": document.pk}), number)
 
 
 @register.filter

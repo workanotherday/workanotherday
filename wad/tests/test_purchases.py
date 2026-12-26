@@ -485,6 +485,18 @@ class PolishSavingTests(PolishTestCase):
         assert (purchase.supplier_name, purchase.invoice_number) == ("Sklep Sp. z o.o.", "FV/1")
         assert self._add(supplier_name="\x02").context["errors"]["supplier_name"] == "Enter the supplier's name."
 
+    def test_a_filed_month_changed_by_one_added_or_deleted_is_named(self) -> None:
+        said = "It now needs a correction."
+        tab = reverse("purchase_list", kwargs={"pk": self.seller.pk, "year": 2026})
+        self._file(11)
+
+        self._added(deducted_in="2026-12")
+        self.assertNotContains(self.client.get(tab), said)
+        purchase = self._added(invoice_number="FV/2", net="-100", vat_charged="-23", amount="-123")
+        self.assertContains(self.client.get(tab), said)
+        self.client.post(reverse("purchase_delete", kwargs={"pk": purchase.pk}))
+        self.assertContains(self.client.get(tab), said)
+
     def test_a_line_without_vat_is_in_the_total_alone(self) -> None:
         assert self._added(amount="150.00").amount == D("150.00")
 
@@ -514,7 +526,7 @@ class PolishSavingTests(PolishTestCase):
         assert purchase.vat_month == datetime.date(2026, 11, 1)
 
     def test_the_choices_of_a_deduction_go_with_it(self) -> None:
-        purchase = self._added(deduct="no", car="1", fixed_asset="1", deducted_in="2026-12")
+        purchase = self._added(deduct="no", fixed_asset="1", deducted_in="2026-12")
 
         assert (purchase.car, purchase.fixed_asset, purchase.deducted_in) == (False, False, None)
 
@@ -524,7 +536,7 @@ class PolishSavingTests(PolishTestCase):
             currency="EUR",
             vat_charged_pln="98.90",
             ksef_number=KSEF_NUMBER,
-            car="1",
+            deduct="half",
             fixed_asset="1",
             deducted_in="2027-01",
         )
@@ -572,17 +584,17 @@ class PolishPageTests(PolishTestCase):
     """The form of an invoice from Poland, and its row on the Purchases tab."""
 
     def test_a_refused_form_keeps_a_tick_taken_off(self) -> None:
-        purchase = self._added(car="1")
-        ticked = 'name="car" value="1" checked'
+        purchase = self._added(fixed_asset="1")
+        ticked = 'name="fixed_asset" value="1" checked'
         self.assertContains(self.client.get(reverse("purchase_edit", kwargs={"pk": purchase.pk})), ticked)
 
-        page = self._edit(purchase, car="", net="").content.decode()
+        page = self._edit(purchase, fixed_asset="", net="").content.decode()
 
         assert "Enter the net amount." in page
         assert ticked not in page
 
     def test_the_tab_lists_it_with_the_net_and_the_vat_charged(self) -> None:
-        self._added(car="1", received_on="2026-12-03")
+        self._added(deduct="half", received_on="2026-12-03")
 
         page = self.client.get(reverse("purchase_list", kwargs={"pk": self.seller.pk, "year": 2026}))
 
@@ -915,10 +927,13 @@ class DeductionTests(PolishTestCase):
     def test_the_choices(self) -> None:
         assert self._deduction() == (D("100.00"), D("23.00"))
         assert self._deduction(deduct="no") is None
-        assert self._deduction(net="100.01", vat_charged="23.01", car="1", amount="123.02") == (D("50.01"), D("11.51"))
+        assert self._deduction(net="100.01", vat_charged="23.01", deduct="half", amount="123.02") == (
+            D("50.01"),
+            D("11.51"),
+        )
 
     def test_a_correction_takes_off_the_same_half(self) -> None:
-        lowered = self._deduction(net="-100.01", vat_charged="-23.01", car="1", amount="-123.02")
+        lowered = self._deduction(net="-100.01", vat_charged="-23.01", deduct="half", amount="-123.02")
 
         assert lowered == (D("-50.01"), D("-11.51"))
 
@@ -930,7 +945,7 @@ class DeductionTests(PolishTestCase):
 
     def test_a_car_from_abroad_is_deducted_by_half(self) -> None:
         """Its VAT is due whole."""
-        purchase = self._added(**{**FORM, "currency": "PLN"}, car="1")
+        purchase = self._added(**{**FORM, "currency": "PLN", "deduct": "half"})
 
         assert purchase.vat == D("23.02")
         assert purchases.deduction(purchase) == (D("50.05"), D("11.51"))

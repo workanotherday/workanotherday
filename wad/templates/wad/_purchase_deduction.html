@@ -1,9 +1,18 @@
 {% load feedback hint wad_filters %}
 {% comment %}
 The last fields of a purchase's form (wad/purchase_form.html), the only ones for a purchase imported from
-KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
+KSeF: when its period ends, when it was paid, and whether, in which month and how its VAT is deducted.
 {% endcomment %}
 {% url 'guide_chapter' 'taxes' as guide_taxes %}
+<div>
+    <div class="field-head"><label for="service_end">Service period ends <span class="text-red-600" aria-hidden="true">*</span></label>{% hint "hint-service_end" about="About the service period" %}The last day the invoice covers. For a one-off, the day you got it.{% endhint %}</div>
+    <input type="date" id="service_end" name="service_end" value="{% kept "service_end" purchase.service_end|date:'Y-m-d' %}" required class="field w-full" {% invalid "service_end" %}>
+    <p class="field-note" data-asked="ends-later" hidden>For phone, energy, rent, leasing or similar, enter the invoice date.</p>
+    {% if purchase.stated_service_end %}
+    <p class="field-note" data-asked="end-changed" hidden><button type="button" class="link" data-stated-end="{{ purchase.stated_service_end|date:'Y-m-d' }}">Use {{ purchase.stated_service_end|date:"j F Y" }}, as on the invoice</button></p>
+    {% endif %}
+    {% field_error "service_end" %}
+</div>
 <div data-asked="paid">
     <div class="field-head"><label for="paid_on">Paid on</label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-paid_on" about="About the payment date" %}The day you were charged. If it is before the period ends, the VAT is due for its month.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-paid_on-poland" about="About the payment date" %}If you paid before the period ends, you can deduct the VAT sooner.{% endhint %}</span></div>
     <input type="date" id="paid_on" name="paid_on" max="{{ today|date:'Y-m-d' }}" value="{% kept "paid_on" purchase.paid_on|date:'Y-m-d' %}" class="field w-full" {% invalid "paid_on" %}>
@@ -11,9 +20,9 @@ KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
     {% field_error "paid_on" %}
 </div>
 <div>
-    <div class="field-head"><span id="deduct-label">Deduct VAT <span class="text-red-600" aria-hidden="true">*</span></span>{% hint "hint-deduct" about="About deducting VAT" guide=guide_taxes|add:"#vat-deduct" %}Only for purchases used for the business alone. Half for a car you also use privately.{% endhint %}</div>
+    <div class="field-head"><span id="deduct-label">Deduct VAT <span class="text-red-600" aria-hidden="true">*</span></span>{% hint "hint-deduct" about="About deducting VAT" guide=guide_taxes|add:"#vat-deduct" %}Yes only for purchases used for the business alone. Half for a car you also use privately.{% endhint %}</div>
     <input type="hidden" id="deduct-value" name="deduct" value="{{ deduct }}">
-    <div id="deduct" class="segmented" role="group" aria-labelledby="deduct-label" data-sets="deduct-value" {% invalid "deduct" %}><button type="button" data-value="yes"{% if deduct %} aria-current="{% if deduct == 'yes' %}true{% else %}false{% endif %}"{% endif %}>Yes</button><button type="button" data-value="no"{% if deduct %} aria-current="{% if deduct == 'no' %}true{% else %}false{% endif %}"{% endif %}>No</button></div>
+    <div id="deduct" class="segmented" role="group" aria-labelledby="deduct-label" data-sets="deduct-value" {% invalid "deduct" %}>{% include "wad/_deduct_answers.html" with answer=deduct %}</div>
     <p class="field-note" data-asked="poland"{% if not from_poland %} hidden{% endif %}>Not for hotels or restaurants.</p>
     {% field_error "deduct" %}
 </div>
@@ -24,7 +33,4 @@ KSeF: when it was paid, and whether, in which month and how its VAT is deducted.
     </select>
     {% field_error "deducted_in" %}
 </div>
-<div class="flex flex-col gap-2 md:col-span-2" data-asked="deduct" hidden>
-    <label class="choice"><input type="checkbox" class="check" name="car" value="1"{% if car %} checked{% endif %}>For a car you also use privately (half the VAT is deducted)</label>
-    <label class="choice" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}><span>Fixed asset in your wykaz środków trwałych</span></label>
-</div>
+<label class="choice md:col-span-2" data-asked="poland-deduct" hidden><input type="checkbox" class="check" name="fixed_asset" value="1"{% if fixed_asset %} checked{% endif %}><span>Fixed asset in your wykaz środków trwałych</span></label>

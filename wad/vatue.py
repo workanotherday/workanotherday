@@ -35,7 +35,8 @@ import decimal
 import enum
 import time
 from collections import defaultdict
-from typing import TYPE_CHECKING, Final, NamedTuple
+from string.templatelib import Interpolation
+from typing import TYPE_CHECKING, Final, NamedTuple, Self
 
 from django.db.models import Q
 from lxml import etree
@@ -50,14 +51,56 @@ from wad.countries import (
 )
 from wad.ewidencja import whole_zlote
 from wad.feedback import listed
-from wad.models import POLAND, Buyer, Contract, Invoice, RegisterEntry, VatUeReturn, ViesResult
+from wad.models import POLAND, Buyer, Contract, Invoice, Purchase, RegisterEntry, VatUeReturn, ViesResult
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Sequence
+    from collections.abc import Container, Iterable, Iterator, Sequence
+    from string.templatelib import Template
 
     from django.db.models import QuerySet
 
     from wad.models import Seller
+
+
+def _part(value: object) -> tuple[str, Invoice | Purchase | None]:
+    """A piece of a `Reason`: the number of an invoice or a purchase with it, or any other value as text."""
+    if isinstance(value, Purchase):
+        return value.invoice_number, value
+    if isinstance(value, Invoice):
+        return value.number, value
+
+    return str(value), None
+
+
+def _list_parts(values: list[object]) -> Iterator[tuple[str, Invoice | Purchase | None]]:
+    """The pieces of a list in a `Reason`, worded as `feedback.listed` words one: "a, b and c"."""
+    last = len(values) - 1
+    for position, value in enumerate(values):
+        if position:
+            yield " and " if position == last else ", ", None
+        yield _part(value)
+
+
+class Reason(str):
+    """Why a month can't be filed, written as a template with each invoice or purchase it names, or a list
+    of them, where its number goes. It is a sentence, and the JPK_V7M's page links what it names
+    (`wad_filters.linked`)."""
+
+    __slots__ = ("parts",)
+
+    # The sentence in pieces, each that is a document's number with the document.
+    parts: tuple[tuple[str, Invoice | Purchase | None], ...]
+
+    def __new__(cls, template: Template) -> Self:
+        parts: list[tuple[str, Invoice | Purchase | None]] = []
+        for piece in template:
+            value = piece.value if isinstance(piece, Interpolation) else piece
+            parts += _list_parts(value) if isinstance(value, list) else [_part(value)]
+
+        reason = super().__new__(cls, "".join(text for text, _ in parts))
+        reason.parts = tuple(parts)
+
+        return reason
 
 
 class Form(NamedTuple):
@@ -687,7 +730,7 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
     """
     waits: list[str] = []
     elsewhere: list[str] = []
-    unconverted: list[str] = []
+    unconverted: list[Invoice] = []
     stated: list[Invoice] = []
     for invoice in invoices:
         if waiting := waited_on(invoice):
@@ -695,7 +738,7 @@ def _month(year: int, number: int, invoices: list[Invoice], entered: list[str]) 
         elif reason := filed_elsewhere(invoice, FILE_ELSEWHERE):
             elsewhere.append(reason)
         elif invoice.revenue_pln is None:
-            unconverted.append(invoice.number)
+            unconverted.append(invoice)
         else:
             stated.append(invoice)
 
@@ -752,7 +795,7 @@ def unconfirmed(rows: Iterable[Line], instruction: str) -> tuple[str, ...]:
         first, checked = line.invoices[0], line.vies_check
         if not _holders(line.row, line.invoices):
             reasons.append(
-                f"The VAT number of {first.buyer_name} changed after invoice {first.number} was issued. {instruction}"
+                Reason(t"The VAT number of {first.buyer_name} changed after invoice {first} was issued. {instruction}")
             )
         elif checked is not None and checked.vies_result == ViesResult.NOT_VALID:
             reasons.append(f"The VAT number of {checked.name} is not valid in VIES. {instruction}")
@@ -760,19 +803,19 @@ def unconfirmed(rows: Iterable[Line], instruction: str) -> tuple[str, ...]:
     return tuple(reasons)
 
 
-def unconverted_wait(what: str, numbers: Sequence[str]) -> str:
+def unconverted_wait(what: str, documents: list[Invoice] | list[Purchase]) -> Reason:
     """What a month says of the documents of it that have no PLN figure yet."""
-    return f"No PLN amount yet for {what}{'s' if len(numbers) > 1 else ''} {listed(numbers)}."
+    return Reason(t"No PLN amount yet for {what}{'s' if len(documents) > 1 else ''} {documents}.")
 
 
 def waited_on(invoice: Invoice) -> str:
     """Why this invoice stops its month from being produced until it is issued or deleted, or
     nothing."""
     if invoice.is_in_flight:
-        return f"Invoice {invoice.number} is still being sent to KSeF. Try again in a few minutes."
+        return Reason(t"Invoice {invoice} is still being sent to KSeF. Try again in a few minutes.")
 
     if not invoice.is_issued:
-        return f"Issue or delete invoice {invoice.number} first."
+        return Reason(t"Issue or delete invoice {invoice} first.")
 
     return ""
 
@@ -788,31 +831,31 @@ def filed_elsewhere(invoice: Invoice, instruction: str) -> str:
     """
     converted = invoice.currency != "PLN"
     reasons = (
-        (invoice.buyer_country == MONACO, f"Invoice {invoice.number} is to a buyer in Monaco. {instruction}"),
+        (invoice.buyer_country == MONACO, t"Invoice {invoice} is to a buyer in Monaco. {instruction}"),
         (
             invoice.buyer_country in MEMBER_STATES and not invoice.buyer_tax_id,
-            f"The buyer on invoice {invoice.number} has no tax number. {instruction}",
+            t"The buyer on invoice {invoice} has no tax number. {instruction}",
         ),
         (
             invoice.buyer_country in MEMBER_STATES
             and bool(vat_number_refusal(invoice.buyer_country, invoice.buyer_tax_id)),
-            f"The buyer's VAT number on invoice {invoice.number} has the wrong format. {instruction}",
+            t"The buyer's VAT number on invoice {invoice} has the wrong format. {instruction}",
         ),
         (
             converted and not invoice.is_correction and invoice.issue_date < invoice.period_end,
-            f"Invoice {invoice.number} was issued before the end of the period it bills. {instruction}",
+            t"Invoice {invoice} was issued before the end of the period it bills. {instruction}",
         ),
         (
             _paid_early(invoice) and (converted or invoice.paid_on < invoice.period_end.replace(day=1)),  # ty: ignore[unsupported-operator]
-            f"Invoice {invoice.number} was paid before the end of the period it bills. {instruction}",
+            t"Invoice {invoice} was paid before the end of the period it bills. {instruction}",
         ),
         (
             invoice.follows_later_event and invoice.gross_pln is not None and invoice.gross_pln > 0,
-            f"Correction {invoice.number} raises the price because of a later event. {instruction}",
+            t"Correction {invoice} raises the price because of a later event. {instruction}",
         ),
     )
 
-    return next((reason for applies, reason in reasons if applies), "")
+    return next((Reason(reason) for applies, reason in reasons if applies), "")
 
 
 def _vies_check(row: Row, invoices: Iterable[Invoice]) -> Buyer | None:

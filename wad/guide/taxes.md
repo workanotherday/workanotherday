@@ -415,7 +415,7 @@ You deduct the VAT in the month you received the invoice, or in the month the su
 (art. 86 ust. 10 and 10b of the [VAT act](https://eli.gov.pl/eli/DU/2026/1263)). You receive an invoice in KSeF on the
 day it gets its KSeF number (art. 106na ust. 3). If that month's JPK_V7M is already filed, the VAT goes in the first of
 the next three months not filed yet (art. 86 ust. 11). To choose the month yourself, open the purchase and use
-**Deduct in**.
+**Deduct in**. If a change reaches a month already filed, a notice names the month to [correct](#vat-corrections).
 
 From 1 January 2027, a transfer for an invoice in KSeF must state its KSeF number, if you and the supplier are both
 active VAT payers (art. 108g). The number is on the purchase's page.
@@ -432,9 +432,10 @@ The same goes for water, sewage, waste collection, security, and ongoing legal o
 i biurowa).
 
 - If you add the invoice yourself, enter the invoice date in **Service period ends**.
-- If it comes from KSeF and its period ends in a later month than you received it, tick **Phone, internet, energy, rent
-  or leasing** under **Deduct VAT?**. Otherwise its VAT is deducted in the month its period ends, which can be too late.
-- If you have already answered it, open the purchase and enter the invoice date in **Service period ends**.
+- If it comes from KSeF and its period ends in a later month than you received it, tick **Phone, energy, rent, leasing
+  or similar** under **Deduct VAT?**. Otherwise its VAT is deducted in the month its period ends, which can be too late.
+- If you have already answered it, open the purchase and enter the invoice date in **Service period ends**. To go back,
+  select the date shown under it.
 
 For anything else you pay in advance, such as a yearly subscription, enter the day you paid in **Paid on**. Until you
 do, the VAT is deducted in the month the period ends. An invoice from KSeF that says when it was paid fills it in.
@@ -445,8 +446,9 @@ A supplier's correction is a purchase of its own.
 
 - A correction imported from KSeF gets the same answer as the invoice it corrects. If it corrects several invoices, or
   one that is not in your purchases, choose the answer yourself.
-- If a correction raises the VAT on [phone, energy, rent or leasing](#vat-by-invoice), tick it for the correction too, or
-  enter the correction's date in its **Service period ends**.
+- If a correction raises the VAT on [phone, energy, rent, leasing or similar](#vat-by-invoice), it waits under **Deduct
+  VAT?** with the invoice's answer chosen. Check it and select **Save**.
+- If you later change **Service period ends** on an invoice, check it on a correction that raises its VAT too.
 - If you add one yourself, enter the differences, with a minus where it lowers the invoice. If the form asks about the
   amounts, compare them with the correction, then tick **The amounts are as on the invoice**.
 
@@ -501,7 +503,7 @@ go on the [VAT-UE](#vat-ue).
 
 - **Yes**: you use the purchase for the business alone.
 - **Half for a car**: you also use the car, van or motorcycle privately. It covers buying, leasing, fuel and repairs
-  (art. 86a ust. 1 and 2). On a purchase's own page, choose **Yes** and tick **For a car you also use privately**.
+  (art. 86a ust. 1 and 2).
 - **No**: it is a hotel or a restaurant (art. 88 ust. 1 pkt 4), or you also use the purchase privately. The law lets you
   deduct the business part, but Work Another Day [can't](#not-covered). If the supplier is abroad, you pay its whole VAT.
 
