@@ -5,6 +5,7 @@ from typing import IO, cast
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from wad import accounts
 from wad.account_import import LARGEST_ZIP, MEGABYTE, Imported, RefusedError, ensure_empty, import_account
 
 
@@ -22,6 +23,12 @@ class Command(BaseCommand):
         user = User.objects.filter(email__iexact=email).first()
         if user is None:
             message = f"No account logs in with {email}. Invite the address and sign up first."
+            raise CommandError(message)
+        if accounts.unconfirmed_accounts().filter(pk=user.pk).exists():
+            message = (
+                f"{user.email} is not confirmed yet. Open the link in the email sent to it first: an account left "
+                "unconfirmed is deleted, with its records."
+            )
             raise CommandError(message)
 
         try:
@@ -60,7 +67,7 @@ class Command(BaseCommand):
 
         left_out = []
         if imported.ksef_tokens:
-            left_out.append("KSeF tokens. Enter them on each seller's page.")
+            left_out.append("KSeF tokens. Enter them again on each seller's page.")
         if imported.calendar_address:
             left_out.append("The calendar address. Create a new one in Settings.")
         if imported.unknown:

@@ -247,14 +247,22 @@ def delete_stale_invitations() -> int:
     return invites
 
 
+def unconfirmed_accounts() -> QuerySet[User]:
+    """The accounts signed up for whose address was not confirmed.
+
+    An account made by a command is not one of them: it has no allauth address, or one allauth
+    recorded since, at a login or a request for a reset link, which is not primary until it is
+    confirmed.
+    """
+    return User.objects.filter(emailaddress__primary=True).exclude(emailaddress__verified=True).distinct()
+
+
 def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     """Delete the accounts whose address was not confirmed within UNCONFIRMED_ACCOUNT_KEPT of signing
-    up, and give how many went and how many could not be deleted.
+    up (`unconfirmed_accounts`), and give how many went and how many could not be deleted.
 
     Anyone can sign up with any address, so an account nobody confirmed may hold a stranger's
-    address, and nobody can log in to delete it. An account made by a command is not one of them: it
-    has no allauth address, or one allauth recorded since, at a login or a request for a reset link,
-    which is not primary until it is confirmed. Compared with the real clock, which Django stamps
+    address, and nobody can log in to delete it. Compared with the real clock, which Django stamps
     `date_joined` with.
 
     Run every day by the daily run (`wad.daily_run`), and at every sign-up for the `most`
@@ -262,9 +270,8 @@ def delete_unconfirmed_accounts(most: int | None = None) -> tuple[int, int]:
     deleted is logged, which reports it, and the rest go on.
     """
     stale = (
-        User.objects.filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT, emailaddress__primary=True)
-        .exclude(emailaddress__verified=True)
-        .distinct()
+        unconfirmed_accounts()
+        .filter(date_joined__lt=timezone.now() - UNCONFIRMED_ACCOUNT_KEPT)
         .order_by("date_joined", "pk")[:most]
     )
 

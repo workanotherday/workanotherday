@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import override_settings
@@ -66,7 +67,9 @@ FILLED: dict[str, object] = {
     "tax_form": "ryczalt",
     "pkd_codes": ["6210B"],
     "former_vat_registrations": ["2025-02-01"],
-    "joining_set_aside": [{"answers": {"joining_zus_answer": True}}],
+    "joining_set_aside": [
+        {"business_started_on": "2026-01-05", "first_month": "2026-04-01", "answers": {"joining_zus_answer": True}}
+    ],
     "addon_kinds_off": ["a-kind"],
 }
 
@@ -286,24 +289,31 @@ class RoundTripTests(ImportTestCase):
         choice = EmailReminders.objects.get(user=self.target)
         assert (choice.tax_dates, choice.overdue_invoices) == (True, False)
 
-    def test_an_export_without_add_ons_names_none(self) -> None:
+    def test_an_export_without_add_ons_or_a_ksef_token_names_none(self) -> None:
         sent = exported(self.stranger.user)
         self._deleted()
 
-        assert "add-ons" not in run_import(sent)
+        printed = run_import(sent)
+
+        assert "add-ons" not in printed
+        assert "KSeF tokens" not in printed
 
     def test_what_is_left_out_is_said(self) -> None:
         """The KSeF tokens, the calendar address, and the keys of add-ons that hold something, of the account and of a
         seller, each named once."""
         files = contents(exported(self.stranger.user))
         files["records.json"] |= {"bank_connections": [{"id": 1}], "spare": []}
-        files["records.json"]["sellers"][0] |= {"law_change_answers": [{}], "nothing": None}
+        files["records.json"]["sellers"][0] |= {
+            "law_change_answers": [{}],
+            "nothing": None,
+            "can_reach_ksef": True,
+        }
         self._deleted()
 
         assert run_import(zipped(files)) == (
             f"Imported into {ADDRESS}. Sellers: 1, buyers: 1, contracts: 2, invoices: 2.\n"
             "Not imported:\n"
-            "- KSeF tokens. Enter them on each seller's page.\n"
+            "- KSeF tokens. Enter them again on each seller's page.\n"
             "- The calendar address. Create a new one in Settings.\n"
             "- Records of add-ons: bank_connections, law_change_answers.\n"
         )
@@ -335,6 +345,12 @@ class RefusalTests(ImportTestCase):
 
     def test_an_address_without_an_account(self) -> None:
         assert self._refused(email="nobody@example.com").startswith("No account logs in with nobody@example.com.")
+
+    def test_an_account_whose_address_is_not_confirmed(self) -> None:
+        """It is deleted some days after it signed up, and its records with it."""
+        EmailAddress.objects.create(user=self.target, email=ADDRESS, primary=True, verified=False)
+
+        assert f"{ADDRESS} is not confirmed yet." in self._refused()
 
     def test_an_account_with_records(self) -> None:
         day = datetime.date(2026, 3, 1)
@@ -387,7 +403,7 @@ class RefusalTests(ImportTestCase):
 
     @override_settings(KSEF_ENVIRONMENT="PRODUCTION")
     def test_other_environments(self) -> None:
-        assert "Set WAD_KSEF_ENVIRONMENT=TEST on this one" in self._refused()
+        assert "with WAD_KSEF_ENVIRONMENT=TEST. Set the same" in self._refused()
 
     def test_what_is_being_sent(self) -> None:
         number = self.contract["invoices"][0]["number"]
@@ -397,7 +413,7 @@ class RefusalTests(ImportTestCase):
         refused = self._refused()
 
         assert f"invoice {number}, JPK_V7M for" in refused
-        assert "Wait until it is accepted or rejected" in refused
+        assert "until it has an answer" in refused
 
     def test_an_accepted_invoice_without_its_upo(self) -> None:
         invoice = next(each for each in self.contract["invoices"] if each["files"]["upo"])
@@ -480,6 +496,7 @@ class RefusalTests(ImportTestCase):
         """Each wrong value is refused under the key it stands at, and none reaches the terminal as it is."""
         purchase = self.seller["purchases"][0]
         invoice = self.contract["invoices"][0]
+        dates = {"business_started_on": None, "first_month": None}
         wrong: list[tuple[dict, str, object]] = [
             (self.seller, "name", None),
             (self.seller, "name", 5),
@@ -491,6 +508,9 @@ class RefusalTests(ImportTestCase):
             (self.seller, "tax_form", ""),
             (self.seller, "tax_form", "\x1b[2J"),
             (self.seller, "pkd_codes", {"a": 1}),
+            (self.seller, "former_vat_registrations", ["x"]),
+            (self.seller, "joining_set_aside", [{}]),
+            (self.seller, "joining_set_aside", [{**dates, "answers": {"joining_zus_answer": "yes"}}]),
             (self.seller, "vat_carried_in", 1.5),
             (self.seller, "id", "1"),
             (self.seller, "purchases", None),
@@ -498,6 +518,7 @@ class RefusalTests(ImportTestCase):
             (purchase, "amount", "1e9"),
             (purchase, "invoice_date", "2026-02-31"),
             (self.seller["vat_returns"][0], "month", 13),
+            (invoice, "vat_treatment", "x"),
             (invoice, "lines", ["line"]),
             (invoice, "payment", None),
             (invoice["files"], "xml", 1),

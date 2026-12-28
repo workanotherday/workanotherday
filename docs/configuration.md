@@ -171,8 +171,9 @@ docker exec workanotherday python manage.py health_contribution --year 2027 --wa
 
 An account moves here from another instance, such as <https://workanother.day/>, in its export:
 
-1. On the old instance, wait until nothing is still being sent and every invoice KSeF accepted has its UPO. Then
-   download the export in Settings.
+1. On the old instance, open each invoice or return still being sent until it has an answer, and each accepted invoice
+   without a UPO until it has one. Then download the export in Settings, and change nothing there afterwards: the
+   export would not have it.
 2. Set `WAD_KSEF_ENVIRONMENT`, `WAD_JPK_GATEWAY_ENVIRONMENT` and `WAD_EDEKLARACJE_ENVIRONMENT` here
    [as the old instance has them](#running-the-image). If they differ, the import says what to set.
 3. Invite yourself and sign up. The address can be another one. Add no sellers, buyers or contracts, as an import needs
@@ -184,7 +185,7 @@ An account moves here from another instance, such as <https://workanother.day/>,
    ```
 
    It imports everything or nothing, and lists what it left out.
-5. Enter the KSeF token on each seller's page, and create a new calendar address in Settings if you had one.
+5. Enter each seller's KSeF token again on its page, and create a new calendar address in Settings, if you had them.
 6. Enter the [contribution bases](#every-year-the-contribution-bases) of each year after 2026.
 7. Compare the figures with the old account's: the invoices and each tax year.
 8. Stop using the old account. Two copies could send the same invoice twice.
@@ -198,8 +199,8 @@ An import reads only the format of its own release:
 | 0.3.0 and earlier | none, can't be imported |
 | later | 1 |
 
-If your export has another format, install a release that reads it, import, then update. If it has none, update the old
-instance and export again.
+If your export has another format, import it into a new instance of a release that reads it, then update that instance.
+If it has none, update the old instance and export again.
 
 ## Backing up
 

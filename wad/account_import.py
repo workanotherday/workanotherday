@@ -32,9 +32,9 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from lxml import etree
 
-from wad import disk, export, purchases, schema, submission, uploads
+from wad import disk, export, joining, purchases, schema, submission, uploads
+from wad.ksef.invoice import VatTreatment
 from wad.models import (
-    POLAND,
     Buyer,
     Contract,
     ContributionDeclaration,
@@ -63,7 +63,7 @@ from wad.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 # Where the steps are, and which release reads which format.
 STEPS = "https://github.com/workanotherday/workanotherday/blob/main/docs/configuration.md#moving-an-account-here"
@@ -155,14 +155,6 @@ NOT_STATED: dict[type[models.Model], frozenset[str]] = {
     },
 }
 
-# What each item of a list kept as JSON is.
-ITEMS: dict[str, type] = {
-    "addon_kinds_off": str,
-    "former_vat_registrations": str,
-    "pkd_codes": str,
-    "joining_set_aside": dict,
-}
-
 # The lists of a seller, by their keys: those of plain records, and those of the documents filed with the Ministry.
 SELLER_LISTS: dict[str, type[models.Model]] = {
     "contributions": ContributionPayment,
@@ -222,7 +214,7 @@ class Imported:
     buyers: int
     contracts: int
     invoices: int
-    # Whether a seller may have had a KSeF token, and whether the account had a calendar address.
+    # Whether a seller had a KSeF token to send with, and whether the account had a calendar address.
     ksef_tokens: bool
     calendar_address: bool
     # The keys of the export that hold something the application doesn't know.
@@ -272,6 +264,8 @@ class _Archive:
 
     def __init__(self, file: IO[bytes]) -> None:
         self._in_memory = 0
+        # The bytes read out of it so far.
+        self.taken = 0
         try:
             self._zip = zipfile.ZipFile(file)
         except DAMAGE:
@@ -291,9 +285,13 @@ class _Archive:
 
         try:
             with self._zip.open(entry) as opened:
-                return opened.read(most + 1)
+                content = opened.read(most + 1)
         except DAMAGE:
             _refuse_damaged(f"{_shown(path)} can't be read")
+
+        self.taken += len(content)
+
+        return content
 
     def read_document(self, path: str) -> bytes:
         """An XML or a UPO, which stays in memory until it is written."""
@@ -342,7 +340,7 @@ def import_account(user: User, file: IO[bytes]) -> Imported:
         buyers=len(read.of(Buyer)),
         contracts=len(read.of(Contract)),
         invoices=len(read.of(Invoice)),
-        ksef_tokens=any(seller.country == POLAND and seller.invoicing_enabled for seller in read.of(Seller)),
+        ksef_tokens=any(seller.get("can_reach_ksef") for seller in records["sellers"]),
         calendar_address=records["calendar_feed"] is not None,
         unknown=_unknown_keys(records),
     )
@@ -386,8 +384,8 @@ def _check_format(records: dict[str, Any]) -> None:
     ]
     if differing:
         _refuse(
-            f"The export is from an instance that sends elsewhere. Set {', '.join(differing)} on this one, then "
-            "import again. The import itself sends nothing."
+            f"The export is from an instance that sends elsewhere, with {', '.join(differing)}. Set the same on this "
+            "one if no other account uses it, or import into another instance. The import itself sends nothing."
         )
 
 
@@ -503,12 +501,39 @@ def _parsed(column: models.Field, stated: Any) -> object:  # noqa: ANN401
 def _json_list(column: models.Field, stated: object, place: str) -> list:
     if not isinstance(stated, list):
         _refuse_damaged(f"{place} is not a list")
-    if column.model is VatUeReturn:
-        return [_row(row, f"{place}[{number}]") for number, row in enumerate(stated)]
-    if not all(isinstance(each, ITEMS[column.name]) for each in stated):
-        _refuse_damaged(f"{place} is not valid")
+
+    return [ITEMS[column.name](each, f"{place}[{number}]") for number, each in enumerate(stated)]
+
+
+def _text(stated: object, place: str) -> str:
+    if not isinstance(stated, str):
+        _refuse_damaged(f"{place} is not a text")
 
     return stated
+
+
+def _day(stated: object, place: str) -> str:
+    """A day kept as JSON, in ISO format."""
+    try:
+        datetime.date.fromisoformat(_text(stated, place))
+    except ValueError:
+        _refuse_damaged(f"{place} is not valid")
+
+    return cast("str", stated)
+
+
+def _set_aside(stated: object, place: str) -> dict[str, Any]:
+    """The answers `joining.set_aside` keeps for other dates, each checked as the seller's own is."""
+    aside = _object(stated, place)
+    for key in ("business_started_on", "first_month"):
+        _stated(aside, key, place)
+
+    answers = _object(_stated(aside, "answers", place), f"{place}.answers")
+    for column in Seller._meta.concrete_fields:  # noqa: SLF001
+        if column.name in joining.ANSWERS and column.name in answers:
+            _value(column, answers[column.name], f"{place}.answers.{column.name}")
+
+    return aside
 
 
 def _row(stated: object, place: str) -> list:
@@ -521,6 +546,16 @@ def _row(stated: object, place: str) -> list:
     return values
 
 
+# How each item of a list kept as JSON is read, by the list's column.
+ITEMS: dict[str, Callable[[object, str], object]] = {
+    "addon_kinds_off": _text,
+    "former_vat_registrations": _day,
+    "joining_set_aside": _set_aside,
+    "pkd_codes": _text,
+    "rows": _row,
+}
+
+
 def _documents(
     archive: _Archive, model: type[Invoice | TaxDocument], stated: dict[str, Any], place: str
 ) -> dict[str, object]:
@@ -528,7 +563,7 @@ def _documents(
     path = _stated(stated, "files.xml", place)
     xml: bytes | None = None if model._meta.get_field("xml").null else b""  # noqa: SLF001
     if path is not None:
-        xml = archive.read_document(_path(path, f"{place}.files.xml"))
+        xml = archive.read_document(_text(path, f"{place}.files.xml"))
         try:
             etree.fromstring(xml, schema.parser())
         except etree.XMLSyntaxError:
@@ -536,18 +571,11 @@ def _documents(
 
     receipt = _stated(stated, "files.upo", place)
     try:
-        upo = archive.read_document(_path(receipt, f"{place}.files.upo")).decode() if receipt is not None else ""
+        upo = archive.read_document(_text(receipt, f"{place}.files.upo")).decode() if receipt is not None else ""
     except UnicodeDecodeError:
         _refuse_damaged(f"{_shown(str(receipt))} can't be read")
 
     return {"xml": xml, "xml_sha256": hashlib.sha256(xml).hexdigest() if xml else "", "upo": upo}
-
-
-def _path(stated: object, place: str) -> str:
-    if not isinstance(stated, str):
-        _refuse_damaged(f"{place} is not a text")
-
-    return stated
 
 
 def _read_sellers(read: _Read, archive: _Archive, user: User, sellers: Iterable[tuple[str, dict[str, Any]]]) -> None:
@@ -570,7 +598,7 @@ def _read_sellers(read: _Read, archive: _Archive, user: User, sellers: Iterable[
             path = _stated(each, "file", at)
             if path is not None:
                 pdf = _record(PurchaseFile, each, at, purchase_id=purchase.pk, content=purchases.PDF_HEADER)
-                read.pdfs.append((pdf, _path(path, f"{at}.file")))
+                read.pdfs.append((pdf, _text(path, f"{at}.file")))
 
 
 def _filed(
@@ -614,6 +642,8 @@ def _read_invoice(read: _Read, archive: _Archive, contract: Contract, stated: di
         contract_id=contract.pk,
         **_documents(archive, Invoice, stated, place),
     )
+    if invoice.vat_treatment and invoice.vat_treatment not in VatTreatment:
+        _refuse_damaged(f"{place}.vat_treatment is not valid")
     read.add(invoice, place)
 
     for key, model in (("lines", InvoiceLine), ("deliveries", Delivery), ("reminders", PaymentReminder)):
@@ -663,14 +693,15 @@ def _refuse_unsettled(read: _Read) -> None:
         sending += [document.title for document in read.of(model) if document.is_in_flight]
     if sending:
         _refuse(
-            f"Still being sent when the export was made: {_shown(', '.join(sending))}. Wait until it is accepted or "
-            "rejected, then export again."
+            f"Still being sent when the export was made: {_shown(', '.join(sending))}. Open each one's page on "
+            "the old instance until it has an answer, then export again."
         )
 
     waiting = [invoice.number for invoice in read.of(Invoice) if invoice.awaits_upo]
     if waiting:
         _refuse(
-            f"No UPO yet for invoice {_shown(', '.join(waiting))}. Get it on the invoice's page, then export again."
+            f"No UPO yet for invoice {_shown(', '.join(waiting))}. Open each one's page on the old instance until it "
+            "has its UPO, then export again."
         )
 
 
@@ -689,7 +720,8 @@ def _check_pdfs(read: _Read, archive: _Archive) -> None:
                 "keeps."
             )
 
-    if disk.room() - size < disk.RESERVED:
+    # Everything the import writes has been read by now. SQLite writes it to its log first, then to the database.
+    if disk.room() - 2 * archive.taken < disk.RESERVED:
         _refuse("The disk is too full for the export. Free some space, then import again.")
 
 
@@ -703,7 +735,10 @@ def _write(user: User, read: _Read, reminders: EmailReminders, archive: _Archive
                 model.objects.filter(pk__in=[record.pk for record in read.of(model)]).exists()
                 for model in (Seller, Buyer, Contract)
             ):
-                _refuse("Another account on this instance already has these records. Delete that account first.")
+                _refuse(
+                    "Another account on this instance already has these records. Use that account, or delete it first "
+                    "if nothing in it is newer than the export."
+                )
 
             for model, records in read.records.items():
                 model._base_manager.bulk_create(records)  # noqa: SLF001
