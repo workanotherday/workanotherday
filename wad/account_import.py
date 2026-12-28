@@ -523,7 +523,7 @@ def _day(stated: object, place: str) -> str:
 
 
 def _set_aside(stated: object, place: str) -> dict[str, Any]:
-    """The answers `joining.set_aside` keeps for other dates, each checked as the seller's own is."""
+    """The answers `joining.set_aside` keeps for other dates, each of the type its column holds."""
     aside = _object(stated, place)
     for key in ("business_started_on", "first_month"):
         _stated(aside, key, place)
@@ -720,8 +720,9 @@ def _check_pdfs(read: _Read, archive: _Archive) -> None:
                 "keeps."
             )
 
-    # Everything the import writes has been read by now. SQLite writes it to its log first, then to the database.
-    if disk.room() - 2 * archive.taken < disk.RESERVED:
+    # Everything the import writes has been read by now. SQLite writes it to its log first, which takes free bytes of
+    # the disk, then to the database, which has its empty pages for it too.
+    if disk.free() - archive.taken < disk.RESERVED or disk.room() - 2 * archive.taken < disk.RESERVED:
         _refuse("The disk is too full for the export. Free some space, then import again.")
 
 

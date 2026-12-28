@@ -481,8 +481,15 @@ class RefusalTests(ImportTestCase):
                 assert said in self._refused(sent)
 
     def test_a_disk_without_room(self) -> None:
-        with mock.patch.object(disk, "room", return_value=disk.RESERVED):
-            assert "disk is too full" in self._refused()
+        """Neither in all, nor for SQLite's log, which the database's empty pages are no room for."""
+        for left in ("room", "free"):
+            with (
+                self.subTest(left=left),
+                mock.patch.object(disk, "room", return_value=disk.RESERVED * 10),
+                mock.patch.object(disk, "free", return_value=disk.RESERVED * 10),
+                mock.patch.object(disk, left, return_value=disk.RESERVED),
+            ):
+                assert "disk is too full" in self._refused()
 
     def test_a_terminal_on_the_input(self) -> None:
         """The command says how to send the export, and doesn't wait for it to be typed."""
