@@ -803,7 +803,21 @@ def _ids(stated: object) -> set[str]:
 
 def _set(value: object) -> bool:
     """Whether a field holds something, rather than nothing or the empty value of its kind."""
-    return value is not None and value not in ("", b"")
+    return value is not None and value not in ("", b"", [])
+
+
+def _nothing(field: models.Field) -> list[object]:
+    """Each way the field may hold nothing. Of the documents, which are bytes, a null one is the same as
+    an empty one: there is none."""
+    nothing: list[object] = [None] if field.null else []
+    if field.blank and isinstance(field, (models.CharField, models.TextField)):
+        nothing.append("")
+    elif field.blank and isinstance(field, models.JSONField):
+        nothing.append([])
+    elif field.blank and isinstance(field, models.BinaryField) and not field.null:
+        nothing.append(b"")
+
+    return nothing
 
 
 def _changed(field: models.Field, value: object) -> object:  # noqa: PLR0911
@@ -854,13 +868,16 @@ def _filled(field: models.Field) -> object:  # noqa: PLR0911
         # A null one, `Seller.joining_zus_answer` while not answered.
         return True
     if isinstance(field, models.DateTimeField):
-        return datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
+        # Inside a millisecond, so that one more microsecond is lost where the time is cut short.
+        return datetime.datetime(2020, 1, 1, 0, 0, 0, 123456, tzinfo=datetime.UTC)
     if isinstance(field, models.DateField):
         return datetime.date(2020, 1, 1)
     if isinstance(field, (models.DecimalField, models.IntegerField)):
         return 1
     if isinstance(field, models.BinaryField):
         return b"Y"
+    if isinstance(field, models.JSONField):
+        return [["DE", "253821484", 1]]
 
     return "Y"
 
@@ -1006,7 +1023,7 @@ class FieldWalkTests(IsolationTestCase):
                     before = self._exported_with(row, field, filled)
                     other = _changed(field, filled)
 
-                others = [other, None] if field.null else [other]
+                others = [other, *_nothing(field)]
                 stated = [before, *(self._exported_with(row, field, value) for value in others)]
                 if any(one == another for one, another in itertools.combinations(stated, 2)):
                     unstated.append(f"{model.__name__}.{field.name}")
