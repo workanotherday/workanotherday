@@ -807,10 +807,11 @@ def _set(value: object) -> bool:
 
 
 def _nothing(field: models.Field) -> list[object]:
-    """Each way the field may hold nothing. Of the documents, which are bytes, a null one is the same as
-    an empty one: there is none."""
+    """Each way the field may hold nothing. Any text may be empty, required or not: a draft keeps the empty
+    address of its seller or buyer. Of the documents, which are bytes, a null one is the same as an empty
+    one: there is none."""
     nothing: list[object] = [None] if field.null else []
-    if field.blank and isinstance(field, (models.CharField, models.TextField)):
+    if isinstance(field, (models.CharField, models.TextField)):
         nothing.append("")
     elif field.blank and isinstance(field, models.JSONField):
         nothing.append([])
