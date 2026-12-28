@@ -314,7 +314,7 @@ class RoundTripTests(ImportTestCase):
             f"Imported into {ADDRESS}. Sellers: 1, buyers: 1, contracts: 2, invoices: 2.\n"
             "Not imported:\n"
             "- KSeF tokens. Enter them again on each seller's page.\n"
-            "- The calendar address. Create a new one in Settings.\n"
+            "- The calendar address. Create a new one in Settings, and choose again which dates it carries.\n"
             "- Records of add-ons: bank_connections, law_change_answers.\n"
         )
 
