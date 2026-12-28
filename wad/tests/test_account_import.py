@@ -6,6 +6,8 @@ as its records keep their ids, and made again in an empty one. The owner's stays
 
 from __future__ import annotations
 
+import datetime
+import decimal
 import hashlib
 import io
 import json
@@ -18,21 +20,34 @@ from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
-from wad import account_import, export
+from wad import account_import, disk, export, joining, obligations, purchases, submission, vatue
+from wad.management.commands import import_account
 from wad.models import (
     Buyer,
     CalendarToken,
     Contract,
+    EmailReminders,
     Invoice,
+    Purchase,
     PurchaseFile,
     RecordableDocument,
+    RegisterEntry,
     Seller,
+    TaxPayment,
     TaxReturn,
     VatReturn,
     VatUeReturn,
 )
-from wad.tests.test_export import INVOICE_UPO, LEFT_OUT_MODELS, STORED_XML, _changed, _filled, _set
+from wad.tests.clock import today_is
+from wad.tests.factories import make_contract
+from wad.tests.taxpayer import YEAR
+from wad.tests.taxpayer import month as month_of
+from wad.tests.test_export import INVOICE_UPO, LEFT_OUT, LEFT_OUT_MODELS, STORED_XML, _changed, _filled, _set
 from wad.tests.test_isolation import OWNED_BY, IsolationTestCase, _snapshot
+from wad.tests.test_joining import JoiningTestCase
+from wad.tests.test_pit28 import AFTER_IT, FORM_YEAR
+from wad.tests.test_tax_returns import TabTestCase
+from wad.tests.test_vat import GERMAN, NOVEMBER, VatTestCase
 
 if TYPE_CHECKING:
     from django.db.models import Model
@@ -100,6 +115,24 @@ def run_import(sent: bytes, email: str = ADDRESS) -> str:
     return out.getvalue()
 
 
+def delete_account(user: User) -> None:
+    """Delete an account with its records, its invoices first, which hold on to the rest."""
+    Invoice.objects.filter(user=user, corrects__isnull=False).delete()
+    Invoice.objects.filter(user=user).delete()
+    Contract.objects.filter(user=user).delete()
+    user.delete()
+
+
+def moved(user: User) -> User:
+    """The account exported, deleted and made again in an empty one."""
+    sent = exported(user)
+    delete_account(user)
+    target = User.objects.create_user(username="moved", email=ADDRESS)
+    run_import(sent)
+
+    return target
+
+
 class ImportTestCase(IsolationTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -114,12 +147,7 @@ class ImportTestCase(IsolationTestCase):
         self.target = User.objects.create_user(username="moved", email=ADDRESS)
 
     def _deleted(self) -> None:
-        """Delete the stranger's records, as deleting the account does, its invoices first."""
-        user = self.stranger.user
-        Invoice.objects.filter(user=user, corrects__isnull=False).delete()
-        Invoice.objects.filter(user=user).delete()
-        Contract.objects.filter(user=user).delete()
-        user.delete()
+        delete_account(self.stranger.user)
 
 
 class RoundTripTests(ImportTestCase):
@@ -194,6 +222,76 @@ class RoundTripTests(ImportTestCase):
                 assert before[model]
                 assert self._rows(model, self.target) == before[model]
 
+    def test_a_column_not_stated_is_one_the_export_leaves_out(self) -> None:
+        """What the walk above skips, each with its reason in test_export. The digest of an XML is left out too, and
+        worked out from it."""
+        left_out = {model: LEFT_OUT.get(model, {}).keys() - {"xml_sha256"} for model in IMPORTED_MODELS}
+
+        assert {model: names for model, names in left_out.items() if names} == account_import.NOT_STATED
+
+    def test_records_a_page_cannot_tell_apart_keep_their_order(self) -> None:
+        """Contracts of one name, and payments and purchases of one day, are listed in the order they were added."""
+        user, seller = self.stranger.user, self.stranger.seller
+        day = datetime.date(2026, 3, 20)
+        for number in range(6):
+            make_contract(user, name="Same", seller=seller, buyer=self.stranger.buyer, start_date=day, end_date=day)
+            TaxPayment.objects.create(seller=seller, covers=day.replace(day=1), paid_on=day, amount=number + 1)
+            Purchase.objects.create(
+                seller=seller,
+                supplier_name="Same",
+                supplier_country="PL",
+                invoice_number="1",
+                invoice_date=day,
+                service_end=day,
+                amount=number + 1,
+                currency="PLN",
+            )
+
+        def listed(owner: User) -> list[list]:
+            return [
+                list(Contract.objects.filter(user=owner, name="Same").values_list("pk", flat=True)),
+                list(TaxPayment.objects.filter(seller__user=owner).values_list("pk", flat=True)),
+                list(Purchase.objects.filter(seller__user=owner).values_list("pk", flat=True)),
+            ]
+
+        before = listed(user)
+        sent = exported(user)
+        self._deleted()
+        run_import(sent)
+
+        assert listed(self.target) == before
+
+    def test_a_text_stored_empty_comes_back(self) -> None:
+        """A form asks for each of these, and a record can be stored without: a draft's buyer without an address, or a
+        supplier whose name in KSeF is blank."""
+        Invoice.objects.filter(pk=self.stranger.correction.pk).update(buyer_address="", seller_address="")
+        self.stranger.invoice.lines.update(description="")
+        Purchase.objects.filter(pk=self.stranger.purchase.pk).update(supplier_name="", invoice_number="")
+        sent = exported(self.stranger.user)
+        self._deleted()
+
+        run_import(sent)
+
+        purchase = Purchase.objects.get(pk=self.stranger.purchase.pk)
+        assert (purchase.supplier_name, purchase.invoice_number) == ("", "")
+        assert Invoice.objects.get(pk=self.stranger.correction.pk).buyer_address == ""
+
+    def test_the_accounts_reminder_choices_are_replaced(self) -> None:
+        EmailReminders.objects.create(user=self.target, tax_dates=False)
+        sent = exported(self.stranger.user)
+        self._deleted()
+
+        run_import(sent)
+
+        choice = EmailReminders.objects.get(user=self.target)
+        assert (choice.tax_dates, choice.overdue_invoices) == (True, False)
+
+    def test_an_export_without_add_ons_names_none(self) -> None:
+        sent = exported(self.stranger.user)
+        self._deleted()
+
+        assert "add-ons" not in run_import(sent)
+
     def test_what_is_left_out_is_said(self) -> None:
         """The KSeF tokens, the calendar address, and the keys of add-ons that hold something, of the account and of a
         seller, each named once."""
@@ -239,9 +337,16 @@ class RefusalTests(ImportTestCase):
         assert self._refused(email="nobody@example.com").startswith("No account logs in with nobody@example.com.")
 
     def test_an_account_with_records(self) -> None:
-        for model in (Seller, Buyer):
-            with self.subTest(model=model.__name__):
-                record = model.objects.create(user=self.target, name="Kept", country="PL")
+        day = datetime.date(2026, 3, 1)
+        for make in (
+            lambda: Seller.objects.create(user=self.target, name="Kept", country="PL"),
+            lambda: Buyer.objects.create(user=self.target, name="Kept", country="PL"),
+            lambda: make_contract(
+                self.target, seller=self.owner.seller, buyer=self.owner.buyer, start_date=day, end_date=day
+            ),
+        ):
+            record = make()
+            with self.subTest(model=type(record).__name__):
                 with pytest.raises(CommandError, match="already has records"):
                     run_import(zipped(self.files))
                 record.delete()
@@ -259,6 +364,14 @@ class RefusalTests(ImportTestCase):
 
     def test_a_reference_to_another_accounts_record(self) -> None:
         self.contract["buyer"]["id"] = str(self.owner.buyer.pk)
+
+        assert f"refers to {self.owner.buyer.pk}" in self._refused()
+
+    def test_a_reference_to_another_accounts_record_with_none_of_its_kind_in_the_export(self) -> None:
+        self.contract["buyer"]["id"] = str(self.owner.buyer.pk)
+        self.contract["invoices"] = []
+        self.records["contracts"] = [self.contract]
+        self.records["buyers"] = []
 
         assert f"refers to {self.owner.buyer.pk}" in self._refused()
 
@@ -326,11 +439,42 @@ class RefusalTests(ImportTestCase):
         assert "received nothing" in self._refused(b"")
         assert "not an export" in self._refused(b"not a zip")
         assert "not an export" in self._refused(sent[: len(sent) // 2])
-        assert "damaged" in self._refused(bytes(flipped))
+        assert "can't be read" in self._refused(bytes(flipped))
 
-    def test_a_directory_too_long_to_load(self) -> None:
-        with mock.patch.object(account_import, "LARGEST_DIRECTORY", 100):
-            assert "too many files" in self._refused()
+    def test_a_zip_the_export_does_not_write(self) -> None:
+        """One compressed otherwise, and an encrypted one, as its flag says."""
+        file = io.BytesIO()
+        with zipfile.ZipFile(file, "w", zipfile.ZIP_BZIP2) as archive:
+            archive.writestr("records.json", json.dumps(self.records))
+        assert "records.json can't be read" in self._refused(file.getvalue())
+
+        encrypted = bytearray(zipped({"records.json": self.records}))
+        encrypted[encrypted.rindex(b"PK\x01\x02") + 8] |= 1
+        assert "records.json can't be read" in self._refused(bytes(encrypted))
+
+    def test_more_than_an_import_takes(self) -> None:
+        sent = zipped(self.files)
+
+        for module, limit, most, said in (
+            (import_account, "LARGEST_ZIP", len(sent) - 1, "The export is over"),
+            (account_import, "LARGEST_RECORDS", 10, "records.json is over"),
+            (account_import, "LARGEST_DOCUMENTS", 100, "The XML and UPO files are over"),
+            (purchases, "KEPT_PDFS", 1, "The purchases' PDFs are over"),
+        ):
+            with self.subTest(limit=limit), mock.patch.object(module, limit, most):
+                assert said in self._refused(sent)
+
+    def test_a_disk_without_room(self) -> None:
+        with mock.patch.object(disk, "room", return_value=disk.RESERVED):
+            assert "disk is too full" in self._refused()
+
+    def test_a_terminal_on_the_input(self) -> None:
+        """The command says how to send the export, and doesn't wait for it to be typed."""
+        with (
+            mock.patch("sys.stdin.buffer.isatty", return_value=True, create=True),
+            pytest.raises(CommandError, match="Send the export to the command"),
+        ):
+            call_command("import_account", ADDRESS)
 
     def test_a_value_its_field_does_not_hold(self) -> None:
         """Each wrong value is refused under the key it stands at, and none reaches the terminal as it is."""
@@ -338,13 +482,13 @@ class RefusalTests(ImportTestCase):
         invoice = self.contract["invoices"][0]
         wrong: list[tuple[dict, str, object]] = [
             (self.seller, "name", None),
-            (self.seller, "name", ""),
             (self.seller, "name", 5),
             (self.seller, "name", "\ud800"),
             (self.seller, "nip", "1" * 11),
             (self.seller, "taxes_enabled", "1"),
             (self.seller, "created_at", "2026-11-29T08:15:30"),
             (self.seller, "created_at", "0001-01-01T00:00:00+23:00"),
+            (self.seller, "tax_form", ""),
             (self.seller, "tax_form", "\x1b[2J"),
             (self.seller, "pkd_codes", {"a": 1}),
             (self.seller, "vat_carried_in", 1.5),
@@ -383,3 +527,111 @@ class RefusalTests(ImportTestCase):
             run_import(zipped(self.files))
 
         assert not any(_snapshot(self.target).values())
+
+
+class MovedVatTests(VatTestCase):
+    def test_a_filed_month_does_not_read_as_changed(self) -> None:
+        self._sale(GERMAN, "1000.00")
+        self._polish_purchase("100.00")
+        self._filed()
+        assert self._status() is vatue.Status.FILED
+
+        self._move()
+
+        assert self._status() is vatue.Status.FILED
+
+        # The digests that came with it are still compared.
+        self._purchase("100.00")
+        assert self._status() is vatue.Status.CORRECTION
+
+    def test_a_correction_of_a_jpk_v7m_can_still_be_sent(self) -> None:
+        self._filed()
+        self._purchase("100.00")
+        correction = self._produced()
+
+        self._move()
+
+        submission.claim_for_sending(VatReturn.objects.get(pk=correction.pk))
+
+    def test_a_correction_of_a_vat_ue_can_still_be_sent(self) -> None:
+        def document(xml: bytes, **fields: object) -> VatUeReturn:
+            return VatUeReturn.objects.create(
+                seller=self.seller,
+                year=2026,
+                month=NOVEMBER,
+                xml=xml,
+                produced_at=datetime.datetime(2027, 1, 12, 9, tzinfo=datetime.UTC),
+                **fields,
+            )
+
+        reported, changed = [vatue.Row(*GERMAN, 1000)], [vatue.Row(*GERMAN, 1200)]
+        filed = document(
+            vatue.render(self.seller, 2026, NOVEMBER, reported),
+            state=VatUeReturn.State.FILED,
+            filed_on=datetime.date(2027, 1, 12),
+            rows=reported,
+        )
+        correction = document(
+            vatue.render_correction(self.seller, 2026, NOVEMBER, reported, changed), based_on=filed, rows=changed
+        )
+
+        self._move()
+
+        submission.claim_for_sending(VatUeReturn.objects.get(pk=correction.pk))
+
+    def _move(self) -> None:
+        self.user = moved(self.user)
+        self.seller = Seller.objects.get(user=self.user)
+
+
+class MovedReturnTests(TabTestCase):
+    def test_a_pit_28_paid_on_its_months_stays_paid(self) -> None:
+        """A payment recorded on a month after the return was made pays what the return left, as when each was written
+        says."""
+        self._issued_in(3)
+        self._paid_ryczalt(3, "4000.00")
+        self._produce()
+        produced = TaxReturn.objects.get()
+        self._record({"tax_return": str(produced.pk), "filed_on": AFTER_IT.isoformat()})
+        since = AFTER_IT + datetime.timedelta(days=1)
+        with today_is(since):
+            TaxPayment.objects.create(
+                seller=self.seller,
+                covers=datetime.date(FORM_YEAR, 3, 1),
+                paid_on=since,
+                amount=decimal.Decimal(800),
+            )
+        before = self._paid_of(produced)
+        assert before.settled
+
+        self.seller = Seller.objects.get(user=moved(self.user))
+
+        assert self._paid_of(produced) == before
+        assert not obligations.needs_correction(self.seller, FORM_YEAR)
+
+    def _paid_of(self, tax_return: TaxReturn) -> obligations.ReturnPaid:
+        return obligations.return_paid(self.seller, FORM_YEAR, TaxReturn.objects.get(pk=tax_return.pk))
+
+
+class MovedJoiningTests(JoiningTestCase):
+    def test_the_steps_of_joining_mid_year_stay_done(self) -> None:
+        """Earlier revenue's check is a digest with the ids of the entries in it."""
+        self._finish()
+        for number in (2, 3):
+            RegisterEntry.objects.create(
+                seller=self.seller,
+                entered_on=month_of(number),
+                revenue_date=datetime.date(YEAR, number, 28),
+                document=f"FV/{number}",
+                amount=decimal.Decimal(1000),
+                rate=decimal.Decimal(12),
+            )
+        self.seller.joining_register_kept = "typed"
+        self.seller.save()
+        joining.check_revenue(self.seller, joining.revenue_revision(self.seller))
+        before = joining.progress(self.seller)
+        assert "Earlier revenue" in {step.name for step in before.steps if step.done}
+
+        self.seller = Seller.objects.get(user=moved(self.user))
+
+        assert joining.progress(self.seller) == before

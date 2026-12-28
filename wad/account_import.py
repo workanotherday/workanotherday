@@ -27,6 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import IO, TYPE_CHECKING, Any, NoReturn, cast
 
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
 from lxml import etree
@@ -64,8 +65,6 @@ from wad.models import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from django.contrib.auth.models import User
-
 # Where the steps are, and which release reads which format.
 STEPS = "https://github.com/workanotherday/workanotherday/blob/main/docs/configuration.md#moving-an-account-here"
 
@@ -74,7 +73,6 @@ STEPS = "https://github.com/workanotherday/workanotherday/blob/main/docs/configu
 # entries.
 MEGABYTE = 1024 * 1024
 LARGEST_ZIP = 500 * MEGABYTE
-LARGEST_DIRECTORY = 10 * MEGABYTE
 LARGEST_RECORDS = 50 * MEGABYTE
 LARGEST_DOCUMENT = 10 * MEGABYTE
 # Of the XML and UPOs together, which are held in memory until they are written. The PDFs are read one at a time.
@@ -155,13 +153,6 @@ NOT_STATED: dict[type[models.Model], frozenset[str]] = {
             ZusRegistration,
         )
     },
-}
-
-# The text columns stored empty although a form asks for them: a draft of a party without an address, and the first line
-# of a contract whose time is not tracked, are kept before they are filled in.
-MAY_BE_EMPTY: dict[type[models.Model], frozenset[str]] = {
-    Invoice: frozenset({"seller_address", "buyer_address"}),
-    InvoiceLine: frozenset({"description"}),
 }
 
 # What each item of a list kept as JSON is.
@@ -282,16 +273,9 @@ class _Archive:
     def __init__(self, file: IO[bytes]) -> None:
         self._in_memory = 0
         try:
-            # Reading the zip loads its directory whole, so how long it says that is comes first.
-            end = zipfile._EndRecData(file)  # noqa: SLF001  # ty: ignore[missing-attribute]
-            if not end:
-                _refuse("That is not an export. Import the zip as you downloaded it from Settings.")
-            if end[zipfile._ECD_SIZE] > LARGEST_DIRECTORY:  # noqa: SLF001  # ty: ignore[missing-attribute]
-                _refuse("The zip holds too many files.")
-
             self._zip = zipfile.ZipFile(file)
         except DAMAGE:
-            _refuse_damaged("the zip can't be read")
+            _refuse("That is not an export, or it is damaged. Import the zip as you downloaded it from Settings.")
 
     def read(self, path: str, most: int) -> bytes:
         """A file of the zip. `most + 1` bytes are asked for, as its size is only what the zip says it is."""
@@ -449,14 +433,16 @@ def _record[T: models.Model](model: type[T], stated: dict[str, Any], place: str,
 
     record = model(**values)
 
-    # `_value` has held nothing against what the column stores, as `blank` is of forms, and the references are followed
-    # once every record is read (`_check_references`).
+    # `blank` is of forms: a record can be stored without a text its form asks for, as a draft is of a buyer without an
+    # address. `_value` has refused a null the column doesn't take, and the references are followed once every record is
+    # read (`_check_references`).
     unchecked = {
         column.name
         for column in model._meta.concrete_fields  # noqa: SLF001
-        if column.is_relation or getattr(record, column.attname) is None
+        if column.is_relation
+        or (value := getattr(record, column.attname)) is None
+        or (value == "" and not column.choices)
     }
-    unchecked |= {name for name in MAY_BE_EMPTY.get(model, ()) if not getattr(record, name)}
     try:
         record.clean_fields(exclude=unchecked)
     except ValidationError as error:
@@ -641,7 +627,8 @@ def _check_references(read: _Read) -> None:
     for model, records in read.records.items():
         for column in model._meta.concrete_fields:  # noqa: SLF001
             target = column.related_model
-            if target not in read.ids:
+            # The account itself is given by the reader.
+            if target in (None, User):
                 continue
 
             held = read.ids[cast("type[models.Model]", target)]
