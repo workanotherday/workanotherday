@@ -185,7 +185,8 @@ An account moves here from another instance, such as <https://workanother.day/>,
    ```
 
    It imports everything or nothing, and lists what it left out.
-5. Enter each seller's KSeF token again on its page, and create a new calendar address in Settings, if you had them.
+5. Enter each seller's KSeF token again on its page, if it had one. If you had a calendar address, create a new one in
+   Settings, and choose again which dates it carries.
 6. Enter the [contribution bases](#every-year-the-contribution-bases) of each year after 2026.
 7. Compare the figures with the old account's: the invoices and each tax year.
 8. Stop using the old account. Two copies could send the same invoice twice.

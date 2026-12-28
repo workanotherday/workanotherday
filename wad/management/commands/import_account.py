@@ -69,7 +69,9 @@ class Command(BaseCommand):
         if imported.ksef_tokens:
             left_out.append("KSeF tokens. Enter them again on each seller's page.")
         if imported.calendar_address:
-            left_out.append("The calendar address. Create a new one in Settings.")
+            left_out.append(
+                "The calendar address. Create a new one in Settings, and choose again which dates it carries."
+            )
         if imported.unknown:
             left_out.append(f"Records of add-ons: {', '.join(imported.unknown)}.")
         if left_out:
