@@ -12,7 +12,8 @@ deleting the account takes every copy held here with it. The zip holds
 - `purchases/<supplier> <number>.pdf`, the PDF of every purchase that has one;
 - `invoices/UPO/`, `filings/UPO/`, `tax_returns/UPO/`, `vat_ue/UPO/` and `jpk_v7m/UPO/`, the UPO of
   every invoice, JPK_EWP, PIT-28, VAT-UE and JPK_V7M that has one, named as its document is;
-- `records.json`, the account's addresses, its reminder email and calendar feed choices, its sellers
+- `records.json`, the number of its format (`FORMAT`), the Ministry's environments the instance sends
+  to, the account's addresses, its reminder email and calendar feed choices, its sellers
   with their payments, purchases, filings, contribution records, register entries kept elsewhere and
   what the add-ons keep of them (`addons.Addon.export_seller`), its buyers, its contracts with their
   time off and their invoices, each record naming its files, and what the add-ons keep
@@ -22,13 +23,16 @@ The export format page (`wad/templates/wad/export_format.html`) describes this, 
 
 The records are stated by the functions the MCP tools state them with, so an assistant and the
 export describe a record the same way, and what those leave out is added beside it: the export
-holds everything the account entered. Buyers, filed DRAs and addresses, which no
-tool lists, are stated here. No KSeF token goes in, sealed or not, and no session's keys.
+holds everything the account entered, and what else making the account again from it takes. A value
+is stated as it is stored, a time to the microsecond, as some are compared with each other. Buyers,
+filed DRAs and addresses, which no tool lists, are stated here. No KSeF token goes in, sealed or
+not, and no session's keys.
 """
 
 from __future__ import annotations
 
 import datetime
+import json
 import re
 import tempfile
 import threading
@@ -37,9 +41,11 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from allauth.account.models import EmailAddress
+from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 
-from wad import addons, contributions, jpk, jpk_v7m, pit28, purchases, vatue
+from wad import addons, jpk, jpk_v7m, pit28, purchases, vatue
 from wad.calendar_utils import POLAND_TZ, now_in_poland
 from wad.documents import invoice_pdf
 
@@ -55,7 +61,6 @@ from wad.mcp.tools import (
     _seller,
     filings_of,
     payments_of,
-    serialised,
 )
 from wad.models import (
     Buyer,
@@ -80,6 +85,11 @@ if TYPE_CHECKING:
     from typing import IO
 
     from django.contrib.auth.models import User
+    from django.db.models import Model, QuerySet
+
+# The number of the format `records.json` is in. It goes up whenever a stored value is added to it,
+# renamed or removed, as an import reads its own format only.
+FORMAT = 1
 
 # What a zip would read as a folder, or a file system cannot hold in a name (Windows refusing the
 # most), and an invoice number may carry: it is free text.
@@ -95,6 +105,16 @@ _exporting_lock = threading.Lock()
 
 class InProgressError(Exception):
     """Raised for an export asked for while another of the same account is being made."""
+
+
+class FullTimeEncoder(DjangoJSONEncoder):
+    """Writes a time to the microsecond, which `DjangoJSONEncoder` cuts to the millisecond."""
+
+    def default(self, o: object) -> object:
+        if isinstance(o, datetime.datetime):
+            return o.isoformat().replace("+00:00", "Z")
+
+        return super().default(o)
 
 
 def archive(user: User) -> IO[bytes]:
@@ -147,7 +167,7 @@ def _write(user: User, zipped: zipfile.ZipFile) -> None:
             .order_by("issue_date", "created_at")
         )
         names = _file_names({invoice.pk: invoice.number for invoice in invoices})
-        records = serialised(_records(user, invoices, names, zipped))
+        records = json.dumps(_records(user, invoices, names, zipped), cls=FullTimeEncoder, indent=2, ensure_ascii=False)
 
     zipped.writestr("records.json", records)
     for invoice in invoices:
@@ -208,6 +228,12 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
     contracts = Contract.objects.filter(user=user).select_related("seller", "buyer").order_by("name")
 
     records = {
+        "format": FORMAT,
+        "environments": {
+            "ksef": settings.KSEF_ENVIRONMENT,
+            "jpk": settings.JPK_GATEWAY_ENVIRONMENT,
+            "edeklaracje": settings.EDEKLARACJE_ENVIRONMENT,
+        },
         "email": user.email,
         "email_addresses": [
             {"email": address.email, "primary": address.primary, "verified": address.verified}
@@ -273,6 +299,7 @@ def _invoice(invoice: Invoice, name: str, zipped: zipfile.ZipFile) -> dict:
         "seller_id": invoice.seller_id,
         "buyer_id": invoice.buyer_id,
         "buyer_is_business": invoice.buyer_is_business,
+        "created_at": invoice.created_at,
         "frozen_at": invoice.frozen_at,
         "sent_at": invoice.sent_at,
         "settled_at": invoice.settled_at,
@@ -391,14 +418,33 @@ def _purchase_files(user: User, zipped: zipfile.ZipFile) -> dict[uuid.UUID, dict
     return files
 
 
+def _with_stored(stated: list[dict], records: QuerySet[Model], *fields: str) -> list[dict]:
+    """Each record as the tools state it, with these stored fields, which they leave out, beside it."""
+    stored = {each["id"]: each for each in records.values("id", *fields)}
+
+    return [{**each, **stored[each["id"]]} for each in stated]
+
+
 def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
     """A seller with everything recorded against it, in every year, and where its documents are."""
     payments = payments_of(seller, {})
     filings = filings_of(seller, {})
-    del payments["seller_id"], filings["seller_id"]
+    documents = {
+        "filings": filings["filings"],
+        "tax_returns": _with_stored(filings["tax_returns"], seller.tax_returns.all(), "created_at"),
+        "vat_ue_returns": _with_stored(
+            filings["vat_ue_returns"], seller.vat_ue_returns.all(), "created_at", "based_on_id"
+        ),
+        "vat_returns": _with_stored(
+            filings["vat_returns"], seller.vat_returns.all(), "created_at", "based_on_id", "records", "declaration"
+        ),
+    }
 
     records = {
         **_seller(seller),
+        # As stored, where the tools state the month the business started for one never asked for.
+        "first_month": seller.first_month,
+        "created_at": seller.created_at,
         "address": seller.address,
         "tax_ids": seller.tax_ids,
         "email": seller.email,
@@ -434,23 +480,31 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
         "joining_dras_checked": seller.joining_dras_checked,
         "joining_tax_office_checked": seller.joining_tax_office_checked,
         "joining_set_aside": seller.joining_set_aside,
-        **payments,
+        "contributions": _with_stored(payments["contributions"], seller.contribution_payments.all(), "created_at"),
+        "ryczalt": _with_stored(payments["ryczalt"], seller.tax_payments.all(), "created_at"),
+        "vat": _with_stored(payments["vat"], seller.vat_payments.all(), "created_at"),
         # The MCP's payments state the month alone; the export states where the grant was recorded.
         "contribution_holidays": [
-            {"month": holiday.month, "with_december_payment": holiday.with_december_payment}
+            {
+                "month": holiday.month,
+                "with_december_payment": holiday.with_december_payment,
+                "created_at": holiday.created_at,
+            }
             for holiday in seller.contribution_holidays.all()
         ],
-        "sick_leaves": [{"month": month, "days": days} for month, days in contributions.sick_days(seller).items()],
-        **{
-            kind: [{**each, "files": files[each["id"]]} for each in filings[kind]]
-            for kind in ("filings", "tax_returns", "vat_ue_returns", "vat_returns")
-        },
+        "sick_leaves": [
+            {"month": leave.month, "days": leave.days, "entered_at": leave.entered_at}
+            for leave in seller.sick_leaves.all()
+        ],
+        **{kind: [{**each, "files": files[each["id"]]} for each in stated] for kind, stated in documents.items()},
         "contribution_declarations": [
             {
                 "month": declaration.month,
                 "filed_on": declaration.filed_on,
                 "health": declaration.health,
+                "worked_out": declaration.worked_out,
                 "revenue": declaration.revenue,
+                "created_at": declaration.created_at,
             }
             for declaration in ContributionDeclaration.objects.filter(seller=seller)
         ],
@@ -462,11 +516,17 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
                 "leaves_code": registration.leaves_code,
                 "joins_code": registration.joins_code,
                 "filed_on": registration.filed_on,
+                "created_at": registration.created_at,
             }
             for registration in seller.zus_registrations.all()
         ],
         "purchases": [
-            {**_purchase(purchase), "file": None, **files.get(purchase.pk, {})}
+            {
+                **_purchase(purchase),
+                "created_at": purchase.created_at,
+                "file": None,
+                **files.get(purchase.pk, {}),
+            }
             for purchase in purchases.with_pdf_names(seller.purchases.all())
         ],
         "register_entries": [
@@ -493,6 +553,8 @@ def _seller_records(seller: Seller, files: dict[uuid.UUID, dict]) -> dict:
                 "paid_on": entry.paid_on,
                 "payment_rate": entry.payment_rate,
                 "payment_rate_date": entry.payment_rate_date,
+                "created_at": entry.created_at,
+                "vat_months_changed_at": entry.vat_months_changed_at,
             }
             for entry in RegisterEntry.objects.filter(seller=seller)
         ],
@@ -515,4 +577,5 @@ def _buyer(buyer: Buyer) -> dict:
         "vies_number": buyer.vies_number,
         "vies_result": buyer.vies_result,
         "vies_checked_on": buyer.vies_checked_on,
+        "created_at": buyer.created_at,
     }
