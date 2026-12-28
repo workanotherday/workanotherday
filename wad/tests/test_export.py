@@ -10,6 +10,7 @@ import datetime
 import decimal
 import functools
 import io
+import itertools
 import json
 import string
 import uuid
@@ -765,8 +766,8 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
             "means nothing once the send is settled."
         ),
         "demo_real_ksef": (
-            "Which KSeF the demo sends the invoice to and asks about it: the site's routing, which "
-            "the verification link already shows."
+            "Which KSeF the demo sends the invoice to and asks about it: false everywhere else, and an account "
+            "of the demo is not made again elsewhere."
         ),
     },
     InvoiceLine: {"id": INTERNAL_KEY},
@@ -921,9 +922,14 @@ class FieldWalkTests(IsolationTestCase):
 
     @staticmethod
     def copy(record: Model, **changes: object) -> Model:
+        """Another row like this one, written a day after the newest of its kind, so that a time moved
+        by a microsecond changes neither the order of the rows nor what is counted off it."""
         copied = type(record).objects.get(pk=record.pk)
         copied.pk = uuid.uuid4()
         copied._state.adding = True
+        if hasattr(record, "created_at"):
+            newest = type(record).objects.aggregate(newest=models.Max("created_at"))["newest"]
+            changes = {"created_at": newest + datetime.timedelta(days=1), **changes}
         for name, value in changes.items():
             setattr(copied, name, value)
         copied.save()
@@ -968,8 +974,8 @@ class FieldWalkTests(IsolationTestCase):
         return list(rows)
 
     def _unstated(self, walked: list[type[Model]]) -> list[str]:
-        """Every field of these models that is neither left out nor changes the export each way it is
-        changed: to another value, and to nothing where it may hold that."""
+        """Every field of these models that is neither left out nor stated differently for each value it
+        is given: the one it has, another, and nothing where it may hold that."""
         exported = self._exported()
         unstated = []
         for model in walked:
@@ -1001,7 +1007,8 @@ class FieldWalkTests(IsolationTestCase):
                     other = _changed(field, filled)
 
                 others = [other, None] if field.null else [other]
-                if any(self._exported_with(row, field, value) == before for value in others):
+                stated = [before, *(self._exported_with(row, field, value) for value in others)]
+                if any(one == another for one, another in itertools.combinations(stated, 2)):
                     unstated.append(f"{model.__name__}.{field.name}")
 
         return unstated
@@ -1027,6 +1034,10 @@ class FieldWalkTests(IsolationTestCase):
 
     def test_a_time_cut_short_is_found(self) -> None:
         """What the walk's smallest change of a time is for: one stated to the millisecond is named."""
+        # Fixed, as a microsecond more than one ending in 999 is the next millisecond.
+        Buyer.objects.filter(pk=self.stranger.buyer.pk).update(
+            created_at=datetime.datetime(2026, 11, 20, 8, 15, 30, 123456, tzinfo=datetime.UTC)
+        )
         stated = export._buyer
 
         def cut(buyer: Buyer) -> dict:
@@ -1046,6 +1057,18 @@ class FieldWalkTests(IsolationTestCase):
         Buyer.objects.filter(pk=self.stranger.buyer.pk).update(is_business=True)
         with mock.patch.object(export, "_buyer", side_effect=defaulted):
             assert self._unstated([Buyer]) == ["Buyer.is_business"]
+
+    def test_nothing_stated_as_the_other_value_is_found(self) -> None:
+        """What comparing every two exports is for: a purchase nobody said is deducted, stated as one
+        that is not, is named though the purchase walked is deducted."""
+        stated = export._purchase
+
+        def defaulted(purchase: Purchase) -> dict:
+            return {**stated(purchase), "deduct": bool(purchase.deduct)}
+
+        Purchase.objects.filter(seller=self.stranger.seller).update(deduct=True)
+        with mock.patch.object(export, "_purchase", side_effect=defaulted):
+            assert self._unstated([Purchase]) == ["Purchase.deduct"]
 
     def test_what_is_left_out_is_of_the_models_walked(self) -> None:
         """Every entry names a field there is, of a model holding the account's rows, so none goes stale."""
