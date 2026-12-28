@@ -917,7 +917,15 @@ class ExportTests(EarlierTestCase):
             records = json.loads(archive.read("records.json"))
 
         (declaration,) = records["sellers"][0]["contribution_declarations"]
-        assert declaration == {"month": f"{YEAR}-03-01", "filed_on": None, "health": str(DECLARED), "revenue": None}
+        written = ContributionDeclaration.objects.get(seller=self.seller).created_at
+        assert datetime.datetime.fromisoformat(declaration.pop("created_at")) == written
+        assert declaration == {
+            "month": f"{YEAR}-03-01",
+            "filed_on": None,
+            "health": str(DECLARED),
+            "worked_out": False,
+            "revenue": None,
+        }
 
 
 class McpTests(CallerMixin, EarlierTestCase):
