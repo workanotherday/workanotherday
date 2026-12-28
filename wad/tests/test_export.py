@@ -10,6 +10,7 @@ import datetime
 import decimal
 import functools
 import io
+import itertools
 import json
 import string
 import uuid
@@ -457,7 +458,8 @@ class ExportTests(IsolationTestCase):
         """The export is built from the tools' own functions, so the two cannot drift apart.
 
         Everything a tool answers is in the export as the tool states it, down to each entry of
-        each list. The export says more than the tools beside it.
+        each list, but for the times, which only the export states in full. The export says more
+        than the tools beside it.
         """
         records = self._records()
         user = self.stranger.user
@@ -465,7 +467,7 @@ class ExportTests(IsolationTestCase):
         def answered(name: str, **arguments: str) -> dict:
             tool = tools.find(name)
             assert tool is not None, name
-            return json.loads(tools.serialised(tool.answer(user, arguments)))
+            return json.loads(json.dumps(tool.answer(user, arguments), cls=export.FullTimeEncoder))
 
         for invoice in _invoices(records):
             _assert_states(invoice, answered("get_invoice", invoice_id=invoice["id"]))
@@ -483,6 +485,119 @@ class ExportTests(IsolationTestCase):
             stated = answered(name, seller_id=seller["id"])
             del stated["seller_id"]
             _assert_states(seller, stated)
+
+    def test_times_are_stated_to_the_microsecond(self) -> None:
+        """Each reads back as what is stored, where the tools cut one to the millisecond. A time on a
+        whole second is written without a fraction."""
+        in_full = datetime.datetime(2026, 11, 20, 8, 15, 30, 123456, tzinfo=datetime.UTC)
+        whole = datetime.datetime(2026, 11, 20, 8, 15, 31, tzinfo=datetime.UTC)
+        seller = self.stranger.seller
+        TaxPayment.objects.filter(seller=seller).update(created_at=in_full)
+        SickLeave.objects.filter(seller=seller).update(entered_at=in_full)
+        RegisterEntry.objects.filter(seller=seller).update(created_at=whole, vat_months_changed_at=in_full)
+        Filing.objects.filter(pk=self.stranger.filing.pk).update(produced_at=in_full)
+        Invoice.objects.filter(pk=self.stranger.invoice.pk).update(created_at=in_full, sent_at=whole)
+
+        records = self._records()
+
+        (stated,) = records["sellers"]
+        assert {each["created_at"] for each in stated["ryczalt"]} == {"2026-11-20T08:15:30.123456Z"}
+        assert {each["entered_at"] for each in stated["sick_leaves"]} == {"2026-11-20T08:15:30.123456Z"}
+        for entry in stated["register_entries"]:
+            assert datetime.datetime.fromisoformat(entry["vat_months_changed_at"]) == in_full
+            assert entry["created_at"] == "2026-11-20T08:15:31Z"
+        filing = next(each for each in stated["filings"] if each["id"] == str(self.stranger.filing.pk))
+        assert datetime.datetime.fromisoformat(filing["produced_at"]) == in_full
+        invoice = next(each for each in _invoices(records) if each["id"] == str(self.stranger.invoice.pk))
+        assert datetime.datetime.fromisoformat(invoice["created_at"]) == in_full
+        assert datetime.datetime.fromisoformat(invoice["sent_at"]) == whole
+        assert json.loads(tools.serialised({"at": in_full})) == {"at": "2026-11-20T08:15:30.123Z"}
+
+    def test_every_record_states_when_it_was_written(self) -> None:
+        """Each kind that keeps it, by the list it is in, beside the record it belongs to."""
+        records = self._records()
+        (seller,) = records["sellers"]
+
+        def stated(entries: list[dict], key: str = "created_at") -> list[datetime.datetime]:
+            return sorted(datetime.datetime.fromisoformat(each[key]) for each in entries)
+
+        def stored(model: type[Model], key: str = "created_at") -> list[datetime.datetime]:
+            return sorted(model.objects.filter(**{OWNED_BY[model]: self.stranger.user}).values_list(key, flat=True))
+
+        assert stated(records["sellers"]) == stored(Seller)
+        assert stated(records["buyers"]) == stored(Buyer)
+        assert stated(_invoices(records)) == stored(Invoice)
+        for key, model in (
+            ("contributions", ContributionPayment),
+            ("ryczalt", TaxPayment),
+            ("vat", VatPayment),
+            ("contribution_holidays", ContributionHoliday),
+            ("contribution_declarations", ContributionDeclaration),
+            ("zus_registrations", ZusRegistration),
+            ("tax_returns", TaxReturn),
+            ("vat_ue_returns", VatUeReturn),
+            ("vat_returns", VatReturn),
+            ("purchases", Purchase),
+            ("register_entries", RegisterEntry),
+        ):
+            with self.subTest(key=key):
+                assert stated(seller[key]) == stored(model)
+
+        assert stated(seller["sick_leaves"], "entered_at") == stored(SickLeave, "entered_at")
+
+    def test_a_jpk_v7m_states_what_it_corrects_and_its_digests(self) -> None:
+        """What says whether a correction can still be sent, and whether the month has changed since."""
+        VatReturn.objects.filter(pk=self.corrected_vat.pk).update(records="a" * 64, declaration="b" * 64)
+
+        stated = {each["id"]: each for each in _sellers_lists(self._records(), "vat_returns")}
+
+        correction = stated[str(self.corrected_vat.pk)]
+        assert correction["based_on_id"] == str(self.filed_vat.pk)
+        assert (correction["records"], correction["declaration"]) == ("a" * 64, "b" * 64)
+        recorded = stated[str(self.recorded_vat.pk)]
+        assert (recorded["based_on_id"], recorded["records"], recorded["declaration"]) == (None, "", "")
+
+    def test_a_vat_ue_states_what_it_corrects(self) -> None:
+        VatUeReturn.objects.filter(pk=self.produced_vat_ue.pk).update(based_on=self.recorded_vat_ue)
+
+        stated = {each["id"]: each["based_on_id"] for each in _sellers_lists(self._records(), "vat_ue_returns")}
+
+        assert stated == {
+            str(self.produced_vat_ue.pk): str(self.recorded_vat_ue.pk),
+            str(self.recorded_vat_ue.pk): None,
+        }
+
+    def test_a_first_month_never_chosen_is_stated_as_none(self) -> None:
+        """The tools state the month the business started for it, which nobody chose."""
+        started = datetime.date(2026, 2, 10)
+        Seller.objects.filter(pk=self.stranger.seller.pk).update(business_started_on=started, first_month=None)
+
+        (seller,) = self._records()["sellers"]
+        assert (seller["business_started_on"], seller["first_month"]) == ("2026-02-10", None)
+
+        # One chosen is stated without a start date too.
+        Seller.objects.filter(pk=self.stranger.seller.pk).update(
+            business_started_on=None, first_month=datetime.date(2026, 4, 1)
+        )
+
+        (seller,) = self._records()["sellers"]
+        assert (seller["business_started_on"], seller["first_month"]) == (None, "2026-04-01")
+
+    def test_a_dras_figure_worked_out_here_is_told_from_one_it_declared(self) -> None:
+        declarations = ContributionDeclaration.objects.filter(seller=self.stranger.seller)
+        for worked_out in (True, False):
+            declarations.update(worked_out=worked_out)
+
+            stated = _sellers_lists(self._records(), "contribution_declarations")
+
+            assert {each["worked_out"] for each in stated} == {worked_out}
+
+    @override_settings(KSEF_ENVIRONMENT="DEMO", JPK_GATEWAY_ENVIRONMENT="TEST", EDEKLARACJE_ENVIRONMENT="PRODUCTION")
+    def test_records_name_their_format_and_where_documents_were_sent(self) -> None:
+        records = self._records()
+
+        assert records["format"] == 1
+        assert records["environments"] == {"ksef": "DEMO", "jpk": "TEST", "edeklaracje": "PRODUCTION"}
 
     def test_it_holds_nothing_of_another_users(self) -> None:
         zipped = self._export()
@@ -617,9 +732,9 @@ LEFT_OUT_MODELS: dict[type[Model], str] = {
 
 ACCESS = "What the site lets the account do, which ends with the account."
 DIGEST = "The SHA-256 of the stored XML, which is in the zip."
-MONTH_DIGEST = "A hash of what the file states, which says whether the month has changed since: the site's bookkeeping."
 INTERNAL_KEY = "A key nothing refers to: the record is stated under what it belongs to."
 SENDS = "How many times the return was sent, which tells a page opened before the last send: the site's bookkeeping."
+# For the models of add-ons, whose suites read it from here.
 WRITTEN = "When the row was written, which is the site's bookkeeping: the record's own dates are stated."
 
 # Every field the export leaves out of the models it holds, and why.
@@ -641,8 +756,7 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
     EmailAddress: {"id": INTERNAL_KEY},
     CalendarToken: {"id": INTERNAL_KEY, "token_hash": "The hash of the feed's address: a credential."},
     EmailReminders: {"id": INTERNAL_KEY},
-    Seller: {"ksef_token_sealed": "The KSeF token, sealed: a credential.", "created_at": WRITTEN},
-    Buyer: {"created_at": WRITTEN},
+    Seller: {"ksef_token_sealed": "The KSeF token, sealed: a credential."},
     LoggedHours: {"id": INTERNAL_KEY},
     TimeOff: {"id": INTERNAL_KEY},
     Invoice: {
@@ -652,51 +766,21 @@ LEFT_OUT: dict[type[Model], dict[str, str]] = {
             "means nothing once the send is settled."
         ),
         "demo_real_ksef": (
-            "Which KSeF the demo sends the invoice to and asks about it: the site's routing, which "
-            "the verification link already shows."
+            "Which KSeF the demo sends the invoice to and asks about it: false everywhere else, and an account "
+            "of the demo is not made again elsewhere."
         ),
-        "created_at": WRITTEN,
     },
     InvoiceLine: {"id": INTERNAL_KEY},
-    Purchase: {"created_at": WRITTEN},
     Delivery: {"id": INTERNAL_KEY},
     PaymentReminder: {"id": INTERNAL_KEY},
-    ContributionPayment: {"created_at": WRITTEN},
-    ContributionHoliday: {"id": INTERNAL_KEY, "created_at": WRITTEN},
-    SickLeave: {"id": INTERNAL_KEY, "entered_at": WRITTEN},
-    ContributionDeclaration: {
-        "id": INTERNAL_KEY,
-        "created_at": WRITTEN,
-        "worked_out": (
-            "Whether the site worked the składka zdrowotna out for a month paid without its DRA's "
-            "figure entered: the site's bookkeeping, beside the figure `health` states."
-        ),
-    },
-    TaxPayment: {"created_at": WRITTEN},
-    VatPayment: {"created_at": WRITTEN},
-    RegisterEntry: {
-        "created_at": WRITTEN,
-        "vat_months_changed_at": "When the site last put it in another month's VAT: the site's bookkeeping.",
-    },
+    ContributionHoliday: {"id": INTERNAL_KEY},
+    SickLeave: {"id": INTERNAL_KEY},
+    ContributionDeclaration: {"id": INTERNAL_KEY},
     Filing: {"xml_sha256": DIGEST},
-    TaxReturn: {"xml_sha256": DIGEST, "created_at": WRITTEN, "sends": SENDS},
-    VatUeReturn: {
-        "sends": SENDS,
-        "xml_sha256": DIGEST,
-        "created_at": WRITTEN,
-        "based_on": (
-            "The filed return a VAT-UEK was produced against: what that return stated is what the "
-            "VAT-UEK's own file states as filed."
-        ),
-    },
-    VatReturn: {
-        "xml_sha256": DIGEST,
-        "created_at": WRITTEN,
-        "based_on": "The month's filed JPK_V7M a correction was produced against, which is stated on its own.",
-        "records": MONTH_DIGEST,
-        "declaration": MONTH_DIGEST,
-    },
-    ZusRegistration: {"id": INTERNAL_KEY, "created_at": WRITTEN},
+    TaxReturn: {"xml_sha256": DIGEST, "sends": SENDS},
+    VatUeReturn: {"xml_sha256": DIGEST, "sends": SENDS},
+    VatReturn: {"xml_sha256": DIGEST},
+    ZusRegistration: {"id": INTERNAL_KEY},
 }
 
 
@@ -719,7 +803,22 @@ def _ids(stated: object) -> set[str]:
 
 def _set(value: object) -> bool:
     """Whether a field holds something, rather than nothing or the empty value of its kind."""
-    return value is not None and value not in ("", b"")
+    return value is not None and value not in ("", b"", [])
+
+
+def _nothing(field: models.Field) -> list[object]:
+    """Each way the field may hold nothing. Any text may be empty, required or not: a draft keeps the empty
+    address of its seller or buyer. Of the documents, which are bytes, a null one is the same as an empty
+    one: there is none."""
+    nothing: list[object] = [None] if field.null else []
+    if isinstance(field, (models.CharField, models.TextField)):
+        nothing.append("")
+    elif field.blank and isinstance(field, models.JSONField):
+        nothing.append([])
+    elif field.blank and isinstance(field, models.BinaryField) and not field.null:
+        nothing.append(b"")
+
+    return nothing
 
 
 def _changed(field: models.Field, value: object) -> object:  # noqa: PLR0911
@@ -736,7 +835,8 @@ def _changed(field: models.Field, value: object) -> object:  # noqa: PLR0911
         assert isinstance(value, list)
         return [*value, ["DE", "253821484", 1]]
     if isinstance(field, models.DateTimeField):
-        return value + datetime.timedelta(hours=1)  # ty: ignore[unsupported-operator]
+        # The least the database keeps, so a time cut short on the way is found.
+        return value + datetime.timedelta(microseconds=1)  # ty: ignore[unsupported-operator]
     if isinstance(field, models.DateField):
         return value + datetime.timedelta(days=1)  # ty: ignore[unsupported-operator]
     if isinstance(field, (models.DecimalField, models.IntegerField)):
@@ -769,13 +869,16 @@ def _filled(field: models.Field) -> object:  # noqa: PLR0911
         # A null one, `Seller.joining_zus_answer` while not answered.
         return True
     if isinstance(field, models.DateTimeField):
-        return datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
+        # Inside a millisecond, so that one more microsecond is lost where the time is cut short.
+        return datetime.datetime(2020, 1, 1, 0, 0, 0, 123456, tzinfo=datetime.UTC)
     if isinstance(field, models.DateField):
         return datetime.date(2020, 1, 1)
     if isinstance(field, (models.DecimalField, models.IntegerField)):
         return 1
     if isinstance(field, models.BinaryField):
         return b"Y"
+    if isinstance(field, models.JSONField):
+        return [["DE", "253821484", 1]]
 
     return "Y"
 
@@ -790,7 +893,9 @@ class FieldWalkTests(IsolationTestCase):
 
     A field is in the export when changing it changes the export. Changed from one set value to
     another, so what is stated only as whether it is set (`has_upo`) does not pass for the field
-    being stated. A field added later fails here until it is exported or listed in LEFT_OUT.
+    being stated, and to nothing where it may hold that, so nothing is told apart from every value.
+    A field added later fails here until it is exported, which `export.FORMAT` goes up with, or
+    listed in LEFT_OUT.
     """
 
     def setUp(self) -> None:
@@ -822,15 +927,27 @@ class FieldWalkTests(IsolationTestCase):
             TaxPayment: self.copy(ryczalt, paid_on=ryczalt.paid_on + datetime.timedelta(days=1)),
             VatPayment: self.copy(vat, paid_on=vat.paid_on + datetime.timedelta(days=1)),
             Purchase: self.copy(bought, invoice_number=f"{bought.invoice_number}-spare"),
+            VatUeReturn: self.copy(self.stranger.vat_ue_return),
+            VatReturn: self.copy(self.stranger.vat_return),
         }
+
+        # A correction of each, which names the document it was made from.
+        self.copy(self.stranger.vat_ue_return, based_on=self.stranger.vat_ue_return)
+        self.copy(self.stranger.vat_return, based_on=self.stranger.vat_return)
+
         for add in ELSEWHERE_OF_ADDONS:
             add(self)
 
     @staticmethod
     def copy(record: Model, **changes: object) -> Model:
+        """Another row like this one, written a day after the newest of its kind, so that a time moved
+        by a microsecond changes neither the order of the rows nor what is counted off it."""
         copied = type(record).objects.get(pk=record.pk)
         copied.pk = uuid.uuid4()
         copied._state.adding = True
+        if hasattr(record, "created_at"):
+            newest = type(record).objects.aggregate(newest=models.Max("created_at"))["newest"]
+            changes = {"created_at": newest + datetime.timedelta(days=1), **changes}
         for name, value in changes.items():
             setattr(copied, name, value)
         copied.save()
@@ -875,7 +992,8 @@ class FieldWalkTests(IsolationTestCase):
         return list(rows)
 
     def _unstated(self, walked: list[type[Model]]) -> list[str]:
-        """Every field of these models that is neither left out nor changes the export when changed."""
+        """Every field of these models that is neither left out nor stated differently for each value it
+        is given: the one it has, another, and nothing where it may hold that."""
         exported = self._exported()
         unstated = []
         for model in walked:
@@ -891,19 +1009,24 @@ class FieldWalkTests(IsolationTestCase):
                 current = getattr(row, field.attname)
 
                 if field.primary_key:
-                    stated = str(current) in _ids(exported["records.json"])
-                elif field.is_relation:
+                    if str(current) not in _ids(exported["records.json"]):
+                        unstated.append(f"{model.__name__}.{field.name}")
+                    continue
+
+                before = exported
+                if field.is_relation:
                     assert current is not None, f"No {model.__name__} of the account's has a {field.name}"
-                    stated = self._exported_with(row, field, self.elsewhere[field.related_model].pk) != exported  # ty: ignore[invalid-argument-type]
+                    other = self.elsewhere[field.related_model].pk  # ty: ignore[invalid-argument-type]
                 elif _set(current):
-                    stated = self._exported_with(row, field, _changed(field, current)) != exported
+                    other = _changed(field, current)
                 else:
                     filled = _filled(field)
-                    stated = self._exported_with(row, field, filled) != self._exported_with(
-                        row, field, _changed(field, filled)
-                    )
+                    before = self._exported_with(row, field, filled)
+                    other = _changed(field, filled)
 
-                if not stated:
+                others = [other, *_nothing(field)]
+                stated = [before, *(self._exported_with(row, field, value) for value in others)]
+                if any(one == another for one, another in itertools.combinations(stated, 2)):
                     unstated.append(f"{model.__name__}.{field.name}")
 
         return unstated
@@ -926,6 +1049,44 @@ class FieldWalkTests(IsolationTestCase):
 
         with mock.patch.object(export, "_buyer", side_effect=without_address):
             assert self._unstated([Buyer]) == ["Buyer.address"]
+
+    def test_a_time_cut_short_is_found(self) -> None:
+        """What the walk's smallest change of a time is for: one stated to the millisecond is named."""
+        # Fixed, as a microsecond more than one ending in 999 is the next millisecond.
+        Buyer.objects.filter(pk=self.stranger.buyer.pk).update(
+            created_at=datetime.datetime(2026, 11, 20, 8, 15, 30, 123456, tzinfo=datetime.UTC)
+        )
+        stated = export._buyer
+
+        def cut(buyer: Buyer) -> dict:
+            return json.loads(tools.serialised(stated(buyer)))
+
+        with mock.patch.object(export, "_buyer", side_effect=cut):
+            assert self._unstated([Buyer]) == ["Buyer.created_at"]
+
+    def test_nothing_stated_as_a_default_is_found(self) -> None:
+        """What the walk's change to nothing is for: a buyer whose type was never chosen, stated as a
+        business, is named."""
+        stated = export._buyer
+
+        def defaulted(buyer: Buyer) -> dict:
+            return {**stated(buyer), "is_business": buyer.is_business is not False}
+
+        Buyer.objects.filter(pk=self.stranger.buyer.pk).update(is_business=True)
+        with mock.patch.object(export, "_buyer", side_effect=defaulted):
+            assert self._unstated([Buyer]) == ["Buyer.is_business"]
+
+    def test_nothing_stated_as_the_other_value_is_found(self) -> None:
+        """What comparing every two exports is for: a purchase nobody said is deducted, stated as one
+        that is not, is named though the purchase walked is deducted."""
+        stated = export._purchase
+
+        def defaulted(purchase: Purchase) -> dict:
+            return {**stated(purchase), "deduct": bool(purchase.deduct)}
+
+        Purchase.objects.filter(seller=self.stranger.seller).update(deduct=True)
+        with mock.patch.object(export, "_purchase", side_effect=defaulted):
+            assert self._unstated([Purchase]) == ["Purchase.deduct"]
 
     def test_what_is_left_out_is_of_the_models_walked(self) -> None:
         """Every entry names a field there is, of a model holding the account's rows, so none goes stale."""
