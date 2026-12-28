@@ -20,6 +20,11 @@ RESERVED = 200 * 1024 * 1024
 LOW = 300 * 1024 * 1024
 
 
+def free() -> int:
+    """The bytes free on the database's disk, which is all SQLite's log can grow into."""
+    return shutil.disk_usage(Path(settings.DATABASES["default"]["NAME"]).parent).free
+
+
 def room() -> int:
     """The bytes the database can still take: those free on its disk, and its own pages that hold
     nothing. What is deleted leaves such pages, which SQLite fills again and never gives back."""
@@ -27,4 +32,4 @@ def room() -> int:
         [pages] = cursor.execute("PRAGMA freelist_count").fetchone()
         [size] = cursor.execute("PRAGMA page_size").fetchone()
 
-    return shutil.disk_usage(Path(settings.DATABASES["default"]["NAME"]).parent).free + pages * size
+    return free() + pages * size

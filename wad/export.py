@@ -229,11 +229,7 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
 
     records = {
         "format": FORMAT,
-        "environments": {
-            "ksef": settings.KSEF_ENVIRONMENT,
-            "jpk": settings.JPK_GATEWAY_ENVIRONMENT,
-            "edeklaracje": settings.EDEKLARACJE_ENVIRONMENT,
-        },
+        "environments": environments(),
         "email": user.email,
         "email_addresses": [
             {"email": address.email, "primary": address.primary, "verified": address.verified}
@@ -267,6 +263,15 @@ def _records(user: User, invoices: list[Invoice], names: dict[uuid.UUID, str], z
     }
 
     return addons.joined(records, (addon.export_user(user) for addon in addons.installed()))
+
+
+def environments() -> dict[str, str]:
+    """Where the instance sends each kind of document."""
+    return {
+        "ksef": settings.KSEF_ENVIRONMENT,
+        "jpk": settings.JPK_GATEWAY_ENVIRONMENT,
+        "edeklaracje": settings.EDEKLARACJE_ENVIRONMENT,
+    }
 
 
 def _email_reminders(user: User) -> dict:

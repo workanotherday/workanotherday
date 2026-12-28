@@ -61,8 +61,9 @@ as `ghcr.io/workanotherday/workanotherday`, and [compose.yaml](compose.yaml) run
 database. You choose whether it sends invoices and returns for real or to the test environments, and it does not start
 until you have.
 
-Law changes and the bank link of <https://workanother.day/> are not part of it. Data can't yet be moved from there to
-your own instance.
+Law changes and the bank link of <https://workanother.day/> are not part of it.
+[Moving an account here](docs/configuration.md#moving-an-account-here) says how to bring your account from there to your
+own instance.
 
 ## Documentation
 

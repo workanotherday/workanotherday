@@ -161,7 +161,8 @@ One zip of everything in your account:
 
 Left out: KSeF and API tokens, the calendar address, and two-factor authentication.
 
-The [export format](/export-format/) describes each file.
+The [export format](/export-format/) describes each file. To move your account to an instance you run yourself, follow
+[Moving an account here](https://github.com/workanotherday/workanotherday/blob/main/docs/configuration.md#moving-an-account-here).
 
 ## Deleting your account {#deleting}
 
