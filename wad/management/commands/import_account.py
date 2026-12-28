@@ -30,7 +30,7 @@ class Command(BaseCommand):
                 self._receive(sys.stdin.buffer, file)
                 imported = import_account(user, file)
         except RefusedError as error:
-            message = f"{error} Nothing was imported."
+            message = f"Nothing was imported. {error}"
             raise CommandError(message) from error
 
         self._report(user, imported)

@@ -508,7 +508,7 @@ class RefusalTests(ImportTestCase):
                 refused = self._refused()
                 holder[key] = kept
 
-                assert refused.startswith("The export is damaged: ")
+                assert refused.startswith("Nothing was imported. The export is damaged: ")
                 assert key in refused or key == "month"
                 assert refused.isprintable()
 
