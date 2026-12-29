@@ -276,6 +276,9 @@ def country_name(code: str) -> str:
     return COUNTRY_NAMES.get(code.upper(), code)
 
 
+# The United Kingdom and Northern Ireland, whose codes British VAT numbers are written with.
+BRITISH_CODES = ("GB", "XI")
+
 # Member states of the European Union. A sale to a business in one of these is reported
 # differently from a sale to a business outside it, so invoicing needs to tell them apart.
 EU_COUNTRY_CODES = frozenset(

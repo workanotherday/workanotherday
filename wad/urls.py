@@ -284,6 +284,7 @@ urlpatterns = [
     path("buyers/<uuid:pk>/delete/", views.buyer_delete, name="buyer_delete"),
     path("contracts/", views.contract_list, name="contract_list"),
     path("contracts/new/", views.contract_create, name="contract_create"),
+    path("contracts/read/", views.contract_read, name="contract_read"),
     path("contracts/<uuid:pk>/", views.calendar_view, name="calendar"),
     path("contracts/<uuid:pk>/settings/", views.contract_settings, name="contract_settings"),
     path("contracts/<uuid:pk>/delete/", views.contract_delete, name="contract_delete"),

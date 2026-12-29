@@ -42,6 +42,7 @@ from wad import (
     addons,
     ceidg,
     contract_page,
+    contract_reading,
     contributions,
     dashboard,
     dra,
@@ -946,6 +947,56 @@ def contract_create(request: AuthenticatedHttpRequest) -> HttpResponse:
     )
 
     return _created(request, contract)
+
+
+# How many PDFs of contracts one account may have read in an hour (`throttle.exceeded`).
+CONTRACT_READS = 20
+
+
+@require_POST
+def contract_read(request: AuthenticatedHttpRequest) -> JsonResponse:
+    """What the contract's PDF posted fills in the forms that make a contract with, and what to say of
+    it. Nothing is stored. Not found where no add-on reads contracts for the account, whose forms then
+    offer no upload."""
+    if contract_reading.reader(request.user) is None:
+        raise Http404
+
+    pdf, refusal = _pdf_sent(request)
+    if pdf is None:
+        return JsonResponse({"errors": {"file": refusal or purchases.NOT_PDF}})
+
+    if throttle.exceeded(request, "contract_read", CONTRACT_READS, user=request.user):
+        return JsonResponse(dataclasses.asdict(contract_reading.Reading({}, [TOO_MANY_READS])), status=429)
+
+    _, content = pdf
+
+    reading = contract_reading.read(request.user, content)
+    refused = _refused_contract_fields(reading.fields)
+    kept = dataclasses.replace(
+        reading,
+        fields={name: value for name, value in reading.fields.items() if name not in refused},
+        sources={name: words for name, words in reading.sources.items() if name not in refused},
+    )
+
+    return JsonResponse(dataclasses.asdict(kept))
+
+
+def _refused_contract_fields(fields: dict[str, str]) -> set[str]:
+    """The fields read from a contract that the forms would refuse, by the forms' own checks. Those name
+    fields the contract doesn't state too, such as a missing end date."""
+    unit = fields.get("unit", "")
+    post_data = QueryDict(mutable=True)
+    post_data.update(fields)
+    refused = {*_term_errors(post_data), *_cap_errors(post_data, unit), *_rate_errors(post_data, unit)}
+
+    hours = fields.get("working_hours_per_day")
+    if hours is not None and not 1 <= int(hours) <= HOURS_IN_A_DAY:
+        refused.add("working_hours_per_day")
+
+    buyer_errors = parties.validate(_prefixed(post_data, "buyer-"), is_seller=False)
+    refused.update(f"buyer-{name}" for name in buyer_errors)
+
+    return refused
 
 
 def _contract_dates(post_data: QueryDict) -> dict[str, datetime.date]:
@@ -4769,7 +4820,7 @@ def purchase_create(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
 
     # Checked and saved under the write lock, the seller read there: a registration date or first
     # month saved since the form was opened is the one the dates are checked against.
-    pdf, refusal = _purchase_pdf_sent(request)
+    pdf, refusal = _pdf_sent(request)
     rate = purchases.rate_sent(request.POST)
     with transaction.atomic():
         purchase = Purchase(seller=_vat_payer(request, pk))
@@ -4792,7 +4843,7 @@ def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
     an add-on that reads PDFs. An account that has had too many read is told so in place of what its PDF
     says."""
     seller = _vat_payer(request, pk)
-    pdf, refusal = _purchase_pdf_sent(request)
+    pdf, refusal = _pdf_sent(request)
     if pdf is None:
         return JsonResponse({"errors": {"file": refusal or purchases.NOT_PDF}})
 
@@ -4817,7 +4868,7 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
         offered = found if typed and found != purchase.ksef_number and purchases.ksef_day(found) else ""
         return _purchase_form(request, purchase.seller, purchase, ksef_number=offered)
 
-    pdf, refusal = _purchase_pdf_sent(request)
+    pdf, refusal = _pdf_sent(request)
     rate = purchases.rate_sent(request.POST, vat_payers_purchase(request, pk))
     with transaction.atomic():
         purchase = vat_payers_purchase(request, pk)
@@ -4841,9 +4892,9 @@ def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
     return response
 
 
-def _purchase_pdf_sent(request: AuthenticatedHttpRequest) -> tuple[tuple[str, bytes] | None, str]:
-    """The PDF a purchase's form sent, by its name and content, or nothing with why it is refused,
-    empty where none was chosen."""
+def _pdf_sent(request: AuthenticatedHttpRequest) -> tuple[tuple[str, bytes] | None, str]:
+    """The PDF a form sent in its field `file`, by its name and content, or nothing with why it is
+    refused, empty where none was chosen."""
     # Read first, which is when the body is: a file too large is cut off as it comes in
     # (wad/uploads.py), and arrives as none.
     chosen = request.FILES.get("file")

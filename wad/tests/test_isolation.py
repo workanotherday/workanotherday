@@ -262,6 +262,7 @@ EXEMPT = {
     "bases": "the announced national figures, nobody's own",
     "buyer_quick_add": "makes a buyer of the caller's own, named by no id, and answers with it alone",
     "calendar_feed": "its token is the credential; the feed is tested below",
+    "contract_read": "reads a PDF the caller posts, and finds only the caller's parties; test_contract_reading",
     "contribution_bases": "the announced national figures, nobody's own",
     "create_calendar_token": "acts on the caller's own calendar token, named by no id",
     "design": "the components drawn with made-up values, holding no records, served only in development; test_design",

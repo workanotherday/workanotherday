@@ -25,12 +25,12 @@ if TYPE_CHECKING:
     from django.forms import Field
     from django.http import HttpRequest
 
+    from wad import contract_reading, purchase_reading
     from wad.context_processors import NavPage, Section
     from wad.dashboard import DateDue
     from wad.mcp.tools import Tool
     from wad.models import EmailReminders, Invoice, Purchase, Seller
     from wad.notifications import Notification, Reminder
-    from wad.purchase_reading import Found
 
 
 class EmailKind(NamedTuple):
@@ -53,9 +53,10 @@ class SettingsCard(NamedTuple):
 
 class PdfReader[Answer](NamedTuple):
     """What reads a kind of document from a PDF, to fill a form in: the note that the form shows under its
-    file field before a file is chosen, and the function that takes the PDF's bytes. A PDF chosen under
-    another note, such as an older one, or none is not read, so the note changes only when what it says does. The
-    function raises nothing: a read that failed answers without a document."""
+    file field before a file is chosen, and the function that takes the PDF's bytes. A reader without a
+    note is given no PDF. A purchase's PDF chosen under another note, such as an older one, is not read, so
+    the note changes only when what it says does. The function raises nothing: a read that failed answers
+    without a document."""
 
     note: str
     read: Callable[[bytes], Answer]
@@ -191,10 +192,16 @@ class Addon(AppConfig):
         """Called when an invoice or a purchase is saved without a payment date, whether or not it had
         one."""
 
-    def purchase_reader(self, seller: Seller) -> PdfReader[Found] | None:  # noqa: ARG002
+    def purchase_reader(self, seller: Seller) -> PdfReader[purchase_reading.Found] | None:  # noqa: ARG002
         """What reads the invoice of a purchase of the seller's where its PDF holds no file, so no XML
         (`wad.purchase_reading`), or None where it reads none for this seller. A read that failed
         answers a `Found` without an invoice. The first add-on that gives a reader is used."""
+        return None
+
+    def contract_reader(self, user: User) -> PdfReader[contract_reading.Found] | None:  # noqa: ARG002
+        """What reads a contract of the account's from its PDF (`wad.contract_reading`), or None where it
+        reads none for this account. A read that failed answers a `Found` without a contract. The first
+        add-on that gives a reader is used."""
         return None
 
     def calendar_events(
@@ -280,6 +287,6 @@ def email_kinds_for(user: User) -> dict[str, EmailKind]:
     return joined({}, (addon.email_kinds_for(user) for addon in installed()))
 
 
-def purchase_reader(seller: Seller) -> PdfReader[Found] | None:
+def purchase_reader(seller: Seller) -> PdfReader[purchase_reading.Found] | None:
     """The reader of the first add-on that gives one for a purchase of the seller's."""
     return next(filter(None, (addon.purchase_reader(seller) for addon in installed())), None)
