@@ -1,6 +1,6 @@
 """Writes out the XML a PDF invoice carries (Factur-X, ZUGFeRD or XRechnung), as a process of its own
 that `wad.factur_x` starts: the PDF comes on stdin, and the XML goes to stdout, or nothing where
-there is none.
+there is none. One that holds no file at all is told apart by the exit code (NO_FILES).
 
 The PDF is anyone's, and what it takes to read is not bounded by its size, so this process takes limits
 on its memory and time before it reads any of it, and fails alone where one is passed.
@@ -23,6 +23,9 @@ CPU_SECONDS = 5
 # Hundreds of lines' worth: an invoice of five lines takes some 13 KB.
 LARGEST = 1024 * 1024
 
+# The exit code for a PDF that was read and holds no file: not one that Python ends with itself.
+NO_FILES = 3
+
 
 def main() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
@@ -31,6 +34,7 @@ def main() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     reader = pypdf.PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+    attached = None
     for attached in reader.attachment_list:
         if NAMES.isdisjoint(str(name).lower() for name in (attached.name, attached.alternative_name)):
             continue
@@ -40,6 +44,25 @@ def main() -> None:
             sys.stdout.buffer.write(content)
 
         return
+
+    if attached is None and not _holds_files(reader):
+        sys.exit(NO_FILES)
+
+
+def _holds_files(reader: pypdf.PdfReader) -> bool:
+    """Whether a PDF whose list of attachments is empty holds a file all the same: one that only the
+    document or a page's comment refers to. Raises where the list is empty because it is malformed."""
+    if reader.root_object.get("/AF"):
+        return True
+    for page in reader.pages:
+        for annotation in page.get("/Annots") or ():
+            if annotation.get_object().get("/Subtype") == "/FileAttachment":
+                return True
+
+    # Read again, as pypdf otherwise skips what is malformed.
+    reader.strict = True
+
+    return any(True for _ in reader.attachment_list)
 
 
 if __name__ == "__main__":

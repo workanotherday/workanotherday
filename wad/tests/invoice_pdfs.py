@@ -1,15 +1,24 @@
 """Made-up invoices as Factur-X puts them in a PDF: a Cross Industry Invoice attached under the
-standard's name."""
+standard's name. Also the same invoice as an add-on reads it, and a stand-in for that add-on."""
 
 from __future__ import annotations
 
+import dataclasses
+import datetime
+import decimal
 import io
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pypdf
 
+from wad import factur_x
+from wad.addons import Addon, PdfReader
+
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from wad.models import Seller
+    from wad.purchase_reading import Found
 
 EN_16931 = "urn:cen.eu:en16931:2017"
 MINIMUM = "urn:factur-x.eu:1p0:minimum"
@@ -110,6 +119,54 @@ def cii(  # noqa: PLR0913
     </ram:ApplicableHeaderTradeSettlement>
   </rsm:SupplyChainTradeTransaction>
 </rsm:CrossIndustryInvoice>""".encode()
+
+
+# What `cii` states by default, as an add-on reads it.
+INVOICE = factur_x.Invoice(
+    credit_note=False,
+    number="R-200",
+    issued_on=datetime.date(2026, 12, 1),
+    supplier_name="Hosting GmbH",
+    supplier_country="DE",
+    supplier_vat_number="DE811111111",
+    buyer_tax_numbers=("PL5206611611",),
+    total=decimal.Decimal("100.10"),
+    currency="EUR",
+    vat_rates=frozenset(),
+    period_end=datetime.date(2026, 11, 30),
+    several_periods=False,
+    items=("Server",),
+)
+
+
+def invoice(**stated: Any) -> factur_x.Invoice:  # noqa: ANN401
+    """INVOICE, but for what is given."""
+    return dataclasses.replace(INVOICE, **stated)
+
+
+class Reads(Addon):
+    """A stand-in for an add-on that reads the PDFs of purchases, and finds the same in each, or, given
+    None, reads none. It keeps the PDFs it is given."""
+
+    NOTE = "Other PDFs are read too."
+
+    def __init__(self, found: Found | None) -> None:
+        self.name = "reads"
+        self.found = found
+        self.given: list[bytes] = []
+        self.while_reading: Callable[[], object] = lambda: None
+
+    def purchase_reader(self, seller: Seller) -> PdfReader[Found] | None:  # noqa: ARG002
+        found = self.found
+        if found is None:
+            return None
+
+        def read(content: bytes) -> Found:
+            self.given.append(content)
+            self.while_reading()
+            return found
+
+        return PdfReader(self.NOTE, read)
 
 
 def pdf(xml: bytes | None = None, *, name: str = "factur-x.xml") -> bytes:

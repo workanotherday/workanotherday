@@ -32,6 +32,10 @@ ATTACHMENT_READER = Path(__file__).with_name("pdf_attachment.py")
 # invoice is read in a fraction of a second.
 _ATTACHING = threading.Lock()
 
+# The process's exit code for a PDF that holds no file (NO_FILES in pdf_attachment.py, which is not imported here
+# for the memory pypdf takes).
+NO_FILES = 3
+
 # How long the PDF's process may take in all. It stops itself after less of the processor's time.
 SECONDS = 10
 
@@ -88,13 +92,21 @@ class Invoice:
     items: tuple[str, ...]
 
 
-def read(pdf: bytes) -> Invoice | None:
-    """The invoice a PDF carries as XML, or nothing where it carries none that can be read.
+class NoFiles:
+    """The answer for a PDF that was opened and holds no file at all, so no invoice under any name."""
+
+
+def read(pdf: bytes) -> Invoice | NoFiles | None:
+    """The invoice a PDF carries as XML, NoFiles where it holds no file, or nothing where what it holds
+    can't be read as an invoice, or the PDF can't be read.
 
     Raises turns.BusyError where its turn doesn't come.
     """
     with turns.turn(_ATTACHING):
         xml = _attached(pdf)
+
+    if isinstance(xml, NoFiles):
+        return xml
 
     return turns.read(_read, xml) if xml else None
 
@@ -113,8 +125,9 @@ def _read(xml: bytes) -> Invoice | None:
     return _invoice(root)
 
 
-def _attached(pdf: bytes) -> bytes:
-    """The invoice's XML taken out of a PDF, empty where there is none or the PDF can't be read.
+def _attached(pdf: bytes) -> bytes | NoFiles:
+    """The invoice's XML taken out of a PDF, NoFiles where it holds no file, and empty where none of its
+    files is one to read or the PDF can't be read.
 
     The process is started with no environment, which holds this application's secrets, and outside
     this package (-I), whose modules are not its own.
@@ -133,6 +146,8 @@ def _attached(pdf: bytes) -> bytes:
         logger.warning("An invoice's PDF took too long to read")
         return b""
 
+    if done.returncode == NO_FILES:
+        return NoFiles()
     if done.returncode:
         logger.warning("An invoice's PDF could not be read: exit code %s", done.returncode)
         return b""

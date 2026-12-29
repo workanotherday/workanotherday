@@ -2,8 +2,9 @@
 that invoice. Nothing is stored, and what is filled in is checked as typed values are on saving
 (`wad.purchases.submitted`).
 
-Read from the XML some PDFs carry (`wad/factur_x.py`). The form is left to the user where there is
-none, for one from a supplier in Poland, and for a foreign credit note, which is not covered here.
+Read from the XML some PDFs carry (`wad/factur_x.py`), or by an add-on where the PDF holds no file at
+all (`Addon.purchase_reader`). The form is left to the user where neither reads it, for one from a
+supplier in Poland, and for a foreign credit note, which is not covered here.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import dataclasses
 import decimal
 from typing import TYPE_CHECKING
 
-from wad import entries, factur_x, purchases, turns
+from wad import addons, entries, factur_x, purchases, turns
 from wad.countries import COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number
 from wad.currencies import CURRENCY_CODES
 from wad.models import POLAND, Purchase
@@ -46,36 +47,76 @@ POLISH_VAT_RATES = {decimal.Decimal(23), decimal.Decimal(8), decimal.Decimal(5)}
 # The longest list of what an invoice's lines bill to go in the description.
 LONGEST_DESCRIPTION = 100
 
+# The form's fields that show the words they were read from, by the invoice's names for them. The
+# description is put together from several.
+SOURCED = {
+    "supplier_name": "supplier_name",
+    "supplier_country": "supplier_country",
+    "supplier_vat_number": "supplier_vat_number",
+    "number": "invoice_number",
+    "issued_on": "invoice_date",
+    "period_end": "service_end",
+    "total": "amount",
+    "currency": "currency",
+}
+LONGEST_SOURCE = 200
+
+
+@dataclasses.dataclass(frozen=True)
+class Found:
+    """What an add-on read in a PDF: the invoice, as the XML would state it (`factur_x.Invoice`), or None
+    where it read none, the words of the PDF each of the invoice's fields was read from, by the field's
+    name, and what to tell the user, a sentence or two each."""
+
+    invoice: factur_x.Invoice | None
+    sources: dict[str, str] = dataclasses.field(default_factory=dict)
+    notes: list[str] = dataclasses.field(default_factory=list)
+
 
 @dataclasses.dataclass(frozen=True)
 class Reading:
-    """What the form's fields are filled in with, by name, those not known left out, and what the
-    user is told, a sentence or two each."""
+    """What the form's fields are filled in with, by name, those not known left out, what the user is
+    told, a sentence or two each, and the words fields were read from, by the form's names, where they
+    are known."""
 
     fields: dict[str, str]
     notes: list[str]
+    sources: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
-def read(seller: Seller, pdf: bytes) -> Reading:
-    """Read a purchase of the seller's from its invoice's PDF."""
+def read(seller: Seller, pdf: bytes, *, note_shown: bool) -> Reading:
+    """Read a purchase of the seller's from its invoice's PDF. An add-on is given the PDF only where the
+    page showed the add-on's note (`note_shown`), which one drawn before the add-on came did not."""
     try:
         invoice = factur_x.read(pdf)
     except turns.BusyError:
         return Reading({}, [BUSY])
 
+    if isinstance(invoice, factur_x.NoFiles):
+        reader = addons.purchase_reader(seller) if note_shown else None
+        found = reader.read(pdf) if reader else Found(None)
+    else:
+        found = Found(invoice)
+
+    return _reading(seller, found)
+
+
+def _reading(seller: Seller, found: Found) -> Reading:
+    """What an invoice found fills in, by the same rules whatever it was read from."""
+    invoice = found.invoice
     if invoice is None:
-        return Reading({}, [UNREADABLE])
+        return Reading({}, found.notes or [UNREADABLE])
     if invoice.supplier_country == POLAND:
-        return Reading({}, [POLISH_SUPPLIER])
+        return Reading({}, [*found.notes, POLISH_SUPPLIER])
     if invoice.credit_note or (invoice.total is not None and invoice.total < 0):
-        return Reading({}, [purchases.CREDIT_NOTE])
+        return Reading({}, [*found.notes, purchases.CREDIT_NOTE])
 
     # Whose VAT it is can't be read, only its rate. Where it comes from doesn't say either: an EU
     # supplier charges a private buyer in Poland Polish VAT under its own country's VAT number. At one
     # of Poland's rates it may be Polish, which stays out of the total, and at any other it is not.
     polish_vat = not invoice.vat_rates.isdisjoint({*POLISH_VAT_RATES, None})
-    # Paid on is left to the user: the XML has only a due date, and the payment can decide the tax point.
-    fields = {
+    # Paid on is left to the user: an invoice has only a due date, and the payment can decide the tax point.
+    filled = {
         **_supplier(seller, invoice),
         "description": _description(invoice.items),
         "invoice_number": invoice.number,
@@ -84,13 +125,26 @@ def read(seller: Seller, pdf: bytes) -> Reading:
         **_total(invoice, known=not (polish_vat or invoice.several_periods)),
     }
 
+    fields = {name: value for name, value in filled.items() if value}
+
     notes = [
+        *found.notes,
         SEVERAL_PERIODS if invoice.several_periods else "",
         ASK_FOR[bool(invoice.vat_rates), _names_buyer(seller, invoice)],
         WITHOUT_POLISH_VAT if polish_vat else "",
     ]
 
-    return Reading({name: value for name, value in fields.items() if value}, [note for note in notes if note])
+    return Reading(fields, [note for note in notes if note], _sources(found.sources, invoice, fields))
+
+
+def _sources(sources: dict[str, str], invoice: factur_x.Invoice, fields: dict[str, str]) -> dict[str, str]:
+    """The words the fields filled in were read from, by the form's names. A value the invoice doesn't
+    have has none: it came from the last purchase."""
+    return {
+        field: words[:LONGEST_SOURCE]
+        for name, field in SOURCED.items()
+        if field in fields and getattr(invoice, name) and (words := sources.get(name))
+    }
 
 
 def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:

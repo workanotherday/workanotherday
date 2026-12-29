@@ -236,6 +236,12 @@ building only the classes it finds in the templates.
                     <div class="field-head"><label for="specimen-note">Note</label></div>
                     <textarea id="specimen-note" rows="2" class="field w-full"></textarea>
                 </div>
+                {% comment %} A field filled in from a PDF, with the words it was read from, as static/js/fill-in.js draws them. {% endcomment %}
+                <div>
+                    <label for="specimen-read" class="form-label">Invoice date</label>
+                    <input type="date" id="specimen-read" class="field w-full" value="2026-12-01">
+                    <p class="field-note wrap-anywhere">"Date of issue: 1 December 2026"</p>
+                </div>
                 <div>
                     <div class="field-head">Mikrorachunek</div>
                     {% include "wad/_copy_value.html" with value="12345678901234567890123456" shown="12 3456 7890 1234 5678 9012 3456" about="Copy the account number" %}

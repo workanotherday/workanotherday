@@ -1,6 +1,10 @@
 """What Add purchase is filled in with from an invoice's PDF (wad/purchase_reading.py), read from the
-XML attached to it (wad/factur_x.py), and what it makes of a PDF that is malformed or hostile."""
+XML attached to it (wad/factur_x.py) or by an add-on, and what it makes of a PDF that is malformed or
+hostile."""
 
+import dataclasses
+import decimal
+import io
 import subprocess
 import sys
 import tempfile
@@ -9,13 +13,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pypdf
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
 
-from wad import factur_x, pdf_attachment, purchase_reading, purchases, turns, uploads, views
+from wad import addons, factur_x, pdf_attachment, purchase_reading, purchases, turns, uploads, views
 from wad.models import Purchase, Seller
-from wad.tests.invoice_pdfs import MINIMUM, cii, line, pdf, vat
+from wad.tests.invoice_pdfs import MINIMUM, Reads, cii, invoice, line, pdf, vat
 from wad.tests.test_purchases import PurchaseTestCase
 
 # What the invoice `cii` makes fills in.
@@ -33,9 +39,9 @@ FILLED = {
 
 
 class PurchaseReadingTestCase(PurchaseTestCase):
-    def _sent(self, content: bytes | None):  # noqa: ANN202
+    def _sent(self, content: bytes | None, query: str = ""):  # noqa: ANN202
         data = {} if content is None else {"file": SimpleUploadedFile("invoice.pdf", content)}
-        return self.client.post(reverse("purchase_read", kwargs={"pk": self.seller.pk}), data)
+        return self.client.post(reverse("purchase_read", kwargs={"pk": self.seller.pk}) + query, data)
 
     def _read(self, content: bytes) -> dict[str, Any]:
         response = self._sent(content)
@@ -56,7 +62,7 @@ class FieldTests(PurchaseReadingTestCase):
     def test_an_invoice_to_the_business_without_vat(self) -> None:
         """Everything the XML has is filled in, with nothing to say. Its due date is nowhere: Paid on
         is the user's, and so is Deduct VAT."""
-        assert self._read(pdf(cii())) == {"fields": FILLED, "notes": []}
+        assert self._read(pdf(cii())) == {"fields": FILLED, "notes": [], "sources": {}}
 
     def test_an_amount_of_a_million_digits_is_no_amount(self) -> None:
         """Arithmetic raises on one, and the rest of the invoice is read all the same."""
@@ -193,7 +199,7 @@ class NoteTests(PurchaseReadingTestCase):
         )
 
         assert charged["amount"] == "119.12"
-        assert self._read(pdf(cii(tax_total_pln="0.00"))) == {"fields": FILLED, "notes": []}
+        assert self._read(pdf(cii(tax_total_pln="0.00"))) == {"fields": FILLED, "notes": [], "sources": {}}
 
     def test_vat_stated_in_another_currency_alone(self) -> None:
         read = self._read(pdf(cii(taxes="", tax_total="", tax_total_pln="79.88", total="119.12")))
@@ -221,12 +227,20 @@ class NoteTests(PurchaseReadingTestCase):
 
     def test_a_credit_note_fills_in_nothing(self) -> None:
         """Told by its kind, its total written without a minus, or by the total."""
-        for invoice in ({"type_code": "381"}, {"total": "-100.10"}):
-            with self.subTest(invoice):
-                assert self._read(pdf(cii(**invoice))) == {"fields": {}, "notes": [purchases.CREDIT_NOTE]}
+        for stated in ({"type_code": "381"}, {"total": "-100.10"}):
+            with self.subTest(stated):
+                assert self._read(pdf(cii(**stated))) == {
+                    "fields": {},
+                    "notes": [purchases.CREDIT_NOTE],
+                    "sources": {},
+                }
 
     def test_a_polish_supplier_fills_in_nothing(self) -> None:
-        assert self._read(pdf(cii(country="PL"))) == {"fields": {}, "notes": [purchase_reading.POLISH_SUPPLIER]}
+        assert self._read(pdf(cii(country="PL"))) == {
+            "fields": {},
+            "notes": [purchase_reading.POLISH_SUPPLIER],
+            "sources": {},
+        }
 
 
 class LastPurchaseTests(PurchaseReadingTestCase):
@@ -281,7 +295,7 @@ class UnreadableTests(PurchaseReadingTestCase):
     """A PDF with no invoice in it that can be read, whatever is wrong with it."""
 
     def _unread(self, content: bytes) -> None:
-        assert self._read(content) == {"fields": {}, "notes": [purchase_reading.UNREADABLE]}
+        assert self._read(content) == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
 
     def test_a_pdf_without_xml(self) -> None:
         self._unread(pdf())
@@ -363,7 +377,7 @@ class UnreadableTests(PurchaseReadingTestCase):
             factur_x._ATTACHING,
             patch.object(factur_x.subprocess, "run") as started,
         ):
-            assert self._read(pdf(cii())) == {"fields": {}, "notes": [purchase_reading.BUSY]}
+            assert self._read(pdf(cii())) == {"fields": {}, "notes": [purchase_reading.BUSY], "sources": {}}
 
         started.assert_not_called()
         assert self._read(pdf(cii()))["fields"] == FILLED
@@ -376,10 +390,198 @@ class UnreadableTests(PurchaseReadingTestCase):
             "print(resource.getrlimit(resource.RLIMIT_CORE))"
         )
         done = subprocess.run(
-            [sys.executable, "-c", code, str(factur_x.ATTACHMENT_READER)], input=pdf(), capture_output=True, check=True
+            [sys.executable, "-c", code, str(factur_x.ATTACHMENT_READER)],
+            input=pdf(b""),
+            capture_output=True,
+            check=True,
         )
 
         assert done.stdout == b"(0, 0)\n"
+
+
+class AddonTests(PurchaseReadingTestCase):
+    """A PDF that holds no file, read by an add-on, and every other, which no add-on is given."""
+
+    def _installed(self, *installed: Reads) -> None:
+        self.enterContext(patch.object(addons, "installed", return_value=list(installed)))
+
+    def _found(self, found: purchase_reading.Found, content: bytes | None = None) -> dict[str, Any]:
+        """What the form is sent of what an add-on found in a PDF, its note shown."""
+        with patch.object(addons, "installed", return_value=[Reads(found)]):
+            response = self._sent(content or pdf(), "?note")
+        assert response.status_code == 200
+
+        return response.json()
+
+    def _found_invoice(self, **stated: Any) -> dict[str, Any]:  # noqa: ANN401
+        return self._found(purchase_reading.Found(invoice(**stated)))
+
+    def test_an_invoice_fills_in_what_its_xml_would(self) -> None:
+        addon = Reads(purchase_reading.Found(invoice()))
+        self._installed(addon)
+        content = pdf()
+
+        assert self._sent(content, "?note").json() == {"fields": FILLED, "notes": [], "sources": {}}
+        assert addon.given == [content]
+        assert not Purchase.objects.exists()
+
+    def test_the_same_rules_hold_as_for_xml(self) -> None:
+        for stated, notes in (
+            ({"supplier_country": "PL"}, [purchase_reading.POLISH_SUPPLIER]),
+            ({"credit_note": True}, [purchases.CREDIT_NOTE]),
+            ({"total": decimal.Decimal("-100.10")}, [purchases.CREDIT_NOTE]),
+        ):
+            with self.subTest(stated):
+                assert self._found_invoice(**stated) == {"fields": {}, "notes": notes, "sources": {}}
+
+    def test_the_total_is_left_to_the_user_as_for_xml(self) -> None:
+        polish_vat = [purchase_reading.ASK_FOR[True, True], purchase_reading.WITHOUT_POLISH_VAT]
+        for stated, notes in (
+            ({"vat_rates": frozenset({decimal.Decimal(23)})}, polish_vat),
+            ({"vat_rates": frozenset({None})}, polish_vat),
+            ({"several_periods": True, "period_end": None}, [purchase_reading.SEVERAL_PERIODS]),
+        ):
+            with self.subTest(stated):
+                read = self._found_invoice(**stated)
+
+                assert read["notes"] == notes
+                assert "amount" not in read["fields"]
+                assert read["fields"]["currency"] == "EUR"
+
+    def test_the_last_purchase_fills_in_the_rest(self) -> None:
+        """Deduct VAT, and a VAT number the invoice lacks, which was read from no words of it."""
+        self._added(supplier_vat_number="DE822222222", deduct="half")
+
+        read = self._found(
+            purchase_reading.Found(invoice(supplier_vat_number=""), {"supplier_vat_number": "VAT no.: -"})
+        )
+
+        assert (read["fields"]["deduct"], read["fields"]["supplier_vat_number"]) == ("half", "822222222")
+        assert read["sources"] == {}
+
+    def test_paid_on_is_never_filled_in(self) -> None:
+        read = self._found(purchase_reading.Found(invoice(), {"paid_on": "Paid on 1 December 2026"}))
+
+        assert "paid_on" not in {*read["fields"], *read["sources"]}
+
+    def test_each_field_comes_with_the_words_it_was_read_from(self) -> None:
+        """Under the form's name for it. The description is put together from the lines, so has none."""
+        names = [field.name for field in dataclasses.fields(factur_x.Invoice)]
+
+        read = self._found(purchase_reading.Found(invoice(), {name: f"The {name}" for name in names}))
+
+        assert read["sources"] == {
+            "supplier_name": "The supplier_name",
+            "supplier_country": "The supplier_country",
+            "supplier_vat_number": "The supplier_vat_number",
+            "invoice_number": "The number",
+            "invoice_date": "The issued_on",
+            "service_end": "The period_end",
+            "amount": "The total",
+            "currency": "The currency",
+        }
+
+    def test_words_are_cut_and_those_of_a_field_left_empty_dropped(self) -> None:
+        polish_vat = invoice(vat_rates=frozenset({decimal.Decimal(23)}), issued_on=None)
+
+        read = self._found(
+            purchase_reading.Found(polish_vat, {"number": "9" * 201, "total": "123.12", "issued_on": "1 December"})
+        )
+
+        assert read["sources"] == {"invoice_number": "9" * 200}
+
+    def test_the_addon_s_notes_come_first(self) -> None:
+        read = self._found(purchase_reading.Found(invoice(buyer_tax_numbers=()), notes=["Page 2 can't be read."]))
+
+        assert read["notes"] == ["Page 2 can't be read.", purchase_reading.ASK_FOR[False, False]]
+
+    def test_a_reader_that_found_no_invoice(self) -> None:
+        for notes, said in ((["Try again tomorrow."], ["Try again tomorrow."]), ([], [purchase_reading.UNREADABLE])):
+            with self.subTest(notes):
+                read = self._found(purchase_reading.Found(None, notes=notes))
+
+                assert read == {"fields": {}, "notes": said, "sources": {}}
+
+    def test_a_pdf_that_holds_a_file_is_not_given_to_an_addon(self) -> None:
+        """Read or not, and wherever the file is: attached, or referred to by the document or a comment."""
+        addon = Reads(purchase_reading.Found(invoice(number="FROM-ADDON")))
+        self._installed(addon)
+
+        assert self._sent(pdf(cii()), "?note").json()["fields"] == FILLED
+        for title, content in {
+            "XML that can't be read": pdf(b"not XML"),
+            "XML that is too large": pdf(cii() + b" " * pdf_attachment.LARGEST),
+            "XML that is empty": pdf(b""),
+            "XML under another name": pdf(cii(), name="terms.xml"),
+            "a file of the document": _with_file_of_document(),
+            "a file in a comment": _with_file_in_comment(),
+        }.items():
+            with self.subTest(title):
+                read = self._sent(content, "?note").json()
+
+                assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+        assert addon.given == []
+
+    def test_a_pdf_that_can_t_be_opened_is_not_given_to_an_addon(self) -> None:
+        """Nor one whose list of attachments can't be read, which may name an invoice."""
+        addon = Reads(purchase_reading.Found(invoice()))
+        self._installed(addon)
+
+        for title, content in {
+            "cut short": pdf()[:300],
+            "password-protected": _protected(),
+            "a malformed list": _with_malformed_attachments(),
+        }.items():
+            with self.subTest(title), self.assertLogs("wad.factur_x", "WARNING"):
+                read = self._sent(content, "?note").json()
+
+            assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+        assert addon.given == []
+
+    def test_a_pdf_whose_page_did_not_show_the_note_is_not_given_to_an_addon(self) -> None:
+        addon = Reads(purchase_reading.Found(invoice()))
+        self._installed(addon)
+
+        assert self._read(pdf()) == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+        assert addon.given == []
+
+    def test_an_addon_that_reads_none_for_the_seller(self) -> None:
+        self._installed(Reads(None))
+
+        page = self.client.get(reverse("purchase_create", kwargs={"pk": self.seller.pk}))
+        read = self._sent(pdf(), "?note").json()
+
+        self.assertNotContains(page, "?note")
+        assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+
+    def test_the_first_addon_with_a_reader_is_used(self) -> None:
+        first, second = (Reads(purchase_reading.Found(invoice(number=number))) for number in ("A-1", "A-2"))
+        self._installed(Reads(None), first, second)
+
+        assert self._sent(pdf(), "?note").json()["fields"]["invoice_number"] == "A-1"
+        assert second.given == []
+
+    def test_an_addon_is_asked_outside_the_turn_of_the_pdfs(self) -> None:
+        """So another purchase's PDF is read while an add-on takes its time."""
+        held = []
+        addon = Reads(purchase_reading.Found(invoice()))
+        addon.while_reading = lambda: held.extend((factur_x._ATTACHING.locked(), turns.DOCUMENT.locked()))
+        self._installed(addon)
+
+        self._sent(pdf(), "?note")
+
+        assert held == [False, False]
+
+    def test_the_form_adding_a_purchase_shows_the_note(self) -> None:
+        """Also drawn again after it was refused, but not on the form changing one."""
+        self._installed(Reads(purchase_reading.Found(None)))
+        address = reverse("purchase_read", kwargs={"pk": self.seller.pk})
+        added = self._added()
+
+        for page in (self.client.get(reverse("purchase_create", kwargs={"pk": self.seller.pk})), self._add(amount="")):
+            self.assertContains(page, f'<p class="field-note">{Reads.NOTE}</p>', html=True)
+            self.assertContains(page, f'data-reads="{address}?note"')
+        self.assertNotContains(self.client.get(reverse("purchase_edit", kwargs={"pk": added.pk})), Reads.NOTE)
 
 
 class RequestTests(PurchaseReadingTestCase):
@@ -394,7 +596,7 @@ class RequestTests(PurchaseReadingTestCase):
             refused = self._sent(pdf(cii()))
 
         assert refused.status_code == 429
-        assert refused.json() == {"fields": {}, "notes": [views.TOO_MANY_READS]}
+        assert refused.json() == {"fields": {}, "notes": [views.TOO_MANY_READS], "sources": {}}
 
     def test_which_fields_a_pdf_filled_in_comes_back_with_a_form_refused(self) -> None:
         """So another PDF still replaces them (static/js/purchase-pdf.js)."""
@@ -436,6 +638,58 @@ class RequestTests(PurchaseReadingTestCase):
 
     def test_only_a_post_is_answered(self) -> None:
         assert self.client.get(reverse("purchase_read", kwargs={"pk": self.seller.pk})).status_code == 405
+
+
+def _written(writer: pypdf.PdfWriter) -> bytes:
+    written = io.BytesIO()
+    writer.write(written)
+
+    return written.getvalue()
+
+
+def _with_file_outside_list() -> tuple[pypdf.PdfWriter, DictionaryObject]:
+    """A PDF being written, and a file in it that its list of attachments doesn't have."""
+    writer = pypdf.PdfWriter(io.BytesIO(pdf(cii(), name="terms.xml")))
+    names = writer.root_object.pop("/Names").get_object()
+
+    return writer, names["/EmbeddedFiles"]["/Names"][1]
+
+
+def _with_file_of_document() -> bytes:
+    writer, file = _with_file_outside_list()
+    writer.root_object[NameObject("/AF")] = ArrayObject([file])
+
+    return _written(writer)
+
+
+def _with_file_in_comment() -> bytes:
+    writer, file = _with_file_outside_list()
+    comment = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/FileAttachment"),
+            NameObject("/Rect"): ArrayObject([NumberObject(0)] * 4),
+            NameObject("/FS"): file,
+        }
+    )
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(comment)])
+
+    return _written(writer)
+
+
+def _with_malformed_attachments() -> bytes:
+    writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    files = DictionaryObject({NameObject("/Names"): TextStringObject("factur-x.xml")})
+    writer.root_object[NameObject("/Names")] = DictionaryObject({NameObject("/EmbeddedFiles"): files})
+
+    return _written(writer)
+
+
+def _protected() -> bytes:
+    writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    writer.encrypt("secret", algorithm="AES-256")
+
+    return _written(writer)
 
 
 def _packed(part: bytes, *, times: int) -> bytes:

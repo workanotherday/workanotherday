@@ -10,9 +10,13 @@
 // `fill` puts values, by the fields' names, into the fields still empty, hidden ones included, and
 // nothing typed is replaced. What was filled in before is replaced, and emptied, or set to its
 // default, where there is nothing for it now. Each field set hears "change", as if typed into, so
-// what follows from it follows. Answers how many fields were filled.
+// what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
+// holds the words values were read from: they are quoted under each field filled, until it changes
+// or `fill` is called again. Fields drawn as one row that were read from the same words show them once.
 window.fillsIn = (form, kept) => {
     const filled = new Map();
+    const quoted = new Map();
+    let notes = [];
     const keep = () => {
         kept.value = JSON.stringify(Object.fromEntries(filled));
     };
@@ -33,8 +37,26 @@ window.fillsIn = (form, kept) => {
     }
     keep();
 
+    const drawSources = () => {
+        for (const { line } of notes) line.remove();
+        notes = [];
+        for (const [name, words] of quoted) {
+            const drawn = feedback.drawnAs(form.elements.namedItem(name));
+            const above = notes.filter(note => note.drawn === drawn);
+            const text = `"${words}"`;
+            if (above.some(note => note.line.textContent === text)) continue;
+
+            const line = document.createElement('p');
+            line.className = 'field-note wrap-anywhere';
+            line.textContent = text;
+            (above.at(-1)?.line ?? drawn).after(line);
+            notes.push({ drawn, line });
+        }
+    };
+
     const changed = event => {
         if (filled.delete(event.target.name)) keep();
+        if (quoted.delete(event.target.name)) drawSources();
     };
     form.addEventListener('input', changed);
     form.addEventListener('change', changed);
@@ -46,7 +68,8 @@ window.fillsIn = (form, kept) => {
         else filled.delete(field.name);
     };
 
-    const fill = values => {
+    const fill = (values, sources = {}) => {
+        quoted.clear();
         const untouched = [...filled.keys()].map(name => form.elements.namedItem(name)).filter(Boolean);
         let count = 0;
         for (const [name, value] of Object.entries(values)) {
@@ -54,6 +77,7 @@ window.fillsIn = (form, kept) => {
             if (!field || (field.value.trim() && !untouched.includes(field))) continue;
 
             put(field, value);
+            if (field.value && sources[name]) quoted.set(name, sources[name]);
             count += 1;
         }
 
@@ -61,6 +85,7 @@ window.fillsIn = (form, kept) => {
             if (values[field.name] === undefined) put(field, field.dataset.default ?? '', false);
         }
         keep();
+        drawSources();
 
         return count;
     };

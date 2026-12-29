@@ -8,7 +8,8 @@ A purchase, as the form that adds or changes it: the invoice's PDF, who it was b
 invoice, the days its tax point follows from, what it cost and whether its VAT is deducted. One from a
 supplier in Poland is asked for more, each field with when it is shown in data-asked
 (static/js/purchase-form.js). A PDF chosen while adding one fills in the rest where it can be read
-(static/js/purchase-pdf.js), and the notice under it says what to know of the invoice. The PLN amount
+(static/js/purchase-pdf.js), and the notice under it says what to know of the invoice. Where an add-on
+reads PDFs too, its note is under the file, and the address says that it was shown. The PLN amount
 and the VAT are worked out once it is saved. Deleting it asks first. One imported from KSeF shows its
 invoice as text and has only the last fields, and no Delete, as it would come back.
 {% endcomment %}
@@ -28,7 +29,8 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
             <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2 id="file-label">PDF</h2>{% if not purchase %}{% hint "hint-file" about="About the PDF" %}Some PDFs fill in the fields below.{% endhint %}{% endif %}</div></div>
             <div class="p-5">
                 <div id="file-field">
-                    <input type="file" id="file" name="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label"{% if not purchase %} data-reads="{% url 'purchase_read' pk=seller.pk %}"{% endif %} {% invalid "file" %}>
+                    <input type="file" id="file" name="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label"{% if not purchase %} data-reads="{% url 'purchase_read' pk=seller.pk %}{% if reader_note %}?note{% endif %}"{% endif %} {% invalid "file" %}>
+                    {% if reader_note %}<p class="field-note">{{ reader_note }}</p>{% endif %}
                     {% if purchase.file %}
                     <p class="field-note"><a href="{% url 'purchase_pdf' pk=purchase.pk %}" class="link">{{ purchase.file.name }}</a></p>
                     <label class="choice mt-2"><input type="checkbox" class="check" name="remove_file" value="1"{% if form_data.remove_file %} checked{% endif %}>Remove PDF</label>
@@ -104,7 +106,7 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
                 </div>
                 <div>
                     <div class="field-head"><label for="amount">Total <span class="text-red-600" aria-hidden="true">*</span></label><span class="contents" data-asked="abroad"{% if from_poland %} hidden{% endif %}>{% hint "hint-amount" about="About the total" %}If the invoice charges VAT, ask for one without it. Until you have it, include the supplier's own VAT, but leave out Polish VAT.{% endhint %}</span><span class="contents" data-asked="poland"{% if not from_poland %} hidden{% endif %}>{% hint "hint-amount-poland" about="About the total" %}With VAT. For a correction, enter the differences, with a minus where it lowers the invoice.{% endhint %}</span></div>
-                    <div class="flex gap-2">
+                    <div class="flex gap-2" data-fields-row>
                         <input type="text" id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" value="{% kept "amount" purchase.amount %}" required class="field min-w-0 flex-1 figures" {% invalid "amount" %}>
                         <div class="w-28">
                             <select data-dropdown id="currency" name="currency" data-default="{% if from_poland %}PLN{% else %}EUR{% endif %}" class="field w-full figures" aria-label="Currency" {% invalid "currency" %}>
