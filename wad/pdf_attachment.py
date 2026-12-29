@@ -51,10 +51,12 @@ def main() -> None:
 
 def _holds_files(reader: pypdf.PdfReader) -> bool:
     """Whether a PDF whose list of attachments is empty holds a file all the same: one that only the
-    document or a page's comment refers to. Raises where the list is empty because it is malformed."""
+    document, a page or a comment refers to. Raises where the list is empty because it is malformed."""
     if reader.root_object.get("/AF"):
         return True
     for page in reader.pages:
+        if page.get("/AF"):
+            return True
         for annotation in page.get("/Annots") or ():
             if annotation.get_object().get("/Subtype") == "/FileAttachment":
                 return True

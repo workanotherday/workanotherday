@@ -84,17 +84,18 @@ class Reading:
     sources: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
-def read(seller: Seller, pdf: bytes, *, note_shown: bool) -> Reading:
+def read(seller: Seller, pdf: bytes, *, note_shown: str) -> Reading:
     """Read a purchase of the seller's from its invoice's PDF. An add-on is given the PDF only where the
-    page showed the add-on's note (`note_shown`), which one drawn before the add-on came did not."""
+    note the page showed, empty for none, is the add-on's: a page drawn before the add-on came, or
+    before its note changed, showed another."""
     try:
         invoice = factur_x.read(pdf)
     except turns.BusyError:
         return Reading({}, [BUSY])
 
     if isinstance(invoice, factur_x.NoFiles):
-        reader = addons.purchase_reader(seller) if note_shown else None
-        found = reader.read(pdf) if reader else Found(None)
+        reader = addons.purchase_reader(seller)
+        found = reader.read(pdf) if reader and reader.note == note_shown else Found(None)
     else:
         found = Found(invoice)
 
@@ -116,8 +117,8 @@ def _reading(seller: Seller, found: Found) -> Reading:
     # of Poland's rates it may be Polish, which stays out of the total, and at any other it is not.
     polish_vat = not invoice.vat_rates.isdisjoint({*POLISH_VAT_RATES, None})
     # Paid on is left to the user: an invoice has only a due date, and the payment can decide the tax point.
-    filled = {
-        **_supplier(seller, invoice),
+    stated = {
+        **_supplier(invoice),
         "description": _description(invoice.items),
         "invoice_number": invoice.number,
         "invoice_date": invoice.issued_on.isoformat() if invoice.issued_on else "",
@@ -125,7 +126,12 @@ def _reading(seller: Seller, found: Found) -> Reading:
         **_total(invoice, known=not (polish_vat or invoice.several_periods)),
     }
 
-    fields = {name: value for name, value in filled.items() if value}
+    filled = {**stated, **_from_last_purchase(seller, stated)}
+    sources = {
+        field: words[:LONGEST_SOURCE]
+        for name, field in SOURCED.items()
+        if stated.get(field) and (words := found.sources.get(name))
+    }
 
     notes = [
         *found.notes,
@@ -134,37 +140,32 @@ def _reading(seller: Seller, found: Found) -> Reading:
         WITHOUT_POLISH_VAT if polish_vat else "",
     ]
 
-    return Reading(fields, [note for note in notes if note], _sources(found.sources, invoice, fields))
+    return Reading({name: value for name, value in filled.items() if value}, [note for note in notes if note], sources)
 
 
-def _sources(sources: dict[str, str], invoice: factur_x.Invoice, fields: dict[str, str]) -> dict[str, str]:
-    """The words the fields filled in were read from, by the form's names. A value the invoice doesn't
-    have has none: it came from the last purchase."""
-    return {
-        field: words[:LONGEST_SOURCE]
-        for name, field in SOURCED.items()
-        if field in fields and getattr(invoice, name) and (words := sources.get(name))
-    }
-
-
-def _supplier(seller: Seller, invoice: factur_x.Invoice) -> dict[str, str]:
-    """The supplier's fields, and from the last purchase from it Deduct VAT, which no invoice says,
-    and the VAT number where the invoice has none."""
+def _supplier(invoice: factur_x.Invoice) -> dict[str, str]:
+    """The supplier's fields, as the invoice states them."""
     country = invoice.supplier_country if invoice.supplier_country in COUNTRY_NAMES else ""
     number = invoice.supplier_vat_number
     if country in EU_COUNTRY_CODES:
         number = bare_vat_number(country, number).upper()
 
-    fields = {"supplier_name": invoice.supplier_name, "supplier_country": country, "supplier_vat_number": number}
-    last = purchases.last_from_supplier(Purchase(seller=seller, **fields))
+    return {"supplier_name": invoice.supplier_name, "supplier_country": country, "supplier_vat_number": number}
+
+
+def _from_last_purchase(seller: Seller, stated: dict[str, str]) -> dict[str, str]:
+    """What the last purchase from the supplier says: Deduct VAT, which no invoice does, and the VAT
+    number where the invoice has none."""
+    supplier = {name: stated[name] for name in ("supplier_name", "supplier_country", "supplier_vat_number")}
+    last = purchases.last_from_supplier(Purchase(seller=seller, **supplier))
     if last is None:
-        return fields
+        return {}
 
     stored = purchases.stored_form(last)
-    if not number and last.supplier_country == country:
-        fields["supplier_vat_number"] = stored["supplier_vat_number"]
+    if supplier["supplier_vat_number"] or last.supplier_country != supplier["supplier_country"]:
+        return {"deduct": stored["deduct"]}
 
-    return {**fields, "deduct": stored["deduct"]}
+    return {"supplier_vat_number": stored["supplier_vat_number"], "deduct": stored["deduct"]}
 
 
 def _description(items: tuple[str, ...]) -> str:

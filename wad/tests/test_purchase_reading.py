@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import quote, urlencode
 
 import pypdf
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -36,6 +37,10 @@ FILLED = {
     "amount": "100.10",
     "currency": "EUR",
 }
+
+
+# The query of a form that showed the stand-in add-on's note.
+NOTED = f"?{urlencode({'note': Reads.NOTE}, quote_via=quote)}"
 
 
 class PurchaseReadingTestCase(PurchaseTestCase):
@@ -408,7 +413,7 @@ class AddonTests(PurchaseReadingTestCase):
     def _found(self, found: purchase_reading.Found, content: bytes | None = None) -> dict[str, Any]:
         """What the form is sent of what an add-on found in a PDF, its note shown."""
         with patch.object(addons, "installed", return_value=[Reads(found)]):
-            response = self._sent(content or pdf(), "?note")
+            response = self._sent(content or pdf(), NOTED)
         assert response.status_code == 200
 
         return response.json()
@@ -421,7 +426,7 @@ class AddonTests(PurchaseReadingTestCase):
         self._installed(addon)
         content = pdf()
 
-        assert self._sent(content, "?note").json() == {"fields": FILLED, "notes": [], "sources": {}}
+        assert self._sent(content, NOTED).json() == {"fields": FILLED, "notes": [], "sources": {}}
         assert addon.given == [content]
         assert not Purchase.objects.exists()
 
@@ -452,12 +457,14 @@ class AddonTests(PurchaseReadingTestCase):
         """Deduct VAT, and a VAT number the invoice lacks, which was read from no words of it."""
         self._added(supplier_vat_number="DE822222222", deduct="half")
 
-        read = self._found(
-            purchase_reading.Found(invoice(supplier_vat_number=""), {"supplier_vat_number": "VAT no.: -"})
-        )
+        for number in ("", "DE"):
+            with self.subTest(number):
+                read = self._found(
+                    purchase_reading.Found(invoice(supplier_vat_number=number), {"supplier_vat_number": "VAT no.: DE"})
+                )
 
-        assert (read["fields"]["deduct"], read["fields"]["supplier_vat_number"]) == ("half", "822222222")
-        assert read["sources"] == {}
+                assert (read["fields"]["deduct"], read["fields"]["supplier_vat_number"]) == ("half", "822222222")
+                assert read["sources"] == {}
 
     def test_paid_on_is_never_filled_in(self) -> None:
         read = self._found(purchase_reading.Found(invoice(), {"paid_on": "Paid on 1 December 2026"}))
@@ -503,21 +510,22 @@ class AddonTests(PurchaseReadingTestCase):
                 assert read == {"fields": {}, "notes": said, "sources": {}}
 
     def test_a_pdf_that_holds_a_file_is_not_given_to_an_addon(self) -> None:
-        """Read or not, and wherever the file is: attached, or referred to by the document or a comment."""
+        """Read or not, and wherever the file is: attached, or referred to by the document, a page or a comment."""
         addon = Reads(purchase_reading.Found(invoice(number="FROM-ADDON")))
         self._installed(addon)
 
-        assert self._sent(pdf(cii()), "?note").json()["fields"] == FILLED
+        assert self._sent(pdf(cii()), NOTED).json()["fields"] == FILLED
         for title, content in {
             "XML that can't be read": pdf(b"not XML"),
             "XML that is too large": pdf(cii() + b" " * pdf_attachment.LARGEST),
             "XML that is empty": pdf(b""),
             "XML under another name": pdf(cii(), name="terms.xml"),
             "a file of the document": _with_file_of_document(),
+            "a file of a page": _with_file_of_page(),
             "a file in a comment": _with_file_in_comment(),
         }.items():
             with self.subTest(title):
-                read = self._sent(content, "?note").json()
+                read = self._sent(content, NOTED).json()
 
                 assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
         assert addon.given == []
@@ -533,7 +541,7 @@ class AddonTests(PurchaseReadingTestCase):
             "a malformed list": _with_malformed_attachments(),
         }.items():
             with self.subTest(title), self.assertLogs("wad.factur_x", "WARNING"):
-                read = self._sent(content, "?note").json()
+                read = self._sent(content, NOTED).json()
 
             assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
         assert addon.given == []
@@ -542,23 +550,27 @@ class AddonTests(PurchaseReadingTestCase):
         addon = Reads(purchase_reading.Found(invoice()))
         self._installed(addon)
 
-        assert self._read(pdf()) == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+        for query in ("", "?note=", "?note=An+older+note."):
+            with self.subTest(query):
+                read = self._sent(pdf(), query).json()
+
+                assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
         assert addon.given == []
 
     def test_an_addon_that_reads_none_for_the_seller(self) -> None:
         self._installed(Reads(None))
 
         page = self.client.get(reverse("purchase_create", kwargs={"pk": self.seller.pk}))
-        read = self._sent(pdf(), "?note").json()
+        read = self._sent(pdf(), NOTED).json()
 
-        self.assertNotContains(page, "?note")
+        self.assertNotContains(page, NOTED)
         assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
 
     def test_the_first_addon_with_a_reader_is_used(self) -> None:
         first, second = (Reads(purchase_reading.Found(invoice(number=number))) for number in ("A-1", "A-2"))
         self._installed(Reads(None), first, second)
 
-        assert self._sent(pdf(), "?note").json()["fields"]["invoice_number"] == "A-1"
+        assert self._sent(pdf(), NOTED).json()["fields"]["invoice_number"] == "A-1"
         assert second.given == []
 
     def test_an_addon_is_asked_outside_the_turn_of_the_pdfs(self) -> None:
@@ -568,7 +580,7 @@ class AddonTests(PurchaseReadingTestCase):
         addon.while_reading = lambda: held.extend((factur_x._ATTACHING.locked(), turns.DOCUMENT.locked()))
         self._installed(addon)
 
-        self._sent(pdf(), "?note")
+        self._sent(pdf(), NOTED)
 
         assert held == [False, False]
 
@@ -579,8 +591,8 @@ class AddonTests(PurchaseReadingTestCase):
         added = self._added()
 
         for page in (self.client.get(reverse("purchase_create", kwargs={"pk": self.seller.pk})), self._add(amount="")):
-            self.assertContains(page, f'<p class="field-note">{Reads.NOTE}</p>', html=True)
-            self.assertContains(page, f'data-reads="{address}?note"')
+            self.assertContains(page, f'<p id="file-note" class="field-note">{Reads.NOTE}</p>', html=True)
+            self.assertContains(page, f'data-reads="{address}{NOTED}"')
         self.assertNotContains(self.client.get(reverse("purchase_edit", kwargs={"pk": added.pk})), Reads.NOTE)
 
 
@@ -658,6 +670,13 @@ def _with_file_outside_list() -> tuple[pypdf.PdfWriter, DictionaryObject]:
 def _with_file_of_document() -> bytes:
     writer, file = _with_file_outside_list()
     writer.root_object[NameObject("/AF")] = ArrayObject([file])
+
+    return _written(writer)
+
+
+def _with_file_of_page() -> bytes:
+    writer, file = _with_file_outside_list()
+    writer.pages[0][NameObject("/AF")] = ArrayObject([file])
 
     return _written(writer)
 

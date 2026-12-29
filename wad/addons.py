@@ -53,8 +53,9 @@ class SettingsCard(NamedTuple):
 
 class PdfReader[Answer](NamedTuple):
     """What reads a kind of document from a PDF, to fill a form in: the note that the form shows under its
-    file field before a file is chosen, and the function that takes the PDF's bytes. It raises nothing: a
-    read that failed answers without a document."""
+    file field before a file is chosen, and the function that takes the PDF's bytes. A PDF chosen under
+    another note, such as an older one, is not read, so the note changes only when what it says does. The
+    function raises nothing: a read that failed answers without a document."""
 
     note: str
     read: Callable[[bytes], Answer]

@@ -112,9 +112,7 @@ def add_purchase(logged_in: Page, user: User) -> Iterator[Page]:
 
 
 def _choose_pdf(page: Page, content: bytes) -> None:
-    page.get_by_label("PDF", exact=True).set_input_files(
-        {"name": "invoice.pdf", "mimeType": "application/pdf", "buffer": content}
-    )
+    page.locator("#file").set_input_files({"name": "invoice.pdf", "mimeType": "application/pdf", "buffer": content})
 
 
 def test_a_pdf_fills_in_the_form_and_is_saved_with_it(add_purchase: Page) -> None:
@@ -183,6 +181,7 @@ def test_a_pdf_an_addon_reads_shows_the_words_each_field_was_read_from(add_purch
     with mock.patch.object(addons, "installed", return_value=[addon]):
         page.reload()
         expect(file_field.get_by_text(Reads.NOTE)).to_be_visible()
+        expect(page.locator("#file")).to_have_accessible_name(f"PDF {Reads.NOTE}")
         expect(words).to_have_count(0)
 
         _choose_pdf(page, pdf())
@@ -208,7 +207,7 @@ def test_a_pdf_an_addon_reads_shows_the_words_each_field_was_read_from(add_purch
         choose(page, "currency", "USD")
         expect(words).to_have_count(2)
 
-        page.get_by_label("PDF", exact=True).set_input_files([])
+        page.locator("#file").set_input_files([])
 
     expect(words).to_have_count(0)
     expect(page.get_by_label("Invoice date *")).to_have_value("")

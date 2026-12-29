@@ -9,7 +9,7 @@ invoice, the days its tax point follows from, what it cost and whether its VAT i
 supplier in Poland is asked for more, each field with when it is shown in data-asked
 (static/js/purchase-form.js). A PDF chosen while adding one fills in the rest where it can be read
 (static/js/purchase-pdf.js), and the notice under it says what to know of the invoice. Where an add-on
-reads PDFs too, its note is under the file, and the address says that it was shown. The PLN amount
+reads PDFs too, its note is under the file, and the address says which was shown. The PLN amount
 and the VAT are worked out once it is saved. Deleting it asks first. One imported from KSeF shows its
 invoice as text and has only the last fields, and no Delete, as it would come back.
 {% endcomment %}
@@ -29,8 +29,8 @@ invoice as text and has only the last fields, and no Delete, as it would come ba
             <div class="card"><div class="card-head"><div class="flex items-center gap-1.5"><h2 id="file-label">PDF</h2>{% if not purchase %}{% hint "hint-file" about="About the PDF" %}Some PDFs fill in the fields below.{% endhint %}{% endif %}</div></div>
             <div class="p-5">
                 <div id="file-field">
-                    <input type="file" id="file" name="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label"{% if not purchase %} data-reads="{% url 'purchase_read' pk=seller.pk %}{% if reader_note %}?note{% endif %}"{% endif %} {% invalid "file" %}>
-                    {% if reader_note %}<p class="field-note">{{ reader_note }}</p>{% endif %}
+                    <input type="file" id="file" name="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label{% if reader_note %} file-note{% endif %}"{% if not purchase %} data-reads="{% url 'purchase_read' pk=seller.pk %}{% if reader_note %}?note={{ reader_note|urlencode }}{% endif %}"{% endif %} {% invalid "file" %}>
+                    {% if reader_note %}<p id="file-note" class="field-note">{{ reader_note }}</p>{% endif %}
                     {% if purchase.file %}
                     <p class="field-note"><a href="{% url 'purchase_pdf' pk=purchase.pk %}" class="link">{{ purchase.file.name }}</a></p>
                     <label class="choice mt-2"><input type="checkbox" class="check" name="remove_file" value="1"{% if form_data.remove_file %} checked{% endif %}>Remove PDF</label>

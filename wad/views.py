@@ -4788,8 +4788,8 @@ TOO_MANY_READS = "Too many PDFs read. Enter the details below, or try again in a
 @require_POST
 def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
     """What the PDF posted fills in the form adding a purchase with, and what to say of the invoice
-    (static/js/purchase-pdf.js). Nothing is stored. The form says in the query that it showed the note of
-    the add-on that reads PDFs. An account that has had too many read is told so in place of what its PDF
+    (static/js/purchase-pdf.js). Nothing is stored. The form says in the query which note it showed of
+    an add-on that reads PDFs. An account that has had too many read is told so in place of what its PDF
     says."""
     seller = _vat_payer(request, pk)
     pdf, refusal = _purchase_pdf_sent(request)
@@ -4801,7 +4801,7 @@ def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
 
     _, content = pdf
 
-    reading = purchase_reading.read(seller, content, note_shown="note" in request.GET)
+    reading = purchase_reading.read(seller, content, note_shown=request.GET.get("note", ""))
 
     return JsonResponse(dataclasses.asdict(reading))
 
