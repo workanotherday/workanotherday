@@ -144,29 +144,36 @@ def invoice(**stated: Any) -> factur_x.Invoice:  # noqa: ANN401
     return dataclasses.replace(INVOICE, **stated)
 
 
-class Reads(Addon):
-    """A stand-in for an add-on that reads the PDFs of purchases, and finds the same in each, or, given
+class FindsTheSame[Answer](Addon):
+    """What the stand-ins for an add-on that reads PDFs share: each finds the same in every PDF, or, given
     None, reads none. It keeps the PDFs it is given."""
 
     NOTE = "Other PDFs are read too."
 
-    def __init__(self, found: Found | None) -> None:
+    def __init__(self, found: Answer | None) -> None:
         self.name = "reads"
         self.found = found
         self.given: list[bytes] = []
         self.while_reading: Callable[[], object] = lambda: None
 
-    def purchase_reader(self, seller: Seller) -> PdfReader[Found] | None:  # noqa: ARG002
+    def _reader(self) -> PdfReader[Answer] | None:
         found = self.found
         if found is None:
             return None
 
-        def read(content: bytes) -> Found:
+        def read(content: bytes) -> Answer:
             self.given.append(content)
             self.while_reading()
             return found
 
         return PdfReader(self.NOTE, read)
+
+
+class Reads(FindsTheSame["Found"]):
+    """A stand-in for an add-on that reads the PDFs of purchases."""
+
+    def purchase_reader(self, seller: Seller) -> PdfReader[Found] | None:  # noqa: ARG002
+        return self._reader()
 
 
 def pdf(xml: bytes | None = None, *, name: str = "factur-x.xml") -> bytes:
