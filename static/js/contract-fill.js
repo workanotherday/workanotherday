@@ -2,10 +2,9 @@
 // fill-in.js: a rate means nothing without its unit and its currency, nor a cap without its unit, so
 // the PDF's stay out where the user chose another, and a rate or a cap typed keeps those beside it.
 //
-// `names` are the fields to fill in besides the contract's own terms, and `buyerField` the one whose
-// "change" sets the currency until one is chosen (#currency_chosen). What is filled in is no choice
-// made by hand, so once the PDF's currency is taken away the buyer's is followed again, and a
-// currency that came with a buyer goes as that buyer does.
+// `names` are the fields to fill in besides the contract's own terms, and `buyerField` the select whose
+// option names the currency to follow (data-currency) until one is chosen (#currency_chosen, which the
+// PDF's sets too). Once the PDF's is taken away, the buyer's is followed again.
 //
 // Answers a function to `fill` as fill-in.js's: the values given may hold more than the form takes.
 window.fillsContract = (form, kept, names, buyerField) => {
@@ -15,15 +14,28 @@ window.fillsContract = (form, kept, names, buyerField) => {
     const { filled, fill } = fillsIn(form, kept);
     const typed = name => Boolean(form.elements.namedItem(name).value.trim()) && !filled.has(name);
 
+    // The buyer's currency put back in place of a PDF's, which another PDF's may replace.
+    let putBack = '';
+
     return (values, sources) => {
         const rateTyped = typed('rate');
-        if (rateTyped) filled.delete('currency');
+        if (rateTyped && currency.value) {
+            filled.delete('currency');
+            currencyChosen.value = '1';
+        }
         if (rateTyped || typed('max_working_days') || typed('max_hours_per_month')) filled.delete('unit');
+
+        // The buyer's currency where the PDF states the same becomes the PDF's, so that another buyer
+        // doesn't change it beside the PDF's rate.
+        const same = values.currency === currency.value;
+        if (values.currency && !currencyChosen.value && (same || currency.value === putBack)) currency.value = '';
 
         // What the form will hold is the PDF's, where nobody chose it or chose the same.
         const inItsUnit = filled.has('unit') || values.unit === unit.value;
-        const inItsCurrency = filled.has('currency') || !currency.value || values.currency === currency.value;
+        const noneChosen = !currency.value && Boolean(currencyChosen.value) && !filled.has('currency');
+        const inItsCurrency = filled.has('currency') || (!currency.value && !noneChosen) || values.currency === currency.value;
         const fits = {
+            currency: !noneChosen,
             max_working_days: inItsUnit,
             max_hours_per_month: inItsUnit,
             rate: inItsUnit && inItsCurrency,
@@ -35,9 +47,10 @@ window.fillsContract = (form, kept, names, buyerField) => {
         );
 
         if (currencyWasFilled && !currency.value) currencyChosen.value = '';
-        if (currency.value && !currencyChosen.value && !form.elements.namedItem(buyerField).value) {
-            currency.value = '';
+        if (!currencyChosen.value) {
+            currency.value = form.elements.namedItem(buyerField).selectedOptions[0]?.dataset.currency ?? '';
             currency.dispatchEvent(new Event('input'));
+            if (currencyWasFilled) putBack = currency.value;
         }
 
         return count;

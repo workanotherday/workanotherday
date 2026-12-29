@@ -27,6 +27,12 @@ window.readsPdf = (file, fill) => {
         notice.hidden = !texts.length;
     };
 
+    // A browser says nothing of the same file chosen again, so one to choose again is let go of, but
+    // where the form sends it.
+    const letGo = () => {
+        if (!file.name) file.value = '';
+    };
+
     file.addEventListener('change', async () => {
         feedback.clearFieldErrors(fileField);
         fill({}, {});
@@ -55,6 +61,7 @@ window.readsPdf = (file, fill) => {
         if (file.files[0] !== pdf) return;
 
         if (!answer) {
+            letGo();
             say([NOT_READ], 'error');
             return;
         }
@@ -65,6 +72,7 @@ window.readsPdf = (file, fill) => {
         }
 
         const { count, notes } = fill(answer.fields, answer.sources);
+        if (!count) letGo();
         const toKnow = [...answer.notes, ...notes];
         if (count) say([FILLED, ...toKnow], toKnow.length ? '' : 'success');
         else if (toKnow.length) say(toKnow);

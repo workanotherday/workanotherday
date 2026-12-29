@@ -204,7 +204,7 @@ def test_nothing_typed_or_chosen_is_replaced(form: Form, user: User) -> None:
 
 
 def test_no_figure_goes_beside_a_unit_the_user_chose(form: Form) -> None:
-    """Unless it is the contract's too. Days, pressed while already shown, is as much a choice as any."""
+    """Unless it is the contract's too."""
     form.page.locator("#unit [data-value=hour]").dispatch_event("click")
 
     form.read(CONTRACT)
@@ -218,6 +218,66 @@ def test_no_figure_goes_beside_a_unit_the_user_chose(form: Form) -> None:
     form.read(BY_THE_HOUR)
     form.pressed("Days")
     form.holds(rate="", max_hours_per_month="", max_working_days="")
+
+
+def test_the_unit_shown_already_is_a_choice_once_pressed(form: Form) -> None:
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.page.get_by_role("button", name="Days", exact=True).click()
+
+    form.read(BY_THE_HOUR)
+
+    form.pressed("Days")
+    form.holds(rate="", max_hours_per_month="")
+
+
+def test_a_rate_typed_keeps_the_currency_its_buyer_set(form: Form, user: User) -> None:
+    """Also where that buyer came from a PDF, and goes with it."""
+    _buyer(user)
+    form.page.reload()
+    form.read(contract(currency="", unit=""))
+    form.holds(currency="EUR")
+    form.field("rate").fill("800")
+
+    form.read(contract(buyer_tax_id="", currency="USD"))
+
+    form.holds(buyer="", rate="800", currency="EUR")
+
+
+def test_another_buyer_leaves_the_currency_of_the_pdf_s_rate(form: Form, user: User) -> None:
+    """Also where the first buyer had set the same one, which it does again as the PDF goes."""
+    _buyer(user)
+    form.page.reload()
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.read(contract(currency="CHF"))
+    form.holds(currency="CHF", rate="750.50")
+
+    choose(form.page, "buyer", "Muster GmbH")
+    form.holds(currency="CHF", rate="750.50")
+
+    form.clear()
+    form.holds(currency="EUR", rate="")
+    form.read(contract(currency="USD"))
+    form.holds(currency="USD", rate="750.50")
+
+
+def test_no_currency_chosen_stays_none(form: Form) -> None:
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    choose(form.page, "currency", "None")
+
+    form.read(CONTRACT)
+
+    form.holds(currency="", rate="", max_working_days="220")
+
+
+def test_a_date_half_typed_stays(form: Form) -> None:
+    form.field("start_date").press("1")
+
+    form.read(CONTRACT)
+
+    form.holds(start_date="", end_date="2027-12-31")
 
 
 def test_a_figure_typed_keeps_its_unit_and_currency(form: Form, user: User) -> None:
@@ -411,3 +471,5 @@ def test_a_contract_nothing_was_read_from(form: Form, page_errors: PageErrors) -
     page_errors.expect_failure("/contracts/read/")
     form.read(CONTRACT)
     expect(form.notice).to_have_text("Not read. Choose the PDF again, or enter the details below.")
+    # Let go of, or the browser would say nothing of the same file chosen again.
+    expect(form.page.locator("#file")).to_have_value("")

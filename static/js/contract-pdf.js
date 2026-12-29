@@ -20,6 +20,6 @@
         const count = fill(values, sources);
         const named = Object.keys(values).some(name => name.startsWith('buyer-'));
 
-        return { count, notes: named && !values.buyer && !buyer.value ? [BUYER_NOT_FOUND] : [] };
+        return { count, notes: named && !buyer.value ? [BUYER_NOT_FOUND] : [] };
     });
 })();

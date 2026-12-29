@@ -79,7 +79,9 @@ window.fillsIn = (form, kept) => {
         let count = 0;
         for (const [name, value] of Object.entries(values)) {
             const field = form.elements.namedItem(name);
-            if (!field || (field.value.trim() && !untouched.includes(field))) continue;
+            if (!field) continue;
+            // A date or a number half typed has no value yet.
+            if ((field.value.trim() || field.validity.badInput) && !untouched.includes(field)) continue;
 
             put(field, value);
             if (field.value && sources[name]) quoted.set(name, { words: sources[name], value: field.value });
