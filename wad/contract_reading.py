@@ -151,14 +151,19 @@ def _buyer(user: User, contract: Contract) -> tuple[dict[str, str], str]:
     if len(same) > 1:
         return {}, SEVERAL_BUYERS
 
+    # The form asks for an EU country's without its prefix, and has none for a private person
+    # (`parties._tax_id`).
+    tax_id = number if country in EU_COUNTRY_CODES else _line(contract.buyer_tax_id)
+    if contract.buyer_business is False:
+        tax_id = ""
+
     return {
         "buyer": str(same[0].pk) if same else "",
         "buyer-name": _line(contract.buyer_name),
         "buyer-address": contract.buyer_address.strip(),
         "buyer-country": country,
         "buyer-type": {True: "business", False: "private", None: ""}[contract.buyer_business],
-        # The form has none for a private person (`parties._tax_id`).
-        "buyer-tax_id": "" if contract.buyer_business is False else _line(contract.buyer_tax_id),
+        "buyer-tax_id": tax_id,
         "buyer-email": _line(contract.buyer_email),
     }, ""
 

@@ -25,6 +25,7 @@
     const details = dialog.querySelector('[data-details]');
     const types = dialog.querySelector('[data-resets-to]');
     const { type } = adding.elements;
+    dialog.tabIndex = -1;
     const { filled, fill: fillAdding } = fillsIn(adding, document.getElementById('new-buyer-filled'));
 
     // Shown while any of its fields holds something, so nothing is sent out of sight.
@@ -38,23 +39,31 @@
                 .filter(name => given[`buyer-${name}`])
                 .map(name => [name, given[`buyer-${name}`]]),
         );
+    const parts = [...adding.querySelectorAll('.field-head')].map(({ parentElement: part }) => ({ part, field: part.querySelector('[name]') }));
     const fillDialog = (values, sources) => {
         const own = buyersOwn(values);
-        // What an earlier try was refused for is no longer what the fields hold.
-        feedback.clearFieldErrors(adding);
-        adding.querySelector('[data-errors]').hidden = true;
+        const before = parts.map(({ field }) => field.value);
         types.dataset.resetsTo = own.type ?? type.dataset.default;
         const count = fillAdding(own, buyersOwn(sources));
         showDetails();
+        // What the server refused in an earlier try is gone where another value took its place.
+        parts.forEach(({ part, field }, at) => {
+            if (field.value !== before[at]) feedback.clearFieldErrors(part);
+        });
         return count;
     };
     // Over no other dialog, such as Add seller's, opened while the PDF was read: once that one closes.
+    // No field of it has the focus, as the user may be typing in the form when the answer comes.
     const openDialog = () => {
         const open = document.querySelector('dialog[open]');
         if (open === dialog) return;
 
-        if (open) open.addEventListener('close', openDialog, { once: true });
-        else if (!buyer.value) dialog.showModal();
+        if (open) {
+            open.addEventListener('close', openDialog, { once: true });
+        } else if (!buyer.value) {
+            dialog.showModal();
+            dialog.focus();
+        }
     };
 
     // Closed, the dialog is back on the contract's type (static/js/ui.js), which is nobody's choice.
@@ -64,8 +73,6 @@
         fillDialog({}, {});
         details.hidden = true;
     });
-    // On a page come back to, the browser may have put back what the fields held.
-    window.addEventListener('pageshow', showDetails);
 
     readsPdf(file, (values, sources) => {
         // A party added since the page was drawn, in another tab, is not among its options.

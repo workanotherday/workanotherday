@@ -6,7 +6,6 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import decimal
-import time
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -18,13 +17,13 @@ from wad import addons, contract_reading
 from wad.contract_reading import Contract as Stated
 from wad.contract_reading import Found
 from wad.models import Buyer, Contract, Seller
-from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back
+from wad.tests.browser.conftest import HeldRequests, choose, dropdown, leave_and_come_back
 from wad.tests.contract_pdfs import CONTRACT, ReadsContracts, contract
 from wad.tests.factories import PARTY_ADDRESS
 from wad.tests.invoice_pdfs import pdf
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from django.contrib.auth.models import User
     from playwright.sync_api import Locator, Page
@@ -53,11 +52,14 @@ class Form:
     def read(self, stated: Stated | None, sources: dict[str, str] | None = None, notes: tuple[str, ...] = ()) -> None:
         """Choose a PDF that says `stated`, and wait for the answer to be in the form."""
         self.addon.found = Found(stated, sources or {}, list(notes))
+        self.choose_pdf()
+        expect(self.notice).to_be_visible()
+        expect(self.notice).not_to_have_text("Reading the PDF.")
+
+    def choose_pdf(self) -> None:
         self.page.locator("#file").set_input_files(
             {"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()}
         )
-        expect(self.notice).to_be_visible()
-        expect(self.notice).not_to_have_text("Reading the PDF.")
 
     def clear(self) -> None:
         self.page.locator("#file").set_input_files([])
@@ -202,7 +204,7 @@ def test_a_buyer_the_account_does_not_have_is_added_from_the_dialog(form: Form, 
         country="DE",
         type="business",
         address="Musterstr. 1\n10115 Berlin",
-        tax_id="DE 811 111 111",
+        tax_id="811111111",
         email="billing@example.com",
     )
     under = {
@@ -227,7 +229,7 @@ def test_a_buyer_the_account_does_not_have_is_added_from_the_dialog(form: Form, 
     buyer = Buyer.objects.get(user=user, name="Muster GmbH")
     assert buyer.address.splitlines() == ["Musterstr. 1", "10115 Berlin"]
     assert (buyer.country, buyer.is_business) == ("DE", True)
-    assert (buyer.tax_id, buyer.email) == ("DE 811 111 111", "billing@example.com")
+    assert (buyer.tax_id, buyer.email) == ("811111111", "billing@example.com")
 
     form.adding_a_buyer()
     form.dialog_holds(name="", country="", type="business", address="", tax_id="", email="")
@@ -313,7 +315,7 @@ def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> N
 
 
 def test_a_dialog_the_server_refused_says_so_under_its_fields(form: Form) -> None:
-    """Until another PDF replaces what it holds."""
+    """Until another value takes its place, which a PDF's does not do to one typed."""
     form.read(CONTRACT, {"buyer_email": "billing@example.com"})
     form.dialog.get_by_label("Email for invoices").fill("billing")
     form.dialog.get_by_label("Address").fill("x" * 5000)
@@ -326,17 +328,24 @@ def test_a_dialog_the_server_refused_says_so_under_its_fields(form: Form) -> Non
 
     form.cancel()
     form.read(CONTRACT)
-    expect(form.dialog.locator(".field-error")).to_have_count(0)
+    expect(error).to_be_visible()
+
+    form.dialog.get_by_label("Email for invoices").fill("")
+    form.cancel()
+    form.read(CONTRACT)
+    form.dialog_holds(email="billing@example.com")
+    expect(error).to_have_count(0)
 
 
-def test_the_dialog_waits_for_another_one_open(form: Form) -> None:
+def test_the_dialog_waits_for_another_one_open(form: Form, hold: Callable[[str], HeldRequests]) -> None:
     """Opened while the PDF was read: what is typed there goes on."""
-    form.addon.while_reading = lambda: time.sleep(1)
-    form.page.locator("#file").set_input_files({"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()})
+    held = hold("/contracts/read/")
+    form.choose_pdf()
     dropdown(form.page, "seller").click()
     form.page.locator("[data-actions]").get_by_role("button", name="Add seller").click()
     adding_a_seller = form.page.locator("#new-seller-dialog")
     expect(adding_a_seller).to_be_visible()
+    held.release()
 
     expect(form.notice).to_have_text(FILLED)
     expect(form.dialog).to_be_hidden()
@@ -346,12 +355,13 @@ def test_the_dialog_waits_for_another_one_open(form: Form) -> None:
     form.dialog_holds(name="Muster GmbH")
 
 
-def test_an_answer_while_add_buyer_is_open_fills_it_in(form: Form) -> None:
+def test_an_answer_while_add_buyer_is_open_fills_it_in(form: Form, hold: Callable[[str], HeldRequests]) -> None:
     """But for what was typed and pressed there."""
-    form.addon.while_reading = lambda: time.sleep(1)
-    form.page.locator("#file").set_input_files({"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()})
+    held = hold("/contracts/read/")
+    form.choose_pdf()
     form.adding_a_buyer().get_by_label("Name *").fill("Mine")
     form.dialog.get_by_role("button", name="Private person").click()
+    held.release()
 
     form.dialog_holds(name="Mine", country="DE", type="private")
     form.cancel()
@@ -359,15 +369,28 @@ def test_an_answer_while_add_buyer_is_open_fills_it_in(form: Form) -> None:
     form.dialog_holds(name="Mine", type="business")
 
 
-def test_the_dialog_come_back_to_shows_what_it_holds(form: Form) -> None:
-    form.read(CONTRACT)
+def test_the_dialog_come_back_to_is_empty(form: Form) -> None:
+    """The browser would put back the name, and not the type."""
+    form.read(PRIVATE)
     form.cancel()
 
     leave_and_come_back(form.page)
 
     form.adding_a_buyer()
-    form.dialog_holds(name="Muster GmbH", email="billing@example.com")
-    expect(form.dialog.locator("#new-buyer-email")).to_be_visible()
+    form.dialog_holds(name="", country="", type="business", address="", tax_id="", email="")
+    expect(form.dialog.locator("#new-buyer-email")).to_be_hidden()
+
+
+def test_what_is_typed_as_the_dialog_opens_changes_nothing_in_it(form: Form, user: User) -> None:
+    form.read(CONTRACT)
+    expect(form.dialog).to_be_visible()
+
+    form.page.keyboard.type("Mine")
+    form.page.keyboard.press("Enter")
+
+    expect(form.dialog).to_be_visible()
+    form.dialog_holds(name="Muster GmbH")
+    assert Buyer.objects.filter(user=user).count() == 1
 
 
 def test_a_contract_without_a_buyer_opens_no_dialog(form: Form) -> None:

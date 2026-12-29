@@ -4,10 +4,11 @@ A buyer made from only what it requires, so the contract form under the dialog k
 typed into it. The fields are the buyer form's own names, checked as that form checks them.
 
 Where an add-on reads contracts (`reader_note`), a contract's PDF fills the dialog in with a buyer the
-account does not have (static/js/contract-pdf.js). The address, the tax number and the email show only
-where it gave one of them, and are empty otherwise.
+account does not have (static/js/contract-pdf.js). The address, the tax number and the email show while
+any of them holds something, which only a PDF starts. The browser doesn't put the fields back on a page
+come back to (autocomplete), as it would without the type and what tells the PDF's from the typed.
 {% endcomment %}
-<form data-quick-add="{% url 'buyer_quick_add' %}" data-for="buyer" novalidate>
+<form data-quick-add="{% url 'buyer_quick_add' %}" data-for="buyer" novalidate{% if reader_note %} autocomplete="off"{% endif %}>
     {% csrf_token %}
     <div class="flex flex-col gap-4">
         <p class="notice notice-error" data-errors hidden>Not added. Reload the page and try again.</p>

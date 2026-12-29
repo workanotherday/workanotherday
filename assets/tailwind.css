@@ -721,7 +721,7 @@ button.htmx-request, [hx-post].htmx-request {
 }
 
 /* A question put over the page, which waits for an answer. */
-.dialog { @apply m-auto w-[min(32rem,calc(100vw-2rem))] rounded-surface border border-card-edge bg-surface p-6 text-ink shadow-xl; }
+.dialog { @apply m-auto w-[min(32rem,calc(100vw-2rem))] rounded-surface border border-card-edge bg-surface p-6 text-ink shadow-xl outline-none; }
 .dialog.dialog-wide { width: min(36rem, calc(100vw - 2rem)); }
 /* A dialog holding a table side by side with another, such as two countries' holidays. */
 .dialog.dialog-large { width: min(60rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); }
