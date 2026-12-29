@@ -111,7 +111,7 @@ The seller's country sets the home holidays. A seller in Poland also gets [KSeF]
 The buyer's country sets:
 
 - the client holidays;
-- the currency a new contract starts in;
+- the [currency](/guide/contracts/#rate) a new contract starts in;
 - for a seller in Poland, the [VAT](/guide/invoices/#vat) on the invoice.
 
 ## Switches {#switches}

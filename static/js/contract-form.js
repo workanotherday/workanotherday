@@ -33,13 +33,21 @@
     };
 
     // A contract is invoiced only under a seller that invoices, and always under one with taxes
-    // enabled, so all of that seller's revenue reaches its register. Greyed, it says why.
-    const followSeller = () => {
+    // enabled, so all of that seller's revenue reaches its register. Greyed, it says why, and under
+    // another seller it is again as the user left it (#invoicing_wanted), also on a form the server
+    // refused, as a greyed box is not sent.
+    const wanted = byId('invoicing_wanted');
+    const sellersInvoicing = () => {
         const option = chosen(seller);
-        const allowed = !option || option.hasAttribute('data-invoicing');
-        const required = Boolean(option?.hasAttribute('data-taxes'));
+        return {
+            allowed: !option || option.hasAttribute('data-invoicing'),
+            required: Boolean(option?.hasAttribute('data-taxes')),
+        };
+    };
+    const followSeller = () => {
+        const { allowed, required } = sellersInvoicing();
         invoicing.disabled = !allowed || required;
-        if (!allowed) invoicing.checked = false;
+        invoicing.checked = allowed && Boolean(wanted.value);
         if (required) invoicing.checked = true;
         byId('invoicing-reason').textContent = allowed ? 'The seller has taxes enabled.' : 'Enable invoicing on the seller first.';
         follow();
@@ -134,7 +142,10 @@
         follow();
         preview();
     });
-    invoicing.addEventListener('change', follow);
+    invoicing.addEventListener('change', () => {
+        wanted.value = invoicing.checked ? '1' : '';
+        follow();
+    });
     email.addEventListener('change', follow);
     for (const { subject, body } of messages) {
         subject.addEventListener('input', preview);
@@ -144,6 +155,12 @@
         });
     }
 
-    followSeller();
-    window.addEventListener('pageshow', followSeller);
+    // Going back, a browser may put back the box but not the hidden field, so one not greyed tells it.
+    const shown = () => {
+        const { allowed, required } = sellersInvoicing();
+        if (allowed && !required) wanted.value = invoicing.checked ? '1' : '';
+        followSeller();
+    };
+    shown();
+    window.addEventListener('pageshow', shown);
 })();

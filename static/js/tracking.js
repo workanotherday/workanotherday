@@ -3,7 +3,8 @@
 // data-unit with the units it is for: in days the working days a year at most, in hours the hours a
 // month at most, and the rate as a day's or an hour's. Not tracked, only the currency is left. A cap
 // typed in says beside it the days off it leaves of this year's weekdays (the form's data-weekdays);
-// a cap left empty is no limit.
+// a cap left empty is no limit. A unit chosen says "change" on the field it is sent as, and one put
+// there by a script that says so is drawn as well.
 (() => {
     const unit = document.getElementById('unit');
     if (!unit) return;
@@ -18,8 +19,9 @@
         const button = event.target.closest('[data-value]');
         if (!button || button.disabled) return;
         value.value = button.dataset.value;
-        follow();
+        value.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    value.addEventListener('change', follow);
 
     const cap = document.getElementById('max_working_days');
     const left = document.getElementById('cap-left');
@@ -31,6 +33,7 @@
         left.innerHTML = Number.isFinite(off) ? `leaves <span class="figures font-semibold text-ink">${off}</span> days off a year` : '';
     };
     cap.addEventListener('input', leaves);
+    cap.addEventListener('change', leaves);
 
     follow();
     leaves();

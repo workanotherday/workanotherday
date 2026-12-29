@@ -1,5 +1,5 @@
-// Fills a form in with what was found elsewhere: in the business register (seller-lookup.js) or an
-// invoice's PDF (purchase-pdf.js).
+// Fills a form in with what was found elsewhere: in the business register (seller-lookup.js), an
+// invoice's PDF (purchase-pdf.js) or a contract's (contract-fill.js).
 //
 // `filled`, a Map by the fields' names, holds what was filled in and nobody has changed since. It is
 // kept in the form's hidden field `kept` and sent with it, so a form the server refused still knows,
@@ -13,7 +13,8 @@
 // what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
 // holds the words values were read from: they are quoted under each field filled, until it changes
 // or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
-// row that were read from the same words show them once.
+// row that were read from the same words show them once. The fields named in `held` stay as they are in
+// this call, and one filled in before is still replaced by a later one.
 window.fillsIn = (form, kept) => {
     const filled = new Map();
     const quoted = new Map();
@@ -73,13 +74,15 @@ window.fillsIn = (form, kept) => {
         else filled.delete(field.name);
     };
 
-    const fill = (values, sources = {}) => {
+    const fill = (values, sources = {}, held = []) => {
         quoted.clear();
         const untouched = [...filled.keys()].map(name => form.elements.namedItem(name)).filter(Boolean);
         let count = 0;
         for (const [name, value] of Object.entries(values)) {
             const field = form.elements.namedItem(name);
-            if (!field || (field.value.trim() && !untouched.includes(field))) continue;
+            if (!field || held.includes(name)) continue;
+            // A date or a number half typed has no value yet.
+            if ((field.value.trim() || field.validity.badInput) && !untouched.includes(field)) continue;
 
             put(field, value);
             if (field.value && sources[name]) quoted.set(name, { words: sources[name], value: field.value });
@@ -87,7 +90,7 @@ window.fillsIn = (form, kept) => {
         }
 
         for (const field of untouched) {
-            if (values[field.name] === undefined) put(field, field.dataset.default ?? '', false);
+            if (values[field.name] === undefined && !held.includes(field.name)) put(field, field.dataset.default ?? '', false);
         }
         keep();
         drawSources();

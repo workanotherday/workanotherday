@@ -64,7 +64,8 @@ instead, [subscribe to your calendar](/guide/account/#calendar).
 ## Rate and currency {#rate}
 
 The rate is copied onto each invoice when it is made, so a new rate applies from the next month to be invoiced. A new
-contract starts in the buyer's currency.
+contract starts in the buyer's currency. If you fill it in from a PDF before you choose a buyer or a currency, it starts
+in the currency the PDF states, if any.
 
 ## Invoice email {#invoice-email}
 

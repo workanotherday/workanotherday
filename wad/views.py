@@ -10973,6 +10973,7 @@ def _contract_form_options(
     unit_locks = {unit: contract.unit_lock_reason(unit) if contract is not None else "" for unit in TimeUnit.values}
     chosen_unit = _submitted_unit(request.POST, contract) if submitted else ""
     day_length_locked = contract.day_length_lock_reason if contract is not None else ""
+    reader = contract_reading.reader(request.user) if contract is None else None
 
     return {
         "sellers": sellers,
@@ -11009,6 +11010,9 @@ def _contract_form_options(
         "reminder_placeholders": REMINDER_PLACEHOLDERS,
         # Each unit, and whether it is greyed, what is recorded keeping the contract from it.
         "units": [(value, label, bool(unit_locks[value])) for value, label in TimeUnit.choices],
+        # What a new contract's unit and hours hold until chosen, which its PDF may replace.
+        "default_unit": TimeUnit.DAY if contract is None else "",
+        "default_working_hours": DEFAULT_WORKING_HOURS if contract is None else "",
         # The stored unit where the one chosen is greyed, which a form refused for choosing it would
         # otherwise show chosen.
         "selected_unit": chosen_unit
@@ -11027,6 +11031,8 @@ def _contract_form_options(
         # What a cap typed in leaves off is said against this year's weekdays.
         "weekdays": contract_page.weekdays_this_year(today_in_poland()),
         "preview": _message_preview(contract),
+        # What the form says of who reads a new contract's PDF, empty where nothing does.
+        "reader_note": reader.note if reader else "",
     }
 
 

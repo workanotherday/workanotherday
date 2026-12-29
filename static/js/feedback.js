@@ -50,7 +50,8 @@
     };
 
     // The whole of what a field is drawn as, which a line under it goes after: a row of fields as
-    // one (data-fields-row), a dropdown, or a field joined to what it works out to.
+    // one, or a hidden field with the buttons setting it (data-fields-row), a dropdown, or a field
+    // joined to what it works out to.
     const drawnAs = field =>
         field.closest('[data-fields-row]') ??
         field.closest('[data-dropdown-drawn]') ??
