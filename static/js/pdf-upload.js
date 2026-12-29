@@ -66,6 +66,7 @@ window.readsPdf = (file, fill) => {
             return;
         }
         if (answer.errors) {
+            letGo();
             say([]);
             feedback.showFieldErrors(fileField, answer.errors);
             return;

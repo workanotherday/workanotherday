@@ -302,6 +302,85 @@ def test_a_figure_typed_keeps_its_unit_and_currency(form: Form, user: User) -> N
     form.holds(max_working_days="200", rate="")
 
 
+def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form) -> None:
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("max_working_days").fill("200")
+    form.read(BY_THE_HOUR)
+    form.pressed("Days")
+
+    form.field("max_working_days").fill("")
+    form.read(BY_THE_HOUR)
+    form.pressed("Hours")
+    form.holds(max_hours_per_month="160")
+
+    form.page.reload()
+    form.read(CONTRACT)
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("rate").fill("800")
+    form.read(contract(currency="USD"))
+    form.holds(currency="EUR", rate="800")
+
+    form.field("rate").fill("")
+    form.read(contract(currency="USD"))
+    form.holds(currency="USD", rate="750.50")
+
+
+def test_a_cap_half_typed_keeps_its_unit(form: Form) -> None:
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("max_working_days").press("-")
+
+    form.read(BY_THE_HOUR)
+
+    form.pressed("Days")
+    form.holds(max_hours_per_month="")
+
+
+def test_a_rate_typed_with_no_currency_gets_none(form: Form, user: User) -> None:
+    """Of a buyer whose currency is not on the list, nor from a buyer the PDF chooses."""
+    _buyer(user)
+    form.page.reload()
+    choose(form.page, "seller", "Modrzewiak IT")
+    form.field("rate").evaluate("rate => rate.value = '800'")
+
+    form.read(contract(currency="USD"))
+
+    expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
+    form.holds(currency="", rate="800")
+
+
+def test_a_seller_that_does_not_invoice_leaves_the_next_one_invoiced(form: Form, user: User) -> None:
+    Seller.objects.create(
+        user=user, name="Birch IT", address=PARTY_ADDRESS, country="PL", nip="5260001246", invoicing_enabled=False
+    )
+    _buyer(user)
+    form.page.reload()
+
+    form.read(contract(seller_nip="5260001246"))
+    expect(form.field("invoicing_enabled")).not_to_be_checked()
+
+    form.read(CONTRACT)
+    expect(form.field("invoicing_enabled")).to_be_checked()
+    expect(form.page.get_by_label("Day rate")).to_be_visible()
+
+    form.field("invoicing_enabled").uncheck()
+    form.read(CONTRACT)
+    expect(form.field("invoicing_enabled")).not_to_be_checked()
+
+
+def test_parties_added_since_the_page_was_opened(form: Form, user: User) -> None:
+    """The page has neither to choose, and adding the buyer would make it twice."""
+    _buyer(user)
+    Seller.objects.create(user=user, name="Birch IT", address=PARTY_ADDRESS, country="PL", nip="5260001246")
+
+    form.read(contract(seller_nip="5260001246"))
+
+    missing = "The contract's {} is missing from this page. Reload it and choose the PDF again."
+    expect(form.notice.locator("p")).to_have_text([FILLED, missing.format("seller"), missing.format("buyer")])
+    form.holds(seller="", buyer="")
+
+
 def test_no_rate_goes_beside_a_currency_that_is_not_the_contract_s(form: Form) -> None:
     """Chosen by the user, or set by a buyer chosen before the PDF."""
     choose(form.page, "seller", "Modrzewiak IT")
@@ -472,4 +551,12 @@ def test_a_contract_nothing_was_read_from(form: Form, page_errors: PageErrors) -
     form.read(CONTRACT)
     expect(form.notice).to_have_text("Not read. Choose the PDF again, or enter the details below.")
     # Let go of, or the browser would say nothing of the same file chosen again.
+    expect(form.page.locator("#file")).to_have_value("")
+
+
+def test_a_file_refused_is_let_go_of(form: Form) -> None:
+    """Or the browser would say nothing of the same file chosen again, once it is put right."""
+    form.page.locator("#file").set_input_files({"name": "contract.pdf", "mimeType": "application/pdf", "buffer": b"no"})
+
+    expect(form.page.get_by_text("Choose a PDF file.")).to_be_visible()
     expect(form.page.locator("#file")).to_have_value("")

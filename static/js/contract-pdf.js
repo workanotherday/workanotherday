@@ -8,7 +8,8 @@
     if (!file) return;
 
     const BUYER_NOT_FOUND = "The contract's buyer was not found among your buyers. Choose or add it under Buyer.";
-    const { buyer } = file.form.elements;
+    const unlisted = party => `The contract's ${party} is missing from this page. Reload it and choose the PDF again.`;
+    const { seller, buyer } = file.form.elements;
     const fill = fillsContract(
         file.form,
         document.getElementById('contract-filled'),
@@ -17,9 +18,15 @@
     );
 
     readsPdf(file, (values, sources) => {
-        const count = fill(values, sources);
+        // A party added since the page was drawn, in another tab, is not among its options.
+        const missing = [seller, buyer].filter(({ name, options }) => values[name] && ![...options].some(({ value }) => value === values[name]));
+        const listed = Object.fromEntries(Object.entries(values).filter(([name]) => !missing.some(party => party.name === name)));
+        const count = fill(listed, sources);
         const named = Object.keys(values).some(name => name.startsWith('buyer-'));
 
-        return { count, notes: named && !buyer.value ? [BUYER_NOT_FOUND] : [] };
+        const notes = missing.filter(party => !party.value).map(party => unlisted(party.name));
+        if (named && !values.buyer && !buyer.value) notes.push(BUYER_NOT_FOUND);
+
+        return { count, notes };
     });
 })();

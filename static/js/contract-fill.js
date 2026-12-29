@@ -1,6 +1,7 @@
 // Fills a form that makes a contract in with what its PDF says (contract-pdf.js), on top of
 // fill-in.js: a rate means nothing without its unit and its currency, nor a cap without its unit, so
-// the PDF's stay out where the user chose another, and a rate or a cap typed keeps those beside it.
+// the PDF's stay out where the user chose another, and a rate or a cap typed keeps those beside it for
+// as long as it is there.
 //
 // `names` are the fields to fill in besides the contract's own terms, and `buyerField` the select whose
 // option names the currency to follow (data-currency) until one is chosen (#currency_chosen, which the
@@ -12,18 +13,22 @@ window.fillsContract = (form, kept, names, buyerField) => {
     const taken = ['currency', ...names, 'start_date', 'end_date', 'unit', 'max_working_days', 'max_hours_per_month', 'rate'];
     const { currency, currency_chosen: currencyChosen, unit } = form.elements;
     const { filled, fill } = fillsIn(form, kept);
-    const typed = name => Boolean(form.elements.namedItem(name).value.trim()) && !filled.has(name);
+    // A number half typed has no value yet.
+    const typed = name => {
+        const field = form.elements.namedItem(name);
+        return Boolean(field.value.trim() || field.validity.badInput) && !filled.has(name);
+    };
 
     // The buyer's currency put back in place of a PDF's, which another PDF's may replace.
     let putBack = '';
 
     return (values, sources) => {
         const rateTyped = typed('rate');
-        if (rateTyped && currency.value) {
-            filled.delete('currency');
-            currencyChosen.value = '1';
-        }
-        if (rateTyped || typed('max_working_days') || typed('max_hours_per_month')) filled.delete('unit');
+        const unitHeld = rateTyped || typed('max_working_days') || typed('max_hours_per_month');
+        const held = [...(rateTyped ? ['currency'] : []), ...(unitHeld ? ['unit'] : [])];
+        // Nor does a buyer the PDF chooses set its currency beside a rate typed.
+        const wasChosen = currencyChosen.value;
+        if (rateTyped) currencyChosen.value = '1';
 
         // The buyer's currency where the PDF states the same becomes the PDF's, so that another buyer
         // doesn't change it beside the PDF's rate.
@@ -31,7 +36,7 @@ window.fillsContract = (form, kept, names, buyerField) => {
         if (values.currency && !currencyChosen.value && (same || currency.value === putBack)) currency.value = '';
 
         // What the form will hold is the PDF's, where nobody chose it or chose the same.
-        const inItsUnit = filled.has('unit') || values.unit === unit.value;
+        const inItsUnit = (filled.has('unit') && !unitHeld) || values.unit === unit.value;
         const noneChosen = !currency.value && Boolean(currencyChosen.value) && !filled.has('currency');
         const inItsCurrency = filled.has('currency') || (!currency.value && !noneChosen) || values.currency === currency.value;
         const fits = {
@@ -44,8 +49,13 @@ window.fillsContract = (form, kept, names, buyerField) => {
         const count = fill(
             Object.fromEntries(taken.filter(name => values[name] !== undefined && (fits[name] ?? true)).map(name => [name, values[name]])),
             sources,
+            held,
         );
 
+        if (rateTyped) {
+            currencyChosen.value = wasChosen;
+            return count;
+        }
         if (currencyWasFilled && !currency.value) currencyChosen.value = '';
         if (!currencyChosen.value) {
             currency.value = form.elements.namedItem(buyerField).selectedOptions[0]?.dataset.currency ?? '';
