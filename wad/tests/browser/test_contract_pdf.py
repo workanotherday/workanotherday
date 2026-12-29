@@ -253,7 +253,7 @@ def test_a_private_person_is_added_as_one(form: Form, user: User) -> None:
 
 def test_the_dialog_cancelled_keeps_what_the_contract_filled_in(form: Form, user: User) -> None:
     """The type too, whichever was pressed before the cancel, and another PDF replaces it all."""
-    form.read(PRIVATE)
+    form.read(PRIVATE, {"buyer_business": "a private person"})
     form.cancel()
     assert Buyer.objects.filter(user=user).count() == 1
 
@@ -264,6 +264,7 @@ def test_the_dialog_cancelled_keeps_what_the_contract_filled_in(form: Form, user
     form.cancel()
     form.adding_a_buyer()
     form.dialog_holds(type="private")
+    expect(form.dialog.locator("[data-fields-row] + .field-note")).to_have_text('"a private person"')
     form.cancel()
 
     form.read(contract(buyer_country="AT", buyer_email=""))
@@ -314,6 +315,15 @@ def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> N
     expect(form.dialog.locator("#new-buyer-address")).to_be_hidden()
 
 
+def test_the_notice_says_so_of_a_contract_that_filled_in_the_dialog_alone(form: Form) -> None:
+    form.read(Stated(buyer_country="DE"))
+
+    form.dialog_holds(name="", country="DE", type="business")
+    form.cancel()
+    expect(form.notice).to_have_text(FILLED)
+    form.holds(seller="", buyer="", name="")
+
+
 def test_a_dialog_the_server_refused_says_so_under_its_fields(form: Form) -> None:
     """Until another value takes its place, which a PDF's does not do to one typed."""
     form.read(CONTRACT, {"buyer_email": "billing@example.com"})
@@ -335,6 +345,43 @@ def test_a_dialog_the_server_refused_says_so_under_its_fields(form: Form) -> Non
     form.read(CONTRACT)
     form.dialog_holds(email="billing@example.com")
     expect(error).to_have_count(0)
+
+
+def test_a_tax_number_refused_for_one_country_is_not_said_to_be_wrong_for_another(form: Form) -> None:
+    form.read(CONTRACT)
+    form.dialog.get_by_label("Tax number", exact=True).fill("12-345678")
+    form.add()
+    error = form.dialog.locator("#new-buyer-tax_id + .field-error")
+    expect(error).to_be_visible()
+    form.cancel()
+
+    form.read(contract(buyer_country="US"))
+
+    form.dialog_holds(country="US", tax_id="12-345678")
+    expect(error).to_have_count(0)
+
+
+def test_the_dialog_says_that_a_buyer_of_that_name_is_there(form: Form, user: User) -> None:
+    """Which a contract without its tax number doesn't choose. Not of another buyer, nor once one is added."""
+    Buyer.objects.create(user=user, name="Muster GmbH", address=PARTY_ADDRESS, country="DE")
+    form.page.reload()
+    already = form.dialog.locator("[data-already]")
+
+    form.read(contract(buyer_name="MUSTER  GmbH", buyer_tax_id=""))
+    expect(already).to_have_text("Muster GmbH is already among your buyers. Cancel to choose it.")
+    form.cancel()
+
+    form.read(PRIVATE)
+    expect(form.dialog).to_be_visible()
+    expect(already).to_be_hidden()
+    form.cancel()
+
+    form.read(contract(buyer_tax_id=""))
+    expect(already).to_be_visible()
+    form.add()
+    expect(form.dialog).to_be_hidden()
+    form.adding_a_buyer()
+    expect(already).to_be_hidden()
 
 
 def test_the_dialog_waits_for_another_one_open(form: Form, hold: Callable[[str], HeldRequests]) -> None:

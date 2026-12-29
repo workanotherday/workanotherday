@@ -23,10 +23,9 @@
     const dialog = document.getElementById('new-buyer-dialog');
     const adding = dialog.querySelector('form');
     const details = dialog.querySelector('[data-details]');
-    const types = dialog.querySelector('[data-resets-to]');
-    const { type } = adding.elements;
+    const already = dialog.querySelector('[data-already]');
     dialog.tabIndex = -1;
-    const { filled, fill: fillAdding } = fillsIn(adding, document.getElementById('new-buyer-filled'));
+    const { fill: fillAdding, putBack } = fillsIn(adding, document.getElementById('new-buyer-filled'));
 
     // Shown while any of its fields holds something, so nothing is sent out of sight.
     const showDetails = () => {
@@ -39,17 +38,32 @@
                 .filter(name => given[`buyer-${name}`])
                 .map(name => [name, given[`buyer-${name}`]]),
         );
+    // One the account has by the same name, which a contract without its tax number doesn't choose.
+    const plain = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+    const showAlready = () => {
+        const name = plain(document.getElementById('new-buyer-name').value);
+        const same = name && [...buyer.options].find(({ dataset }) => plain(dataset.name ?? '') === name);
+        already.hidden = !same;
+        already.textContent = same ? `${same.dataset.name} is already among your buyers. Cancel to choose it.` : '';
+    };
+    // What the PDF says of the type, which the dialog is back on once closed.
+    let typeRead = {};
     const parts = [...adding.querySelectorAll('.field-head')].map(({ parentElement: part }) => ({ part, field: part.querySelector('[name]') }));
     const fillDialog = (values, sources) => {
         const own = buyersOwn(values);
         const before = parts.map(({ field }) => field.value);
-        types.dataset.resetsTo = own.type ?? type.dataset.default;
-        const count = fillAdding(own, buyersOwn(sources));
+        const words = buyersOwn(sources);
+        typeRead = { value: own.type, words: words.type };
+        const count = fillAdding(own, words);
         showDetails();
-        // What the server refused in an earlier try is gone where another value took its place.
-        parts.forEach(({ part, field }, at) => {
-            if (field.value !== before[at]) feedback.clearFieldErrors(part);
-        });
+        showAlready();
+        // What the server refused in an earlier try is gone where another value took its place. A tax
+        // number is checked by the country's rules and the type's.
+        const changed = parts.filter(({ field }, at) => field.value !== before[at]).map(({ field }) => field.name);
+        for (const { part, field } of parts) {
+            const checkedBy = field.name === 'tax_id' ? ['tax_id', 'country', 'type'] : [field.name];
+            if (checkedBy.some(name => changed.includes(name))) feedback.clearFieldErrors(part);
+        }
         return count;
     };
     // Over no other dialog, such as Add seller's, opened while the PDF was read: once that one closes.
@@ -66,12 +80,13 @@
         }
     };
 
-    // Closed, the dialog is back on the contract's type (static/js/ui.js), which is nobody's choice.
-    dialog.addEventListener('close', () => filled.set('type', type.value));
+    // Closed, the dialog is back on Business (static/js/ui.js), and then on the contract's type.
+    dialog.addEventListener('close', () => putBack('type', typeRead.value, typeRead.words));
     // A buyer added empties the dialog, which says nothing of each field.
     adding.addEventListener('reset', () => {
         fillDialog({}, {});
         details.hidden = true;
+        already.hidden = true;
     });
 
     readsPdf(file, (values, sources) => {
