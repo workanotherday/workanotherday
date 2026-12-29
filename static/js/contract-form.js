@@ -37,10 +37,15 @@
     // another seller it is again as the user left it (#invoicing_wanted), also on a form the server
     // refused, as a greyed box is not sent.
     const wanted = byId('invoicing_wanted');
-    const followSeller = () => {
+    const sellersInvoicing = () => {
         const option = chosen(seller);
-        const allowed = !option || option.hasAttribute('data-invoicing');
-        const required = Boolean(option?.hasAttribute('data-taxes'));
+        return {
+            allowed: !option || option.hasAttribute('data-invoicing'),
+            required: Boolean(option?.hasAttribute('data-taxes')),
+        };
+    };
+    const followSeller = () => {
+        const { allowed, required } = sellersInvoicing();
         invoicing.disabled = !allowed || required;
         invoicing.checked = allowed && Boolean(wanted.value);
         if (required) invoicing.checked = true;
@@ -150,6 +155,12 @@
         });
     }
 
-    followSeller();
-    window.addEventListener('pageshow', followSeller);
+    // Going back, a browser may put back the box but not the hidden field, so one not greyed tells it.
+    const shown = () => {
+        const { allowed, required } = sellersInvoicing();
+        if (allowed && !required) wanted.value = invoicing.checked ? '1' : '';
+        followSeller();
+    };
+    shown();
+    window.addEventListener('pageshow', shown);
 })();

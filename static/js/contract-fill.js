@@ -22,19 +22,21 @@ window.fillsContract = (form, kept, names, buyerField) => {
     // The buyer's currency put back in place of a PDF's, which another PDF's may replace.
     let putBack = '';
 
-    // What #currency_chosen goes back to once a rate typed no longer keeps the currency beside it from
-    // following the buyer: nobody's choice, where a PDF had filled the currency in. Null while none does.
-    let heldFrom = null;
+    // A rate typed keeps the currency beside it from following the buyer: #currency_chosen is then HELD,
+    // which a form the server refused brings back, until the rate is left empty.
+    const HELD = 'held';
     const release = () => {
-        if (heldFrom === null) return;
-        currencyChosen.value = heldFrom;
-        heldFrom = null;
+        if (currencyChosen.value === HELD) currencyChosen.value = '';
     };
-    currency.addEventListener('change', () => {
-        heldFrom = null;
-    });
-    form.elements.rate.addEventListener('input', event => {
-        if (!event.target.value.trim()) release();
+    const followBuyer = () => {
+        currency.value = form.elements.namedItem(buyerField).selectedOptions[0]?.dataset.currency ?? '';
+        currency.dispatchEvent(new Event('input'));
+    };
+    form.elements.rate.addEventListener('change', event => {
+        if (event.target.value.trim() || currencyChosen.value !== HELD) return;
+
+        release();
+        if (!filled.has('currency')) followBuyer();
     });
 
     return (values, sources) => {
@@ -42,10 +44,7 @@ window.fillsContract = (form, kept, names, buyerField) => {
         const unitHeld = rateTyped || typed('max_working_days') || typed('max_hours_per_month');
         const held = [...(rateTyped ? ['currency'] : []), ...(unitHeld ? ['unit'] : [])];
         if (!rateTyped) release();
-        else if (heldFrom === null) {
-            heldFrom = filled.has('currency') ? '' : currencyChosen.value;
-            currencyChosen.value = '1';
-        }
+        else if (!currencyChosen.value || filled.has('currency')) currencyChosen.value = HELD;
 
         // The buyer's currency where the PDF states the same becomes the PDF's, so that another buyer
         // doesn't change it beside the PDF's rate.
@@ -69,11 +68,14 @@ window.fillsContract = (form, kept, names, buyerField) => {
             held,
         );
 
-        if (rateTyped) return count;
+        if (rateTyped) {
+            // With no currency there is none to keep.
+            if (!currency.value) release();
+            return count;
+        }
         if (currencyWasFilled && !currency.value) currencyChosen.value = '';
         if (!currencyChosen.value) {
-            currency.value = form.elements.namedItem(buyerField).selectedOptions[0]?.dataset.currency ?? '';
-            currency.dispatchEvent(new Event('input'));
+            followBuyer();
             if (currencyWasFilled) putBack = currency.value;
         }
 

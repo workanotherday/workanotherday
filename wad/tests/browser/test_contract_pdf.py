@@ -245,6 +245,22 @@ def test_a_rate_typed_keeps_the_currency_its_buyer_set(form: Form, user: User) -
     choose(form.page, "buyer", "Alderpine Systems")
     form.holds(rate="800", currency="EUR")
 
+    # Emptied only to type another.
+    form.field("rate").fill("")
+    form.field("rate").fill("900")
+    choose(form.page, "buyer", "Muster GmbH")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.holds(rate="900", currency="EUR")
+
+    # Also on a form the server refused, for its missing end date.
+    form.field("end_date").fill("")
+    form.page.get_by_role("button", name="Create contract").click()
+    expect(form.page.locator("[data-error-summary]")).to_be_visible()
+    form.holds(rate="900", currency="EUR")
+    form.field("rate").fill("")
+    form.field("rate").blur()
+    form.holds(currency="CHF")
+
 
 def test_another_buyer_leaves_the_currency_of_the_pdf_s_rate(form: Form, user: User) -> None:
     """Also where the first buyer had set the same one, which it does again as the PDF goes."""
@@ -360,6 +376,9 @@ def test_a_rate_typed_with_no_currency_gets_none(form: Form, user: User) -> None
     expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
     form.holds(currency="", rate="800")
 
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.holds(currency="CHF", rate="800")
+
 
 def test_a_seller_that_does_not_invoice_leaves_the_next_one_invoiced(form: Form, user: User) -> None:
     Seller.objects.create(
@@ -396,6 +415,18 @@ def test_a_form_refused_under_a_seller_that_greys_invoicing_leaves_the_next_one_
     expect(form.field("invoicing_enabled")).not_to_be_checked()
     choose(form.page, "seller", "Modrzewiak IT")
     expect(form.field("invoicing_enabled")).to_be_checked()
+
+
+def test_enable_invoicing_put_back_by_the_browser_stays(form: Form) -> None:
+    """Going back, Chromium puts back the box and not the hidden field: both are set here."""
+    choose(form.page, "seller", "Modrzewiak IT")
+    form.page.evaluate("""() => {
+        document.getElementById('invoicing_enabled').checked = false;
+        document.getElementById('invoicing_wanted').value = '1';
+        window.dispatchEvent(new Event('pageshow'));
+    }""")
+
+    expect(form.field("invoicing_enabled")).not_to_be_checked()
 
 
 def test_parties_added_since_the_page_was_opened(form: Form, user: User) -> None:
