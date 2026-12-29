@@ -260,11 +260,13 @@
         window.addEventListener('pageshow', () => {
             chosen = select.value;
         });
-        select.addEventListener('change', () => {
+        select.addEventListener('change', event => {
             if (!select.selectedOptions[0]?.hasAttribute('data-add')) {
                 chosen = select.value;
                 return;
             }
+            // Nothing was chosen, so a form listening for what is (static/js/fill-in.js) hears nothing.
+            event.stopPropagation();
             select.value = chosen;
             select.dispatchEvent(new Event('change'));
             document.getElementById(select.dataset.adds).showModal();

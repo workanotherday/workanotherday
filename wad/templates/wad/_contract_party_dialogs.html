@@ -80,7 +80,7 @@ a `change`. Choosing Add opens the dialog and keeps the choice as it was (static
             const select = document.getElementById(form.dataset.for);
             select.querySelector('[data-add]').insertAdjacentHTML('beforebegin', answer.option);
             select.value = select.querySelector('[data-add]').previousElementSibling.value;
-            select.dispatchEvent(new Event('change'));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
 
             form.reset();
             feedback.clearFieldErrors(form);

@@ -1,0 +1,413 @@
+"""A new contract's form filled in from the contract's PDF, as an add-on reads it
+(static/js/contract-pdf.js, contract-fill.js), in a browser."""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import decimal
+from typing import TYPE_CHECKING
+from unittest import mock
+
+import pytest
+from django.urls import reverse
+from playwright.sync_api import expect
+
+from wad import addons, contract_reading
+from wad.contract_reading import Contract as Stated
+from wad.contract_reading import Found
+from wad.models import Buyer, Contract, Seller
+from wad.tests.browser.conftest import choose, dropdown
+from wad.tests.contract_pdfs import CONTRACT, ReadsContracts, contract
+from wad.tests.factories import PARTY_ADDRESS
+from wad.tests.invoice_pdfs import pdf
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from django.contrib.auth.models import User
+    from playwright.sync_api import Locator, Page
+
+    from wad.tests.browser.conftest import PageErrors
+
+pytestmark = pytest.mark.browser
+
+FILLED = "Filled in from the PDF. Check the details."
+BUYER_NOT_FOUND = "The contract's buyer was not found among your buyers. Choose or add it under Buyer."
+BY_THE_HOUR = contract(unit="hour", max_working_days=None, max_hours_per_month=160, rate=decimal.Decimal(95))
+
+
+class Form:
+    """The new contract's form, and the add-on that reads what is chosen on it."""
+
+    def __init__(self, page: Page, addon: ReadsContracts) -> None:
+        self.page = page
+        self.addon = addon
+        self.notice = page.locator("#pdf-notice")
+        # The words of the PDF that its fields were read from.
+        self.words = page.locator("#contract-form .field-note", has_text='"')
+
+    def read(self, stated: Stated | None, sources: dict[str, str] | None = None, notes: tuple[str, ...] = ()) -> None:
+        """Choose a PDF that says `stated`, and wait for the answer to be in the form."""
+        self.addon.found = Found(stated, sources or {}, list(notes))
+        self.page.locator("#file").set_input_files(
+            {"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()}
+        )
+        expect(self.notice).to_be_visible()
+        expect(self.notice).not_to_have_text("Reading the PDF.")
+
+    def clear(self) -> None:
+        self.page.locator("#file").set_input_files([])
+        expect(self.notice).to_be_hidden()
+
+    def field(self, name: str) -> Locator:
+        return self.page.locator(f"#contract-form [name={name}]")
+
+    def holds(self, **values: str) -> None:
+        for name, value in values.items():
+            expect(self.field(name)).to_have_value(value)
+
+    def adding_a_buyer(self) -> Locator:
+        """The dialog Add buyer opens."""
+        dropdown(self.page, "buyer").click()
+        self.page.locator("[data-actions]").get_by_role("button", name="Add buyer").click()
+
+        return self.page.locator("#new-buyer-dialog")
+
+    def pressed(self, unit: str) -> None:
+        """`unit` is the one the buttons show, and the one sent."""
+        self.holds(unit={"Days": "day", "Hours": "hour", "Not tracked": "none"}[unit])
+        expect(self.page.locator("#unit [aria-current=true]")).to_have_text(unit)
+
+
+@pytest.fixture
+def seller(user: User) -> Seller:
+    return Seller.objects.create(
+        user=user, name="Modrzewiak IT", address=PARTY_ADDRESS, country="PL", nip="5206611611", invoicing_enabled=True
+    )
+
+
+def _buyer(user: User, name: str = "Muster GmbH", country: str = "DE", tax_id: str = "811111111") -> Buyer:
+    return Buyer.objects.create(user=user, name=name, address=PARTY_ADDRESS, country=country, tax_id=tax_id)
+
+
+@pytest.fixture
+def form(logged_in: Page, user: User, seller: Seller) -> Iterator[Form]:  # noqa: ARG001 - for the account's seller
+    """Of an account with the contract's seller, and a Swiss buyer, which is not the contract's."""
+    _buyer(user, "Alderpine Systems", "CH", "")
+    addon = ReadsContracts(Found(CONTRACT))
+    with mock.patch.object(addons, "installed", return_value=[addon]):
+        logged_in.goto(reverse("contract_create"))
+        yield Form(logged_in, addon)
+
+
+def test_a_contract_with_parties_the_account_has_fills_in_the_form(form: Form, user: User, seller: Seller) -> None:
+    """Both are chosen, so the rest of the form shows, filled in, and is saved."""
+    buyer = _buyer(user)
+    form.page.reload()
+    expect(form.page.locator("#file")).to_have_accessible_name(f"Fill in from a contract {ReadsContracts.NOTE}")
+    expect(form.page.get_by_role("heading", name="Time")).to_be_hidden()
+
+    form.read(CONTRACT)
+
+    expect(form.notice).to_have_text(FILLED)
+    expect(dropdown(form.page, "seller")).to_contain_text("Modrzewiak IT")
+    expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
+    expect(dropdown(form.page, "currency")).to_contain_text("EUR")
+    expect(form.page.get_by_role("heading", name="Time")).to_be_visible()
+    form.pressed("Days")
+    form.holds(
+        name="Muster GmbH",
+        start_date="2027-01-01",
+        end_date="2027-12-31",
+        max_working_days="220",
+        working_hours_per_day="7",
+        rate="750.50",
+    )
+    expect(form.page.locator("#cap-left")).to_have_text("leaves 41 days off a year")
+
+    form.page.get_by_role("button", name="Create contract").click()
+    expect(form.page.get_by_text("Contract created.")).to_be_visible()
+
+    saved = Contract.objects.get()
+    assert (saved.seller, saved.buyer, saved.unit, saved.max_working_days) == (seller, buyer, "day", 220)
+    assert (saved.rate, saved.currency, saved.working_hours_per_day) == (decimal.Decimal("750.50"), "EUR", 7)
+    assert (saved.start_date, saved.end_date) == (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31))
+
+
+def test_a_buyer_the_account_does_not_have(form: Form) -> None:
+    """The rest shows, filled in, once the user chooses one, whose currency doesn't replace the PDF's. One
+    chosen before the PDF is not asked for again."""
+    form.read(CONTRACT)
+
+    expect(form.notice.locator("p")).to_have_text([FILLED, BUYER_NOT_FOUND])
+    expect(dropdown(form.page, "seller")).to_contain_text("Modrzewiak IT")
+    form.holds(buyer="")
+    expect(form.page.get_by_role("heading", name="Time")).to_be_hidden()
+
+    choose(form.page, "buyer", "Alderpine Systems")
+
+    expect(form.page.get_by_role("heading", name="Time")).to_be_visible()
+    form.holds(currency="EUR", rate="750.50", max_working_days="220", working_hours_per_day="7")
+
+    form.read(CONTRACT)
+    expect(form.notice).to_have_text(FILLED)
+    expect(dropdown(form.page, "buyer")).to_contain_text("Alderpine Systems")
+
+
+def test_two_buyers_with_the_contract_s_tax_number(form: Form, user: User) -> None:
+    for name in ("Muster GmbH", "Muster again"):
+        _buyer(user, name)
+    form.page.reload()
+
+    form.read(CONTRACT)
+
+    expect(form.notice.locator("p")).to_have_text([FILLED, contract_reading.SEVERAL_BUYERS])
+    form.holds(buyer="", name="Muster GmbH")
+
+
+def test_a_contract_by_the_hour_redraws_the_unit(form: Form, user: User) -> None:
+    _buyer(user)
+    form.page.reload()
+
+    form.read(BY_THE_HOUR)
+
+    form.pressed("Hours")
+    expect(form.page.get_by_label("Max hours a month")).to_be_visible()
+    expect(form.page.get_by_label("Max working days a year")).to_be_hidden()
+    expect(form.page.get_by_text("Hourly rate")).to_be_visible()
+    form.holds(max_hours_per_month="160", max_working_days="", rate="95")
+
+    form.clear()
+
+    form.pressed("Days")
+    form.holds(max_hours_per_month="", rate="", working_hours_per_day="8")
+
+
+def test_nothing_typed_or_chosen_is_replaced(form: Form, user: User) -> None:
+    _buyer(user)
+    form.page.reload()
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("name").fill("Mine")
+    form.field("start_date").fill("2027-02-01")
+    form.field("working_hours_per_day").fill("6")
+
+    form.read(CONTRACT)
+
+    expect(form.notice).to_have_text(FILLED)
+    expect(dropdown(form.page, "buyer")).to_contain_text("Alderpine Systems")
+    form.holds(name="Mine", start_date="2027-02-01", end_date="2027-12-31", working_hours_per_day="6")
+
+    form.clear()
+    form.holds(name="Mine", start_date="2027-02-01", end_date="", working_hours_per_day="6")
+
+
+def test_no_figure_goes_beside_a_unit_the_user_chose(form: Form) -> None:
+    """Unless it is the contract's too. Days, pressed while already shown, is as much a choice as any."""
+    form.page.locator("#unit [data-value=hour]").dispatch_event("click")
+
+    form.read(CONTRACT)
+    form.pressed("Hours")
+    form.holds(rate="", max_working_days="", max_hours_per_month="", currency="EUR", end_date="2027-12-31")
+
+    form.read(BY_THE_HOUR)
+    form.holds(rate="95", max_hours_per_month="160")
+
+    form.page.locator("#unit [data-value=day]").dispatch_event("click")
+    form.read(BY_THE_HOUR)
+    form.pressed("Days")
+    form.holds(rate="", max_hours_per_month="", max_working_days="")
+
+
+def test_a_figure_typed_keeps_its_unit_and_currency(form: Form, user: User) -> None:
+    """Typed beside those of the PDF before, or as a day's, which a contract by the hour would make an
+    hour's."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT)
+    form.field("rate").fill("800")
+
+    form.read(dataclasses.replace(BY_THE_HOUR, currency="USD"))
+
+    form.pressed("Days")
+    form.holds(rate="800", currency="EUR", max_hours_per_month="", max_working_days="")
+
+    form.page.reload()
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("max_working_days").fill("200")
+    form.read(BY_THE_HOUR)
+    form.pressed("Days")
+    form.holds(max_working_days="200", rate="")
+
+
+def test_no_rate_goes_beside_a_currency_that_is_not_the_contract_s(form: Form) -> None:
+    """Chosen by the user, or set by a buyer chosen before the PDF."""
+    choose(form.page, "seller", "Modrzewiak IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.holds(currency="CHF")
+
+    form.read(CONTRACT)
+    form.holds(currency="CHF", rate="", max_working_days="220")
+
+    choose(form.page, "currency", "USD")
+    form.read(CONTRACT)
+    form.holds(currency="USD", rate="", max_working_days="220")
+
+    form.read(contract(currency="USD"))
+    form.holds(currency="USD", rate="750.50")
+
+
+def test_the_words_each_field_was_read_from(form: Form, user: User) -> None:
+    """Under the field, or the buttons, once where the rate and its currency share them. They go as the
+    field changes, or the PDF."""
+    _buyer(user)
+    form.page.reload()
+    form.read(
+        CONTRACT,
+        {
+            "seller_nip": "NIP 520-661-16-11",
+            "buyer_tax_id": "USt-IdNr. DE 811 111 111",
+            "buyer_name": "Muster GmbH",
+            "start_date": "from <b>1 January</b> 2027",
+            "unit": "for each day worked",
+            "max_working_days": "at most 220 days",
+            "hours_per_day": "7 hours a day",
+            "rate": "EUR 750.50 a day",
+            "currency": "EUR 750.50 a day",
+        },
+    )
+
+    under = {
+        "[data-dropdown-drawn]:has(#seller)": "NIP 520-661-16-11",
+        "[data-dropdown-drawn]:has(#buyer)": "USt-IdNr. DE 811 111 111",
+        "#name": "Muster GmbH",
+        "#start_date": "from <b>1 January</b> 2027",
+        "[data-fields-row]:has(#unit)": "for each day worked",
+        "div:has(> #max_working_days)": "at most 220 days",
+        "#working_hours_per_day": "7 hours a day",
+        "[data-fields-row]:has(#rate)": "EUR 750.50 a day",
+    }
+    for field, words in under.items():
+        expect(form.page.locator(f"{field} + .field-note")).to_have_text(f'"{words}"')
+    expect(form.words).to_have_count(len(under))
+
+    # Add buyer, cancelled, changes nothing.
+    form.adding_a_buyer().get_by_role("button", name="Cancel").click()
+    expect(form.words).to_have_count(len(under))
+
+    form.field("name").fill("Mine")
+    form.page.get_by_role("button", name="Hours", exact=True).click()
+    choose(form.page, "buyer", "Alderpine Systems")
+    expect(form.words).to_have_count(len(under) - 3)
+
+    form.clear()
+    expect(form.words).to_have_count(0)
+
+
+def test_another_pdf_replaces_what_the_last_one_filled_in(form: Form, user: User) -> None:
+    """The buyer too, also once Add buyer was opened and cancelled, and the unit. What the second
+    doesn't state is emptied."""
+    _buyer(user)
+    _buyer(user, "Cloud Inc.", "US", "12-3456789")
+    form.page.reload()
+    form.read(CONTRACT)
+    expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
+    form.adding_a_buyer().get_by_role("button", name="Cancel").click()
+
+    form.read(
+        dataclasses.replace(
+            BY_THE_HOUR,
+            buyer_name="Cloud Inc.",
+            buyer_country="US",
+            buyer_tax_id="123456789",
+            currency="USD",
+            end_date=None,
+            hours_per_day=None,
+        )
+    )
+
+    expect(dropdown(form.page, "buyer")).to_contain_text("Cloud Inc.")
+    form.pressed("Hours")
+    form.holds(
+        name="Cloud Inc.", end_date="", currency="USD", rate="95", max_working_days="", working_hours_per_day="8"
+    )
+
+
+def test_a_buyer_added_is_the_user_s(form: Form, user: User) -> None:
+    """In place of the PDF's, whose words go, and another PDF leaves it."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT, {"buyer_tax_id": "DE 811 111 111"})
+    expect(form.words).to_have_count(1)
+    dialog = form.adding_a_buyer()
+    dialog.get_by_label("Name *").fill("Birch Ltd")
+    choose(form.page, "new-buyer-country", "Canada")
+    dialog.get_by_role("button", name="Add buyer").click()
+
+    expect(dropdown(form.page, "buyer")).to_contain_text("Birch Ltd")
+    expect(form.words).to_have_count(0)
+    form.read(CONTRACT)
+    expect(dropdown(form.page, "buyer")).to_contain_text("Birch Ltd")
+
+
+def test_no_pdf_chosen_empties_the_form_and_the_currency_follows_the_buyer_again(form: Form) -> None:
+    form.read(CONTRACT)
+    form.holds(currency="EUR", currency_chosen="1")
+
+    form.clear()
+
+    form.holds(seller="", name="", start_date="", currency="", rate="", max_working_days="", working_hours_per_day="8")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.holds(currency="CHF")
+
+
+def test_the_currency_of_a_buyer_the_pdf_chose_goes_with_it(form: Form, user: User) -> None:
+    """A contract that states none is offered in its buyer's, which another's doesn't keep."""
+    _buyer(user)
+    form.page.reload()
+    form.read(contract(currency=""))
+    form.holds(currency="EUR", rate="")
+
+    form.read(contract(buyer_tax_id="", currency="USD"))
+
+    form.holds(buyer="", currency="USD", rate="750.50")
+
+
+def test_a_form_the_server_refused_keeps_what_was_filled_in(form: Form, user: User) -> None:
+    """And still knows it from what was typed, so another PDF replaces it."""
+    _buyer(user)
+    form.page.reload()
+    form.read(BY_THE_HOUR)
+    form.field("end_date").fill("")
+    form.field("name").fill("Mine")
+
+    form.page.get_by_role("button", name="Create contract").click()
+
+    expect(form.page.locator("[data-error-summary]")).to_be_visible()
+    expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
+    form.pressed("Hours")
+    form.holds(rate="95", currency="EUR", max_hours_per_month="160", working_hours_per_day="7", end_date="")
+
+    form.read(contract(currency="USD", hours_per_day=None))
+
+    form.pressed("Days")
+    form.holds(name="Mine", rate="750.50", currency="USD", max_hours_per_month="", max_working_days="220")
+    form.holds(working_hours_per_day="8", end_date="2027-12-31")
+
+
+def test_a_contract_nothing_was_read_from(form: Form, page_errors: PageErrors) -> None:
+    form.read(None)
+    expect(form.notice).to_have_text(contract_reading.UNREADABLE)
+
+    form.read(Stated())
+    expect(form.notice).to_have_text("Nothing filled in.")
+
+    form.read(Stated(), notes=("The contract is not signed.",))
+    expect(form.notice).to_have_text("The contract is not signed.")
+
+    form.page.route("**/contracts/read/", lambda route: route.abort())
+    page_errors.expect_failure("/contracts/read/")
+    form.read(CONTRACT)
+    expect(form.notice).to_have_text("Not read. Choose the PDF again, or enter the details below.")

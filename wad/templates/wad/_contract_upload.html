@@ -1,0 +1,24 @@
+{% load feedback %}
+{% comment %}
+A contract's PDF, on a form that makes a contract: choosing one fills in the form
+(static/js/pdf-upload.js), and the notice under it says what to know of the contract. Drawn only where
+an add-on reads contracts (`contract_reading.reader`), whose note, `reader_note`, is under the file:
+
+    {% if reader_note %}{% include "wad/_contract_upload.html" %}{% endif %}
+
+It goes inside the form it fills in, once on a page. The file has no name, as it is not sent with the
+form.
+{% endcomment %}
+<div>
+    <div id="file-field">
+        <label for="file" id="file-label" class="form-label">Fill in from a contract</label>
+        <input type="file" id="file" accept=".pdf,application/pdf" class="file-input" aria-labelledby="file-label file-note" data-reads="{% url 'contract_read' %}">
+        <p id="file-note" class="field-note">{{ reader_note }}</p>
+    </div>
+    <div id="pdf-notice" class="notice mt-3" role="status" hidden></div>
+    {% comment %}
+    Which fields a PDF filled in, and with what, so another PDF replaces them on a form the server
+    refused too. Saved nowhere.
+    {% endcomment %}
+    <input type="hidden" id="contract-filled" name="contract_filled" value="{% kept "contract_filled" %}">
+</div>

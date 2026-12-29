@@ -1,7 +1,7 @@
 {% extends "wad/base.html" %}
 {% load feedback hint money static wad_filters %}
 {% block title %}{% if purchase %}Purchase {{ purchase.invoice_number }}{% else %}Add purchase{% endif %} - {{ seller.name }} - Work Another Day{% endblock %}
-{% block scripts %}<script src="{% static 'js/purchase-form.js' %}" defer></script>{% if not purchase %}<script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/purchase-pdf.js' %}" defer></script>{% endif %}{% endblock %}
+{% block scripts %}<script src="{% static 'js/purchase-form.js' %}" defer></script>{% if not purchase %}<script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/pdf-upload.js' %}" defer></script><script src="{% static 'js/purchase-pdf.js' %}" defer></script>{% endif %}{% endblock %}
 
 {% comment %}
 A purchase, as the form that adds or changes it: the invoice's PDF, who it was bought from, the

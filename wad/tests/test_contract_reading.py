@@ -404,6 +404,31 @@ class RequestTests(ContractReadingTestCase):
 
         assert addon.given == []
 
+    def test_only_the_form_making_a_contract_offers_the_upload(self) -> None:
+        """Also drawn again after it was refused, still knowing what a PDF filled in."""
+        seller, buyer = self._seller(), self._buyer()
+        made = Contract.objects.create(
+            user=self.user,
+            seller=seller,
+            buyer=buyer,
+            name="Made",
+            start_date=datetime.date(2027, 1, 1),
+            end_date=datetime.date(2027, 12, 31),
+        )
+        self._install(ReadsContracts(Found(CONTRACT)))
+        new = reverse("contract_create")
+        refused = self.client.post(new, {"contract_filled": '{"unit": "hour"}'})
+
+        for page in (self.client.get(new), refused):
+            self.assertContains(page, f'data-reads="{reverse("contract_read")}"', count=1)
+            self.assertContains(page, f'<p id="file-note" class="field-note">{ReadsContracts.NOTE}</p>', html=True)
+        self.assertContains(refused, 'value="{&quot;unit&quot;: &quot;hour&quot;}"')
+        self.assertNotContains(self.client.get(reverse("contract_settings", kwargs={"pk": made.pk})), "data-reads")
+
+        self._install()
+        for script in ("data-reads", "contract-pdf", "fill-in"):
+            self.assertNotContains(self.client.get(new), script)
+
     def test_the_files_the_forms_refuse(self) -> None:
         addon = ReadsContracts(Found(CONTRACT))
         self._install(addon)

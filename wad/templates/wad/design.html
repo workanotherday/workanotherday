@@ -259,6 +259,8 @@ building only the classes it finds in the templates.
                     <label for="specimen-file" class="form-label">JPK_EWP file</label>
                     <input type="file" id="specimen-file" accept=".xml" class="file-input">
                 </div>
+                {% comment %} A contract's PDF, which fills in the form it is on, as the page draws it. {% endcomment %}
+                {% include "wad/_contract_upload.html" with reader_note="The PDF is read elsewhere." %}
                 {% comment %} A file read on the page, as a wizard's step reads one, with what it read or why it was refused under it. {% endcomment %}
                 <div class="flex flex-col gap-5">
                     <div>
