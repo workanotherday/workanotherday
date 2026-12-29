@@ -34,14 +34,15 @@
 
     // A contract is invoiced only under a seller that invoices, and always under one with taxes
     // enabled, so all of that seller's revenue reaches its register. Greyed, it says why, and under
-    // another seller it is again as it was.
-    let invoiced = invoicing.checked;
+    // another seller it is again as the user left it (#invoicing_wanted), also on a form the server
+    // refused, as a greyed box is not sent.
+    const wanted = byId('invoicing_wanted');
     const followSeller = () => {
         const option = chosen(seller);
         const allowed = !option || option.hasAttribute('data-invoicing');
         const required = Boolean(option?.hasAttribute('data-taxes'));
         invoicing.disabled = !allowed || required;
-        invoicing.checked = allowed && invoiced;
+        invoicing.checked = allowed && Boolean(wanted.value);
         if (required) invoicing.checked = true;
         byId('invoicing-reason').textContent = allowed ? 'The seller has taxes enabled.' : 'Enable invoicing on the seller first.';
         follow();
@@ -137,7 +138,7 @@
         preview();
     });
     invoicing.addEventListener('change', () => {
-        invoiced = invoicing.checked;
+        wanted.value = invoicing.checked ? '1' : '';
         follow();
     });
     email.addEventListener('change', follow);
@@ -150,8 +151,5 @@
     }
 
     followSeller();
-    window.addEventListener('pageshow', () => {
-        if (!invoicing.disabled) invoiced = invoicing.checked;
-        followSeller();
-    });
+    window.addEventListener('pageshow', followSeller);
 })();

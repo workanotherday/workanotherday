@@ -125,6 +125,10 @@ that is never empty then names in data-default what it holds on a new contract, 
                     <div>
                         <label class="choice"><input type="checkbox" class="check" id="invoicing_enabled" name="invoicing_enabled" value="1"{% if invoicing_enabled %} checked{% endif %}>Enable invoicing</label>
                         <span class="reason" id="invoicing-reason"></span>
+                        {% comment %} Whether the user has it ticked, posted back as the box is not while a seller greys it. {% endcomment %}
+                        {% with wanted=invoicing_enabled|yesno:"1," %}
+                        <input type="hidden" id="invoicing_wanted" name="invoicing_wanted" value="{% kept "invoicing_wanted" wanted %}">
+                        {% endwith %}
                     </div>
                     <div data-needs-invoicing class="flex flex-col gap-5">
                         <div>

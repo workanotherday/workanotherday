@@ -242,6 +242,8 @@ def test_a_rate_typed_keeps_the_currency_its_buyer_set(form: Form, user: User) -
     form.read(contract(buyer_tax_id="", currency="USD"))
 
     form.holds(buyer="", rate="800", currency="EUR")
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.holds(rate="800", currency="EUR")
 
 
 def test_another_buyer_leaves_the_currency_of_the_pdf_s_rate(form: Form, user: User) -> None:
@@ -302,7 +304,9 @@ def test_a_figure_typed_keeps_its_unit_and_currency(form: Form, user: User) -> N
     form.holds(max_working_days="200", rate="")
 
 
-def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form) -> None:
+def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form, user: User) -> None:
+    _buyer(user)
+    form.page.reload()
     choose(form.page, "seller", "Modrzewiak IT")
     choose(form.page, "buyer", "Alderpine Systems")
     form.field("max_working_days").fill("200")
@@ -324,6 +328,13 @@ def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form) -> No
     form.field("rate").fill("")
     form.read(contract(currency="USD"))
     form.holds(currency="USD", rate="750.50")
+
+    form.field("rate").fill("800")
+    form.clear()
+    choose(form.page, "seller", "Modrzewiak IT")
+    form.field("rate").fill("")
+    choose(form.page, "buyer", "Muster GmbH")
+    form.holds(currency="EUR")
 
 
 def test_a_cap_half_typed_keeps_its_unit(form: Form) -> None:
@@ -367,6 +378,24 @@ def test_a_seller_that_does_not_invoice_leaves_the_next_one_invoiced(form: Form,
     form.field("invoicing_enabled").uncheck()
     form.read(CONTRACT)
     expect(form.field("invoicing_enabled")).not_to_be_checked()
+
+
+def test_a_form_refused_under_a_seller_that_greys_invoicing_leaves_the_next_one_as_it_was(
+    form: Form, user: User
+) -> None:
+    Seller.objects.create(
+        user=user, name="Birch IT", address=PARTY_ADDRESS, country="PL", nip="5260001246", invoicing_enabled=False
+    )
+    form.page.reload()
+    choose(form.page, "seller", "Birch IT")
+    choose(form.page, "buyer", "Alderpine Systems")
+
+    form.page.get_by_role("button", name="Create contract").click()
+
+    expect(form.page.locator("[data-error-summary]")).to_be_visible()
+    expect(form.field("invoicing_enabled")).not_to_be_checked()
+    choose(form.page, "seller", "Modrzewiak IT")
+    expect(form.field("invoicing_enabled")).to_be_checked()
 
 
 def test_parties_added_since_the_page_was_opened(form: Form, user: User) -> None:
