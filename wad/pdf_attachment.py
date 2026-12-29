@@ -11,6 +11,7 @@ import resource
 import sys
 
 import pypdf
+from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
 # The names the standards give the XML, compared in small letters.
 NAMES = {"factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"}
@@ -50,16 +51,22 @@ def main() -> None:
 
 
 def _holds_files(reader: pypdf.PdfReader) -> bool:
-    """Whether a PDF whose list of attachments is empty holds a file all the same: one that only the
-    document, a page or a comment refers to. Raises where the list is empty because it is malformed."""
-    if reader.root_object.get("/AF"):
-        return True
-    for page in reader.pages:
-        if page.get("/AF"):
-            return True
-        for annotation in page.get("/Annots") or ():
-            if annotation.get_object().get("/Subtype") == "/FileAttachment":
-                return True
+    """Whether a PDF whose list of attachments is empty holds a file all the same: one that something else
+    refers to, such as the document, a page or a comment, or nothing does. Raises where the list is empty
+    because it is malformed."""
+    numbers = [(number, generation) for generation, entries in reader.xref.items() for number in entries]
+    numbers += [(number, 0) for number in reader.xref_objStm]
+    for number, generation in numbers:
+        parts = [reader.get_object(IndirectObject(number, generation, reader))]
+        while parts:
+            part = parts.pop()
+            if isinstance(part, DictionaryObject):
+                # The entry by which anything that refers to a file names its content.
+                if "/EF" in part:
+                    return True
+                parts.extend(part.values())
+            elif isinstance(part, ArrayObject):
+                parts.extend(part)
 
     # Read again, as pypdf otherwise skips what is malformed.
     reader.strict = True

@@ -200,6 +200,8 @@ def test_a_pdf_an_addon_reads_shows_the_words_each_field_was_read_from(add_purch
         expect(page.locator("[data-dropdown-drawn]:has(#supplier_country) + .field-note")).to_be_visible()
         expect(page.locator("[data-fields-row]:has(#amount) + .field-note")).to_be_visible()
 
+        choose(page, "supplier_country", "Germany")
+        expect(words).to_have_count(4)
         page.get_by_label("Number *", exact=True).fill("R-201")
         expect(page.locator("#invoice_number + .field-note")).to_have_count(0)
         page.get_by_label("Total *").fill("100")

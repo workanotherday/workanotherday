@@ -95,7 +95,7 @@ def read(seller: Seller, pdf: bytes, *, note_shown: str) -> Reading:
 
     if isinstance(invoice, factur_x.NoFiles):
         reader = addons.purchase_reader(seller)
-        found = reader.read(pdf) if reader and reader.note == note_shown else Found(None)
+        found = reader.read(pdf) if reader and note_shown and reader.note == note_shown else Found(None)
     else:
         found = Found(invoice)
 

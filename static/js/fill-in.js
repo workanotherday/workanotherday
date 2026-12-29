@@ -12,7 +12,8 @@
 // default, where there is nothing for it now. Each field set hears "change", as if typed into, so
 // what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
 // holds the words values were read from: they are quoted under each field filled, until it changes
-// or `fill` is called again. Fields drawn as one row that were read from the same words show them once.
+// or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
+// row that were read from the same words show them once.
 window.fillsIn = (form, kept) => {
     const filled = new Map();
     const quoted = new Map();
@@ -40,7 +41,7 @@ window.fillsIn = (form, kept) => {
     const drawSources = () => {
         for (const { line } of notes) line.remove();
         notes = [];
-        for (const [name, words] of quoted) {
+        for (const [name, { words }] of quoted) {
             const drawn = feedback.drawnAs(form.elements.namedItem(name));
             const above = notes.filter(note => note.drawn === drawn);
             const text = `"${words}"`;
@@ -56,7 +57,11 @@ window.fillsIn = (form, kept) => {
 
     const changed = event => {
         if (filled.delete(event.target.name)) keep();
-        if (quoted.delete(event.target.name)) drawSources();
+        const { name, value } = event.target;
+        if (!quoted.has(name) || quoted.get(name).value === value) return;
+
+        quoted.delete(name);
+        drawSources();
     };
     form.addEventListener('input', changed);
     form.addEventListener('change', changed);
@@ -77,7 +82,7 @@ window.fillsIn = (form, kept) => {
             if (!field || (field.value.trim() && !untouched.includes(field))) continue;
 
             put(field, value);
-            if (field.value && sources[name]) quoted.set(name, sources[name]);
+            if (field.value && sources[name]) quoted.set(name, { words: sources[name], value: field.value });
             count += 1;
         }
 

@@ -18,7 +18,7 @@ import pypdf
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NullObject, NumberObject, TextStringObject
 
 from wad import addons, factur_x, pdf_attachment, purchase_reading, purchases, turns, uploads, views
 from wad.models import Purchase, Seller
@@ -510,7 +510,7 @@ class AddonTests(PurchaseReadingTestCase):
                 assert read == {"fields": {}, "notes": said, "sources": {}}
 
     def test_a_pdf_that_holds_a_file_is_not_given_to_an_addon(self) -> None:
-        """Read or not, and wherever the file is: attached, or referred to by the document, a page or a comment."""
+        """Read or not, and wherever the file is: attached, or referred to by anything else, or by nothing."""
         addon = Reads(purchase_reading.Found(invoice(number="FROM-ADDON")))
         self._installed(addon)
 
@@ -523,11 +523,32 @@ class AddonTests(PurchaseReadingTestCase):
             "a file of the document": _with_file_of_document(),
             "a file of a page": _with_file_of_page(),
             "a file in a comment": _with_file_in_comment(),
+            "a file of a link": _with_file_of_link(),
+            "a file nothing refers to": _written(_with_file_outside_list()[0]),
         }.items():
             with self.subTest(title):
                 read = self._sent(content, NOTED).json()
 
                 assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
+        assert addon.given == []
+
+    def test_a_pdf_with_empty_lists_of_files_and_comments_is_given_to_an_addon(self) -> None:
+        """As a program that took the files or the comments out leaves it."""
+        addon = Reads(purchase_reading.Found(invoice()))
+        self._installed(addon)
+
+        assert self._sent(_with_empty_lists(), NOTED).json()["fields"] == FILLED
+        assert len(addon.given) == 1
+
+    def test_an_addon_without_a_note_is_given_no_pdf(self) -> None:
+        """The page then says nothing of it."""
+        addon = Reads(purchase_reading.Found(invoice()))
+        self._installed(addon)
+
+        with patch.object(Reads, "NOTE", ""):
+            read = self._sent(pdf()).json()
+
+        assert read == {"fields": {}, "notes": [purchase_reading.UNREADABLE], "sources": {}}
         assert addon.given == []
 
     def test_a_pdf_that_can_t_be_opened_is_not_given_to_an_addon(self) -> None:
@@ -692,6 +713,31 @@ def _with_file_in_comment() -> bytes:
         }
     )
     writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(comment)])
+
+    return _written(writer)
+
+
+def _with_file_of_link() -> bytes:
+    writer, file = _with_file_outside_list()
+    link = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Link"),
+            NameObject("/Rect"): ArrayObject([NumberObject(0)] * 4),
+            NameObject("/AF"): ArrayObject([file]),
+        }
+    )
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(link)])
+
+    return _written(writer)
+
+
+def _with_empty_lists() -> bytes:
+    """A PDF without a file, whose document refers to an empty list of them, and a page to a comment that
+    is null."""
+    writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    writer.root_object[NameObject("/AF")] = writer._add_object(ArrayObject())
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(NullObject()), NullObject()])
 
     return _written(writer)
 
