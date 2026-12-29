@@ -18,7 +18,7 @@ from django.core.exceptions import ImproperlyConfigured
 if TYPE_CHECKING:
     import datetime
     import threading
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from django.contrib.auth.models import User
     from django.core.mail import EmailMessage
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from wad.mcp.tools import Tool
     from wad.models import EmailReminders, Invoice, Purchase, Seller
     from wad.notifications import Notification, Reminder
+    from wad.purchase_reading import Found
 
 
 class EmailKind(NamedTuple):
@@ -48,6 +49,16 @@ class SettingsCard(NamedTuple):
 
     template: str
     context: dict[str, object]
+
+
+class PdfReader[Answer](NamedTuple):
+    """What reads a kind of document from a PDF, to fill a form in: the note that the form shows under its
+    file field before a file is chosen, and the function that takes the PDF's bytes. A PDF chosen under
+    another note, such as an older one, or none is not read, so the note changes only when what it says does. The
+    function raises nothing: a read that failed answers without a document."""
+
+    note: str
+    read: Callable[[bytes], Answer]
 
 
 class Addon(AppConfig):
@@ -180,6 +191,12 @@ class Addon(AppConfig):
         """Called when an invoice or a purchase is saved without a payment date, whether or not it had
         one."""
 
+    def purchase_reader(self, seller: Seller) -> PdfReader[Found] | None:  # noqa: ARG002
+        """What reads the invoice of a purchase of the seller's where its PDF holds no file, so no XML
+        (`wad.purchase_reading`), or None where it reads none for this seller. A read that failed
+        answers a `Found` without an invoice. The first add-on that gives a reader is used."""
+        return None
+
     def calendar_events(
         self,
         user: User,  # noqa: ARG002
@@ -261,3 +278,8 @@ def joined[T](own: dict[str, T], added: Iterable[dict[str, T]]) -> dict[str, T]:
 def email_kinds_for(user: User) -> dict[str, EmailKind]:
     """The add-ons' kinds of reminder email offered to this account, by their keys."""
     return joined({}, (addon.email_kinds_for(user) for addon in installed()))
+
+
+def purchase_reader(seller: Seller) -> PdfReader[Found] | None:
+    """The reader of the first add-on that gives one for a purchase of the seller's."""
+    return next(filter(None, (addon.purchase_reader(seller) for addon in installed())), None)

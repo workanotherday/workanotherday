@@ -49,6 +49,13 @@
         });
     };
 
+    // The whole of what a field is drawn as, which a line under it goes after: a row of fields as
+    // one (data-fields-row), a dropdown, or a field joined to what it works out to.
+    const drawnAs = field =>
+        field.closest('[data-fields-row]') ??
+        field.closest('[data-dropdown-drawn]') ??
+        (field.classList.contains('field-joined') ? field.parentElement : field);
+
     // One field in error: outlined red with its message under it, as the server draws one, in
     // place of any message it had. Answers the field, or nothing where it is not there.
     const markField = (root, id, message) => {
@@ -61,10 +68,7 @@
         const line = made('field-error');
         line.id = `${id}-error`;
         line.querySelector('span').textContent = message;
-        // Under the whole of what the field is drawn as: a dropdown, or a field joined to what
-        // it works out to.
-        const drawn = field.closest('[data-dropdown-drawn]') ?? (field.classList.contains('field-joined') ? field.parentElement : field);
-        drawn.after(line);
+        drawnAs(field).after(line);
         return field;
     };
 
@@ -140,7 +144,7 @@
         name?.replaceWith(...name.childNodes);
     };
 
-    window.feedback = { toast, showFieldErrors, clearFieldErrors, busy, idle, NOT_SAVED };
+    window.feedback = { toast, showFieldErrors, clearFieldErrors, drawnAs, busy, idle, NOT_SAVED };
 
     // A form being sent is marked as well as its button, so it is not sent again from a field or
     // from a button standing outside it. A form whose answer is a file the browser saves leaves

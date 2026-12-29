@@ -1,9 +1,10 @@
 // Add purchase's PDF (wad/purchase_form.html): choosing a file sends it to be read, and what the
-// invoice says goes into the form (fill-in.js), the file staying chosen for the form to send.
+// invoice says goes into the form (fill-in.js), the file staying chosen for the form to send, with the
+// words it was read from under each field where the answer has them.
 // Nothing typed is replaced. What an earlier PDF filled in and nobody has changed since goes as another
-// is chosen, also on a form the server refused (#pdf-filled), so one invoice's details are never sent
-// with another's PDF. The notice under the file says what to know of the invoice, or that it can't be
-// read.
+// is chosen, or none, also on a form the server refused (#pdf-filled), so one invoice's details are
+// never sent with another's PDF. The notice under the file says what to know of the invoice, or that it
+// can't be read.
 (() => {
     const file = document.querySelector('[data-reads]');
     if (!file) return;
@@ -36,13 +37,13 @@
         setDefault(currency, event.target.value === 'PL' ? 'PLN' : 'EUR');
     });
 
-    const fillFromPdf = ({ amount: total, ...values }) => {
+    const fillFromPdf = ({ amount: total, ...values }, sources) => {
         // A total goes with its currency: one typed makes the currency beside it the user's too, and
         // the PDF's stays out where the user chose another currency than the PDF's.
         if (amount.value.trim() && !filled.has('amount')) filled.delete('currency');
         const inItsCurrency = filled.has('currency') || values.currency === currency.value;
 
-        const count = fill(total && inItsCurrency ? { ...values, amount: total } : values);
+        const count = fill(total && inItsCurrency ? { ...values, amount: total } : values, sources);
 
         for (const answer of deductAnswers) {
             if (deduct.value) answer.setAttribute('aria-current', String(answer.dataset.value === deduct.value));
@@ -54,13 +55,13 @@
 
     file.addEventListener('change', async () => {
         feedback.clearFieldErrors(fileField);
+        fillFromPdf({});
         const [pdf] = file.files;
         if (!pdf) {
             say([]);
             return;
         }
 
-        fillFromPdf({});
         say(['Reading the PDF.'], 'neutral');
         const sent = new FormData();
         sent.append('file', pdf);
@@ -89,7 +90,7 @@
             return;
         }
 
-        const count = fillFromPdf(answer.fields);
+        const count = fillFromPdf(answer.fields, answer.sources);
         say([...(count ? [FILLED] : []), ...answer.notes], answer.notes.length ? '' : 'success');
     });
 })();

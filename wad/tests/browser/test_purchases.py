@@ -5,17 +5,18 @@ from __future__ import annotations
 
 import datetime
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from wad import purchase_reading, purchases
+from wad import addons, purchase_reading, purchases
 from wad.models import Purchase, Seller, VatReturn
 from wad.tests.browser.conftest import choose, dropdown
 from wad.tests.clock import today_is
 from wad.tests.factories import seal_token
-from wad.tests.invoice_pdfs import cii, pdf, vat
+from wad.tests.invoice_pdfs import Reads, cii, invoice, pdf, vat
 from wad.tests.ksef import talking_to
 from wad.tests.supplier_invoices import supplier_invoice, taken
 
@@ -111,9 +112,7 @@ def add_purchase(logged_in: Page, user: User) -> Iterator[Page]:
 
 
 def _choose_pdf(page: Page, content: bytes) -> None:
-    page.get_by_label("PDF", exact=True).set_input_files(
-        {"name": "invoice.pdf", "mimeType": "application/pdf", "buffer": content}
-    )
+    page.locator("#file").set_input_files({"name": "invoice.pdf", "mimeType": "application/pdf", "buffer": content})
 
 
 def test_a_pdf_fills_in_the_form_and_is_saved_with_it(add_purchase: Page) -> None:
@@ -140,6 +139,100 @@ def test_a_pdf_fills_in_the_form_and_is_saved_with_it(add_purchase: Page) -> Non
     purchase = Purchase.objects.get(invoice_number="R-200")
     assert (str(purchase.amount), purchase.currency, purchase.deduct) == ("100.10", "PLN", True)
     assert purchase.file.name == "invoice.pdf"
+
+
+def test_no_pdf_chosen_empties_what_the_last_one_filled_in(add_purchase: Page) -> None:
+    """But not what was typed."""
+    page = add_purchase
+    page.get_by_label("Description").fill("Web server")
+    _choose_pdf(page, pdf(cii(currency="USD")))
+    expect(page.get_by_label("Total *")).to_have_value("100.10")
+
+    page.get_by_label("PDF", exact=True).set_input_files([])
+
+    expect(page.locator("#pdf-notice")).to_be_hidden()
+    for label in ("Name *", "Total *", "Invoice date *", "Service period ends *"):
+        expect(page.get_by_label(label)).to_have_value("")
+    expect(dropdown(page, "currency")).to_contain_text("EUR")
+    expect(page.locator("#deduct-value")).to_have_value("")
+    expect(page.get_by_label("Description")).to_have_value("Web server")
+
+
+def test_a_pdf_an_addon_reads_shows_the_words_each_field_was_read_from(add_purchase: Page) -> None:
+    """The add-on's note shows before a file is chosen. The words are under their field, once where two
+    fields drawn as one share them, and go as it is typed into, or as the PDF is taken away."""
+    page = add_purchase
+    addon = Reads(
+        purchase_reading.Found(
+            invoice(),
+            {
+                "supplier_country": "10115 Berlin, <b>Germany</b>",
+                "number": "Invoice no. R-200",
+                "issued_on": "Date: 1 Dec 2026",
+                "total": "Total EUR 100.10",
+                "currency": "Total EUR 100.10",
+            },
+        )
+    )
+    file_field = page.locator("#file-field")
+    words = page.locator("form .field-note", has_text='"')
+    expect(file_field.get_by_text(Reads.NOTE)).to_have_count(0)
+
+    with mock.patch.object(addons, "installed", return_value=[addon]):
+        page.reload()
+        expect(file_field.get_by_text(Reads.NOTE)).to_be_visible()
+        expect(page.locator("#file")).to_have_accessible_name(f"PDF {Reads.NOTE}")
+        expect(words).to_have_count(0)
+
+        _choose_pdf(page, pdf())
+
+        expect(page.locator("#pdf-notice")).to_have_text("Filled in from the PDF. Check the details.")
+        expect(page.get_by_label("Number *", exact=True)).to_have_value("R-200")
+        expect(words).to_have_text(
+            [
+                '"10115 Berlin, <b>Germany</b>"',
+                '"Invoice no. R-200"',
+                '"Total EUR 100.10"',
+                '"Date: 1 Dec 2026"',
+            ]
+        )
+        expect(page.locator("#invoice_number + .field-note")).to_have_text('"Invoice no. R-200"')
+        expect(page.locator("[data-dropdown-drawn]:has(#supplier_country) + .field-note")).to_be_visible()
+        expect(page.locator("[data-fields-row]:has(#amount) + .field-note")).to_be_visible()
+
+        choose(page, "supplier_country", "Germany")
+        expect(words).to_have_count(4)
+        page.get_by_label("Number *", exact=True).fill("R-201")
+        expect(page.locator("#invoice_number + .field-note")).to_have_count(0)
+        page.get_by_label("Total *").fill("100")
+        expect(page.locator("[data-fields-row]:has(#amount) + .field-note")).to_be_visible()
+        choose(page, "currency", "USD")
+        expect(words).to_have_count(2)
+
+        page.locator("#file").set_input_files([])
+
+    expect(words).to_have_count(0)
+    expect(page.get_by_label("Invoice date *")).to_have_value("")
+    expect(page.get_by_label("Number *", exact=True)).to_have_value("R-201")
+
+
+def test_another_pdf_takes_the_words_of_the_last_one_away(add_purchase: Page) -> None:
+    """Also those of a currency that stays as the user typed the total beside it."""
+    page = add_purchase
+    polish_vat = invoice(vat_rates=frozenset({None}), currency="USD")
+    addon = Reads(purchase_reading.Found(polish_vat, {"number": "No. R-200", "currency": "US dollars"}))
+    words = page.locator("form .field-note", has_text='"')
+    with mock.patch.object(addons, "installed", return_value=[addon]):
+        page.reload()
+        _choose_pdf(page, pdf())
+        expect(words).to_have_text(['"No. R-200"', '"US dollars"'])
+        page.get_by_label("Total *").fill("100")
+
+        _choose_pdf(page, pdf(cii(number="R-201")))
+
+        expect(page.get_by_label("Number *", exact=True)).to_have_value("R-201")
+        expect(words).to_have_count(0)
+        expect(dropdown(page, "currency")).to_contain_text("USD")
 
 
 def test_what_was_typed_stays(add_purchase: Page) -> None:

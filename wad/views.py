@@ -4788,8 +4788,9 @@ TOO_MANY_READS = "Too many PDFs read. Enter the details below, or try again in a
 @require_POST
 def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
     """What the PDF posted fills in the form adding a purchase with, and what to say of the invoice
-    (static/js/purchase-pdf.js). Nothing is stored. An account that has had too many read is told so in
-    place of what its PDF says."""
+    (static/js/purchase-pdf.js). Nothing is stored. The form says in the query which note it showed of
+    an add-on that reads PDFs. An account that has had too many read is told so in place of what its PDF
+    says."""
     seller = _vat_payer(request, pk)
     pdf, refusal = _purchase_pdf_sent(request)
     if pdf is None:
@@ -4800,7 +4801,9 @@ def purchase_read(request: AuthenticatedHttpRequest, pk: str) -> JsonResponse:
 
     _, content = pdf
 
-    return JsonResponse(dataclasses.asdict(purchase_reading.read(seller, content)))
+    reading = purchase_reading.read(seller, content, note_shown=request.GET.get("note", ""))
+
+    return JsonResponse(dataclasses.asdict(reading))
 
 
 def purchase_edit(request: AuthenticatedHttpRequest, pk: str) -> HttpResponse:
@@ -4927,6 +4930,7 @@ def _purchase_form(
     # A tick taken off is not sent, so a form refused is read from what was sent alone.
     shown = request.POST if errors else stored
     back_year = (purchase.vat_month.year if purchase else None) or _named_year(request) or today_in_poland().year
+    reader = None if purchase else addons.purchase_reader(seller)
 
     return render(
         request,
@@ -4940,6 +4944,7 @@ def _purchase_form(
             "from_poland": shown.get("supplier_country") == POLAND,
             "ksef_number": ksef_number or stored.get("ksef_number", ""),
             "offered_ksef_number": ksef_number,
+            "reader_note": reader.note if reader else "",
             # What the months offered depend on (static/js/purchase-form.js): those filed, the one that deducts
             # the purchase already, and the one that deducts the invoice a correction names.
             "filed": " ".join(f"{month:%Y-%m}" for month in sorted(purchases.months_filed(seller))),
