@@ -11,7 +11,7 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 from wad import addons, figures, lengths, models, purchase_reading
-from wad.countries import COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number
+from wad.countries import BRITISH_CODES, COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number
 from wad.currencies import CURRENCY_CODES
 from wad.models import Buyer, Seller, TimeUnit
 from wad.nip import bare_nip, valid_nip
@@ -121,15 +121,17 @@ def read(user: User, pdf: bytes) -> Reading:
 
 
 def _seller(user: User, contract: Contract) -> tuple[dict[str, str], str]:
-    """The seller's fields, and what to say of it. It is chosen by its NIP alone."""
+    """The seller's fields, and what to say of it. It is chosen by its NIP alone, and where no seller has
+    a NIP, there is none for the contract's to differ from."""
     nip = bare_nip(contract.seller_nip)
     if not valid_nip(nip):
         return {}, ""
 
     sellers = list(Seller.objects.filter(user=user))
     same = [seller for seller in sellers if bare_nip(seller.nip) == nip]
+    other = not same and any(seller.nip for seller in sellers)
 
-    return {"nip": nip, "seller": str(same[0].pk) if len(same) == 1 else ""}, OTHER_NIP if sellers and not same else ""
+    return {"nip": nip, "seller": str(same[0].pk) if len(same) == 1 else ""}, OTHER_NIP if other else ""
 
 
 def _buyer(user: User, contract: Contract) -> tuple[dict[str, str], str]:
@@ -205,8 +207,11 @@ def _rate(rate: decimal.Decimal | None) -> str:
 
 def _comparable(country: str, number: str) -> str:
     """A buyer's tax number as it is compared with another of its country, in capitals: an EU country's
-    without its prefix, keeping the + and * it may have, and any other's letters and digits alone."""
+    without its prefix, keeping the + and * it may have, and any other's letters and digits alone, a
+    British one's without its prefix."""
     if country in EU_COUNTRY_CODES:
         return bare_vat_number(country, number).upper()
 
-    return "".join(character for character in number if character.isalnum()).upper()
+    bare = "".join(character for character in number if character.isalnum()).upper()
+
+    return bare[2:] if country in BRITISH_CODES and bare.startswith(BRITISH_CODES) else bare

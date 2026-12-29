@@ -165,8 +165,11 @@ class ReadTests(ContractReadingTestCase):
 
     def test_no_seller_has_the_contract_s_nip(self) -> None:
         """Another account's is not found. An account without a seller, which the wizard sets up, is not
-        told of it, nor is one whose contract states no valid NIP."""
+        told of it, nor is one whose sellers have no NIP, or whose contract states no valid one."""
         self._seller(self.other)
+        assert self._read() == Reading(FILLED, [], {})
+
+        self._seller(nip="")
         assert self._read() == Reading(FILLED, [], {})
 
         self._seller(nip="1234563218")
@@ -187,6 +190,10 @@ class ReadTests(ContractReadingTestCase):
             ("GR", "123456789", "EL 123456789"),
             ("PL", "1234563218", "PL 123-456-32-18"),
             ("CH", "CHE-123.456.789", "che 123 456 789"),
+            ("GB", "123456789", "GB 123 456 789"),
+            ("GB", "GB123456789", "123 456 789"),
+            ("XI", "123456789", "XI 123 456 789"),
+            ("XI", "GB123456789", "XI 123 456 789"),
         ):
             with self.subTest(stored=stored, stated=stated):
                 buyer = self._buyer(tax_id=stored, country=country)

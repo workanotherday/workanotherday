@@ -1,5 +1,6 @@
 """How much of a file uploaded is taken: a JPK_EWP or a KEDU file from the tool kept before the first
-month in Work Another Day (`wad.entries.upload`, `wad.dra_import`), or a purchase's PDF.
+month in Work Another Day (`wad.entries.upload`, `wad.dra_import`), or the PDF of a purchase or a
+contract.
 
 Django reads a multipart body, and stores its files, before any view can look at them, and the
 CSRF check reads it before the login does, so a limit in the view comes after the storage it is
@@ -19,7 +20,7 @@ from django.core.files.uploadhandler import FileUploadHandler, SkipFile
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-# An invoice's PDF is seldom more than a megabyte.
+# An invoice's PDF is seldom more than a megabyte. A contract's is held to the same size.
 LARGEST = 5 * 1024 * 1024
 
 # How much of a file of records is taken: a JPK_EWP, a KEDU or an XLSX. A year of 5,000 documents, each

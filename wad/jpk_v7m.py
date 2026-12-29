@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Final
 from lxml import etree
 
 from wad import schema
+from wad.countries import BRITISH_CODES
 from wad.feedback import listed
 
 if TYPE_CHECKING:
@@ -52,9 +53,6 @@ PRODUCED_BY: Final = "Work Another Day"
 
 # What the form states for a business with no tax number.
 NO_NUMBER: Final = "BRAK"
-
-# The United Kingdom and Northern Ireland, whose codes British VAT numbers are written with.
-BRITISH_CODES: Final = ("GB", "XI")
 
 # The first month the form takes.
 FIRST_MONTH: Final = (2026, 2)
