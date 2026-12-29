@@ -534,6 +534,7 @@ class AddonTests(PurchaseReadingTestCase):
             "a file of a link": _with_file_of_link(),
             "a file nothing refers to": _written(_with_file_outside_list()[0]),
             "a file's content alone": _with_content_alone(),
+            "a file whose content is gone": _with_content_gone(),
         }.items():
             with self.subTest(title):
                 read = self._sent(content, NOTED).json()
@@ -745,8 +746,15 @@ def _with_content_alone() -> bytes:
     writer = pypdf.PdfWriter(io.BytesIO(pdf()))
     content = DecodedStreamObject()
     content.set_data(cii())
-    content[NameObject("/Type")] = NameObject("/EmbeddedFile")
+    content[NameObject("/Type")] = writer._add_object(NameObject("/EmbeddedFile"))
     writer._add_object(content)
+
+    return _written(writer)
+
+
+def _with_content_gone() -> bytes:
+    writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    writer._add_object(DictionaryObject({NameObject("/EF"): writer._add_object(NullObject())}))
 
     return _written(writer)
 

@@ -11,7 +11,7 @@ import resource
 import sys
 
 import pypdf
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, StreamObject
 
 # The names the standards give the XML, compared in small letters.
 NAMES = {"factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"}
@@ -64,7 +64,8 @@ def _holds_files(reader: pypdf.PdfReader) -> bool:
         while parts:
             part = parts.pop()
             if isinstance(part, DictionaryObject):
-                if part.get("/Type") == "/EmbeddedFile" or _names_content(part):
+                # Looked up by [], as get() gives a reference as it is.
+                if ("/Type" in part and part["/Type"] == "/EmbeddedFile") or _names_content(part):
                     return True
                 parts.extend(part.values())
             elif isinstance(part, ArrayObject):
@@ -77,14 +78,15 @@ def _holds_files(reader: pypdf.PdfReader) -> bool:
 
 
 def _names_content(part: DictionaryObject) -> bool:
-    """Whether a dictionary is what refers to a file. Another may have the same key for a font."""
+    """Whether a dictionary is what refers to a file, its content there or not. Another may have the same
+    key for a font, which has none of a file's."""
     if "/EF" not in part:
         return False
 
-    # Not with get(), which gives a reference as it is.
-    contents = part["/EF"]
+    named = part["/EF"]
+    a_font = isinstance(named, DictionaryObject) and not isinstance(named, StreamObject) and CONTENTS.isdisjoint(named)
 
-    return isinstance(contents, DictionaryObject) and not CONTENTS.isdisjoint(contents)
+    return not a_font
 
 
 if __name__ == "__main__":
