@@ -106,6 +106,8 @@ class ReadTests(ContractReadingTestCase):
             ({"unit": "none"}, {"unit", "max_working_days", "rate"}),
             ({"unit": "month"}, {"unit", "max_working_days", "rate"}),
             ({"currency": "XXX"}, {"currency", "rate"}),
+            ({"rate": D("1E+1000000000")}, {"rate"}),
+            ({"rate": D("1E-1000000000")}, {"rate"}),
         ):
             with self.subTest(stated):
                 assert self._left_out(**stated) == fields
@@ -213,6 +215,12 @@ class ReadTests(ContractReadingTestCase):
                 assert "buyer" not in read.fields
                 assert read.fields["buyer-name"] == "Muster GmbH"
                 assert read.notes == []
+
+    def test_an_irish_number_is_told_from_another_by_its_sign(self) -> None:
+        self._buyer(tax_id="8*12345A", country="IE")
+
+        assert "buyer" not in self._read(buyer_country="IE", buyer_tax_id="IE8+12345A").fields
+        assert "buyer" in self._read(buyer_country="IE", buyer_tax_id="IE 8*12345A").fields
 
     def test_two_buyers_with_the_contract_s_tax_number(self) -> None:
         """Nothing of the buyer is filled in but the contract's name."""

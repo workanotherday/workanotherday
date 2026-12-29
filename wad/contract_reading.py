@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
-from wad import addons, lengths, models, purchase_reading
+from wad import addons, figures, lengths, models, purchase_reading
 from wad.countries import COUNTRY_NAMES, EU_COUNTRY_CODES, bare_vat_number
 from wad.currencies import CURRENCY_CODES
 from wad.models import Buyer, Seller, TimeUnit
@@ -176,7 +176,7 @@ def _terms(contract: Contract) -> dict[str, str]:
         "max_working_days": _count(contract.max_working_days) if unit == TimeUnit.DAY else "",
         "max_hours_per_month": _count(contract.max_hours_per_month) if unit == TimeUnit.HOUR else "",
         "currency": currency,
-        "rate": f"{contract.rate:f}" if unit and currency and contract.rate is not None else "",
+        "rate": _rate(contract.rate) if unit and currency else "",
         "working_hours_per_day": _count(contract.hours_per_day),
     }
 
@@ -197,9 +197,16 @@ def _count(number: int | None) -> str:
     return "" if number is None else str(number)
 
 
-def _comparable(country: str, number: str) -> str:
-    """A buyer's tax number as it is compared with another of its country: its letters and digits alone,
-    in capitals, without the prefix of an EU country."""
-    bare = bare_vat_number(country, number) if country in EU_COUNTRY_CODES else number
+def _rate(rate: decimal.Decimal | None) -> str:
+    """The rate in full, empty where that is longer than any figure the forms take: a misread exponent
+    could fill the memory with digits."""
+    return "" if rate is None or abs(rate.adjusted()) > figures.LONGEST else f"{rate:f}"
 
-    return "".join(character for character in bare if character.isalnum()).upper()
+
+def _comparable(country: str, number: str) -> str:
+    """A buyer's tax number as it is compared with another of its country, in capitals: an EU country's
+    without its prefix, keeping the + and * it may have, and any other's letters and digits alone."""
+    if country in EU_COUNTRY_CODES:
+        return bare_vat_number(country, number).upper()
+
+    return "".join(character for character in number if character.isalnum()).upper()
