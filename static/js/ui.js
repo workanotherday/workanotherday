@@ -25,14 +25,22 @@
     };
 
     // A choice in a .segmented group naming a field in data-sets (wad/_new_token.html): the
-    // answer pressed is marked chosen, and its data-value is what the field sends. The field says it
-    // changed, as a select does, for a form that follows it (wad/party_form.html).
+    // data-value of the answer pressed is what the field sends. The field says it changed, as a
+    // select does, for a form that follows it (wad/party_form.html), and the group marks the answer
+    // the field holds on that "change", so one set by a script that says so (static/js/fill-in.js)
+    // is marked as well. Caught on its way down, so it is marked before the form's own scripts hear.
+    const mark = group => {
+        const { value } = byId(group.dataset.sets);
+        for (const each of group.querySelectorAll(':scope > [data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
+    };
     const choose = answer => {
-        for (const each of answer.parentElement.querySelectorAll(':scope > [data-value]')) each.setAttribute('aria-current', String(each === answer));
         const field = byId(answer.parentElement.dataset.sets);
         field.value = answer.dataset.value;
         field.dispatchEvent(new Event('change', { bubbles: true }));
     };
+    document.addEventListener('change', event => {
+        document.querySelectorAll(`[data-sets="${CSS.escape(event.target.id)}"]`).forEach(mark);
+    }, true);
 
     // A dialog closed unsent puts such a group back on its data-resets-to answer, so a choice
     // made in a try that was cancelled is not the one the next try starts on. "close" does not
@@ -237,10 +245,7 @@
 
     // On a page come back to, some browsers put back a hidden field too, whose group then shows it.
     window.addEventListener('pageshow', () => {
-        for (const group of document.querySelectorAll('[data-sets]')) {
-            const { value } = byId(group.dataset.sets);
-            for (const each of group.querySelectorAll(':scope > [data-value]')) each.setAttribute('aria-current', String(each.dataset.value === value));
-        }
+        document.querySelectorAll('[data-sets]').forEach(mark);
     });
 
     // On a page come back to, a select holds what was chosen before leaving it. One that goes to

@@ -9,8 +9,7 @@
     if (!file) return;
 
     const form = file.form;
-    const deductAnswers = document.querySelectorAll('#deduct > [data-value]');
-    const { amount, currency, deduct } = form.elements;
+    const { amount, currency } = form.elements;
 
     const { filled, fill, setDefault } = fillsIn(form, document.getElementById('pdf-filled'));
 
@@ -25,13 +24,6 @@
         if (amount.value.trim() && !filled.has('amount')) filled.delete('currency');
         const inItsCurrency = filled.has('currency') || values.currency === currency.value;
 
-        const count = fill(total && inItsCurrency ? { ...values, amount: total } : values, sources);
-
-        for (const answer of deductAnswers) {
-            if (deduct.value) answer.setAttribute('aria-current', String(answer.dataset.value === deduct.value));
-            else answer.removeAttribute('aria-current');
-        }
-
-        return { count, notes: [] };
+        return { count: fill(total && inItsCurrency ? { ...values, amount: total } : values, sources), notes: [] };
     });
 })();

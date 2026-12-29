@@ -1328,3 +1328,20 @@ class QuickAddTests(TestCase):
         assert f'value="{buyer.pk}"' in response.json()["option"]
         assert buyer.address == ""
         assert buyer.is_business is True
+
+    def test_a_buyer_keeps_the_address_the_tax_number_and_the_email_sent_with_it(self) -> None:
+        self.client.post(
+            reverse("buyer_quick_add"),
+            {
+                "name": "Cloud Inc.",
+                "country": "US",
+                "type": "business",
+                "address": "1 Main St\r\nSpringfield",
+                "tax_id": "12-3456789",
+                "email": "ap@cloud.example",
+            },
+        )
+
+        buyer = Buyer.objects.get(user=self.user)
+        assert buyer.address.splitlines() == ["1 Main St", "Springfield"]
+        assert (buyer.tax_id, buyer.email) == ("12-3456789", "ap@cloud.example")

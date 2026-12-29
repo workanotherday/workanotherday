@@ -275,7 +275,7 @@ def test_another_pdf_replaces_what_the_last_one_filled_in(add_purchase: Page) ->
     expect(total).to_have_value("")
     expect(page.get_by_label("Description")).to_have_value("Web server")
     expect(page.locator("#deduct-value")).to_have_value("")
-    expect(page.get_by_role("group", name="Deduct VAT").locator("[aria-current]")).to_have_count(0)
+    expect(page.get_by_role("group", name="Deduct VAT").locator("[aria-current=true]")).to_have_count(0)
 
 
 def test_another_pdf_after_a_refused_save_replaces_what_the_last_one_filled_in(add_purchase: Page) -> None:

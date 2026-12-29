@@ -1,5 +1,5 @@
 // Fills a form in with what was found elsewhere: in the business register (seller-lookup.js), an
-// invoice's PDF (purchase-pdf.js) or a contract's (contract-fill.js).
+// invoice's PDF (purchase-pdf.js) or a contract's (contract-fill.js, contract-pdf.js).
 //
 // `filled`, a Map by the fields' names, holds what was filled in and nobody has changed since. It is
 // kept in the form's hidden field `kept` and sent with it, so a form the server refused still knows,

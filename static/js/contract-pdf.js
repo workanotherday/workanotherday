@@ -3,11 +3,14 @@
 // it was read from under each field. The file itself is not sent with the form. Nothing typed or
 // chosen is replaced, and what an earlier PDF filled in goes as another is chosen, or none, also on a
 // form the server refused (#contract-filled).
+//
+// A buyer the account does not have is offered in the Add buyer dialog (wad/_quick_add_buyer.html),
+// which opens filled in, a form of its own that the PDF fills in by the same rules. Nothing is added
+// until the user presses Add buyer.
 (() => {
     const file = document.querySelector('#contract-form [data-reads]');
     if (!file) return;
 
-    const BUYER_NOT_FOUND = "The contract's buyer was not found among your buyers. Choose or add it under Buyer.";
     const unlisted = party => `The contract's ${party} is missing from this page. Reload it and choose the PDF again.`;
     const { seller, buyer } = file.form.elements;
     const fill = fillsContract(
@@ -17,16 +20,66 @@
         'buyer',
     );
 
+    const dialog = document.getElementById('new-buyer-dialog');
+    const adding = dialog.querySelector('form');
+    const details = dialog.querySelector('[data-details]');
+    const types = dialog.querySelector('[data-resets-to]');
+    const { type } = adding.elements;
+    const { filled, fill: fillAdding } = fillsIn(adding, document.getElementById('new-buyer-filled'));
+
+    // Shown while any of its fields holds something, so nothing is sent out of sight.
+    const showDetails = () => {
+        details.hidden = ![...details.querySelectorAll('input, textarea')].some(({ value }) => value);
+    };
+    // The buyer's part of what the PDF says, by the names the dialog has.
+    const buyersOwn = given =>
+        Object.fromEntries(
+            ['name', 'country', 'type', 'address', 'tax_id', 'email']
+                .filter(name => given[`buyer-${name}`])
+                .map(name => [name, given[`buyer-${name}`]]),
+        );
+    const fillDialog = (values, sources) => {
+        const own = buyersOwn(values);
+        // What an earlier try was refused for is no longer what the fields hold.
+        feedback.clearFieldErrors(adding);
+        adding.querySelector('[data-errors]').hidden = true;
+        types.dataset.resetsTo = own.type ?? type.dataset.default;
+        const count = fillAdding(own, buyersOwn(sources));
+        showDetails();
+        return count;
+    };
+    // Over no other dialog, such as Add seller's, opened while the PDF was read: once that one closes.
+    const openDialog = () => {
+        const open = document.querySelector('dialog[open]');
+        if (open === dialog) return;
+
+        if (open) open.addEventListener('close', openDialog, { once: true });
+        else if (!buyer.value) dialog.showModal();
+    };
+
+    // Closed, the dialog is back on the contract's type (static/js/ui.js), which is nobody's choice.
+    dialog.addEventListener('close', () => filled.set('type', type.value));
+    // A buyer added empties the dialog, which says nothing of each field.
+    adding.addEventListener('reset', () => {
+        fillDialog({}, {});
+        details.hidden = true;
+    });
+    // On a page come back to, the browser may have put back what the fields held.
+    window.addEventListener('pageshow', showDetails);
+
     readsPdf(file, (values, sources) => {
         // A party added since the page was drawn, in another tab, is not among its options.
         const missing = [seller, buyer].filter(({ name, options }) => values[name] && ![...options].some(({ value }) => value === values[name]));
         const listed = Object.fromEntries(Object.entries(values).filter(([name]) => !missing.some(party => party.name === name)));
         const count = fill(listed, sources);
         const named = Object.keys(values).some(name => name.startsWith('buyer-'));
+        const toAdd = named && !values.buyer && !buyer.value;
+        const inDialog = fillDialog(toAdd ? values : {}, sources);
+        if (toAdd) openDialog();
 
-        const notes = missing.filter(party => !party.value).map(party => unlisted(party.name));
-        if (named && !values.buyer && !buyer.value) notes.push(BUYER_NOT_FOUND);
-
-        return { count, notes };
+        return {
+            count: count + inDialog,
+            notes: missing.filter(party => !party.value).map(party => unlisted(party.name)),
+        };
     });
 })();

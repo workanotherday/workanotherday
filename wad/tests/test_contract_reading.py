@@ -426,7 +426,7 @@ class RequestTests(ContractReadingTestCase):
         self.assertNotContains(self.client.get(reverse("contract_settings", kwargs={"pk": made.pk})), "data-reads")
 
         self._install()
-        for script in ("data-reads", "contract-pdf", "fill-in"):
+        for script in ("data-reads", "contract-pdf", "fill-in", "new-buyer-address"):
             self.assertNotContains(self.client.get(new), script)
 
     def test_the_files_the_forms_refuse(self) -> None:

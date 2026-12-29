@@ -9460,7 +9460,8 @@ def buyer_quick_add(request: AuthenticatedHttpRequest) -> HttpResponse:
 
 
 def _quick_add(request: AuthenticatedHttpRequest, *, is_seller: bool) -> HttpResponse:
-    """Make a party from only what it requires, checked as its own form checks it.
+    """Make a party from what it requires, and what a contract's PDF filled in beside that, checked as its
+    own form checks it.
 
     The contract form stays as it was typed while the dialog is open, so what comes back is the
     option the form adds to its dropdown and chooses, drawn by the partial the form draws its

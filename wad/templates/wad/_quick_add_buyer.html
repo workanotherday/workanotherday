@@ -1,6 +1,11 @@
+{% load hint %}
 {% comment %}
 A buyer made from only what it requires, so the contract form under the dialog keeps what was
 typed into it. The fields are the buyer form's own names, checked as that form checks them.
+
+Where an add-on reads contracts (`reader_note`), a contract's PDF fills the dialog in with a buyer the
+account does not have (static/js/contract-pdf.js). The address, the tax number and the email show only
+where it gave one of them, and are empty otherwise.
 {% endcomment %}
 <form data-quick-add="{% url 'buyer_quick_add' %}" data-for="buyer" novalidate>
     {% csrf_token %}
@@ -21,9 +26,30 @@ typed into it. The fields are the buyer form's own names, checked as that form c
         </div>
         <div>
             <div class="field-head"><span id="new-buyer-type-label">Type <span class="text-red-600" aria-hidden="true">*</span></span></div>
-            <input type="hidden" id="new-buyer-type-value" name="type" value="business">
-            <div id="new-buyer-type" class="segmented" role="group" aria-labelledby="new-buyer-type-label" data-sets="new-buyer-type-value" data-resets-to="business"><button type="button" data-value="business" aria-current="true">Business</button><button type="button" data-value="private" aria-current="false">Private person</button></div>
+            <div data-fields-row>
+                <input type="hidden" id="new-buyer-type-value" name="type" value="business" data-default="business">
+                <div id="new-buyer-type" class="segmented" role="group" aria-labelledby="new-buyer-type-label" data-sets="new-buyer-type-value" data-resets-to="business"><button type="button" data-value="business" aria-current="true">Business</button><button type="button" data-value="private" aria-current="false">Private person</button></div>
+            </div>
         </div>
+        {% if reader_note %}
+        <div data-details class="flex flex-col gap-4" hidden>
+            <div>
+                <div class="field-head"><label for="new-buyer-address">Address</label></div>
+                <textarea id="new-buyer-address" name="address" rows="2"
+                          placeholder="Street and number&#10;Postcode and city" class="field w-full"></textarea>
+            </div>
+            <div class="[form:has([data-value=private][aria-current=true])_&]:hidden">
+                <div class="field-head"><label for="new-buyer-tax_id">Tax number</label>{% hint "hint-new-buyer-tax_id" about="About the tax number" %}In the EU, the VAT number without the country prefix. Checked in VIES.{% endhint %}</div>
+                <input type="text" id="new-buyer-tax_id" name="tax_id" class="field w-full figures">
+            </div>
+            <div>
+                <div class="field-head"><label for="new-buyer-email">Email for invoices</label></div>
+                <input type="email" id="new-buyer-email" name="email" class="field w-full">
+            </div>
+        </div>
+        {% comment %} Which fields a PDF filled in, and with what, so another PDF replaces them. {% endcomment %}
+        <input type="hidden" id="new-buyer-filled">
+        {% endif %}
     </div>
     <div class="mt-5 flex flex-wrap justify-end gap-3">
         <button type="button" data-closes-dialog class="btn btn-secondary">Cancel</button>
