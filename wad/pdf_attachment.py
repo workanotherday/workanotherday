@@ -24,6 +24,9 @@ CPU_SECONDS = 5
 # Hundreds of lines' worth: an invoice of five lines takes some 13 KB.
 LARGEST = 1024 * 1024
 
+# The keys of the entry (/EF) by which anything that refers to a file names its content.
+CONTENTS = {"/F", "/UF", "/DOS", "/Mac", "/Unix"}
+
 # The exit code for a PDF that was read and holds no file: not one that Python ends with itself.
 NO_FILES = 3
 
@@ -53,7 +56,7 @@ def main() -> None:
 def _holds_files(reader: pypdf.PdfReader) -> bool:
     """Whether a PDF whose list of attachments is empty holds a file all the same: one that something else
     refers to, such as the document, a page or a comment, or nothing does. Raises where the list is empty
-    because it is malformed."""
+    because it is malformed, and where any object can't be read, used or not, as it may be a file."""
     numbers = [(number, generation) for generation, entries in reader.xref.items() for number in entries]
     numbers += [(number, 0) for number in reader.xref_objStm]
     for number, generation in numbers:
@@ -61,8 +64,7 @@ def _holds_files(reader: pypdf.PdfReader) -> bool:
         while parts:
             part = parts.pop()
             if isinstance(part, DictionaryObject):
-                # The entry by which anything that refers to a file names its content.
-                if "/EF" in part:
+                if part.get("/Type") == "/EmbeddedFile" or _names_content(part):
                     return True
                 parts.extend(part.values())
             elif isinstance(part, ArrayObject):
@@ -72,6 +74,17 @@ def _holds_files(reader: pypdf.PdfReader) -> bool:
     reader.strict = True
 
     return any(True for _ in reader.attachment_list)
+
+
+def _names_content(part: DictionaryObject) -> bool:
+    """Whether a dictionary is what refers to a file. Another may have the same key for a font."""
+    if "/EF" not in part:
+        return False
+
+    # Not with get(), which gives a reference as it is.
+    contents = part["/EF"]
+
+    return isinstance(contents, DictionaryObject) and not CONTENTS.isdisjoint(contents)
 
 
 if __name__ == "__main__":

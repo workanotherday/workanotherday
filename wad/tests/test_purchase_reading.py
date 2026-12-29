@@ -18,7 +18,15 @@ import pypdf
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NullObject, NumberObject, TextStringObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NullObject,
+    NumberObject,
+    TextStringObject,
+)
 
 from wad import addons, factur_x, pdf_attachment, purchase_reading, purchases, turns, uploads, views
 from wad.models import Purchase, Seller
@@ -525,6 +533,7 @@ class AddonTests(PurchaseReadingTestCase):
             "a file in a comment": _with_file_in_comment(),
             "a file of a link": _with_file_of_link(),
             "a file nothing refers to": _written(_with_file_outside_list()[0]),
+            "a file's content alone": _with_content_alone(),
         }.items():
             with self.subTest(title):
                 read = self._sent(content, NOTED).json()
@@ -732,10 +741,23 @@ def _with_file_of_link() -> bytes:
     return _written(writer)
 
 
+def _with_content_alone() -> bytes:
+    writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    content = DecodedStreamObject()
+    content.set_data(cii())
+    content[NameObject("/Type")] = NameObject("/EmbeddedFile")
+    writer._add_object(content)
+
+    return _written(writer)
+
+
 def _with_empty_lists() -> bytes:
     """A PDF without a file, whose document refers to an empty list of them, and a page to a comment that
-    is null."""
+    is null. A font of it has the name of the entry that refers to a file's content."""
     writer = pypdf.PdfWriter(io.BytesIO(pdf()))
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1")})
+    fonts = DictionaryObject({NameObject("/EF"): writer._add_object(font)})
+    writer.pages[0][NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
     writer.root_object[NameObject("/AF")] = writer._add_object(ArrayObject())
     writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(NullObject()), NullObject()])
 
