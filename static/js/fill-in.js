@@ -11,11 +11,12 @@
 //
 // `fill` puts values, by the fields' names, into the fields still empty, hidden ones included, and
 // nothing typed is replaced. What was filled in before is replaced, and emptied, or set to its
-// default, where there is nothing for it now. Each field set hears "change", as if typed into, so
-// what follows from it follows, but for one already empty or on its default. Answers how many fields were filled. `sources`, by the same names,
+// default, where there is nothing for it now. Each field whose value changes hears "change", as if
+// typed into, so what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
 // holds the words values were read from: they are quoted under each field filled, until it changes
 // or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
-// row that were read from the same words show them once. The fields named in `held` stay as they are in
+// row that were read from the same words show them once. Words of a field shown for some units only
+// (data-unit, tracking.js) are shown with it. The fields named in `held` stay as they are in
 // this call, and one filled in before is still replaced by a later one.
 //
 // `putBack` gives a field that something else has set again, such as a dialog closing (ui.js), what it
@@ -51,14 +52,26 @@ window.fillsIn = (form, kept, { defaults = true } = {}) => {
         for (const { line } of notes) line.remove();
         notes = [];
         for (const [name, { words }] of quoted) {
-            const drawn = feedback.drawnAs(form.elements.namedItem(name));
+            const field = form.elements.namedItem(name);
+            const drawn = feedback.drawnAs(field);
             const above = notes.filter(note => note.drawn === drawn);
             const text = `"${words}"`;
-            if (above.some(note => note.line.textContent === text)) continue;
+            const same = above.find(note => note.line.textContent === text);
+            if (same) {
+                if (!field.dataset.unit) {
+                    delete same.line.dataset.unit;
+                    same.line.hidden = false;
+                }
+                continue;
+            }
 
             const line = document.createElement('p');
             line.className = 'field-note wrap-anywhere';
             line.textContent = text;
+            if (field.dataset.unit) {
+                line.dataset.unit = field.dataset.unit;
+                line.hidden = field.hidden;
+            }
             (above.at(-1)?.line ?? drawn).after(line);
             notes.push({ drawn, line });
         }
@@ -76,10 +89,9 @@ window.fillsIn = (form, kept, { defaults = true } = {}) => {
     form.addEventListener('change', changed);
 
     const put = (field, value, found = true) => {
-        if (found || field.value !== value) {
-            field.value = value;
-            field.dispatchEvent(new Event('change', { bubbles: true }));
-        }
+        const before = field.value;
+        field.value = value;
+        if (field.value !== before) field.dispatchEvent(new Event('change', { bubbles: true }));
         if (field.value) filled.set(field.name, found ? field.value : '');
         else filled.delete(field.name);
     };

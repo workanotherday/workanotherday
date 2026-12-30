@@ -537,9 +537,13 @@
         show(pages().find(page => blocks.indexOf(page) > from));
     };
 
-    // While a contract's PDF is read (setup-pdf.js), Continue is busy, and the page stays once it is, for
-    // what the notice there then says to be seen.
+    // While a contract's PDF is read (setup-pdf.js), Continue and Set up later are busy, and the page stays
+    // once it is, for what the notice there then says to be seen, and so that Check sums up all of it.
     let reading = false;
+    const waits = button => {
+        if (reading) feedback.busy(button);
+        return reading;
+    };
 
     // Continue on Business without a lookup shows the fields it would have filled, empty, to be
     // typed in. On an About you holding something typed in it waits for the register's answer for the
@@ -547,10 +551,7 @@
     // turned on or off since: the page then asks something else. An About you holding nothing typed
     // in, at once or once the answer's województwo has cleared its tax office, is Set up later.
     buttons.next.addEventListener('click', async () => {
-        if (reading) {
-            feedback.busy(buttons.next);
-            return;
-        }
+        if (waits(buttons.next)) return;
         if (current.dataset.step === 'business' && !lookedUp()) {
             afterLookup.setAttribute('data-shown', '');
             redraw();
@@ -571,7 +572,9 @@
         if (passes(current)) move(1);
     });
     buttons.back.addEventListener('click', () => move(-1));
-    buttons.later.addEventListener('click', setUpLater);
+    buttons.later.addEventListener('click', () => {
+        if (!waits(buttons.later)) setUpLater();
+    });
     form.addEventListener('click', event => {
         const edit = event.target.closest('[data-edits], [data-sets-up]');
         if (!edit) return;
@@ -721,7 +724,10 @@
     form.addEventListener('contract-read', event => {
         contractNote = event.detail.note;
         reading = event.detail.reading;
-        if (!reading) feedback.idle(buttons.next);
+        if (reading) return;
+
+        feedback.idle(buttons.next);
+        feedback.idle(buttons.later);
     });
 
     // The start date as the ZUS questions and the pointer to Joining mid-year name it.

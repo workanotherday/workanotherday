@@ -320,6 +320,11 @@ def test_no_tax_number_goes_beside_another_country_in_the_dialog(form: Form) -> 
     form.read(CONTRACT)
 
     form.dialog_holds(name="Muster GmbH", country="CH", tax_id="")
+    form.cancel()
+
+    form.read(contract(buyer_country=""))
+
+    form.dialog_holds(name="Muster GmbH", country="CH", tax_id="")
 
 
 def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> None:
@@ -685,6 +690,25 @@ def test_a_rate_erased_after_another_pdf_follows_the_buyer_s_currency(form: Form
 
     form.read(contract(currency="USD"))
     form.holds(currency="USD", rate="750.50")
+
+
+def test_a_rate_erased_on_a_form_refused_follows_the_buyer_s_currency(form: Form, user: User) -> None:
+    """Not that of a PDF replaced before Create, as on the page that was sent."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT)
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("rate").fill("800")
+    form.read(contract(currency="USD"))
+    form.field("end_date").fill("")
+    form.page.get_by_role("button", name="Create contract").click()
+    expect(form.page.locator("[data-error-summary]")).to_be_visible()
+    form.holds(currency="EUR", rate="800")
+
+    form.field("rate").fill("")
+    form.field("rate").blur()
+
+    form.holds(currency="CHF")
 
 
 def test_a_cap_half_typed_keeps_its_unit(form: Form) -> None:

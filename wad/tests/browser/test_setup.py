@@ -15,6 +15,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from wad import addons, contract_reading
+from wad.contract_reading import Contract as Stated
 from wad.contract_reading import Found
 from wad.models import Buyer, Contract, Seller
 from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back, option
@@ -760,6 +761,59 @@ def test_the_next_page_waits_for_the_pdf(wizard: Wizard, hold: Callable[[str], H
     expect(_heading(page, "Invoicing")).to_be_focused()
 
 
+def test_set_up_later_waits_for_the_pdf_too(wizard: Wizard, hold: Callable[[str], HeldRequests]) -> None:
+    """On a form the server refused, the box at its head opens Client while the PDF is read."""
+    page = wizard.page
+    wizard.read(STATED)
+    wizard.find_my_business()
+    wizard.to_client()
+    page.locator("#buyer-tax_id").fill("123")
+    wizard.to_check()
+    _press(page, "Create")
+    expect(page.locator("[data-error-summary]")).to_be_visible()
+    for _ in range(3):
+        _press(page, "Back")
+    reading = hold(reverse("contract_read"))
+    wizard.choose_pdf()
+    page.locator("[data-error-summary] [data-focuses]").first.click()
+    expect(page.locator("#buyer-tax_id")).to_be_focused()
+    later = page.get_by_role("button", name="Set up later", exact=True)
+
+    later.click()
+
+    expect(later).to_have_attribute("aria-busy", "true")
+    expect(page.locator("#buyer-tax_id")).to_be_visible()
+    reading.release()
+    expect(later).not_to_have_attribute("aria-busy", "true")
+    later.click()
+    expect(_heading(page, "Check and create")).to_be_focused()
+
+
+def test_the_words_of_the_rate_go_with_it(wizard: Wizard) -> None:
+    """Not tracked leaves the currency alone, and only its own words under it."""
+    page = wizard.page
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    for _ in range(3):
+        _press(page, "Back")
+    wizard.read(STATED, {"rate": "750.50 a day", "currency": "in euro"})
+    for _ in range(4):
+        _press(page, "Continue")
+    expect(_heading(page, "Contract")).to_be_focused()
+    rate, currency = page.get_by_text('"750.50 a day"'), page.get_by_text('"in euro"')
+    expect(rate).to_be_visible()
+
+    _press(page, "Not tracked")
+
+    expect(rate).to_be_hidden()
+    expect(currency).to_be_visible()
+    choose(page, "currency", "USD")
+    expect(currency).to_have_count(0)
+    expect(rate).to_be_hidden()
+    _press(page, "Days")
+    expect(rate).to_be_visible()
+
+
 def test_a_pdf_not_read_lets_the_wizard_go_on(
     wizard: Wizard, hold: Callable[[str], HeldRequests], page_errors: PageErrors
 ) -> None:
@@ -819,6 +873,11 @@ def test_no_tax_number_goes_beside_another_country(wizard: Wizard) -> None:
 
     wizard.holds(buyer_name="Muster GmbH", buyer_country="CH", buyer_tax_id="")
 
+    # Nor one whose country was not read.
+    wizard.read(contract(seller_nip=NIP, buyer_country=""))
+
+    wizard.holds(buyer_name="Muster GmbH", buyer_country="CH", buyer_tax_id="")
+
 
 def test_two_buyers_with_the_contract_s_tax_number_leave_the_client_empty(wizard: Wizard, user: User) -> None:
     for name in ("Muster GmbH", "Muster Berlin"):
@@ -865,7 +924,8 @@ def test_leaving_before_create_asks_first_and_saves_nothing(wizard: Wizard) -> N
     assert not Buyer.objects.exists()
 
 
-def test_a_pdf_that_says_nothing_leaves_nothing_to_lose(wizard: Wizard) -> None:
+@pytest.mark.parametrize("stated", [None, Stated(unit="day", buyer_business=True)])
+def test_a_pdf_that_changes_nothing_leaves_nothing_to_lose(wizard: Wizard, stated: Stated | None) -> None:
     asked = []
 
     def accept(dialog: Dialog) -> None:
@@ -873,7 +933,7 @@ def test_a_pdf_that_says_nothing_leaves_nothing_to_lose(wizard: Wizard) -> None:
         dialog.accept()
 
     wizard.page.on("dialog", accept)
-    wizard.read(None)
+    wizard.read(stated)
     _heading(wizard.page, "Your business").click()
 
     wizard.page.goto(reverse("guide"))

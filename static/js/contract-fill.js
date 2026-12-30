@@ -23,20 +23,23 @@ window.fillsContract = (form, kept, names, buyerField) => {
     let putBack = '';
 
     // A rate typed keeps the currency beside it from following the buyer: #currency_chosen is then HELD,
-    // which a form the server refused brings back, until the rate is left empty. The buyer's is then
-    // followed again, also in place of an earlier PDF's.
+    // or HELD_EARLIER where the currency is that of a PDF replaced since, which a form the server refused
+    // brings back, until the rate is left empty. The buyer's is then followed again, also in place of an
+    // earlier PDF's.
     const HELD = 'held';
-    let earlier = false;
+    const HELD_EARLIER = 'held-earlier';
+    const isHeld = () => [HELD, HELD_EARLIER].includes(currencyChosen.value);
     const release = () => {
-        if (currencyChosen.value === HELD) currencyChosen.value = '';
+        if (isHeld()) currencyChosen.value = '';
     };
     const followBuyer = () => {
         currency.value = form.elements.namedItem(buyerField).selectedOptions[0]?.dataset.currency ?? '';
         currency.dispatchEvent(new Event('input'));
     };
     form.elements.rate.addEventListener('change', event => {
-        if (event.target.value.trim() || currencyChosen.value !== HELD) return;
+        if (event.target.value.trim() || !isHeld()) return;
 
+        const earlier = currencyChosen.value === HELD_EARLIER;
         release();
         if (!filled.has('currency') || earlier) followBuyer();
     });
@@ -45,9 +48,9 @@ window.fillsContract = (form, kept, names, buyerField) => {
         const rateTyped = typed('rate');
         const unitHeld = rateTyped || typed('max_working_days') || typed('max_hours_per_month');
         const held = [...(rateTyped ? ['currency'] : []), ...(unitHeld ? ['unit'] : [])];
-        earlier = rateTyped && filled.has('currency') && values.currency !== currency.value;
+        const earlier = filled.has('currency') && values.currency !== currency.value;
         if (!rateTyped) release();
-        else if (!currencyChosen.value || filled.has('currency')) currencyChosen.value = HELD;
+        else if (!currencyChosen.value || isHeld() || filled.has('currency')) currencyChosen.value = earlier ? HELD_EARLIER : HELD;
 
         // The buyer's currency where the PDF states the same becomes the PDF's, so that another buyer
         // doesn't change it beside the PDF's rate.
@@ -89,10 +92,10 @@ window.fillsContract = (form, kept, names, buyerField) => {
 // What of a contract's `values` may go beside what was typed of its buyer in the fields `country` and
 // `taxId`, once an earlier PDF's are gone from them. Nothing typed may be left out of what is saved, or
 // read as another thing: a private person has no tax number (parties.py), and a number goes with its
-// country.
+// country, which the PDF may not say.
 window.besideTypedBuyer = (values, country, taxId) => {
     const kept = { ...values };
     if (kept['buyer-type'] === 'private' && taxId.value.trim()) delete kept['buyer-type'];
-    if (kept['buyer-country'] && country.value && country.value !== kept['buyer-country']) delete kept['buyer-tax_id'];
+    if (country.value && country.value !== kept['buyer-country']) delete kept['buyer-tax_id'];
     return kept;
 };
