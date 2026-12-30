@@ -13,7 +13,7 @@ come back to (autocomplete), as it would without the type and what tells the PDF
     {% csrf_token %}
     <div class="flex flex-col gap-4">
         <p class="notice notice-error" data-errors hidden>Not added. Reload the page and try again.</p>
-        {% if reader_note %}<p class="notice wrap-anywhere" data-already hidden></p>{% endif %}
+        {% if reader_note %}<p class="notice wrap-anywhere" role="status" data-already hidden></p>{% endif %}
         <div>
             <div class="field-head"><label for="new-buyer-name">Name <span class="text-red-600" aria-hidden="true">*</span></label></div>
             <input type="text" id="new-buyer-name" name="name" required autofocus class="field w-full">

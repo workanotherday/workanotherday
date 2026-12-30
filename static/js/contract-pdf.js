@@ -41,14 +41,14 @@
         );
     // What the PDF says of the buyer and the words it was read from, by the names the dialog has.
     let read = { own: {}, words: {} };
-    // One the account has by the same name, which only its tax number would have chosen. It may be
-    // another buyer, so it is shown as the dropdown shows it, with its number.
+    // Those the account has by the same name, which only a tax number would have chosen. They may be
+    // other buyers, so each is shown as the dropdown shows it, with its number.
     const plain = name => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
     const showAlready = () => {
         const name = plain(newName.value);
-        const same = name && Object.keys(read.own).length && [...buyer.options].find(({ dataset }) => plain(dataset.name ?? '') === name);
-        already.hidden = !same;
-        already.textContent = same ? `You already have ${same.text.trim()}. If it is the same buyer, cancel and choose it.` : '';
+        const same = [...buyer.options].filter(({ dataset }) => name && plain(dataset.name ?? '') === name);
+        already.hidden = !same.length || !Object.keys(read.own).length;
+        already.textContent = `If you already have this buyer, cancel and choose it: ${same.map(({ text }) => text.trim()).join(', ')}`;
     };
     newName.addEventListener('input', showAlready);
     const parts = [...adding.querySelectorAll('.field-head')].map(({ parentElement: part }) => ({ part, field: part.querySelector('[name]') }));
