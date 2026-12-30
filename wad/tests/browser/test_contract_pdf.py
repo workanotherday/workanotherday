@@ -17,13 +17,13 @@ from wad import addons, contract_reading
 from wad.contract_reading import Contract as Stated
 from wad.contract_reading import Found
 from wad.models import Buyer, Contract, Seller
-from wad.tests.browser.conftest import choose, dropdown
+from wad.tests.browser.conftest import HeldRequests, choose, dropdown, leave_and_come_back
 from wad.tests.contract_pdfs import CONTRACT, ReadsContracts, contract
 from wad.tests.factories import PARTY_ADDRESS
 from wad.tests.invoice_pdfs import pdf
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from django.contrib.auth.models import User
     from playwright.sync_api import Locator, Page
@@ -33,8 +33,10 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.browser
 
 FILLED = "Filled in from the PDF. Check the details."
-BUYER_NOT_FOUND = "The contract's buyer was not found among your buyers. Choose or add it under Buyer."
 BY_THE_HOUR = contract(unit="hour", max_working_days=None, max_hours_per_month=160, rate=decimal.Decimal(95))
+PRIVATE = contract(
+    buyer_name="Jan Muster", buyer_address="", buyer_business=False, buyer_tax_id="", buyer_email="jan@example.com"
+)
 
 
 class Form:
@@ -50,11 +52,14 @@ class Form:
     def read(self, stated: Stated | None, sources: dict[str, str] | None = None, notes: tuple[str, ...] = ()) -> None:
         """Choose a PDF that says `stated`, and wait for the answer to be in the form."""
         self.addon.found = Found(stated, sources or {}, list(notes))
+        self.choose_pdf()
+        expect(self.notice).to_be_visible()
+        expect(self.notice).not_to_have_text("Reading the PDF.")
+
+    def choose_pdf(self) -> None:
         self.page.locator("#file").set_input_files(
             {"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()}
         )
-        expect(self.notice).to_be_visible()
-        expect(self.notice).not_to_have_text("Reading the PDF.")
 
     def clear(self) -> None:
         self.page.locator("#file").set_input_files([])
@@ -71,8 +76,28 @@ class Form:
         """The dialog Add buyer opens."""
         dropdown(self.page, "buyer").click()
         self.page.locator("[data-actions]").get_by_role("button", name="Add buyer").click()
+        expect(self.dialog).to_be_visible()
 
+        return self.dialog
+
+    @property
+    def dialog(self) -> Locator:
         return self.page.locator("#new-buyer-dialog")
+
+    def dialog_holds(self, **values: str) -> None:
+        """Its fields by name, the type as the one its buttons show too."""
+        for name, value in values.items():
+            expect(self.dialog.locator(f"[name={name}]")).to_have_value(value)
+        if "type" in values:
+            shown = {"business": "Business", "private": "Private person"}[values["type"]]
+            expect(self.dialog.locator("#new-buyer-type [aria-current=true]")).to_have_text(shown)
+
+    def cancel(self) -> None:
+        self.dialog.get_by_role("button", name="Cancel").click()
+        expect(self.dialog).to_be_hidden()
+
+    def add(self) -> None:
+        self.dialog.get_by_role("button", name="Add buyer").click()
 
     def pressed(self, unit: str) -> None:
         """`unit` is the one the buttons show, and the one sent."""
@@ -136,11 +161,12 @@ def test_a_contract_with_parties_the_account_has_fills_in_the_form(form: Form, u
 
 
 def test_a_buyer_the_account_does_not_have(form: Form) -> None:
-    """The rest shows, filled in, once the user chooses one, whose currency doesn't replace the PDF's. One
-    chosen before the PDF is not asked for again."""
+    """The rest shows, filled in, once the user chooses one in place of adding it, whose currency doesn't
+    replace the PDF's. One chosen before the PDF is not asked for again."""
     form.read(CONTRACT)
+    form.cancel()
 
-    expect(form.notice.locator("p")).to_have_text([FILLED, BUYER_NOT_FOUND])
+    expect(form.notice).to_have_text(FILLED)
     expect(dropdown(form.page, "seller")).to_contain_text("Modrzewiak IT")
     form.holds(buyer="")
     expect(form.page.get_by_role("heading", name="Time")).to_be_hidden()
@@ -153,6 +179,280 @@ def test_a_buyer_the_account_does_not_have(form: Form) -> None:
     form.read(CONTRACT)
     expect(form.notice).to_have_text(FILLED)
     expect(dropdown(form.page, "buyer")).to_contain_text("Alderpine Systems")
+    expect(form.dialog).to_be_hidden()
+    form.adding_a_buyer()
+    form.dialog_holds(name="", country="", type="business")
+
+
+def test_a_buyer_the_account_does_not_have_is_added_from_the_dialog(form: Form, user: User) -> None:
+    """Which opens filled in, each field with the words it was read from. Opened again, it is empty."""
+    form.read(
+        CONTRACT,
+        {
+            "buyer_name": "zwischen der Muster GmbH",
+            "buyer_country": "Deutschland",
+            "buyer_business": "GmbH",
+            "buyer_address": "Musterstr. 1, 10115 Berlin",
+            "buyer_tax_id": "USt-IdNr. DE 811 111 111",
+            "buyer_email": "Rechnungen an billing@example.com",
+        },
+    )
+
+    expect(form.dialog).to_be_visible()
+    form.dialog_holds(
+        name="Muster GmbH",
+        country="DE",
+        type="business",
+        address="Musterstr. 1\n10115 Berlin",
+        tax_id="811111111",
+        email="billing@example.com",
+    )
+    under = {
+        "#new-buyer-name": "zwischen der Muster GmbH",
+        "[data-dropdown-drawn]:has(#new-buyer-country)": "Deutschland",
+        "[data-fields-row]:has(#new-buyer-type)": "GmbH",
+        "#new-buyer-address": "Musterstr. 1, 10115 Berlin",
+        "#new-buyer-tax_id": "USt-IdNr. DE 811 111 111",
+        "#new-buyer-email": "Rechnungen an billing@example.com",
+    }
+    for field, words in under.items():
+        expect(form.dialog.locator(f"{field} + .field-note")).to_have_text(f'"{words}"')
+    assert not Buyer.objects.filter(user=user, name="Muster GmbH").exists()
+
+    form.add()
+
+    expect(form.dialog).to_be_hidden()
+    expect(dropdown(form.page, "buyer")).to_contain_text("Muster GmbH")
+    expect(form.page.get_by_role("heading", name="Time")).to_be_visible()
+    form.pressed("Days")
+    form.holds(currency="EUR", rate="750.50", max_working_days="220", working_hours_per_day="7")
+    buyer = Buyer.objects.get(user=user, name="Muster GmbH")
+    assert buyer.address.splitlines() == ["Musterstr. 1", "10115 Berlin"]
+    assert (buyer.country, buyer.is_business) == ("DE", True)
+    assert (buyer.tax_id, buyer.email) == ("811111111", "billing@example.com")
+
+    form.adding_a_buyer()
+    form.dialog_holds(name="", country="", type="business", address="", tax_id="", email="")
+    expect(dropdown(form.page, "new-buyer-country")).to_have_text("Choose a country")
+    expect(form.dialog.locator("#new-buyer-address")).to_be_hidden()
+    expect(form.dialog.locator(".field-note")).to_have_count(0)
+
+
+def test_a_private_person_is_added_as_one(form: Form, user: User) -> None:
+    form.read(PRIVATE)
+    form.dialog_holds(name="Jan Muster", type="private")
+    expect(form.dialog.get_by_label("Tax number", exact=True)).to_be_hidden()
+
+    form.add()
+
+    expect(dropdown(form.page, "buyer")).to_contain_text("Jan Muster")
+    assert Buyer.objects.get(user=user, name="Jan Muster").is_business is False
+    form.adding_a_buyer()
+    form.dialog_holds(name="", type="business")
+
+
+def test_the_dialog_cancelled_keeps_what_the_contract_filled_in(form: Form, user: User) -> None:
+    """The type too, whichever was pressed before the cancel, and another PDF replaces it all."""
+    form.read(PRIVATE, {"buyer_business": "a private person"})
+    form.cancel()
+    assert Buyer.objects.filter(user=user).count() == 1
+
+    form.adding_a_buyer()
+    form.dialog_holds(name="Jan Muster", country="DE", type="private", email="jan@example.com")
+    form.dialog.get_by_role("button", name="Business").click()
+    form.dialog_holds(type="business")
+    form.cancel()
+    form.adding_a_buyer()
+    form.dialog_holds(type="private")
+    expect(form.dialog.locator("[data-fields-row] + .field-note")).to_have_text('"a private person"')
+    form.cancel()
+
+    form.read(contract(buyer_country="AT", buyer_email=""))
+    form.dialog_holds(name="Muster GmbH", country="AT", type="business", address="Musterstr. 1\n10115 Berlin", email="")
+    form.cancel()
+
+    form.read(PRIVATE)
+    form.dialog_holds(name="Jan Muster", country="DE", type="private", address="", tax_id="")
+    form.cancel()
+
+    form.clear()
+    form.adding_a_buyer()
+    form.dialog_holds(name="", country="", type="business", address="", tax_id="", email="")
+    expect(form.dialog.locator("#new-buyer-email")).to_be_hidden()
+
+
+def test_a_type_pressed_in_a_try_cancelled_is_not_kept_from_the_contract(form: Form) -> None:
+    form.adding_a_buyer().get_by_role("button", name="Private person").click()
+    form.cancel()
+
+    form.read(CONTRACT)
+
+    form.dialog_holds(type="business")
+    form.cancel()
+    form.read(PRIVATE)
+    form.dialog_holds(type="private")
+
+
+def test_what_was_typed_in_the_dialog_stays(form: Form, user: User) -> None:
+    """Where another PDF comes, and out of sight never: a detail typed keeps the three shown."""
+    form.read(CONTRACT)
+    form.dialog.get_by_label("Email for invoices").fill("ap@example.com")
+    form.cancel()
+
+    form.read(contract(buyer_name="Birch Ltd", buyer_address="", buyer_tax_id="", buyer_email=""))
+
+    form.dialog_holds(name="Birch Ltd", address="", tax_id="", email="ap@example.com")
+    expect(form.dialog.locator("#new-buyer-email")).to_be_visible()
+    form.add()
+    expect(dropdown(form.page, "buyer")).to_contain_text("Birch Ltd")
+    assert Buyer.objects.get(user=user, name="Birch Ltd").email == "ap@example.com"
+
+
+def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> None:
+    form.read(Stated(buyer_name="Birch Ltd"))
+
+    form.dialog_holds(name="Birch Ltd", country="", type="business")
+    expect(form.dialog.locator("#new-buyer-address")).to_be_hidden()
+
+
+def test_the_notice_says_so_of_a_contract_that_filled_in_the_dialog_alone(form: Form) -> None:
+    form.read(Stated(buyer_country="DE"))
+
+    form.dialog_holds(name="", country="DE", type="business")
+    form.cancel()
+    expect(form.notice).to_have_text(FILLED)
+    form.holds(seller="", buyer="", name="")
+
+
+def test_a_dialog_the_server_refused_says_so_under_its_fields(form: Form) -> None:
+    """Until another value takes its place, which a PDF's does not do to one typed."""
+    form.read(CONTRACT, {"buyer_email": "billing@example.com"})
+    form.dialog.get_by_label("Email for invoices").fill("billing")
+    form.dialog.get_by_label("Address").fill("x" * 5000)
+
+    form.add()
+
+    error = form.dialog.locator("#new-buyer-email + .field-error")
+    expect(error).to_have_text("Enter a valid email address.")
+    expect(form.dialog.locator("#new-buyer-address + .field-error")).to_be_visible()
+
+    form.cancel()
+    form.read(CONTRACT)
+    expect(error).to_be_visible()
+
+    form.dialog.get_by_label("Email for invoices").fill("")
+    form.cancel()
+    form.read(CONTRACT)
+    form.dialog_holds(email="billing@example.com")
+    expect(error).to_have_count(0)
+
+
+def test_a_tax_number_refused_for_one_country_is_not_said_to_be_wrong_for_another(form: Form) -> None:
+    form.read(CONTRACT)
+    form.dialog.get_by_label("Tax number", exact=True).fill("12-345678")
+    form.add()
+    error = form.dialog.locator("#new-buyer-tax_id + .field-error")
+    expect(error).to_be_visible()
+    form.cancel()
+
+    form.read(contract(buyer_country="US"))
+
+    form.dialog_holds(country="US", tax_id="12-345678")
+    expect(error).to_have_count(0)
+
+
+def test_the_dialog_says_that_a_buyer_of_that_name_is_there(form: Form, user: User) -> None:
+    """With its own number, as it may be another one. Not of another name, once one is added, nor without a PDF."""
+    Buyer.objects.create(user=user, name="Caf\u00e9 Muster", address=PARTY_ADDRESS, country="DE", tax_id="136695976")
+    Buyer.objects.create(user=user, name="CAF\u00c9 Muster", address=PARTY_ADDRESS, country="DE")
+    form.page.reload()
+    already = form.dialog.locator("[data-already]")
+
+    form.read(contract(buyer_name="CAFE\u0301  Muster"))
+    expect(already).to_have_text(
+        "If you already have this buyer, cancel and choose it: CAF\u00c9 Muster, Caf\u00e9 Muster \u00b7 DE 136695976"
+    )
+    form.dialog.get_by_label("Name *").fill("Birch Ltd")
+    expect(already).to_be_hidden()
+    form.dialog.get_by_label("Name *").fill("Caf\u00e9 Muster")
+    expect(already).to_be_visible()
+    form.dialog.get_by_label("Name *").fill("")
+    form.cancel()
+
+    form.read(PRIVATE)
+    expect(form.dialog).to_be_visible()
+    expect(already).to_be_hidden()
+    form.cancel()
+
+    form.read(contract(buyer_name="Caf\u00e9 Muster", buyer_tax_id=""))
+    expect(already).to_be_visible()
+    form.add()
+    expect(form.dialog).to_be_hidden()
+    form.adding_a_buyer().get_by_label("Name *").fill("Caf\u00e9 Muster")
+    expect(already).to_be_hidden()
+
+
+def test_the_dialog_waits_for_another_one_open(form: Form, hold: Callable[[str], HeldRequests]) -> None:
+    """Opened while the PDF was read: what is typed there goes on."""
+    held = hold("/contracts/read/")
+    form.choose_pdf()
+    dropdown(form.page, "seller").click()
+    form.page.locator("[data-actions]").get_by_role("button", name="Add seller").click()
+    adding_a_seller = form.page.locator("#new-seller-dialog")
+    expect(adding_a_seller).to_be_visible()
+    held.release()
+
+    expect(form.notice).to_have_text(FILLED)
+    expect(form.dialog).to_be_hidden()
+    adding_a_seller.get_by_role("button", name="Cancel").click()
+
+    expect(form.dialog).to_be_visible()
+    form.dialog_holds(name="Muster GmbH")
+
+
+def test_an_answer_while_add_buyer_is_open_fills_it_in(form: Form, hold: Callable[[str], HeldRequests]) -> None:
+    """But for what was typed and pressed there."""
+    held = hold("/contracts/read/")
+    form.choose_pdf()
+    form.adding_a_buyer().get_by_label("Name *").fill("Mine")
+    form.dialog.get_by_role("button", name="Private person").click()
+    held.release()
+
+    form.dialog_holds(name="Mine", country="DE", type="private")
+    form.cancel()
+    form.adding_a_buyer()
+    form.dialog_holds(name="Mine", type="business")
+
+
+def test_the_dialog_come_back_to_is_empty(form: Form) -> None:
+    """The browser would put back the name, and not the type."""
+    form.read(PRIVATE)
+    form.cancel()
+
+    leave_and_come_back(form.page)
+
+    form.adding_a_buyer()
+    form.dialog_holds(name="", country="", type="business", address="", tax_id="", email="")
+    expect(form.dialog.locator("#new-buyer-email")).to_be_hidden()
+
+
+def test_what_is_typed_as_the_dialog_opens_changes_nothing_in_it(form: Form, user: User) -> None:
+    form.read(CONTRACT)
+    expect(form.dialog).to_be_visible()
+
+    form.page.keyboard.type("Mine")
+    form.page.keyboard.press("Enter")
+
+    expect(form.dialog).to_be_visible()
+    form.dialog_holds(name="Muster GmbH")
+    assert Buyer.objects.filter(user=user).count() == 1
+
+
+def test_a_contract_without_a_buyer_opens_no_dialog(form: Form) -> None:
+    form.read(Stated(seller_nip="5206611611", start_date=datetime.date(2027, 1, 1)))
+
+    expect(form.notice).to_have_text(FILLED)
+    expect(form.dialog).to_be_hidden()
 
 
 def test_two_buyers_with_the_contract_s_tax_number(form: Form, user: User) -> None:
@@ -164,6 +464,7 @@ def test_two_buyers_with_the_contract_s_tax_number(form: Form, user: User) -> No
 
     expect(form.notice.locator("p")).to_have_text([FILLED, contract_reading.SEVERAL_BUYERS])
     form.holds(buyer="", name="Muster GmbH")
+    expect(form.dialog).to_be_hidden()
 
 
 def test_a_contract_by_the_hour_redraws_the_unit(form: Form, user: User) -> None:
@@ -240,6 +541,7 @@ def test_a_rate_typed_keeps_the_currency_its_buyer_set(form: Form, user: User) -
     form.field("rate").fill("800")
 
     form.read(contract(buyer_tax_id="", currency="USD"))
+    form.cancel()
 
     form.holds(buyer="", rate="800", currency="EUR")
     choose(form.page, "buyer", "Alderpine Systems")
@@ -439,6 +741,7 @@ def test_parties_added_since_the_page_was_opened(form: Form, user: User) -> None
     missing = "The contract's {} is missing from this page. Reload it and choose the PDF again."
     expect(form.notice.locator("p")).to_have_text([FILLED, missing.format("seller"), missing.format("buyer")])
     form.holds(seller="", buyer="")
+    expect(form.dialog).to_be_hidden()
 
 
 def test_no_rate_goes_beside_a_currency_that_is_not_the_contract_s(form: Form) -> None:
@@ -554,6 +857,7 @@ def test_a_buyer_added_is_the_user_s(form: Form, user: User) -> None:
 def test_no_pdf_chosen_empties_the_form_and_the_currency_follows_the_buyer_again(form: Form) -> None:
     form.read(CONTRACT)
     form.holds(currency="EUR", currency_chosen="1")
+    form.cancel()
 
     form.clear()
 

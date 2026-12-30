@@ -28,7 +28,7 @@ FILLED = {
     "buyer-address": "Musterstr. 1\n10115 Berlin",
     "buyer-country": "DE",
     "buyer-type": "business",
-    "buyer-tax_id": "DE 811 111 111",
+    "buyer-tax_id": "811111111",
     "buyer-email": "billing@example.com",
     "name": "Muster GmbH",
     "start_date": "2027-01-01",
@@ -84,7 +84,6 @@ class ReadTests(ContractReadingTestCase):
             "seller_nip": {"nip"},
             "buyer_name": {"buyer-name", "name"},
             "buyer_address": {"buyer-address"},
-            "buyer_country": {"buyer-country"},
             "buyer_business": {"buyer-type"},
             "buyer_tax_id": {"buyer-tax_id"},
             "buyer_email": {"buyer-email"},
@@ -102,7 +101,6 @@ class ReadTests(ContractReadingTestCase):
     def test_what_the_forms_do_not_offer_is_left_out(self) -> None:
         for stated, fields in (
             ({"seller_nip": "5206611612"}, {"nip"}),
-            ({"buyer_country": "XX"}, {"buyer-country"}),
             ({"unit": "none"}, {"unit", "max_working_days", "rate"}),
             ({"unit": "month"}, {"unit", "max_working_days", "rate"}),
             ({"currency": "XXX"}, {"currency", "rate"}),
@@ -111,6 +109,15 @@ class ReadTests(ContractReadingTestCase):
         ):
             with self.subTest(stated):
                 assert self._left_out(**stated) == fields
+
+    def test_a_tax_number_of_no_country_known_stays_as_the_contract_writes_it(self) -> None:
+        for country in ("", "XX"):
+            with self.subTest(country):
+                fields = self._read(buyer_country=country).fields
+
+                expected = {**FILLED, "buyer-tax_id": "DE 811 111 111"}
+                del expected["buyer-country"]
+                assert fields == expected
 
     def test_a_name_longer_than_a_contract_s_is_the_buyer_s_alone(self) -> None:
         longest, longer = "A" * 200, "A" * 201
@@ -183,17 +190,18 @@ class ReadTests(ContractReadingTestCase):
         assert self._read() == Reading(FILLED, [], {})
 
     def test_the_buyer_with_the_contract_s_tax_number_is_chosen(self) -> None:
-        """However either is written."""
-        for country, stored, stated in (
-            ("DE", "811111111", "DE 811 111 111"),
-            ("DE", "de811111111", "811.111.111"),
-            ("GR", "123456789", "EL 123456789"),
-            ("PL", "1234563218", "PL 123-456-32-18"),
-            ("CH", "CHE-123.456.789", "che 123 456 789"),
-            ("GB", "123456789", "GB 123 456 789"),
-            ("GB", "GB123456789", "123 456 789"),
-            ("XI", "123456789", "XI 123 456 789"),
-            ("XI", "GB123456789", "XI 123 456 789"),
+        """However either is written. An EU country's is filled in without its prefix, any other's as the
+        contract writes it."""
+        for country, stored, stated, filled in (
+            ("DE", "811111111", "DE 811 111 111", "811111111"),
+            ("DE", "de811111111", "811.111.111", "811111111"),
+            ("GR", "123456789", "EL 123456789", "123456789"),
+            ("PL", "1234563218", "PL 123-456-32-18", "1234563218"),
+            ("CH", "CHE-123.456.789", "che 123 456 789", "che 123 456 789"),
+            ("GB", "123456789", "GB 123 456 789", "GB 123 456 789"),
+            ("GB", "GB123456789", "123 456 789", "123 456 789"),
+            ("XI", "123456789", "XI 123 456 789", "XI 123 456 789"),
+            ("XI", "GB123456789", "XI 123 456 789", "XI 123 456 789"),
         ):
             with self.subTest(stored=stored, stated=stated):
                 buyer = self._buyer(tax_id=stored, country=country)
@@ -201,7 +209,7 @@ class ReadTests(ContractReadingTestCase):
                 read = self._read(buyer_country=country.lower(), buyer_tax_id=stated)
 
                 assert read.fields["buyer"] == str(buyer.pk)
-                assert read.fields["buyer-tax_id"] == stated
+                assert read.fields["buyer-tax_id"] == filled
                 assert read.notes == []
                 buyer.delete()
 
@@ -426,7 +434,7 @@ class RequestTests(ContractReadingTestCase):
         self.assertNotContains(self.client.get(reverse("contract_settings", kwargs={"pk": made.pk})), "data-reads")
 
         self._install()
-        for script in ("data-reads", "contract-pdf", "fill-in"):
+        for script in ("data-reads", "contract-pdf", "fill-in", "new-buyer-address"):
             self.assertNotContains(self.client.get(new), script)
 
     def test_the_files_the_forms_refuse(self) -> None:

@@ -10,7 +10,8 @@ each with `data-adds` naming its dialog and ending in an option with `data-add` 
 buyer), as `_contract_seller_field.html` and `_contract_buyer_field.html` draw them. The dialog
 posts to `seller_quick_add` or `buyer_quick_add`, which answers with the option to add, drawn by
 the same partial as the rest; it goes in before the Add option, is chosen, and the select is sent
-a `change`. Choosing Add opens the dialog and keeps the choice as it was (static/js/ui.js).
+a `change`. Choosing Add opens the dialog and keeps the choice as it was (static/js/ui.js). A
+contract's PDF can open the buyer's, filled in (static/js/contract-pdf.js).
 {% endcomment %}
 {% include "wad/_dialog.html" with dialog_id="new-seller-dialog" dialog_title="New seller" dialog_note="The rest can be filled in later." dialog_class="dialog-wide" content_template="wad/_quick_add_seller.html" %}
 {% include "wad/_dialog.html" with dialog_id="new-buyer-dialog" dialog_title="New buyer" dialog_note="The rest can be filled in later." dialog_class="dialog-wide" content_template="wad/_quick_add_buyer.html" %}

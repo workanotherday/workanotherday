@@ -1,5 +1,5 @@
 // Fills a form in with what was found elsewhere: in the business register (seller-lookup.js), an
-// invoice's PDF (purchase-pdf.js) or a contract's (contract-fill.js).
+// invoice's PDF (purchase-pdf.js) or a contract's (contract-fill.js, contract-pdf.js).
 //
 // `filled`, a Map by the fields' names, holds what was filled in and nobody has changed since. It is
 // kept in the form's hidden field `kept` and sent with it, so a form the server refused still knows,
@@ -15,6 +15,9 @@
 // or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
 // row that were read from the same words show them once. The fields named in `held` stay as they are in
 // this call, and one filled in before is still replaced by a later one.
+//
+// `putBack` gives a field that something else has set again, such as a dialog closing (ui.js), what it
+// was filled in with and the words, or its default without a value. It is then nobody's choice.
 window.fillsIn = (form, kept) => {
     const filled = new Map();
     const quoted = new Map();
@@ -98,6 +101,15 @@ window.fillsIn = (form, kept) => {
         return count;
     };
 
+    const putBack = (name, value, words) => {
+        const field = form.elements.namedItem(name);
+        put(field, value ?? field.dataset.default ?? '', value !== undefined);
+        if (value !== undefined && words) quoted.set(name, { words, value: field.value });
+        else quoted.delete(name);
+        keep();
+        drawSources();
+    };
+
     const setDefault = (field, value) => {
         field.dataset.default = value;
         if (filled.get(field.name) !== '') return;
@@ -106,5 +118,5 @@ window.fillsIn = (form, kept) => {
         keep();
     };
 
-    return { filled, fill, setDefault };
+    return { filled, fill, putBack, setDefault };
 };
