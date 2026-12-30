@@ -17,11 +17,13 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from wad import keys, parties, views
+from wad import addons, keys, parties, views
 from wad.calendar_utils import today_in_poland
+from wad.contract_reading import Found
 from wad.fakes import ceidg as fake_ceidg
 from wad.models import Buyer, Contract, Seller
 from wad.tests.clock import today_is
+from wad.tests.contract_pdfs import CONTRACT, ReadsContracts
 from wad.tests.factories import log_in, make_seller
 from wad.tests.pages import said
 
@@ -621,7 +623,7 @@ class TaxStepsTests(SetupTestCase):
             "        }\n"
             "        if (passes(current)) move(1);"
         ) in text
-        assert "buttons.later.addEventListener('click', setUpLater);" in text
+        assert "if (!waits(buttons.later)) setUpLater();" in text
 
     def test_zus_set_up_later_leaves_its_fields_empty(self) -> None:
         """The reliefs unticked, as a seller form left empty."""
@@ -946,3 +948,16 @@ class RefusedTests(SetupTestCase):
         page = response.content.decode()
         assert '<input type="hidden" name="later" value="about-you">' in page
         assert '<input type="hidden" name="later" value="zus">' in page
+
+    def test_the_upload_of_a_contract_is_offered_only_where_an_addon_reads_it(self) -> None:
+        page = self.client.get(reverse("setup"))
+        for script in ("data-reads", "setup-pdf", "contract-fill", "pdf-upload", "contract-note"):
+            self.assertNotContains(page, script)
+
+        with mock.patch.object(addons, "installed", return_value=[ReadsContracts(Found(CONTRACT))]):
+            page = self.client.get(reverse("setup"))
+            refused = self._create(name="", contract_filled='{"unit": "hour"}')
+
+        self.assertContains(page, f'data-reads="{reverse("contract_read")}"', count=1)
+        self.assertContains(page, f'<p id="file-note" class="field-note">{ReadsContracts.NOTE}</p>', html=True)
+        self.assertContains(refused, 'value="{&quot;unit&quot;: &quot;hour&quot;}"')

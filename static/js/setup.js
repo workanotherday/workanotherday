@@ -33,8 +33,8 @@
 // error open, and the box at its head lists only what is still wrong as the pages are gone
 // through. Invoicing turned off for a JDG says what it takes with it
 // (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
-// static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
-// static/js/taxpayer.js's.
+// static/js/seller-lookup.js's, what the taxpayer's fields ask of each other
+// static/js/taxpayer.js's, and filling in from a contract's PDF static/js/setup-pdf.js's.
 (() => {
     const form = document.getElementById('setup');
     if (!form) return;
@@ -231,9 +231,21 @@
         untracked_currency: () => (untracked() ? shown('currency') : ''),
     };
 
+    // What Check says of the contract's PDF, where the wizard has no field for it. A contract not
+    // tracked has none for it either.
+    let contractNote = '';
+    const showContractNote = () => {
+        const note = byId('contract-note');
+        if (!note) return;
+
+        note.textContent = contractNote;
+        note.hidden = !contractNote || later.has('contract') || untracked();
+    };
+
     // Check: each step's section as what its fields hold, a row left out where its field holds
     // nothing; a step set up later says so instead.
     const sumUp = () => {
+        showContractNote();
         for (const value of form.querySelectorAll('[data-shows]')) {
             const key = value.dataset.shows;
             const text = key in workedOut ? workedOut[key]() : shown(key);
@@ -525,12 +537,21 @@
         show(pages().find(page => blocks.indexOf(page) > from));
     };
 
+    // While a contract's PDF is read (setup-pdf.js), Continue and Set up later are busy, and the page stays
+    // once it is, for what the notice there then says to be seen, and so that Check sums up all of it.
+    let reading = false;
+    const waits = button => {
+        if (reading) feedback.busy(button);
+        return reading;
+    };
+
     // Continue on Business without a lookup shows the fields it would have filled, empty, to be
     // typed in. On an About you holding something typed in it waits for the register's answer for the
     // home address taken, and goes on only if neither the page has been opened again nor the box
     // turned on or off since: the page then asks something else. An About you holding nothing typed
     // in, at once or once the answer's województwo has cleared its tax office, is Set up later.
     buttons.next.addEventListener('click', async () => {
+        if (waits(buttons.next)) return;
         if (current.dataset.step === 'business' && !lookedUp()) {
             afterLookup.setAttribute('data-shown', '');
             redraw();
@@ -551,7 +572,9 @@
         if (passes(current)) move(1);
     });
     buttons.back.addEventListener('click', () => move(-1));
-    buttons.later.addEventListener('click', setUpLater);
+    buttons.later.addEventListener('click', () => {
+        if (!waits(buttons.later)) setUpLater();
+    });
     form.addEventListener('click', event => {
         const edit = event.target.closest('[data-edits], [data-sets-up]');
         if (!edit) return;
@@ -698,6 +721,15 @@
         redraw();
     });
 
+    form.addEventListener('contract-read', event => {
+        contractNote = event.detail.note;
+        reading = event.detail.reading;
+        if (reading) return;
+
+        feedback.idle(buttons.next);
+        feedback.idle(buttons.later);
+    });
+
     // The start date as the ZUS questions and the pointer to Joining mid-year name it.
     const started = byId('business_started_on');
     const startedOn = () => started.value.split('-').map(Number);
@@ -809,9 +841,10 @@
     started.addEventListener('change', reconfirm);
     nip.addEventListener('change', reconfirm);
 
-    // The currency follows the client's country until one is chosen by hand. Setting it says so
-    // with "input", which the dropdown drawn over it redraws on, and not with "change", which is a
-    // choice made by hand. A country whose currency is not on the list leaves none chosen.
+    // The currency follows the client's country until one is chosen by hand, or a contract's PDF is read
+    // beside a rate typed, which keeps its own (contract-fill.js). Setting it says so with "input",
+    // which the dropdown drawn over it redraws on, and not with "change", which is a choice made by
+    // hand. A country whose currency is not on the list leaves none chosen.
     const currency = byId('currency');
     const chosen = byId('currency_chosen');
     const buyerCountry = byId('buyer-country');

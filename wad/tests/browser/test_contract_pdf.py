@@ -18,9 +18,9 @@ from wad.contract_reading import Contract as Stated
 from wad.contract_reading import Found
 from wad.models import Buyer, Contract, Seller
 from wad.tests.browser.conftest import HeldRequests, choose, dropdown, leave_and_come_back
-from wad.tests.contract_pdfs import CONTRACT, ReadsContracts, contract
+from wad.tests.browser.contract_upload import FILLED, Upload
+from wad.tests.contract_pdfs import BY_THE_HOUR, CONTRACT, PRIVATE, ReadsContracts, contract
 from wad.tests.factories import PARTY_ADDRESS
-from wad.tests.invoice_pdfs import pdf
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -32,38 +32,14 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.browser
 
-FILLED = "Filled in from the PDF. Check the details."
-BY_THE_HOUR = contract(unit="hour", max_working_days=None, max_hours_per_month=160, rate=decimal.Decimal(95))
-PRIVATE = contract(
-    buyer_name="Jan Muster", buyer_address="", buyer_business=False, buyer_tax_id="", buyer_email="jan@example.com"
-)
 
-
-class Form:
+class Form(Upload):
     """The new contract's form, and the add-on that reads what is chosen on it."""
 
     def __init__(self, page: Page, addon: ReadsContracts) -> None:
-        self.page = page
-        self.addon = addon
-        self.notice = page.locator("#pdf-notice")
+        super().__init__(page, addon)
         # The words of the PDF that its fields were read from.
         self.words = page.locator("#contract-form .field-note", has_text='"')
-
-    def read(self, stated: Stated | None, sources: dict[str, str] | None = None, notes: tuple[str, ...] = ()) -> None:
-        """Choose a PDF that says `stated`, and wait for the answer to be in the form."""
-        self.addon.found = Found(stated, sources or {}, list(notes))
-        self.choose_pdf()
-        expect(self.notice).to_be_visible()
-        expect(self.notice).not_to_have_text("Reading the PDF.")
-
-    def choose_pdf(self) -> None:
-        self.page.locator("#file").set_input_files(
-            {"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()}
-        )
-
-    def clear(self) -> None:
-        self.page.locator("#file").set_input_files([])
-        expect(self.notice).to_be_hidden()
 
     def field(self, name: str) -> Locator:
         return self.page.locator(f"#contract-form [name={name}]")
@@ -306,6 +282,49 @@ def test_what_was_typed_in_the_dialog_stays(form: Form, user: User) -> None:
     form.add()
     expect(dropdown(form.page, "buyer")).to_contain_text("Birch Ltd")
     assert Buyer.objects.get(user=user, name="Birch Ltd").email == "ap@example.com"
+
+
+def test_a_tax_number_typed_in_the_dialog_keeps_the_buyer_a_business(form: Form, user: User) -> None:
+    """A private person has none, so it would be dropped without a word."""
+    form.read(CONTRACT)
+    form.dialog.get_by_label("Tax number", exact=True).fill("136695976")
+    form.cancel()
+
+    form.read(PRIVATE)
+
+    form.dialog_holds(name="Jan Muster", type="business", tax_id="136695976")
+    form.cancel()
+    form.adding_a_buyer()
+    form.dialog_holds(type="business", tax_id="136695976")
+    form.add()
+    expect(dropdown(form.page, "buyer")).to_contain_text("Jan Muster")
+    assert Buyer.objects.get(user=user, name="Jan Muster").tax_id == "136695976"
+
+
+def test_a_tax_number_typed_in_a_try_cancelled_keeps_the_buyer_a_business(form: Form) -> None:
+    form.read(PRIVATE)
+    form.dialog.get_by_role("button", name="Business").click()
+    form.dialog.get_by_label("Tax number", exact=True).fill("136695976")
+    form.cancel()
+
+    form.adding_a_buyer()
+
+    form.dialog_holds(name="Jan Muster", type="business", tax_id="136695976")
+
+
+def test_no_tax_number_goes_beside_another_country_in_the_dialog(form: Form) -> None:
+    form.adding_a_buyer()
+    choose(form.page, "new-buyer-country", "Switzerland")
+    form.cancel()
+
+    form.read(CONTRACT)
+
+    form.dialog_holds(name="Muster GmbH", country="CH", tax_id="")
+    form.cancel()
+
+    form.read(contract(buyer_country=""))
+
+    form.dialog_holds(name="Muster GmbH", country="CH", tax_id="")
 
 
 def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> None:
@@ -653,6 +672,43 @@ def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form, user:
     form.field("rate").fill("")
     choose(form.page, "buyer", "Muster GmbH")
     form.holds(currency="EUR")
+
+
+def test_a_rate_erased_after_another_pdf_follows_the_buyer_s_currency(form: Form, user: User) -> None:
+    """And not that of the PDF before, which another PDF still replaces."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT)
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("rate").fill("800")
+    form.read(contract(currency="USD"))
+    form.holds(currency="EUR", rate="800")
+
+    form.field("rate").fill("")
+    form.field("rate").blur()
+    form.holds(currency="CHF")
+
+    form.read(contract(currency="USD"))
+    form.holds(currency="USD", rate="750.50")
+
+
+def test_a_rate_erased_on_a_form_refused_follows_the_buyer_s_currency(form: Form, user: User) -> None:
+    """Not that of a PDF replaced before Create, as on the page that was sent."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT)
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("rate").fill("800")
+    form.read(contract(currency="USD"))
+    form.field("end_date").fill("")
+    form.page.get_by_role("button", name="Create contract").click()
+    expect(form.page.locator("[data-error-summary]")).to_be_visible()
+    form.holds(currency="EUR", rate="800")
+
+    form.field("rate").fill("")
+    form.field("rate").blur()
+
+    form.holds(currency="CHF")
 
 
 def test_a_cap_half_typed_keeps_its_unit(form: Form) -> None:

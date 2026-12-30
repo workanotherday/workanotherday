@@ -1230,6 +1230,7 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
 
     later = request.POST.getlist("later")
     today = today_in_poland()
+    reader = contract_reading.reader(request.user)
     context: dict[str, object] = {
         "countries": COUNTRIES,
         "currencies": CURRENCIES,
@@ -1248,6 +1249,8 @@ def setup(request: AuthenticatedHttpRequest) -> HttpResponse:
             "",
         ),
         "ksef_app_url": KSEF_APPS[settings.KSEF_ENVIRONMENT],
+        # What the wizard says of who reads a contract's PDF, empty where nothing does.
+        "reader_note": reader.note if reader else "",
         "steps": SETUP_STEPS,
         "summary": SETUP_SUMMARY,
         "later": later,
