@@ -85,3 +85,14 @@ window.fillsContract = (form, kept, names, buyerField) => {
         return count;
     };
 };
+
+// What of a contract's `values` may go beside what was typed of its buyer in the fields `country` and
+// `taxId`, once an earlier PDF's are gone from them. Nothing typed may be left out of what is saved, or
+// read as another thing: a private person has no tax number (parties.py), and a number goes with its
+// country.
+window.besideTypedBuyer = (values, country, taxId) => {
+    const kept = { ...values };
+    if (kept['buyer-type'] === 'private' && taxId.value.trim()) delete kept['buyer-type'];
+    if (kept['buyer-country'] && country.value && country.value !== kept['buyer-country']) delete kept['buyer-tax_id'];
+    return kept;
+};

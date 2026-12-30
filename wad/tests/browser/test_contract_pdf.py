@@ -284,6 +284,44 @@ def test_what_was_typed_in_the_dialog_stays(form: Form, user: User) -> None:
     assert Buyer.objects.get(user=user, name="Birch Ltd").email == "ap@example.com"
 
 
+def test_a_tax_number_typed_in_the_dialog_keeps_the_buyer_a_business(form: Form, user: User) -> None:
+    """A private person has none, so it would be dropped without a word."""
+    form.read(CONTRACT)
+    form.dialog.get_by_label("Tax number", exact=True).fill("136695976")
+    form.cancel()
+
+    form.read(PRIVATE)
+
+    form.dialog_holds(name="Jan Muster", type="business", tax_id="136695976")
+    form.cancel()
+    form.adding_a_buyer()
+    form.dialog_holds(type="business", tax_id="136695976")
+    form.add()
+    expect(dropdown(form.page, "buyer")).to_contain_text("Jan Muster")
+    assert Buyer.objects.get(user=user, name="Jan Muster").tax_id == "136695976"
+
+
+def test_a_tax_number_typed_in_a_try_cancelled_keeps_the_buyer_a_business(form: Form) -> None:
+    form.read(PRIVATE)
+    form.dialog.get_by_role("button", name="Business").click()
+    form.dialog.get_by_label("Tax number", exact=True).fill("136695976")
+    form.cancel()
+
+    form.adding_a_buyer()
+
+    form.dialog_holds(name="Jan Muster", type="business", tax_id="136695976")
+
+
+def test_no_tax_number_goes_beside_another_country_in_the_dialog(form: Form) -> None:
+    form.adding_a_buyer()
+    choose(form.page, "new-buyer-country", "Switzerland")
+    form.cancel()
+
+    form.read(CONTRACT)
+
+    form.dialog_holds(name="Muster GmbH", country="CH", tax_id="")
+
+
 def test_a_contract_with_only_the_buyer_s_name_shows_no_details(form: Form) -> None:
     form.read(Stated(buyer_name="Birch Ltd"))
 

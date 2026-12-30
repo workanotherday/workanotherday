@@ -24,19 +24,10 @@
         'buyer-country',
     );
 
-    // Nothing typed may be left out of what is saved, or read as another thing: a private person has no tax
-    // number (parties.py), and a number goes with its country.
-    const besideTyped = values => {
-        const kept = { ...values };
-        if (kept['buyer-type'] === 'private' && taxId.value.trim()) delete kept['buyer-type'];
-        if (kept['buyer-country'] && country.value && country.value !== kept['buyer-country']) delete kept['buyer-tax_id'];
-        return kept;
-    };
-
     const fillIn = (values, sources, reading = false) => {
         const before = nip.value;
         // The NIP stays until the PDF is read, as what was looked up for it does if the PDF has the same.
-        const count = fill(reading && before ? { nip: before } : besideTyped(values), sources);
+        const count = fill(reading && before ? { nip: before } : besideTypedBuyer(values, country, taxId), sources);
         // What was looked up for another NIP goes as one is typed (seller-lookup.js, setup.js). Not
         // bubbling, as the form would take the NIP for typed (fill-in.js).
         if (nip.value !== before) nip.dispatchEvent(new Event('input'));
