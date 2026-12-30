@@ -11,13 +11,14 @@
 //
 // `fill` puts values, by the fields' names, into the fields still empty, hidden ones included, and
 // nothing typed is replaced. What was filled in before is replaced, and emptied, or set to its
-// default, where there is nothing for it now. Each field whose value changes hears "change", as if
-// typed into, so what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
-// holds the words values were read from: they are quoted under each field filled, until it changes
-// or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
-// row that were read from the same words show them once. Words of a field shown for some units only
-// (data-unit, tracking.js) are shown with it. The fields named in `held` stay as they are in
-// this call, and one filled in before is still replaced by a later one.
+// default, where there is nothing for it now. Each field set hears "change", as if typed into, so
+// what follows from it follows, but for one emptied that was empty, and one with a data-default that
+// holds the value already. Answers how many fields were filled. `sources`, by the same names, holds
+// the words values were read from: they are quoted under each field filled, until it changes or `fill`
+// is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one row that were
+// read from the same words show them once. Words of a field shown for some units only (data-unit,
+// tracking.js) are shown with it. The fields named in `held` stay as they are in this call, and one
+// filled in before is still replaced by a later one.
 //
 // `putBack` gives a field that something else has set again, such as a dialog closing (ui.js), what it
 // was filled in with and the words, or its default without a value. It is then nobody's choice.
@@ -91,7 +92,7 @@ window.fillsIn = (form, kept, { defaults = true } = {}) => {
     const put = (field, value, found = true) => {
         const before = field.value;
         field.value = value;
-        if (field.value !== before) field.dispatchEvent(new Event('change', { bubbles: true }));
+        if (field.value !== before || (found && field.dataset.default === undefined)) field.dispatchEvent(new Event('change', { bubbles: true }));
         if (field.value) filled.set(field.name, found ? field.value : '');
         else filled.delete(field.name);
     };

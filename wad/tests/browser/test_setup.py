@@ -454,6 +454,18 @@ def test_a_wojewodztwo_chosen_is_kept_after_coming_back_while_the_business_addre
     expect(setup.locator("#residence_voivodeship")).to_have_value("")
 
 
+@pytest.mark.usefixtures("lookup")
+def test_a_repeated_lookup_moves_the_first_month_after_the_start_date(setup: Page) -> None:
+    """Also where it finds the same start date again."""
+    _find_my_business(setup, NIP)
+    year = setup.locator("#business_started_on").input_value()[:4]
+    setup.locator("#first_month_year").evaluate("(field, year) => { field.value = year - 1; }", int(year))
+
+    _press(setup, "Find my business")
+
+    expect(setup.locator("#first_month_year")).to_have_value(year)
+
+
 # A contract of the business under NIP, with no hours of its own in a working day.
 STATED = contract(seller_nip=NIP, hours_per_day=8)
 HOURS_NOTE = "The contract counts 7 hours in a working day. Change it under the contract's Settings after setup."

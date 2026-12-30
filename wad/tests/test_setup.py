@@ -623,7 +623,7 @@ class TaxStepsTests(SetupTestCase):
             "        }\n"
             "        if (passes(current)) move(1);"
         ) in text
-        assert "buttons.later.addEventListener('click', setUpLater);" in text
+        assert "if (!waits(buttons.later)) setUpLater();" in text
 
     def test_zus_set_up_later_leaves_its_fields_empty(self) -> None:
         """The reliefs unticked, as a seller form left empty."""
