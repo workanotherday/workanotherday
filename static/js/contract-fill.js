@@ -23,8 +23,10 @@ window.fillsContract = (form, kept, names, buyerField) => {
     let putBack = '';
 
     // A rate typed keeps the currency beside it from following the buyer: #currency_chosen is then HELD,
-    // which a form the server refused brings back, until the rate is left empty.
+    // which a form the server refused brings back, until the rate is left empty. The buyer's is then
+    // followed again, also in place of an earlier PDF's.
     const HELD = 'held';
+    let earlier = false;
     const release = () => {
         if (currencyChosen.value === HELD) currencyChosen.value = '';
     };
@@ -36,13 +38,14 @@ window.fillsContract = (form, kept, names, buyerField) => {
         if (event.target.value.trim() || currencyChosen.value !== HELD) return;
 
         release();
-        if (!filled.has('currency')) followBuyer();
+        if (!filled.has('currency') || earlier) followBuyer();
     });
 
     return (values, sources) => {
         const rateTyped = typed('rate');
         const unitHeld = rateTyped || typed('max_working_days') || typed('max_hours_per_month');
         const held = [...(rateTyped ? ['currency'] : []), ...(unitHeld ? ['unit'] : [])];
+        earlier = rateTyped && filled.has('currency') && values.currency !== currency.value;
         if (!rateTyped) release();
         else if (!currencyChosen.value || filled.has('currency')) currencyChosen.value = HELD;
 

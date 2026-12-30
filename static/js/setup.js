@@ -537,12 +537,20 @@
         show(pages().find(page => blocks.indexOf(page) > from));
     };
 
+    // While a contract's PDF is read (setup-pdf.js), Continue is busy, and the page stays once it is, for
+    // what the notice there then says to be seen.
+    let reading = false;
+
     // Continue on Business without a lookup shows the fields it would have filled, empty, to be
     // typed in. On an About you holding something typed in it waits for the register's answer for the
     // home address taken, and goes on only if neither the page has been opened again nor the box
     // turned on or off since: the page then asks something else. An About you holding nothing typed
     // in, at once or once the answer's województwo has cleared its tax office, is Set up later.
     buttons.next.addEventListener('click', async () => {
+        if (reading) {
+            feedback.busy(buttons.next);
+            return;
+        }
         if (current.dataset.step === 'business' && !lookedUp()) {
             afterLookup.setAttribute('data-shown', '');
             redraw();
@@ -710,10 +718,10 @@
         redraw();
     });
 
-    // A PDF read (setup-pdf.js) once Check has opened changes what it shows.
     form.addEventListener('contract-read', event => {
         contractNote = event.detail.note;
-        if (current.dataset.step === 'check') sumUp();
+        reading = event.detail.reading;
+        if (!reading) feedback.idle(buttons.next);
     });
 
     // The start date as the ZUS questions and the pointer to Joining mid-year name it.

@@ -5,9 +5,10 @@
 // `fill` is given what the PDF says, values and the words they were read from by the fields' names,
 // and answers `count`, how many fields it filled, and `notes`, what it has to add to the answer's
 // own. It is given nothing as another file is chosen, or none, to take away what the last PDF filled
-// in, so one document's details never stay beside another's. The notice says that the form was
+// in, so one document's details never stay beside another's; `reading` is then whether another's are on
+// their way. `notRead` is called where none come. The notice says that the form was
 // filled in and what to know of the document, a line each, or that it can't be read.
-window.readsPdf = (file, fill) => {
+window.readsPdf = (file, fill, notRead = () => {}) => {
     const FILLED = 'Filled in from the PDF. Check the details.';
     const NOTHING_FILLED = 'Nothing filled in.';
     const NOT_READ = 'Not read. Choose the PDF again, or enter the details below.';
@@ -35,8 +36,8 @@ window.readsPdf = (file, fill) => {
 
     file.addEventListener('change', async () => {
         feedback.clearFieldErrors(fileField);
-        fill({}, {});
         const [pdf] = file.files;
+        fill({}, {}, Boolean(pdf));
         if (!pdf) {
             say([]);
             return;
@@ -62,11 +63,13 @@ window.readsPdf = (file, fill) => {
 
         if (!answer) {
             letGo();
+            notRead();
             say([NOT_READ], 'error');
             return;
         }
         if (answer.errors) {
             letGo();
+            notRead();
             say([]);
             feedback.showFieldErrors(fileField, answer.errors);
             return;

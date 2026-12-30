@@ -267,7 +267,7 @@ NIP, Client and Contract (static/js/setup-pdf.js).
             is invoiced its rate, and while the taxes are kept here its ryczałt rate, named as the
             contract form names them, the cap and the ryczałt rate from the contract form's own
             partials. The currency follows the client's country until one is chosen by hand
-            (currency_chosen).
+            (currency_chosen, sent only with it).
             {% endcomment %}
             <section data-card data-page="contract" data-step="contract" data-skippable hidden><div class="card">
                 <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Contract</h2></div>
@@ -317,10 +317,10 @@ NIP, Client and Contract (static/js/setup-pdf.js).
                             </div>
                             {% field_error "rate" %}
                             {% field_error "currency" %}
+                            <input type="hidden" id="currency_chosen" name="currency_chosen" value="{% kept "currency_chosen" %}">
                         </div>
                     </div>
                     <div data-taxes class="md:w-1/2 md:pr-3">{% include "wad/_ryczalt_rate.html" %}</div>
-                    <input type="hidden" id="currency_chosen" name="currency_chosen" value="{% kept "currency_chosen" %}">
                 </div>
             </div></section>
 

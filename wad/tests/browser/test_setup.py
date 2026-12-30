@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from playwright.sync_api import Dialog, Locator, Page
     from pytest_django.fixtures import Settings
 
-    from wad.tests.browser.conftest import HeldRequests
+    from wad.tests.browser.conftest import HeldRequests, PageErrors
     from wad.tests.http import Publisher
 
 pytestmark = pytest.mark.browser
@@ -739,26 +739,85 @@ def test_other_hours_in_a_working_day_are_said(wizard: Wizard) -> None:
     expect(wizard.notice).to_have_text(FILLED)
 
 
-def test_an_answer_that_comes_on_check_is_shown_there(wizard: Wizard, hold: Callable[[str], HeldRequests]) -> None:
+def test_the_next_page_waits_for_the_pdf(wizard: Wizard, hold: Callable[[str], HeldRequests]) -> None:
+    """Continue stays on Business until the answer, so that the notice is seen and Check shows all there is."""
     page = wizard.page
-    reading = hold(reverse("contract_read"))
-    wizard.addon.found = Found(contract(seller_nip=NIP, hours_per_day=7))
-    wizard.choose_pdf()
     _find_my_business(page, NIP)
-    wizard.to_client()
-    page.locator("#buyer-name").fill("Alderpine Systems")
-    choose(page, "buyer-country", "Germany")
-    _press(page, "Continue")
-    page.locator("#start_date").fill("2027-02-01")
-    page.locator("#end_date").fill("2027-11-30")
-    _press(page, "Continue")
-    expect(_heading(page, "Check and create")).to_be_focused()
-    expect(page.locator("[data-shows=rate]")).to_be_hidden()
+    reading = hold(reverse("contract_read"))
+    wizard.addon.found = Found(STATED, {}, ["Page 3 can't be read."])
+    going_on = page.locator("[data-continue]")
 
+    wizard.choose_pdf()
+    going_on.click()
+    expect(going_on).to_have_attribute("aria-busy", "true")
+    expect(wizard.notice).to_have_text("Reading the PDF.")
     reading.release()
 
-    wizard.shows(buyer_name="Alderpine Systems", rate="EUR 750.50 a day", buyer_tax_id="811111111")
-    expect(page.locator("#contract-note")).to_be_visible()
+    expect(wizard.notice.locator("p")).to_have_text([FILLED, "Page 3 can't be read."])
+    expect(wizard.notice).to_be_visible()
+    expect(going_on).not_to_have_attribute("aria-busy", "true")
+    going_on.click()
+    expect(_heading(page, "Invoicing")).to_be_focused()
+
+
+def test_a_pdf_not_read_lets_the_wizard_go_on(
+    wizard: Wizard, hold: Callable[[str], HeldRequests], page_errors: PageErrors
+) -> None:
+    """What the PDF before filled in is gone, its NIP too."""
+    page = wizard.page
+    wizard.read(STATED)
+    wizard.find_my_business()
+    reading = hold(reverse("contract_read"))
+
+    wizard.choose_pdf()
+    wizard.holds(nip=NIP, ceidg_found="1", buyer_name="")
+    page.locator("[data-continue]").click()
+    page_errors.expect_failure(reverse("contract_read"))
+    reading.fail()
+
+    expect(wizard.notice).to_contain_text("Not read.")
+    wizard.holds(nip="", ceidg_found="")
+    _find_my_business(page, OTHER_NIP)
+    _press(page, "Continue")
+    expect(_heading(page, "Invoicing")).to_be_focused()
+
+
+def test_another_pdf_with_the_same_nip_keeps_the_lookup(wizard: Wizard) -> None:
+    wizard.read(STATED)
+    wizard.find_my_business()
+
+    wizard.read(contract(seller_nip=NIP, buyer_name="Birch Ltd"), {"seller_nip": "NIP of the contractor"})
+
+    wizard.holds(nip=NIP, ceidg_found="1", ceidg_status="active", pkd_codes="6201Z", buyer_name="Birch Ltd")
+    expect(wizard.page.locator("#ceidg-notice")).to_have_text("Found your business.")
+    expect(wizard.page.locator("#nip + .field-note")).to_have_text('"NIP of the contractor"')
+
+
+def test_a_tax_number_typed_keeps_the_client_a_business(wizard: Wizard) -> None:
+    """A private person has none, so the number would be dropped."""
+    page = wizard.page
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    page.locator("#buyer-tax_id").fill("811111111")
+    for _ in range(3):
+        _press(page, "Back")
+
+    wizard.read(PRIVATE)
+
+    wizard.holds(buyer_name="Jan Muster", buyer_type="business", buyer_tax_id="811111111")
+
+
+def test_no_tax_number_goes_beside_another_country(wizard: Wizard) -> None:
+    page = wizard.page
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    choose(page, "buyer-country", "Switzerland")
+    for _ in range(3):
+        _press(page, "Back")
+
+    wizard.read(STATED)
+
+    wizard.holds(buyer_name="Muster GmbH", buyer_country="CH", buyer_tax_id="")
 
 
 def test_two_buyers_with_the_contract_s_tax_number_leave_the_client_empty(wizard: Wizard, user: User) -> None:
@@ -806,6 +865,22 @@ def test_leaving_before_create_asks_first_and_saves_nothing(wizard: Wizard) -> N
     assert not Buyer.objects.exists()
 
 
+def test_a_pdf_that_says_nothing_leaves_nothing_to_lose(wizard: Wizard) -> None:
+    asked = []
+
+    def accept(dialog: Dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    wizard.page.on("dialog", accept)
+    wizard.read(None)
+    _heading(wizard.page, "Your business").click()
+
+    wizard.page.goto(reverse("guide"))
+
+    assert asked == []
+
+
 def test_a_wizard_the_server_refused_keeps_what_was_filled_in(wizard: Wizard) -> None:
     """And still knows it from what was typed, so another PDF replaces it."""
     page = wizard.page
@@ -828,8 +903,9 @@ def test_a_wizard_the_server_refused_keeps_what_was_filled_in(wizard: Wizard) ->
     wizard.holds(max_working_days="220", buyer_tax_id="123")
 
 
-def test_a_contract_set_up_later_on_a_form_refused_is_filled_in_by_another_pdf(wizard: Wizard) -> None:
-    """Its unit was not sent, and is back on days, which nobody chose."""
+@pytest.mark.parametrize("chosen", [True, False])
+def test_a_contract_set_up_later_on_a_form_refused_is_filled_in_by_another_pdf(wizard: Wizard, chosen: bool) -> None:  # noqa: FBT001
+    """Its unit was not sent, and is back on days, which nobody chose, whoever chose the one before."""
     page = wizard.page
     by_the_hour = contract(seller_nip=NIP, unit="hour", max_working_days=None, max_hours_per_month=160)
     wizard.read(by_the_hour)
@@ -837,6 +913,9 @@ def test_a_contract_set_up_later_on_a_form_refused_is_filled_in_by_another_pdf(w
     wizard.to_client()
     page.locator("#buyer-tax_id").fill("123")
     _press(page, "Continue")
+    if chosen:
+        _press(page, "Not tracked")
+        _press(page, "Hours")
     _press(page, "Set up later")
     _press(page, "Create")
     expect(page.locator("[data-error-summary]")).to_be_visible()
@@ -847,3 +926,25 @@ def test_a_contract_set_up_later_on_a_form_refused_is_filled_in_by_another_pdf(w
     wizard.read(by_the_hour)
 
     wizard.holds(unit="hour", rate="750.50", max_hours_per_month="160", currency="EUR")
+
+
+def test_invoicing_turned_off_on_a_form_refused_leaves_the_currency_to_another_pdf(wizard: Wizard) -> None:
+    """The currency was not sent, and so is not None by choice."""
+    page = wizard.page
+    wizard.read(STATED)
+    wizard.find_my_business()
+    _press(page, "Continue")
+    page.locator("#invoicing_enabled").uncheck()
+    _press(page, "Continue")
+    expect(_heading(page, "Your client")).to_be_focused()
+    page.locator("#buyer-tax_id").fill("123")
+    wizard.to_check()
+    _press(page, "Create")
+    expect(page.locator("[data-error-summary]")).to_be_visible()
+    _press(page, "Back")
+    page.locator("#invoicing_enabled").check()
+    _press(page, "Back")
+
+    wizard.read(STATED)
+
+    wizard.holds(currency="EUR", rate="750.50")

@@ -12,7 +12,7 @@
 // `fill` puts values, by the fields' names, into the fields still empty, hidden ones included, and
 // nothing typed is replaced. What was filled in before is replaced, and emptied, or set to its
 // default, where there is nothing for it now. Each field set hears "change", as if typed into, so
-// what follows from it follows. Answers how many fields were filled. `sources`, by the same names,
+// what follows from it follows, but for one already empty or on its default. Answers how many fields were filled. `sources`, by the same names,
 // holds the words values were read from: they are quoted under each field filled, until it changes
 // or `fill` is called again. Choosing the same again in a dropdown keeps them. Fields drawn as one
 // row that were read from the same words show them once. The fields named in `held` stay as they are in
@@ -32,18 +32,17 @@ window.fillsIn = (form, kept, { defaults = true } = {}) => {
         try {
             for (const [name, value] of Object.entries(JSON.parse(kept.value))) {
                 const field = form.elements.namedItem(name);
-                if (!field) continue;
-
-                if (field.value === (value || field.dataset.default)) filled.set(name, value);
-                // Left out of what was sent, on a step set up later, and so drawn with its default.
-                else if (field.value === field.dataset.default) filled.set(name, '');
+                if (field && field.value === (value || field.dataset.default)) filled.set(name, value);
             }
         } catch {
             // Not what this script wrote: nothing was filled in.
         }
-    } else if (defaults) {
+    }
+    if (defaults) {
         for (const field of form.querySelectorAll('[data-default]')) {
-            if (field.value === field.dataset.default) filled.set(field.name, '');
+            // One disabled, on a step set up later, was left out of what was sent, and so is back on its
+            // default, whatever was chosen there.
+            if ((!kept.value || field.disabled) && field.value === field.dataset.default) filled.set(field.name, '');
         }
     }
     keep();
@@ -77,8 +76,10 @@ window.fillsIn = (form, kept, { defaults = true } = {}) => {
     form.addEventListener('change', changed);
 
     const put = (field, value, found = true) => {
-        field.value = value;
-        field.dispatchEvent(new Event('change', { bubbles: true }));
+        if (found || field.value !== value) {
+            field.value = value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         if (field.value) filled.set(field.name, found ? field.value : '');
         else filled.delete(field.name);
     };

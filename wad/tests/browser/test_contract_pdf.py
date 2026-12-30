@@ -631,6 +631,24 @@ def test_a_figure_erased_no_longer_keeps_its_unit_and_currency(form: Form, user:
     form.holds(currency="EUR")
 
 
+def test_a_rate_erased_after_another_pdf_follows_the_buyer_s_currency(form: Form, user: User) -> None:
+    """And not that of the PDF before, which another PDF still replaces."""
+    _buyer(user)
+    form.page.reload()
+    form.read(CONTRACT)
+    choose(form.page, "buyer", "Alderpine Systems")
+    form.field("rate").fill("800")
+    form.read(contract(currency="USD"))
+    form.holds(currency="EUR", rate="800")
+
+    form.field("rate").fill("")
+    form.field("rate").blur()
+    form.holds(currency="CHF")
+
+    form.read(contract(currency="USD"))
+    form.holds(currency="USD", rate="750.50")
+
+
 def test_a_cap_half_typed_keeps_its_unit(form: Form) -> None:
     choose(form.page, "seller", "Modrzewiak IT")
     choose(form.page, "buyer", "Alderpine Systems")
