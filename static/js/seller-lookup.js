@@ -52,7 +52,7 @@
         fill.click();
     });
 
-    const lookups = fillsIn(form, document.getElementById('ceidg-filled'));
+    const lookups = fillsIn(form, document.getElementById('ceidg-filled'), { defaults: false });
 
     fill.addEventListener('click', async () => {
         if (!feedback.busy(fill)) return;

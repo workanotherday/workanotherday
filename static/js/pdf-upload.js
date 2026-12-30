@@ -1,5 +1,5 @@
 // A file input whose PDF is read as it is chosen, to fill in the form it is in: a purchase's
-// (purchase-pdf.js) or a contract's (contract-pdf.js, wad/_contract_upload.html). `file` names in
+// (purchase-pdf.js) or a contract's (contract-pdf.js, setup-pdf.js, wad/_contract_upload.html). `file` names in
 // data-reads where the PDF is sent, and stands in #file-field, with #pdf-notice under it.
 //
 // `fill` is given what the PDF says, values and the words they were read from by the fields' names,

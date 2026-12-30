@@ -33,8 +33,8 @@
 // error open, and the box at its head lists only what is still wrong as the pages are gone
 // through. Invoicing turned off for a JDG says what it takes with it
 // (data-jdg-without-invoicing). The unit's part is static/js/tracking.js's, the NIP's lookup
-// static/js/seller-lookup.js's, and what the taxpayer's fields ask of each other
-// static/js/taxpayer.js's.
+// static/js/seller-lookup.js's, what the taxpayer's fields ask of each other
+// static/js/taxpayer.js's, and filling in from a contract's PDF static/js/setup-pdf.js's.
 (() => {
     const form = document.getElementById('setup');
     if (!form) return;
@@ -231,9 +231,21 @@
         untracked_currency: () => (untracked() ? shown('currency') : ''),
     };
 
+    // What Check says of the contract's PDF, where the wizard has no field for it. A contract not
+    // tracked has none for it either.
+    let contractNote = '';
+    const showContractNote = () => {
+        const note = byId('contract-note');
+        if (!note) return;
+
+        note.textContent = contractNote;
+        note.hidden = !contractNote || later.has('contract') || untracked();
+    };
+
     // Check: each step's section as what its fields hold, a row left out where its field holds
     // nothing; a step set up later says so instead.
     const sumUp = () => {
+        showContractNote();
         for (const value of form.querySelectorAll('[data-shows]')) {
             const key = value.dataset.shows;
             const text = key in workedOut ? workedOut[key]() : shown(key);
@@ -698,6 +710,12 @@
         redraw();
     });
 
+    // A PDF read (setup-pdf.js) once Check has opened changes what it shows.
+    form.addEventListener('contract-read', event => {
+        contractNote = event.detail.note;
+        if (current.dataset.step === 'check') sumUp();
+    });
+
     // The start date as the ZUS questions and the pointer to Joining mid-year name it.
     const started = byId('business_started_on');
     const startedOn = () => started.value.split('-').map(Number);
@@ -809,9 +827,10 @@
     started.addEventListener('change', reconfirm);
     nip.addEventListener('change', reconfirm);
 
-    // The currency follows the client's country until one is chosen by hand. Setting it says so
-    // with "input", which the dropdown drawn over it redraws on, and not with "change", which is a
-    // choice made by hand. A country whose currency is not on the list leaves none chosen.
+    // The currency follows the client's country until one is chosen by hand, or a contract's PDF is read
+    // beside a rate typed, which keeps its own (contract-fill.js). Setting it says so with "input",
+    // which the dropdown drawn over it redraws on, and not with "change", which is a choice made by
+    // hand. A country whose currency is not on the list leaves none chosen.
     const currency = byId('currency');
     const chosen = byId('currency_chosen');
     const buyerCountry = byId('buyer-country');

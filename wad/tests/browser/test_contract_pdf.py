@@ -18,9 +18,9 @@ from wad.contract_reading import Contract as Stated
 from wad.contract_reading import Found
 from wad.models import Buyer, Contract, Seller
 from wad.tests.browser.conftest import HeldRequests, choose, dropdown, leave_and_come_back
-from wad.tests.contract_pdfs import CONTRACT, ReadsContracts, contract
+from wad.tests.browser.contract_upload import FILLED, Upload
+from wad.tests.contract_pdfs import BY_THE_HOUR, CONTRACT, PRIVATE, ReadsContracts, contract
 from wad.tests.factories import PARTY_ADDRESS
-from wad.tests.invoice_pdfs import pdf
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -32,38 +32,14 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.browser
 
-FILLED = "Filled in from the PDF. Check the details."
-BY_THE_HOUR = contract(unit="hour", max_working_days=None, max_hours_per_month=160, rate=decimal.Decimal(95))
-PRIVATE = contract(
-    buyer_name="Jan Muster", buyer_address="", buyer_business=False, buyer_tax_id="", buyer_email="jan@example.com"
-)
 
-
-class Form:
+class Form(Upload):
     """The new contract's form, and the add-on that reads what is chosen on it."""
 
     def __init__(self, page: Page, addon: ReadsContracts) -> None:
-        self.page = page
-        self.addon = addon
-        self.notice = page.locator("#pdf-notice")
+        super().__init__(page, addon)
         # The words of the PDF that its fields were read from.
         self.words = page.locator("#contract-form .field-note", has_text='"')
-
-    def read(self, stated: Stated | None, sources: dict[str, str] | None = None, notes: tuple[str, ...] = ()) -> None:
-        """Choose a PDF that says `stated`, and wait for the answer to be in the form."""
-        self.addon.found = Found(stated, sources or {}, list(notes))
-        self.choose_pdf()
-        expect(self.notice).to_be_visible()
-        expect(self.notice).not_to_have_text("Reading the PDF.")
-
-    def choose_pdf(self) -> None:
-        self.page.locator("#file").set_input_files(
-            {"name": "contract.pdf", "mimeType": "application/pdf", "buffer": pdf()}
-        )
-
-    def clear(self) -> None:
-        self.page.locator("#file").set_input_files([])
-        expect(self.notice).to_be_hidden()
 
     def field(self, name: str) -> Locator:
         return self.page.locator(f"#contract-form [name={name}]")

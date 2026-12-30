@@ -40,6 +40,12 @@ def contract(**stated: Any) -> Contract:  # noqa: ANN401
     return dataclasses.replace(CONTRACT, **stated)
 
 
+BY_THE_HOUR = contract(unit="hour", max_working_days=None, max_hours_per_month=160, rate=decimal.Decimal(95))
+PRIVATE = contract(
+    buyer_name="Jan Muster", buyer_address="", buyer_business=False, buyer_tax_id="", buyer_email="jan@example.com"
+)
+
+
 class ReadsContracts(FindsTheSame["Found"]):
     """A stand-in for an add-on that reads the PDFs of contracts."""
 

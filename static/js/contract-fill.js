@@ -1,5 +1,5 @@
-// Fills a form that makes a contract in with what its PDF says (contract-pdf.js), on top of
-// fill-in.js: a rate means nothing without its unit and its currency, nor a cap without its unit, so
+// Fills a form that makes a contract in with what its PDF says (contract-pdf.js, setup-pdf.js), on
+// top of fill-in.js: a rate means nothing without its unit and its currency, nor a cap without its unit, so
 // the PDF's stay out where the user chose another, and a rate or a cap typed keeps those beside it for
 // as long as it is there.
 //

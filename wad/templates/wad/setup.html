@@ -1,7 +1,7 @@
 {% extends "wad/base.html" %}
 {% load static feedback demo hint terms %}
 {% block title %}Set up - Work Another Day{% endblock %}
-{% block scripts %}<script src="{% static 'js/tracking.js' %}" defer></script><script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/seller-lookup.js' %}" defer></script><script src="{% static 'js/taxpayer.js' %}" defer></script><script src="{% static 'js/setup.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/tracking.js' %}" defer></script><script src="{% static 'js/fill-in.js' %}" defer></script><script src="{% static 'js/seller-lookup.js' %}" defer></script><script src="{% static 'js/taxpayer.js' %}" defer></script><script src="{% static 'js/setup.js' %}" defer></script>{% if reader_note %}<script src="{% static 'js/pdf-upload.js' %}" defer></script><script src="{% static 'js/contract-fill.js' %}" defer></script><script src="{% static 'js/setup-pdf.js' %}" defer></script>{% endif %}{% endblock %}
 {% block demo_band %}{% demo_band %}{% endblock %}
 
 {% comment %}
@@ -17,6 +17,9 @@ pair sending the hidden field it names (data-answers), the line after it saying 
 chosen means (data-means). On a phone the list of steps is left out: each page's title says where
 you are. Leaving the page before Create loses what was entered, so the browser asks first once
 anything was (`data-entered` on a form sent back).
+
+Where an add-on reads contracts (`reader_note`), the first page takes the PDF of one, which fills in the
+NIP, Client and Contract (static/js/setup-pdf.js).
 {% endcomment %}
 {% block body %}
 <div class="page py-6 md:py-8">
@@ -56,6 +59,7 @@ anything was (`data-entered` on a form sent back).
                 <div class="card-head"><h2 tabindex="-1" class="focus:outline-none">Your business</h2></div>
                 <div class="p-5 flex flex-col gap-5">
                     <div class="flex flex-col gap-5" data-page="business" data-step="business">
+                        {% if reader_note %}{% include "wad/_contract_upload.html" %}{% endif %}
                         <div class="grid gap-y-5 md:grid-cols-[1fr_1.5rem_1fr_0.5rem_9rem]" data-country-row>
                             {% include "wad/_party_fields.html#country" with is_seller=True selected_country="PL" %}
                             {% include "wad/_party_fields.html#nip" with found="Found your business." row=True %}
@@ -252,7 +256,7 @@ anything was (`data-entered` on a form sent back).
                     {% include "wad/_party_fields.html#name" with prefix="buyer-" %}
                     {% include "wad/_party_fields.html#country" with prefix="buyer-" is_seller=False selected_country="" %}
                     <div class="md:col-span-2">{% include "wad/_party_fields.html#address" with prefix="buyer-" is_seller=False %}</div>
-                    {% include "wad/_party_fields.html#type" with prefix="buyer-" %}
+                    {% include "wad/_party_fields.html#type" with prefix="buyer-" default_type="business" %}
                     {% include "wad/_party_fields.html#tax-id" with prefix="buyer-" %}
                     {% include "wad/_party_fields.html#email" with prefix="buyer-" is_seller=False %}
                 </div>
@@ -283,11 +287,13 @@ anything was (`data-entered` on a form sent back).
                     <div>
                         <div class="field-head"><span id="unit-label">Tracked in</span></div>
                         {% kept "unit" "day" as unit %}
-                        <input type="hidden" id="unit-value" name="unit" value="{{ unit }}">
-                        <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
-                            <button type="button" data-value="day" aria-current="{% if unit == 'hour' or unit == 'none' %}false{% else %}true{% endif %}">Days</button>
-                            <button type="button" data-value="hour" aria-current="{% if unit == 'hour' %}true{% else %}false{% endif %}">Hours</button>
-                            <button type="button" data-value="none" aria-current="{% if unit == 'none' %}true{% else %}false{% endif %}">Not tracked</button>
+                        <div data-fields-row>
+                            <input type="hidden" id="unit-value" name="unit" value="{{ unit }}" data-default="day">
+                            <div id="unit" class="segmented" role="group" aria-labelledby="unit-label" {% invalid "unit" %}>
+                                <button type="button" data-value="day" aria-current="{% if unit == 'hour' or unit == 'none' %}false{% else %}true{% endif %}">Days</button>
+                                <button type="button" data-value="hour" aria-current="{% if unit == 'hour' %}true{% else %}false{% endif %}">Hours</button>
+                                <button type="button" data-value="none" aria-current="{% if unit == 'none' %}true{% else %}false{% endif %}">Not tracked</button>
+                            </div>
                         </div>
                         {% field_error "unit" %}
                     </div>
@@ -299,7 +305,7 @@ anything was (`data-entered` on a form sent back).
                         <div data-invoicing>
                             <label for="rate" class="form-label" data-unit="day hour"><span data-unit="day">Day rate</span><span data-unit="hour">Hourly rate</span></label>
                             <label for="currency" class="form-label" data-unit="none">Currency</label>
-                            <div class="flex gap-2">
+                            <div class="flex gap-2" data-fields-row>
                                 <input type="text" id="rate" name="rate" inputmode="decimal" value="{% kept "rate" %}" class="field min-w-0 flex-1 figures text-right" {% invalid "rate" %} data-unit="day hour">
                                 <div class="w-28 shrink-0">
                                     {% kept "currency" "" as currency %}
@@ -336,6 +342,7 @@ anything was (`data-entered` on a form sent back).
                         <div class="contents" data-row><dt class="text-subtle">{{ label }}</dt><dd class="min-w-0 whitespace-pre-line break-words" data-shows="{{ key }}"></dd></div>
                         {% endfor %}
                     </dl>
+                    {% if section == "contract" and reader_note %}<p id="contract-note" class="notice" hidden></p>{% endif %}
                     <p class="text-sm text-subtle" data-later-note hidden>Set up later. {{ needed }}</p>
                 </div>
                 {% endfor %}

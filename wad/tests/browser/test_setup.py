@@ -1,23 +1,36 @@
 """The setup wizard (static/js/setup.js, seller-lookup.js, taxpayer.js): its pages opened one at a
-time as each is checked, Find my business filling Business from CEIDG's stand-in, and the tax
-offices offered for the home address's województwo."""
+time as each is checked, Find my business filling Business from CEIDG's stand-in, the tax offices
+offered for the home address's województwo, and a contract's PDF filling in the rest (setup-pdf.js)."""
 
 from __future__ import annotations
 
+import datetime
+import decimal
 import re
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
+from wad import addons, contract_reading
+from wad.contract_reading import Found
+from wad.models import Buyer, Contract, Seller
 from wad.tests.browser.conftest import choose, dropdown, leave_and_come_back, option
+from wad.tests.browser.contract_upload import FILLED, Upload
+from wad.tests.contract_pdfs import BY_THE_HOUR, PRIVATE, ReadsContracts, contract
+from wad.tests.factories import PARTY_ADDRESS
 from wad.tests.test_ceidg import CORRESPONDENCE_ADDRESS, KEY, NIP, OTHER_NIP, business_entry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from django.contrib.auth.models import User
     from playwright.sync_api import Dialog, Locator, Page
     from pytest_django.fixtures import Settings
 
+    from wad.tests.browser.conftest import HeldRequests
     from wad.tests.http import Publisher
 
 pytestmark = pytest.mark.browser
@@ -438,3 +451,399 @@ def test_a_wojewodztwo_chosen_is_kept_after_coming_back_while_the_business_addre
     to_about_you()
 
     expect(setup.locator("#residence_voivodeship")).to_have_value("")
+
+
+# A contract of the business under NIP, with no hours of its own in a working day.
+STATED = contract(seller_nip=NIP, hours_per_day=8)
+HOURS_NOTE = "The contract counts 7 hours in a working day. Change it under the contract's Settings after setup."
+
+
+class Wizard(Upload):
+    """The wizard where an add-on reads contracts."""
+
+    def field(self, name: str) -> Locator:
+        return self.page.locator(f"#setup [name={name}]")
+
+    def holds(self, **values: str) -> None:
+        """Fields by name, the client's after `buyer_`, the unit and the client's type as their buttons show too."""
+        for given, value in values.items():
+            name = given.replace("buyer_", "buyer-", 1)
+            expect(self.field(name)).to_have_value(value)
+            if name in {"unit", "buyer-type"}:
+                expect(self.page.locator(f"#{name} [aria-current=true]")).to_have_attribute("data-value", value)
+
+    def find_my_business(self) -> None:
+        """Look up the NIP there, which the PDF filled in."""
+        _press(self.page, "Find my business")
+        expect(self.page.locator("#ceidg-notice")).to_have_text("Found your business.")
+
+    def to_client(self) -> None:
+        """From Business, its details there, to Client, the taxes not kept here."""
+        _press(self.page, "Continue")
+        self.page.locator("#email").fill("tomasz@example.com")
+        _press(self.page, "Continue")
+        self.page.locator("[data-answers=taxes_enabled]").get_by_role("button", name="No", exact=True).click()
+        _press(self.page, "Continue")
+        expect(_heading(self.page, "Your client")).to_be_focused()
+
+    def to_check(self) -> None:
+        """From Client, through Contract."""
+        _press(self.page, "Continue")
+        expect(_heading(self.page, "Contract")).to_be_focused()
+        _press(self.page, "Continue")
+        expect(_heading(self.page, "Check and create")).to_be_focused()
+
+    def shows(self, **rows: str) -> None:
+        """Check's rows, the client's named after `buyer_`."""
+        for name, text in rows.items():
+            expect(self.page.locator(f"[data-shows={name.replace('buyer_', 'buyer-', 1)}]")).to_have_text(text)
+
+
+@pytest.fixture
+def wizard(logged_in: Page, lookup: Publisher) -> Iterator[Wizard]:  # noqa: ARG001 - Find my business is offered
+    addon = ReadsContracts(Found(STATED))
+    with mock.patch.object(addons, "installed", return_value=[addon]):
+        logged_in.goto(reverse("setup"))
+        yield Wizard(logged_in, addon)
+
+
+def test_a_contract_s_pdf_fills_in_the_wizard(wizard: Wizard) -> None:
+    """The NIP, which the user looks up as one typed, the client and the contract, each with the words it
+    was read from. The business's name stays the register's."""
+    page = wizard.page
+    wizard.read(
+        STATED,
+        {
+            "seller_nip": "NIP of the contractor",
+            "buyer_name": "between Muster GmbH",
+            "buyer_business": "a company",
+            "start_date": "from 1 January 2027",
+            "unit": "for each day worked",
+            "max_working_days": "at most 220 days",
+            "rate": "EUR 750.50 a day",
+            "currency": "EUR 750.50 a day",
+        },
+    )
+
+    expect(wizard.notice).to_have_text(FILLED)
+    wizard.holds(nip=NIP, name="", ceidg_found="")
+    expect(page.locator("#nip + .field-note")).to_have_text('"NIP of the contractor"')
+    expect(page.locator("#ceidg-notice")).to_be_hidden()
+
+    wizard.find_my_business()
+    expect(page.locator("#name")).not_to_have_value("")
+    name = page.locator("#name").input_value()
+    assert name != "Muster GmbH"
+
+    wizard.to_client()
+    wizard.holds(
+        buyer_name="Muster GmbH",
+        buyer_country="DE",
+        buyer_address="Musterstr. 1\n10115 Berlin",
+        buyer_type="business",
+        buyer_tax_id="811111111",
+        buyer_email="billing@example.com",
+    )
+    expect(page.locator("#buyer-name + .field-note")).to_have_text('"between Muster GmbH"')
+    expect(page.locator("[data-fields-row]:has(#buyer-type) + .field-note")).to_have_text('"a company"')
+    _press(page, "Continue")
+    wizard.holds(
+        start_date="2027-01-01",
+        end_date="2027-12-31",
+        unit="day",
+        max_working_days="220",
+        rate="750.50",
+        currency="EUR",
+    )
+    under = {
+        "#start_date": "from 1 January 2027",
+        "[data-fields-row]:has(#unit)": "for each day worked",
+        "div:has(> #max_working_days)": "at most 220 days",
+        "[data-fields-row]:has(#rate)": "EUR 750.50 a day",
+    }
+    for field, words in under.items():
+        expect(page.locator(f"{field} + .field-note")).to_have_text(f'"{words}"')
+    _press(page, "Continue")
+    wizard.shows(name=name, buyer_name="Muster GmbH", cap="220 days a year", rate="EUR 750.50 a day")
+    expect(page.locator("#contract-note")).to_be_hidden()
+    assert not Seller.objects.exists()
+
+    _press(page, "Create")
+
+    expect(page.get_by_text("Contract created.")).to_be_visible()
+    seller, buyer, saved = Seller.objects.get(), Buyer.objects.get(), Contract.objects.get()
+    assert (seller.nip, seller.name) == (NIP, name)
+    assert (buyer.name, buyer.country, buyer.tax_id, buyer.email) == (
+        "Muster GmbH",
+        "DE",
+        "811111111",
+        "billing@example.com",
+    )
+    assert (saved.seller, saved.buyer, saved.unit, saved.max_working_days) == (seller, buyer, "day", 220)
+    assert (saved.rate, saved.currency) == (decimal.Decimal("750.50"), "EUR")
+    assert (saved.start_date, saved.end_date) == (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31))
+
+
+@pytest.mark.parametrize("looked_up_first", [True, False])
+def test_a_lookup_leaves_the_unit_and_the_client_s_type_to_the_pdf(wizard: Wizard, looked_up_first: bool) -> None:  # noqa: FBT001
+    """Whichever comes first, and another PDF replaces them after either."""
+    by_the_hour = contract(
+        seller_nip=NIP,
+        buyer_business=False,
+        buyer_tax_id="",
+        unit="hour",
+        max_working_days=None,
+        max_hours_per_month=160,
+        rate=decimal.Decimal(95),
+    )
+    if looked_up_first:
+        _find_my_business(wizard.page, NIP)
+        wizard.read(by_the_hour)
+    else:
+        wizard.read(by_the_hour)
+        wizard.find_my_business()
+
+    wizard.holds(unit="hour", buyer_type="private", max_hours_per_month="160", rate="95", currency="EUR")
+
+    wizard.read(STATED)
+    wizard.holds(unit="day", buyer_type="business", max_hours_per_month="", max_working_days="220", rate="750.50")
+    wizard.read(by_the_hour)
+    wizard.holds(unit="hour", buyer_type="private")
+
+
+def test_another_pdf_takes_away_the_lookup_and_what_the_first_filled_in(wizard: Wizard) -> None:
+    page = wizard.page
+    wizard.read(STATED)
+    wizard.find_my_business()
+    expect(page.locator("#pkd_codes")).to_have_value("6201Z")
+    expect(page.locator("[data-jdg-question]")).to_be_hidden()
+
+    wizard.read(
+        contract(
+            seller_nip=OTHER_NIP,
+            buyer_name="Cloud Inc.",
+            buyer_country="US",
+            buyer_tax_id="",
+            currency="USD",
+            end_date=None,
+        )
+    )
+
+    wizard.holds(nip=OTHER_NIP, ceidg_found="", ceidg_status="", pkd_codes="")
+    expect(page.locator("#ceidg-notice")).to_be_hidden()
+    expect(page.locator("[data-jdg-question]")).to_be_visible()
+    wizard.holds(buyer_name="Cloud Inc.", buyer_country="US", buyer_tax_id="", currency="USD", end_date="")
+
+    _press(page, "Find my business")
+    expect(page.locator("#name")).to_have_value("Anna Jesionczyk Consulting")
+
+    wizard.clear()
+    wizard.holds(nip="", ceidg_found="", buyer_name="", buyer_country="", currency="", rate="", unit="day")
+
+
+def test_a_nip_typed_stays_with_its_lookup(wizard: Wizard) -> None:
+    _find_my_business(wizard.page, NIP)
+
+    wizard.read(contract(seller_nip=OTHER_NIP))
+
+    wizard.holds(nip=NIP, ceidg_found="1", buyer_name="Muster GmbH")
+    expect(wizard.page.locator("#ceidg-notice")).to_have_text("Found your business.")
+
+
+def test_no_figure_goes_beside_a_unit_or_a_currency_the_user_chose(wizard: Wizard) -> None:
+    page = wizard.page
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    page.locator("#buyer-name").fill("Alderpine Systems")
+    choose(page, "buyer-country", "Switzerland")
+    _press(page, "Continue")
+    _press(page, "Hours")
+    choose(page, "currency", "USD")
+    for _ in range(4):
+        _press(page, "Back")
+
+    wizard.read(STATED)
+
+    wizard.holds(buyer_name="Alderpine Systems", buyer_country="CH", unit="hour", currency="USD")
+    wizard.holds(rate="", max_working_days="", max_hours_per_month="", start_date="2027-01-01")
+
+    wizard.read(contract(seller_nip=NIP, unit="hour", max_working_days=None, max_hours_per_month=160))
+    wizard.holds(max_hours_per_month="160", rate="", currency="USD")
+
+
+def test_a_rate_typed_keeps_its_currency_when_the_client_s_country_changes(wizard: Wizard) -> None:
+    """Until it is erased, and the currency is the country's again."""
+    page = wizard.page
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    page.locator("#buyer-name").fill("Alderpine Systems")
+    choose(page, "buyer-country", "Switzerland")
+    _press(page, "Continue")
+    page.locator("#rate").fill("800")
+    for _ in range(4):
+        _press(page, "Back")
+
+    wizard.read(STATED)
+    wizard.holds(rate="800", currency="CHF", unit="day")
+
+    wizard.to_client()
+    choose(page, "buyer-country", "Germany")
+    wizard.holds(rate="800", currency="CHF")
+    _press(page, "Continue")
+    page.locator("#rate").fill("")
+    page.locator("#rate").blur()
+    wizard.holds(currency="EUR")
+
+
+def test_a_private_person_and_a_contract_by_the_hour(wizard: Wizard) -> None:
+    page = wizard.page
+    wizard.read(
+        contract(seller_nip=NIP, buyer_name="Jan Muster", buyer_business=False, buyer_tax_id="", hours_per_day=8)
+    )
+    wizard.find_my_business()
+    wizard.to_client()
+    wizard.holds(buyer_name="Jan Muster", buyer_type="private")
+    expect(page.locator("#buyer-tax_id")).to_be_hidden()
+    for _ in range(3):
+        _press(page, "Back")
+
+    wizard.read(BY_THE_HOUR)
+    wizard.holds(buyer_type="business", unit="hour")
+    wizard.read(PRIVATE)
+    wizard.holds(buyer_type="private", unit="day")
+
+
+def test_other_hours_in_a_working_day_are_said(wizard: Wizard) -> None:
+    """In the notice, and on Check while the contract is set up now and tracked."""
+    page, note = wizard.page, wizard.page.locator("#contract-note")
+    wizard.read(contract(seller_nip=NIP, hours_per_day=7))
+    expect(wizard.notice.locator("p")).to_have_text([FILLED, HOURS_NOTE])
+    wizard.find_my_business()
+    wizard.to_client()
+    wizard.to_check()
+    expect(note).to_have_text(HOURS_NOTE)
+    expect(note).to_be_visible()
+
+    page.locator("[data-summary=contract] [data-edits]").click()
+    _press(page, "Not tracked")
+    _press(page, "Continue")
+    expect(note).to_be_hidden()
+
+    page.locator("[data-summary=contract] [data-edits]").click()
+    _press(page, "Set up later")
+    expect(page.locator("[data-summary=contract] [data-later-note]")).to_be_visible()
+    expect(note).to_be_hidden()
+
+    page.locator("[data-summary=business] [data-edits]").click()
+    wizard.read(STATED)
+    expect(wizard.notice).to_have_text(FILLED)
+
+
+def test_an_answer_that_comes_on_check_is_shown_there(wizard: Wizard, hold: Callable[[str], HeldRequests]) -> None:
+    page = wizard.page
+    reading = hold(reverse("contract_read"))
+    wizard.addon.found = Found(contract(seller_nip=NIP, hours_per_day=7))
+    wizard.choose_pdf()
+    _find_my_business(page, NIP)
+    wizard.to_client()
+    page.locator("#buyer-name").fill("Alderpine Systems")
+    choose(page, "buyer-country", "Germany")
+    _press(page, "Continue")
+    page.locator("#start_date").fill("2027-02-01")
+    page.locator("#end_date").fill("2027-11-30")
+    _press(page, "Continue")
+    expect(_heading(page, "Check and create")).to_be_focused()
+    expect(page.locator("[data-shows=rate]")).to_be_hidden()
+
+    reading.release()
+
+    wizard.shows(buyer_name="Alderpine Systems", rate="EUR 750.50 a day", buyer_tax_id="811111111")
+    expect(page.locator("#contract-note")).to_be_visible()
+
+
+def test_two_buyers_with_the_contract_s_tax_number_leave_the_client_empty(wizard: Wizard, user: User) -> None:
+    for name in ("Muster GmbH", "Muster Berlin"):
+        Buyer.objects.create(user=user, name=name, address=PARTY_ADDRESS, country="DE", tax_id="811111111")
+
+    wizard.read(STATED)
+
+    expect(wizard.notice.locator("p")).to_have_text([FILLED, contract_reading.SEVERAL_BUYERS])
+    wizard.holds(nip=NIP, buyer_name="", buyer_country="", buyer_tax_id="", buyer_type="business", rate="750.50")
+
+
+def test_a_client_set_up_later_saves_nothing_of_the_pdf_but_the_seller(wizard: Wizard) -> None:
+    page = wizard.page
+    wizard.read(STATED)
+    wizard.find_my_business()
+    wizard.to_client()
+    _press(page, "Set up later")
+    expect(_heading(page, "Check and create")).to_be_focused()
+
+    _press(page, "Create")
+
+    page.wait_for_url(lambda url: not url.endswith(reverse("setup")))
+    assert Seller.objects.get().nip == NIP
+    assert not Buyer.objects.exists()
+    assert not Contract.objects.exists()
+
+
+def test_leaving_before_create_asks_first_and_saves_nothing(wizard: Wizard) -> None:
+    asked = []
+
+    def accept(dialog: Dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    wizard.page.on("dialog", accept)
+    wizard.read(STATED)
+    # A browser asks only once the page has been clicked or typed in.
+    _heading(wizard.page, "Your business").click()
+
+    wizard.page.goto(reverse("guide"))
+
+    assert asked == ["beforeunload"]
+    assert not Seller.objects.exists()
+    assert not Buyer.objects.exists()
+
+
+def test_a_wizard_the_server_refused_keeps_what_was_filled_in(wizard: Wizard) -> None:
+    """And still knows it from what was typed, so another PDF replaces it."""
+    page = wizard.page
+    wizard.read(
+        contract(seller_nip=NIP, buyer_tax_id="DE 123", buyer_name="Muster GmbH", unit="hour", max_working_days=None)
+    )
+    wizard.find_my_business()
+    wizard.to_client()
+    page.locator("#buyer-tax_id").fill("123")
+    wizard.to_check()
+
+    _press(page, "Create")
+
+    expect(page.locator("[data-error-summary]")).to_be_visible()
+    wizard.holds(nip=NIP, buyer_name="Muster GmbH", buyer_country="DE", unit="hour", currency="EUR", rate="750.50")
+    for _ in range(3):
+        _press(page, "Back")
+    wizard.read(contract(seller_nip=OTHER_NIP, buyer_name="Birch Ltd", buyer_country="US", currency="USD"))
+    wizard.holds(nip=OTHER_NIP, buyer_name="Birch Ltd", buyer_country="US", unit="day", currency="USD")
+    wizard.holds(max_working_days="220", buyer_tax_id="123")
+
+
+def test_a_contract_set_up_later_on_a_form_refused_is_filled_in_by_another_pdf(wizard: Wizard) -> None:
+    """Its unit was not sent, and is back on days, which nobody chose."""
+    page = wizard.page
+    by_the_hour = contract(seller_nip=NIP, unit="hour", max_working_days=None, max_hours_per_month=160)
+    wizard.read(by_the_hour)
+    wizard.find_my_business()
+    wizard.to_client()
+    page.locator("#buyer-tax_id").fill("123")
+    _press(page, "Continue")
+    _press(page, "Set up later")
+    _press(page, "Create")
+    expect(page.locator("[data-error-summary]")).to_be_visible()
+    wizard.holds(unit="day", rate="")
+    for _ in range(3):
+        _press(page, "Back")
+
+    wizard.read(by_the_hour)
+
+    wizard.holds(unit="hour", rate="750.50", max_hours_per_month="160", currency="EUR")
