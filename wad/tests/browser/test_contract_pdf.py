@@ -362,13 +362,20 @@ def test_a_tax_number_refused_for_one_country_is_not_said_to_be_wrong_for_anothe
 
 
 def test_the_dialog_says_that_a_buyer_of_that_name_is_there(form: Form, user: User) -> None:
-    """Which a contract without its tax number doesn't choose. Not of another buyer, nor once one is added."""
-    Buyer.objects.create(user=user, name="Muster GmbH", address=PARTY_ADDRESS, country="DE")
+    """With its own number, as it may be another one. Not of another name, once one is added, nor without a PDF."""
+    Buyer.objects.create(user=user, name="Caf\u00e9 Muster", address=PARTY_ADDRESS, country="DE", tax_id="136695976")
     form.page.reload()
     already = form.dialog.locator("[data-already]")
 
-    form.read(contract(buyer_name="MUSTER  GmbH", buyer_tax_id=""))
-    expect(already).to_have_text("Muster GmbH is already among your buyers. Cancel to choose it.")
+    form.read(contract(buyer_name="CAFE\u0301  Muster"))
+    expect(already).to_have_text(
+        "You already have Caf\u00e9 Muster \u00b7 DE 136695976. If it is the same buyer, cancel and choose it."
+    )
+    form.dialog.get_by_label("Name *").fill("Birch Ltd")
+    expect(already).to_be_hidden()
+    form.dialog.get_by_label("Name *").fill("Caf\u00e9 Muster")
+    expect(already).to_be_visible()
+    form.dialog.get_by_label("Name *").fill("")
     form.cancel()
 
     form.read(PRIVATE)
@@ -376,11 +383,11 @@ def test_the_dialog_says_that_a_buyer_of_that_name_is_there(form: Form, user: Us
     expect(already).to_be_hidden()
     form.cancel()
 
-    form.read(contract(buyer_tax_id=""))
+    form.read(contract(buyer_name="Caf\u00e9 Muster", buyer_tax_id=""))
     expect(already).to_be_visible()
     form.add()
     expect(form.dialog).to_be_hidden()
-    form.adding_a_buyer()
+    form.adding_a_buyer().get_by_label("Name *").fill("Caf\u00e9 Muster")
     expect(already).to_be_hidden()
 
 

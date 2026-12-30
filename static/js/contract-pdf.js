@@ -24,6 +24,7 @@
     const adding = dialog.querySelector('form');
     const details = dialog.querySelector('[data-details]');
     const already = dialog.querySelector('[data-already]');
+    const newName = document.getElementById('new-buyer-name');
     dialog.tabIndex = -1;
     const { fill: fillAdding, putBack } = fillsIn(adding, document.getElementById('new-buyer-filled'));
 
@@ -38,23 +39,23 @@
                 .filter(name => given[`buyer-${name}`])
                 .map(name => [name, given[`buyer-${name}`]]),
         );
-    // One the account has by the same name, which a contract without its tax number doesn't choose.
-    const plain = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+    // What the PDF says of the buyer and the words it was read from, by the names the dialog has.
+    let read = { own: {}, words: {} };
+    // One the account has by the same name, which only its tax number would have chosen. It may be
+    // another buyer, so it is shown as the dropdown shows it, with its number.
+    const plain = name => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
     const showAlready = () => {
-        const name = plain(document.getElementById('new-buyer-name').value);
-        const same = name && [...buyer.options].find(({ dataset }) => plain(dataset.name ?? '') === name);
+        const name = plain(newName.value);
+        const same = name && Object.keys(read.own).length && [...buyer.options].find(({ dataset }) => plain(dataset.name ?? '') === name);
         already.hidden = !same;
-        already.textContent = same ? `${same.dataset.name} is already among your buyers. Cancel to choose it.` : '';
+        already.textContent = same ? `You already have ${same.text.trim()}. If it is the same buyer, cancel and choose it.` : '';
     };
-    // What the PDF says of the type, which the dialog is back on once closed.
-    let typeRead = {};
+    newName.addEventListener('input', showAlready);
     const parts = [...adding.querySelectorAll('.field-head')].map(({ parentElement: part }) => ({ part, field: part.querySelector('[name]') }));
     const fillDialog = (values, sources) => {
-        const own = buyersOwn(values);
         const before = parts.map(({ field }) => field.value);
-        const words = buyersOwn(sources);
-        typeRead = { value: own.type, words: words.type };
-        const count = fillAdding(own, words);
+        read = { own: buyersOwn(values), words: buyersOwn(sources) };
+        const count = fillAdding(read.own, read.words);
         showDetails();
         showAlready();
         // What the server refused in an earlier try is gone where another value took its place. A tax
@@ -81,12 +82,11 @@
     };
 
     // Closed, the dialog is back on Business (static/js/ui.js), and then on the contract's type.
-    dialog.addEventListener('close', () => putBack('type', typeRead.value, typeRead.words));
+    dialog.addEventListener('close', () => putBack('type', read.own.type, read.words.type));
     // A buyer added empties the dialog, which says nothing of each field.
     adding.addEventListener('reset', () => {
         fillDialog({}, {});
         details.hidden = true;
-        already.hidden = true;
     });
 
     readsPdf(file, (values, sources) => {
